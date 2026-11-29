@@ -1,0 +1,31 @@
+//! Weave: pages render on the server, only islands run in the browser.
+//!
+//! An app has route files below `src/routes` and island files below
+//! `src/islands`. Its `build.rs` calls `weave_build::generate()`, and its
+//! `lib.rs` calls [`app!`]. See `docs/architecture.md` in the repository.
+
+#[doc(hidden)]
+pub mod __private;
+#[cfg(feature = "ssr")]
+mod app;
+mod app_macro;
+#[cfg(feature = "ssr")]
+mod assets;
+#[cfg(feature = "ssr")]
+mod document;
+#[cfg(feature = "ssr")]
+mod page;
+#[cfg(feature = "ssr")]
+mod serve;
+
+#[cfg(feature = "ssr")]
+pub use app::App;
+#[cfg(feature = "ssr")]
+pub use page::{PageRequest, PageResult};
+#[cfg(feature = "ssr")]
+pub use serve::serve;
+pub use weave_macros::{component, island, view};
+pub use weave_reactive::{ReadSignal, Scope, WriteSignal, effect, scope, signal, untrack};
+pub use weave_view::{
+    AttrValue, Element, Event, IntoAttr, IntoView, IslandEntry, Rendered, View, el, render,
+};

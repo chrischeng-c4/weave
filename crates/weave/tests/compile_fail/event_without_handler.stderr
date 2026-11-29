@@ -1,0 +1,5 @@
+error: `on:click` needs a handler: write `on:click=move |event| { … }`
+ --> tests/compile_fail/event_without_handler.rs:4:29
+  |
+4 |     let _ = view! { <button on:click>"Save"</button> };
+  |                             ^^

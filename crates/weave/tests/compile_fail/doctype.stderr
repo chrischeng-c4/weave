@@ -1,0 +1,5 @@
+error: remove the doctype: the server writes `<!DOCTYPE html>` for each page
+ --> tests/compile_fail/doctype.rs:4:21
+  |
+4 |     let _ = view! { <!DOCTYPE html> <p>"text"</p> };
+  |                     ^

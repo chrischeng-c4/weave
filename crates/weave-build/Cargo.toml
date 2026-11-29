@@ -1,0 +1,14 @@
+[package]
+name = "weave-build"
+description = "The build-script half of weave: turns the route and island files of an app into Rust code."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+
+[dependencies]
+syn = { workspace = true }
+
+[lints]
+workspace = true
