@@ -1,0 +1,185 @@
+//! Conversions into views and attribute values.
+
+use std::borrow::Cow;
+use std::fmt::Display;
+
+use weave_reactive::ReadSignal;
+
+use crate::view::{AttrValue, Element, View};
+
+/// A value that can be a child in `view!`.
+pub trait IntoView {
+    /// Makes the view.
+    fn into_view(self) -> View;
+}
+
+/// A value that can be an attribute value in `view!`.
+pub trait IntoAttr {
+    /// Makes the attribute value.
+    fn into_attr(self) -> AttrValue;
+}
+
+impl IntoView for View {
+    fn into_view(self) -> View {
+        self
+    }
+}
+
+impl IntoView for Element {
+    fn into_view(self) -> View {
+        View::Element(self)
+    }
+}
+
+impl IntoView for () {
+    fn into_view(self) -> View {
+        View::Empty
+    }
+}
+
+impl<V: IntoView> IntoView for Option<V> {
+    fn into_view(self) -> View {
+        self.map_or(View::Empty, IntoView::into_view)
+    }
+}
+
+impl<V: IntoView> IntoView for Vec<V> {
+    fn into_view(self) -> View {
+        View::Fragment(self.into_iter().map(IntoView::into_view).collect())
+    }
+}
+
+impl IntoView for &str {
+    fn into_view(self) -> View {
+        View::Text(Cow::Owned(self.to_owned()))
+    }
+}
+
+impl IntoView for String {
+    fn into_view(self) -> View {
+        View::Text(Cow::Owned(self))
+    }
+}
+
+impl IntoView for Cow<'static, str> {
+    fn into_view(self) -> View {
+        View::Text(self)
+    }
+}
+
+impl IntoAttr for AttrValue {
+    fn into_attr(self) -> AttrValue {
+        self
+    }
+}
+
+impl IntoAttr for bool {
+    fn into_attr(self) -> AttrValue {
+        AttrValue::Flag(self)
+    }
+}
+
+impl IntoAttr for &str {
+    fn into_attr(self) -> AttrValue {
+        AttrValue::Text(Cow::Owned(self.to_owned()))
+    }
+}
+
+impl IntoAttr for String {
+    fn into_attr(self) -> AttrValue {
+        AttrValue::Text(Cow::Owned(self))
+    }
+}
+
+impl IntoAttr for Cow<'static, str> {
+    fn into_attr(self) -> AttrValue {
+        AttrValue::Text(self)
+    }
+}
+
+macro_rules! display_values {
+    ($($ty:ty),* $(,)?) => {$(
+        impl IntoView for $ty {
+            fn into_view(self) -> View {
+                View::Text(Cow::Owned(self.to_string()))
+            }
+        }
+
+        impl IntoAttr for $ty {
+            fn into_attr(self) -> AttrValue {
+                AttrValue::Text(Cow::Owned(self.to_string()))
+            }
+        }
+    )*};
+}
+
+display_values!(
+    i8, i16, i32, i64, i128, isize, u8, u16, u32, u64, u128, usize, f32, f64, char
+);
+
+impl IntoView for bool {
+    fn into_view(self) -> View {
+        View::Text(Cow::Borrowed(if self { "true" } else { "false" }))
+    }
+}
+
+// A signal is reactive text: `{count}` shows the value and follows it.
+
+impl<T: Display + 'static> IntoView for ReadSignal<T> {
+    fn into_view(self) -> View {
+        View::Dynamic(Box::new(move || self.with(ToString::to_string)))
+    }
+}
+
+impl<T: Display + 'static> IntoAttr for ReadSignal<T> {
+    fn into_attr(self) -> AttrValue {
+        AttrValue::Dynamic(Box::new(move || self.with(ToString::to_string)))
+    }
+}
+
+// A closure is reactive text: `{move || count.get() * 2}`.
+// On the server the closure must be `Send`, because the page is built in an `async fn`.
+
+#[cfg(not(target_arch = "wasm32"))]
+impl<F, T> IntoView for F
+where
+    F: Fn() -> T + Send + 'static,
+    T: Display,
+{
+    fn into_view(self) -> View {
+        View::Dynamic(Box::new(move || self().to_string()))
+    }
+}
+
+#[cfg(target_arch = "wasm32")]
+impl<F, T> IntoView for F
+where
+    F: Fn() -> T + 'static,
+    T: Display,
+{
+    fn into_view(self) -> View {
+        View::Dynamic(Box::new(move || self().to_string()))
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl<F, T> IntoAttr for F
+where
+    F: Fn() -> T + Send + 'static,
+    T: Display,
+{
+    fn into_attr(self) -> AttrValue {
+        AttrValue::Dynamic(Box::new(move || self().to_string()))
+    }
+}
+
+#[cfg(target_arch = "wasm32")]
+impl<F, T> IntoAttr for F
+where
+    F: Fn() -> T + 'static,
+    T: Display,
+{
+    fn into_attr(self) -> AttrValue {
+        AttrValue::Dynamic(Box::new(move || self().to_string()))
+    }
+}

@@ -1,0 +1,31 @@
+[package]
+name = "weave-view"
+description = "The weave view tree: HTML rendering on the server, DOM nodes in the browser."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+
+[dependencies]
+serde = { workspace = true }
+serde_json = { workspace = true }
+weave-reactive = { workspace = true }
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+wasm-bindgen = { workspace = true }
+web-sys = { workspace = true, features = [
+  "CharacterData",
+  "Document",
+  "Element",
+  "Event",
+  "EventTarget",
+  "HtmlInputElement",
+  "Node",
+  "NodeList",
+  "Text",
+  "Window",
+] }
+
+[lints]
+workspace = true
