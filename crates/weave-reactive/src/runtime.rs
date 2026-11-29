@@ -1,0 +1,170 @@
+//! The thread-local store of signals, effects and scopes.
+//!
+//! Rule for this crate: never call user code while the runtime is borrowed.
+//! Functions here only move data. Values that leave the store are returned as
+//! [`Garbage`], so the caller drops them after the borrow ends.
+
+use std::any::Any;
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::rc::Rc;
+
+pub(crate) type Id = u64;
+
+pub(crate) struct SignalSlot {
+    pub(crate) value: Rc<RefCell<dyn Any>>,
+    pub(crate) subscribers: Vec<Id>,
+}
+
+pub(crate) struct EffectSlot {
+    pub(crate) run: Rc<RefCell<dyn FnMut()>>,
+    pub(crate) sources: Vec<Id>,
+    pub(crate) owned: Owned,
+}
+
+/// The signals and effects that one scope or one effect made.
+#[derive(Default)]
+pub(crate) struct Owned {
+    signals: Vec<Id>,
+    effects: Vec<Id>,
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum Owner {
+    Scope(Id),
+    Effect(Id),
+}
+
+/// Slots removed from the store. Drop it outside of [`with`].
+#[derive(Default)]
+pub(crate) struct Garbage {
+    signals: Vec<SignalSlot>,
+    effects: Vec<EffectSlot>,
+}
+
+#[derive(Default)]
+pub(crate) struct Runtime {
+    next_id: Id,
+    pub(crate) signals: HashMap<Id, SignalSlot>,
+    pub(crate) effects: HashMap<Id, EffectSlot>,
+    scopes: HashMap<Id, Owned>,
+    /// The effect that is running now. A signal read subscribes it.
+    pub(crate) observer: Option<Id>,
+    /// The scope or effect that owns what is made now.
+    pub(crate) owner: Option<Owner>,
+}
+
+thread_local! {
+    static RUNTIME: RefCell<Runtime> = RefCell::new(Runtime::default());
+}
+
+pub(crate) fn with<R>(f: impl FnOnce(&mut Runtime) -> R) -> R {
+    RUNTIME.with(|runtime| f(&mut runtime.borrow_mut()))
+}
+
+impl Runtime {
+    fn new_id(&mut self) -> Id {
+        self.next_id += 1;
+        self.next_id
+    }
+
+    fn owned_mut(&mut self) -> Option<&mut Owned> {
+        match self.owner? {
+            Owner::Scope(id) => self.scopes.get_mut(&id),
+            Owner::Effect(id) => self.effects.get_mut(&id).map(|slot| &mut slot.owned),
+        }
+    }
+
+    pub(crate) fn insert_signal(&mut self, value: Rc<RefCell<dyn Any>>) -> Id {
+        let id = self.new_id();
+        let slot = SignalSlot {
+            value,
+            subscribers: Vec::new(),
+        };
+        self.signals.insert(id, slot);
+        if let Some(owned) = self.owned_mut() {
+            owned.signals.push(id);
+        }
+        id
+    }
+
+    pub(crate) fn insert_effect(&mut self, run: Rc<RefCell<dyn FnMut()>>) -> Id {
+        let id = self.new_id();
+        if let Some(owned) = self.owned_mut() {
+            owned.effects.push(id);
+        }
+        let slot = EffectSlot {
+            run,
+            sources: Vec::new(),
+            owned: Owned::default(),
+        };
+        self.effects.insert(id, slot);
+        id
+    }
+
+    pub(crate) fn insert_scope(&mut self) -> Id {
+        let id = self.new_id();
+        self.scopes.insert(id, Owned::default());
+        id
+    }
+
+    /// Records that the running effect read `signal`.
+    pub(crate) fn track(&mut self, signal: Id) {
+        let Some(observer) = self.observer else {
+            return;
+        };
+        let (Some(signal_slot), Some(effect_slot)) = (
+            self.signals.get_mut(&signal),
+            self.effects.get_mut(&observer),
+        ) else {
+            return;
+        };
+        if !signal_slot.subscribers.contains(&observer) {
+            signal_slot.subscribers.push(observer);
+            effect_slot.sources.push(signal);
+        }
+    }
+
+    /// Prepares an effect for its next run: it forgets its sources and
+    /// removes everything the last run made.
+    pub(crate) fn reset_effect(&mut self, id: Id, garbage: &mut Garbage) {
+        let Some(slot) = self.effects.get_mut(&id) else {
+            return;
+        };
+        let sources = std::mem::take(&mut slot.sources);
+        let owned = std::mem::take(&mut slot.owned);
+        self.unsubscribe(id, &sources);
+        self.remove_owned(owned, garbage);
+    }
+
+    pub(crate) fn remove_scope(&mut self, id: Id, garbage: &mut Garbage) {
+        if let Some(owned) = self.scopes.remove(&id) {
+            self.remove_owned(owned, garbage);
+        }
+    }
+
+    fn unsubscribe(&mut self, effect: Id, sources: &[Id]) {
+        for source in sources {
+            if let Some(slot) = self.signals.get_mut(source) {
+                slot.subscribers.retain(|subscriber| *subscriber != effect);
+            }
+        }
+    }
+
+    fn remove_owned(&mut self, owned: Owned, garbage: &mut Garbage) {
+        for id in owned.effects {
+            if let Some(mut slot) = self.effects.remove(&id) {
+                let sources = std::mem::take(&mut slot.sources);
+                let inner = std::mem::take(&mut slot.owned);
+                self.unsubscribe(id, &sources);
+                self.remove_owned(inner, garbage);
+                garbage.effects.push(slot);
+            }
+        }
+        for id in owned.signals {
+            if let Some(slot) = self.signals.remove(&id) {
+                garbage.signals.push(slot);
+            }
+        }
+    }
+}
