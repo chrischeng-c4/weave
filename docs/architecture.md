@@ -1,0 +1,72 @@
+# Architecture
+
+Weave renders pages on the server. Only islands run in the browser.
+[ADR 0001](adr/0001-ssr-islands.md) gives the reasons.
+
+## Crates
+
+| Crate | Responsibility |
+|---|---|
+| `weave` | The crate an app depends on. It re-exports the other crates and holds the server: `App`, `PageRequest`, `PageResult`, `serve`. |
+| `weave-view` | The `View` tree, HTML escaping and `render`. For `wasm32` it also builds DOM nodes and mounts islands. |
+| `weave-reactive` | Signals, effects and scopes. It has no dependency and runs on one thread. |
+| `weave-macros` | The macros `view!`, `#[component]` and `#[island]`. |
+| `weave-build` | The library for an app's `build.rs`. It reads `src/routes` and `src/islands` and writes `weave_app.rs`. |
+| `weave-cli` | The `weave` program: `weave build` and `weave dev`. |
+
+Dependencies point one way: `weave` → `weave-view` → `weave-reactive`. `weave-macros` and `weave-build` produce code that names `::weave`.
+
+## Layout of an app
+
+```
+my-app/
+  Cargo.toml              crate-type = ["cdylib", "rlib"]; features `ssr` (default) and `hydrate`
+  build.rs                weave_build::generate();
+  src/lib.rs              weave::app!();
+  src/main.rs             weave::serve(my_app::app()).await
+  src/routes/_layout.rs   pub fn layout(page: View) -> View
+  src/routes/index.rs     pub async fn page(req: PageRequest) -> PageResult      → /
+  src/routes/blog/[slug].rs                                                      → /blog/{slug}
+  src/islands/counter.rs  #[island] pub fn Counter(initial: i32) -> View
+```
+
+## Build time
+
+1. `build.rs` calls `weave_build::generate()`.
+2. It writes `$OUT_DIR/weave_app.rs` with these items:
+   - `mod routes`, only for feature `ssr`, with one module for each route file;
+   - `mod islands`, with one module for each island file;
+   - `ISLANDS`, the table from island name to the function that builds it from JSON;
+   - `fn app()`, only for feature `ssr`, which registers the layout and each route;
+   - the `wasm32` start function, which mounts the islands.
+3. `weave::app!()` includes that file at the crate root.
+
+`weave build` runs the builds in this order:
+
+1. `cargo build --lib --target wasm32-unknown-unknown --no-default-features --features hydrate`
+2. `wasm-bindgen` (as a library), which writes `<app>.js` and `<app>_bg.wasm` to `$CARGO_TARGET_DIR/weave/<app>/pkg/`
+3. `cargo build` for the server program
+
+## One request
+
+1. axum matches the path and calls the page function with a `PageRequest`.
+2. The page returns a `PageResult`: a view, a redirect or "not found".
+3. The layout wraps the view.
+4. `weave_view::render` walks the tree and writes HTML. Text and attribute values are escaped.
+5. At an island node the renderer opens a scope, runs the island function, writes
+   `<weave-island data-name="…" data-props="…">` around its HTML, and disposes the scope.
+6. If the page has an island, the server adds one `<script type="module">` before `</body>`. If not, the page has no script.
+
+## In the browser
+
+1. The script loads `/_weave/<app>.js`, which loads the `.wasm` file.
+2. The start function finds each `weave-island` element.
+3. It reads the name and the props, finds the island in `ISLANDS`, and runs the island function.
+4. It replaces the children of the element with new DOM nodes, and attaches the event listeners.
+5. For each reactive text or attribute it creates an effect. A signal write updates only that node.
+
+## Thread model
+
+- A page function is `async`, and its view is `Send`. It must not hold a signal.
+- The signal runtime is thread-local. On the server it is used only inside `render`, which is synchronous.
+- In the browser there is one thread, and island scopes live as long as the page.
