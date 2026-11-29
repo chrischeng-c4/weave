@@ -1,0 +1,18 @@
+//! The `weave` command.
+
+mod bundle;
+mod cli;
+mod docs;
+mod project;
+
+use std::process::ExitCode;
+
+fn main() -> ExitCode {
+    match cli::run() {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(error) => {
+            eprintln!("weave: {error:#}");
+            ExitCode::FAILURE
+        }
+    }
+}
