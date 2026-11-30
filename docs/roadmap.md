@@ -1,0 +1,144 @@
+# Roadmap
+
+This document gives the order and the scope of the versions from the MVP to 1.0.
+It does not give the design of a feature. Each version gets its own plan before the work starts.
+
+The versions have no dates. A version is done when its "Done when" list is true.
+
+## The order
+
+Four rules set the order:
+
+1. Do first what makes the later work faster. File watch is first, because every later version uses it.
+2. Do first what has low risk. Routing and layouts change only the code that `weave-build` generates. They do not change the renderer.
+3. Follow the dependencies. Form actions need server functions. Streaming SSR needs true hydration, because a late part of the page must attach to nodes that exist. SSG needs head management and static files.
+4. Put the breaking changes early. A 0.x version can change the API. The API changes less as 1.0 comes closer.
+
+## v0.1: MVP
+
+Status: done.
+
+- The server renders every page. Only islands run in the browser.
+- `view!`, `#[component]` and `#[island]`.
+- File routing with one root layout.
+- `weave build` and `weave dev`.
+
+## v0.2: developer experience, routing and layouts
+
+Scope:
+
+- `weave dev` has file watch. It builds again after a change, and the browser reloads the page.
+- An error in `view!` points to the correct place in the source.
+- Nested layouts: a `_layout.rs` in any folder of `src/routes`.
+- Catch-all routes.
+- Static files of the app, from a `public/` folder.
+- A custom 404 page and a custom error page.
+- A second example. It shows `#[component]`, a redirect and query parameters.
+
+Done when:
+
+- You change a route file, and the browser shows the new content without a manual step.
+- Integration tests cover nested layouts and catch-all routes.
+
+## v0.3: data and forms
+
+Scope:
+
+- App state that every page function can read, for example a database pool.
+- Server functions: an island calls a Rust function that runs on the server.
+- Form actions: a form posts to a Rust function. It works without JavaScript.
+- Cookies and response headers from a page.
+- Middleware: a documented interface, in place of the direct use of `App::into_router`.
+
+Done when:
+
+- A todo example adds an item with JavaScript off.
+- The same example adds an item without a full page load when JavaScript is on.
+
+## v0.4: rendering, part one
+
+Scope:
+
+- True hydration: an island keeps the DOM nodes that the server sent.
+- Reactive conditions and keyed lists.
+- State that islands share.
+- Head management: a page sets its own `<title>` and `<meta>`.
+
+Done when:
+
+- After hydration, the DOM nodes of an island are the same nodes that the server sent. A test proves it.
+- An input keeps its focus and its text through hydration.
+
+## v0.5: rendering, part two
+
+Scope:
+
+- Streaming SSR with suspense: slow data does not block the rest of the page.
+- A CSS pipeline: styles per component, and a page sends only the styles it uses.
+
+Done when:
+
+- On a page with slow data, the frame arrives first and the content arrives later. A test proves that the response has more than one part.
+
+## v0.6: ready for production
+
+Scope:
+
+- Static generation (SSG): the build writes the pages as files.
+- Asset names with a content hash, and cache headers.
+- Response compression.
+- `wasm-opt` to make the WebAssembly file smaller.
+- `weave new` to create an app.
+
+Done when:
+
+- The example app builds to static files, and any static file server can serve them.
+- The size of the WebAssembly file has a baseline number in the documents.
+
+## v1.0: stable
+
+Scope:
+
+- The public API is frozen. A semver policy is written.
+- The crates are on crates.io.
+- Complete user documentation.
+- Checked in Chromium, Firefox and Safari.
+- A security check of escaping, file paths and the deserialization of island props.
+- `weave upgrade` and `weave issue`.
+
+Done when:
+
+- Every public item has documentation.
+- The records of the three browser checks are in the repo.
+- `cargo publish --dry-run` passes for every crate.
+
+## After 1.0
+
+These items are not in this roadmap:
+
+- ISR: the server makes a static page again after a set time.
+- Hot module replacement that keeps the state. v0.2 does a full page reload.
+- One WebAssembly file for each island.
+- Routes for more than one language.
+- Image optimization.
+- An edge runtime (WASI).
+
+## From the "Not in the MVP" list
+
+The list is in the [README](../README.md). This table gives the version of each item.
+
+| Item | Version |
+|---|---|
+| Streaming SSR | v0.5 |
+| Server functions | v0.3 |
+| True hydration | v0.4 |
+| Hot reload and file watch | v0.2 for file watch and a full reload. Hot module replacement is after 1.0. |
+| Nested layouts | v0.2 |
+| Catch-all routes | v0.2 |
+| Static generation (SSG, ISR) | v0.6 for SSG. ISR is after 1.0. |
+| A CSS pipeline | v0.5 |
+| Static files of the app | v0.2 |
+| State that islands share | v0.4 |
+| Form actions | v0.3 |
+| Middleware | v0.3 |
+| `weave upgrade` and `weave issue` | v1.0 |

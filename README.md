@@ -7,6 +7,7 @@ The server is a Rust program built on axum. There is no Node.js.
 ## Status
 
 This is the MVP. The API can change.
+The [roadmap](docs/roadmap.md) gives the versions from the MVP to 1.0.
 
 ## Quick start
 
@@ -112,6 +113,7 @@ The server reads two environment variables:
 ## Documents
 
 - [Architecture](docs/architecture.md)
+- [Roadmap](docs/roadmap.md)
 - [ADR 0001: SSR with islands](docs/adr/0001-ssr-islands.md)
 - [Contributing](CONTRIBUTING.md)
 
