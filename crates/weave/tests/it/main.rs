@@ -295,6 +295,51 @@ async fn guide_redirect_query_and_island() {
     assert!(body.contains("/_weave/guide.js"), "{body}");
 }
 
+#[tokio::test]
+async fn dev_mode_adds_the_reload_script() {
+    let app = || hello::app().dev("b1");
+    let (status, body) = get_from(app(), "/").await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(
+        body.contains("new EventSource(\"/_weave/dev/events\")"),
+        "{body}"
+    );
+    assert!(body.contains("const b=\"b1\";"), "{body}");
+    assert!(body.ends_with("</script></body></html>"), "{body}");
+    // The built-in 404 page gets the script too.
+    let (status, body) = get_from(app(), "/nope").await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert!(body.contains("/_weave/dev/events"), "{body}");
+    // The build cannot end the script.
+    let (_, body) = get_from(hello::app().dev("\"</script>"), "/").await;
+    assert!(body.contains("const b=\"script\";"), "{body}");
+
+    // The event stream does not end, so the test reads only the first part.
+    let request = Request::builder()
+        .uri("/_weave/dev/events")
+        .body(Body::empty())
+        .expect("the request is valid");
+    let response = app()
+        .into_router()
+        .oneshot(request)
+        .await
+        .expect("the router does not fail");
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(response.headers()[CONTENT_TYPE], "text/event-stream");
+    let mut body = response.into_body();
+    let frame = body
+        .frame()
+        .await
+        .expect("the stream has a first part")
+        .expect("the first part can be read");
+    let data = frame.into_data().expect("the first part is data");
+    assert_eq!(&data[..], b"retry: 300\ndata: b1\n\n");
+
+    // Without the development mode there is no event stream.
+    let (status, _) = get_from(hello::app(), "/_weave/dev/events").await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+}
+
 #[test]
 fn view_macro_reports_errors() {
     trybuild::TestCases::new().compile_fail("tests/compile_fail/*.rs");

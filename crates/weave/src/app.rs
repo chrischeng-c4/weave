@@ -17,6 +17,7 @@ use futures_util::FutureExt;
 use weave_view::View;
 
 use crate::assets;
+use crate::dev;
 use crate::document;
 use crate::page::{PageRequest, PageResult};
 
@@ -43,6 +44,7 @@ pub struct App {
     package: Option<String>,
     package_dir: PathBuf,
     public_dir: PathBuf,
+    dev: Option<String>,
 }
 
 impl Default for App {
@@ -58,6 +60,7 @@ struct Shared {
     error: Option<Handler>,
     package: Option<String>,
     public_dir: PathBuf,
+    dev: Option<String>,
 }
 
 fn folder(variable: &str, default: &str) -> PathBuf {
@@ -77,6 +80,7 @@ impl App {
             package: None,
             package_dir: folder("WEAVE_PKG_DIR", "pkg"),
             public_dir: folder("WEAVE_PUBLIC_DIR", "public"),
+            dev: None,
         }
     }
 
@@ -172,6 +176,16 @@ impl App {
         self
     }
 
+    /// Turns on the development mode. Every page gets a small script. The
+    /// script loads the page again when the server starts again with another
+    /// `build`. `weave dev` sets `WEAVE_DEV_BUILD`, and [`crate::serve`] reads
+    /// it and calls this function. Do not use it in production.
+    #[must_use]
+    pub fn dev(mut self, build: &str) -> Self {
+        self.dev = Some(dev::build_id(build));
+        self
+    }
+
     /// Builds the axum router: one route for each page, `/_weave/` for the
     /// browser package, then the static files, then the 404 page.
     pub fn into_router(self) -> Router {
@@ -181,8 +195,12 @@ impl App {
             error: self.error,
             package: self.package,
             public_dir: self.public_dir,
+            dev: self.dev.clone(),
         });
         let mut router = Router::new();
+        if let Some(build) = self.dev {
+            router = router.route(dev::EVENTS, get(move || async move { dev::events(&build) }));
+        }
         for Route {
             path,
             handler,
@@ -270,7 +288,11 @@ async fn run(handler: &Handler, request: PageRequest) -> PageResult {
 fn html(view: View, layouts: &[Layout], shared: &Shared) -> Html<String> {
     let view = layouts.iter().rev().fold(view, |view, layout| layout(view));
     let rendered = weave_view::render(view);
-    Html(document::page(rendered, shared.package.as_deref()))
+    Html(document::page(
+        rendered,
+        shared.package.as_deref(),
+        shared.dev.as_deref(),
+    ))
 }
 
 async fn respond(
@@ -312,7 +334,10 @@ async fn special(
 async fn not_found(request: PageRequest, shared: &Shared) -> Response {
     match special(shared.not_found.as_ref(), request, shared).await {
         Some(page) => (StatusCode::NOT_FOUND, page).into_response(),
-        None => (StatusCode::NOT_FOUND, Html(document::NOT_FOUND)).into_response(),
+        None => {
+            let page = document::plain(document::NOT_FOUND, shared.dev.as_deref());
+            (StatusCode::NOT_FOUND, Html(page)).into_response()
+        }
     }
 }
 
@@ -322,6 +347,9 @@ async fn failed(request: PageRequest, error: &str, shared: &Shared) -> Response 
     eprintln!("weave: {}: {error}", request.path);
     match special(shared.error.as_ref(), request, shared).await {
         Some(page) => (StatusCode::INTERNAL_SERVER_ERROR, page).into_response(),
-        None => (StatusCode::INTERNAL_SERVER_ERROR, Html(document::ERROR)).into_response(),
+        None => {
+            let page = document::plain(document::ERROR, shared.dev.as_deref());
+            (StatusCode::INTERNAL_SERVER_ERROR, Html(page)).into_response()
+        }
     }
 }

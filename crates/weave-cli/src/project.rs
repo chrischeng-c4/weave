@@ -53,6 +53,16 @@ impl Project {
         })
     }
 
+    /// The folder of the app: the folder of its `Cargo.toml`.
+    pub(crate) fn root(&self) -> &Path {
+        self.manifest_path.parent().unwrap_or(Path::new("."))
+    }
+
+    /// The folder of the static files of the app.
+    pub(crate) fn public_dir(&self) -> PathBuf {
+        self.root().join("public")
+    }
+
     /// The name of the browser package and of the library file: the package name with `_`.
     pub(crate) fn package(&self) -> String {
         self.name.replace('-', "_")
@@ -142,6 +152,7 @@ mod tests {
             release: false,
             locked: false,
         };
+        assert_eq!(project.public_dir(), PathBuf::from("/work/app/public"));
         assert_eq!(
             project.wasm_file(),
             PathBuf::from("/out/wasm32-unknown-unknown/debug/my_app.wasm")

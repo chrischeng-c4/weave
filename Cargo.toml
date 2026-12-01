@@ -50,6 +50,7 @@ web-sys = "0.3"
 # CLI.
 anyhow = "1"
 clap = { version = "4", features = ["derive"] }
+notify = "9"
 
 # Tests.
 trybuild = "1"
