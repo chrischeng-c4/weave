@@ -6,12 +6,12 @@ The server is a Rust program built on axum. There is no Node.js.
 
 ## Status
 
-This is the MVP. The API can change.
+This is version 0.2. The API can change.
 The [roadmap](docs/roadmap.md) gives the versions from the MVP to 1.0.
 
 ## Quick start
 
-Run the example app:
+Run an example app:
 
 ```bash
 rustup target add wasm32-unknown-unknown
@@ -21,11 +21,19 @@ cargo run -p weave-cli -- dev --manifest-path examples/hello/Cargo.toml
 
 Then open `http://127.0.0.1:3000/`.
 
-- `/` is a plain page. It has no `<script>`.
+- `/` is a plain page. It has no `<script>` when you run the server without `weave dev`.
 - `/blog/abc` shows the path parameter `abc`.
 - `/counter` has one island. The button counts in the browser.
 
-`weave dev` builds the app and runs it. It does not watch the files.
+[`examples/guide`](examples/guide) shows the other features: a layout in a folder, a catch-all route, static files, the 404 page and the error page, a redirect, a query parameter and a component.
+
+`weave dev` builds the app and runs it. It watches `src/`, `public/`, `Cargo.toml` and `build.rs` of the app.
+After a change it builds again, starts the server again, and the browser loads the page again.
+If the build fails, the server that runs stays.
+
+- `weave dev --watch <path>` watches one more file or folder. Use it for a crate that the app depends on.
+- `weave dev --no-watch` builds and runs one time.
+
 `weave build` only builds, and prints the command that starts the server.
 
 ## An app
@@ -37,9 +45,14 @@ my-app/
   src/lib.rs              weave::app!();
   src/main.rs             weave::serve(my_app::app()).await
   src/routes/_layout.rs   the HTML around every page
+  src/routes/_404.rs      the page for a path without a page
+  src/routes/_error.rs    the page for a page function that failed
   src/routes/index.rs     /
-  src/routes/blog/[slug].rs   /blog/{slug}
+  src/routes/blog/[slug].rs       /blog/{slug}
+  src/routes/docs/_layout.rs      the layout of the pages below /docs
+  src/routes/docs/[...path].rs    /docs/{*path}
   src/islands/counter.rs  an island
+  public/style.css        /style.css
 ```
 
 [`examples/hello`](examples/hello) is a complete app. Copy its `Cargo.toml`, `build.rs`, `src/lib.rs` and `src/main.rs`.
@@ -88,23 +101,31 @@ Rules of `view!`:
 - A lowercase tag is an HTML element. An uppercase tag is a component (`#[component]`) or an island.
 - `on:click=handler` adds an event listener. It works only inside an island.
 
-The server reads two environment variables:
+Rules of the routes:
+
+- A `_layout.rs` in a folder wraps the pages of that folder and of the folders below it. The layout of an outer folder wraps the layout of an inner folder.
+- `[name].rs` takes one part of the path. `[...name].rs` takes the rest of the path, with at least one part. Read both with `request.param("name")`.
+- A page function returns `View`, `PageResult` or `Result<View, E>`. For `Err`, and for a panic, the browser gets the page of `_error.rs` with the status 500. The message goes only to the standard error stream of the server.
+- `_404.rs` and `_error.rs` are in `src/routes`, not in a folder below it. They have the same `page` function as a route, and the root layout wraps them.
+- A file in `public/` is served from the root of the site. A page has priority over a file. The server does not serve a file with a name that starts with `.`.
+
+The server reads these environment variables:
 
 | Variable | Default | Meaning |
 |---|---|---|
 | `WEAVE_ADDR` | `127.0.0.1:3000` | The address of the server |
 | `WEAVE_PKG_DIR` | `pkg` | The folder with the browser package. `weave build` prints it. |
+| `WEAVE_PUBLIC_DIR` | `public` | The folder with the static files. `weave dev` sets it to the `public` folder of the app. |
+| `WEAVE_DEV_BUILD` | not set | `weave dev` sets it. Every page then gets the script that loads the page again after a build. Do not set it in production. |
 
 ## Not in the MVP
 
 - Streaming SSR
 - Server functions
 - True hydration. An island builds its DOM nodes again in the browser and replaces the server HTML.
-- Hot reload and file watch
-- Nested layouts. Only `src/routes/_layout.rs` is a layout.
-- Catch-all routes
+- Hot module replacement. `weave dev` loads the whole page again, so the state of the islands is lost.
 - Static generation (SSG, ISR)
-- A CSS pipeline and static files of the app
+- A CSS pipeline. Static files in `public/` are served as they are.
 - State that islands share
 - Form actions
 - Middleware. Use `App::into_router` and add axum layers yourself.
@@ -115,6 +136,7 @@ The server reads two environment variables:
 - [Architecture](docs/architecture.md)
 - [Roadmap](docs/roadmap.md)
 - [ADR 0001: SSR with islands](docs/adr/0001-ssr-islands.md)
+- [ADR 0002: reload in `weave dev`](docs/adr/0002-dev-reload.md)
 - [Contributing](CONTRIBUTING.md)
 
 ## License

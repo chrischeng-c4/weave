@@ -1,7 +1,7 @@
 # Architecture
 
 Weave renders pages on the server. Only islands run in the browser.
-[ADR 0001](adr/0001-ssr-islands.md) gives the reasons.
+[ADR 0001](adr/0001-ssr-islands.md) gives the reasons. [ADR 0002](adr/0002-dev-reload.md) gives the design of the reload in `weave dev`.
 
 ## Crates
 
@@ -12,7 +12,7 @@ Weave renders pages on the server. Only islands run in the browser.
 | `weave-reactive` | Signals, effects and scopes. It has no dependency and runs on one thread. |
 | `weave-macros` | The macros `view!`, `#[component]` and `#[island]`. |
 | `weave-build` | The library for an app's `build.rs`. It reads `src/routes` and `src/islands` and writes `weave_app.rs`. |
-| `weave-cli` | The `weave` program: `weave build` and `weave dev`. |
+| `weave-cli` | The `weave` program: `weave build` and `weave dev`, with the file watch. |
 
 Dependencies point one way: `weave` → `weave-view` → `weave-reactive`. `weave-macros` and `weave-build` produce code that names `::weave`.
 
@@ -25,10 +25,17 @@ my-app/
   src/lib.rs              weave::app!();
   src/main.rs             weave::serve(my_app::app()).await
   src/routes/_layout.rs   pub fn layout(page: View) -> View
+  src/routes/_404.rs      pub async fn page(req: PageRequest) -> View            → status 404
+  src/routes/_error.rs    pub async fn page(req: PageRequest) -> View            → status 500
   src/routes/index.rs     pub async fn page(req: PageRequest) -> PageResult      → /
   src/routes/blog/[slug].rs                                                      → /blog/{slug}
+  src/routes/docs/_layout.rs   the layout of the pages below /docs
+  src/routes/docs/[...path].rs                                                   → /docs/{*path}
   src/islands/counter.rs  #[island] pub fn Counter(initial: i32) -> View
+  public/style.css                                                               → /style.css
 ```
+
+The examples are `examples/hello` (the smallest app) and `examples/guide` (layouts in folders, a catch-all route, static files, the special pages and a component). The integration tests of `weave` send requests to both.
 
 ## Build time
 
@@ -37,7 +44,8 @@ my-app/
    - `mod routes`, only for feature `ssr`, with one module for each route file;
    - `mod islands`, with one module for each island file;
    - `ISLANDS`, the table from island name to the function that builds it from JSON;
-   - `fn app()`, only for feature `ssr`, which registers the layout and each route;
+   - `fn app()`, only for feature `ssr`. It registers the root layout, the 404 page, the error page and each route.
+     Each route gets the list of its layouts, from the root folder to its own folder;
    - the `wasm32` start function, which mounts the islands.
 3. `weave::app!()` includes that file at the crate root.
 
@@ -50,12 +58,35 @@ my-app/
 ## One request
 
 1. axum matches the path and calls the page function with a `PageRequest`.
-2. The page returns a `PageResult`: a view, a redirect or "not found".
-3. The layout wraps the view.
+2. The page returns a `PageResult`: a view, a redirect, "not found" or an error. A panic in the page function becomes an error.
+3. The layouts wrap the view, from the folder of the page out to the root.
 4. `weave_view::render` walks the tree and writes HTML. Text and attribute values are escaped.
 5. At an island node the renderer opens a scope, runs the island function, writes
    `<weave-island data-name="…" data-props="…">` around its HTML, and disposes the scope.
 6. If the page has an island, the server adds one `<script type="module">` before `</body>`. If not, the page has no script.
+
+A path without a page goes this way:
+
+1. `/_weave/<file>` is a file of the browser package.
+2. For GET and HEAD, the server looks for the file in the `public` folder. It refuses `..`, a backslash and a name that starts with `.`.
+3. If there is no file, the answer is the 404 page: `_404.rs` inside the root layout, or a built-in page.
+
+For "not found" from a page the answer is the same 404 page.
+For an error the server writes the message to the standard error stream. The answer is `_error.rs` inside the root layout, or a built-in page, with the status 500. The message does not go to the browser.
+
+## Development mode
+
+`weave dev` watches `src/`, `public/`, `Cargo.toml` and `build.rs` of the app, and the paths of `--watch`.
+
+1. Changes that are less than 200 ms apart are one change.
+2. If all changed files are below `public/`, the CLI only starts the server again. If not, it runs the builds of `weave build` first.
+3. If a build fails, the CLI prints the error, and the server that runs stays.
+4. Each start of the server gets a new value of `WEAVE_DEV_BUILD`.
+5. `weave::serve` reads the variable and calls `App::dev`. Then every page gets one more script before `</body>`, and the router gets `/_weave/dev/events`.
+6. The script opens the event stream. The stream sends the build one time, then stays open.
+7. When the server stops, the script connects again. When the build of the new server is not the build of the page, the script loads the page again.
+
+Without `WEAVE_DEV_BUILD` none of this is in the response: a page without an island has no script.
 
 ## In the browser
 

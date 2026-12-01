@@ -25,6 +25,8 @@ Status: done.
 
 ## v0.2: developer experience, routing and layouts
 
+Status: done.
+
 Scope:
 
 - `weave dev` has file watch. It builds again after a change, and the browser reloads the page.
@@ -39,6 +41,11 @@ Done when:
 
 - You change a route file, and the browser shows the new content without a manual step.
 - Integration tests cover nested layouts and catch-all routes.
+
+Notes:
+
+- The file watch has unit tests for its decisions. The path from a file change to the reload in the browser was checked by hand, in Chromium only.
+- [ADR 0002](adr/0002-dev-reload.md) gives the design of the reload.
 
 ## v0.3: data and forms
 
@@ -125,19 +132,19 @@ These items are not in this roadmap:
 
 ## From the "Not in the MVP" list
 
-The list is in the [README](../README.md). This table gives the version of each item.
+The list is in the [README](../README.md). This table gives the version of each item of the MVP list.
 
 | Item | Version |
 |---|---|
 | Streaming SSR | v0.5 |
 | Server functions | v0.3 |
 | True hydration | v0.4 |
-| Hot reload and file watch | v0.2 for file watch and a full reload. Hot module replacement is after 1.0. |
-| Nested layouts | v0.2 |
-| Catch-all routes | v0.2 |
+| Hot reload and file watch | Done in v0.2: file watch and a full reload. Hot module replacement is after 1.0. |
+| Nested layouts | Done in v0.2 |
+| Catch-all routes | Done in v0.2 |
 | Static generation (SSG, ISR) | v0.6 for SSG. ISR is after 1.0. |
 | A CSS pipeline | v0.5 |
-| Static files of the app | v0.2 |
+| Static files of the app | Done in v0.2 |
 | State that islands share | v0.4 |
 | Form actions | v0.3 |
 | Middleware | v0.3 |
