@@ -4,6 +4,8 @@ use weave_view::Rendered;
 
 pub(crate) const NOT_FOUND: &str = "<!DOCTYPE html><html><head><meta charset=\"utf-8\"><title>Not found</title></head><body><h1>404 Not found</h1></body></html>";
 
+pub(crate) const ERROR: &str = "<!DOCTYPE html><html><head><meta charset=\"utf-8\"><title>Error</title></head><body><h1>500 Internal server error</h1></body></html>";
+
 /// Adds the doctype. Adds the loader script only when the page has an island
 /// and the app has a browser package, so a page without an island has no script.
 pub(crate) fn page(rendered: Rendered, package: Option<&str>) -> String {

@@ -15,6 +15,12 @@ fn route_modules(out: &mut String, indent: usize, folder: &Folder) {
     if let Some(layout) = &folder.layout {
         module(out, indent, "_layout", layout);
     }
+    if let Some(not_found) = &folder.not_found {
+        module(out, indent, "_404", not_found);
+    }
+    if let Some(error) = &folder.error {
+        module(out, indent, "_error", error);
+    }
     for page in &folder.pages {
         module(out, indent, &page.module, &page.file);
     }
@@ -81,6 +87,15 @@ pub(crate) fn app(package: &str, routes: &Folder, islands: &[IslandFile]) -> Str
         out,
         "    ::weave::App::new()\n        .package({package:?})"
     );
+    if routes.layout.is_some() {
+        out.push_str("        .layout(routes::r#_layout::layout)\n");
+    }
+    if routes.not_found.is_some() {
+        out.push_str("        .not_found(routes::r#_404::page)\n");
+    }
+    if routes.error.is_some() {
+        out.push_str("        .error(routes::r#_error::page)\n");
+    }
     route_calls(&mut out, "routes", routes, &[]);
     out.push_str("}\n\n");
 

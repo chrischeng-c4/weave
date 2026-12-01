@@ -1,11 +1,13 @@
 //! What a page function receives and returns.
 
 use std::collections::HashMap;
+use std::fmt::Display;
 
 use axum::http::HeaderMap;
 use weave_view::{Element, View};
 
 /// The request that a page function receives.
+#[derive(Clone)]
 pub struct PageRequest {
     pub(crate) path: String,
     pub(crate) params: HashMap<String, String>,
@@ -43,6 +45,23 @@ pub enum PageResult {
     Redirect(String),
     /// The page does not exist. The status is 404.
     NotFound,
+    /// The page failed. The status is 500. The server writes the message to
+    /// the standard error stream and does not send it to the browser.
+    Error(String),
+}
+
+/// A page function can return a `Result`: an error becomes [`PageResult::Error`].
+impl<T, E> From<Result<T, E>> for PageResult
+where
+    T: Into<PageResult>,
+    E: Display,
+{
+    fn from(result: Result<T, E>) -> Self {
+        match result {
+            Ok(page) => page.into(),
+            Err(error) => PageResult::Error(error.to_string()),
+        }
+    }
 }
 
 impl From<View> for PageResult {

@@ -1213,8 +1213,10 @@ name = "weave"
 version = "0.1.0"
 dependencies = [
  "axum",
+ "futures-util",
  "hello",
  "http-body-util",
+ "percent-encoding",
  "serde",
  "tokio",
  "tower",

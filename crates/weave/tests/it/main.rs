@@ -128,6 +128,72 @@ async fn package_files_are_served_and_guarded() {
     std::fs::remove_dir_all(&dir).expect("the folder can be removed");
 }
 
+#[tokio::test]
+async fn failed_page_gives_500_without_the_message() {
+    async fn fails(_request: PageRequest) -> Result<View, String> {
+        Err("secret detail".to_owned())
+    }
+    async fn panics(request: PageRequest) -> View {
+        assert!(request.path().is_empty(), "secret panic");
+        View::Empty
+    }
+    async fn error(_request: PageRequest) -> View {
+        view! { <p>"Something went wrong"</p> }
+    }
+    let plain = || App::new().route("/fails", fails).route("/panics", panics);
+    for path in ["/fails", "/panics"] {
+        let (status, body) = get_from(plain(), path).await;
+        assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
+        assert!(body.contains("500"), "{body}");
+        assert!(!body.contains("secret"), "{body}");
+
+        let (status, body) = get_from(plain().error(error), path).await;
+        assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
+        assert_eq!(body, "<!DOCTYPE html><p>Something went wrong</p>");
+    }
+}
+
+#[tokio::test]
+async fn not_found_page_and_static_files() {
+    fn layout(page: View) -> View {
+        view! { <main>{page}</main> }
+    }
+    async fn home(_request: PageRequest) -> View {
+        view! { <p>"home"</p> }
+    }
+    async fn missing(request: PageRequest) -> View {
+        let path = request.path().to_owned();
+        view! { <p>"No page at " {path}</p> }
+    }
+    let dir = std::env::temp_dir().join(format!("weave-it-public-{}", std::process::id()));
+    std::fs::create_dir_all(dir.join("css")).expect("the folder can be made");
+    std::fs::write(dir.join("css/site.css"), "p{}").expect("the file can be written");
+    std::fs::write(dir.join("home"), "file").expect("the file can be written");
+    std::fs::write(dir.join(".secret"), "hidden").expect("the file can be written");
+    let app = || {
+        App::new()
+            .layout(layout)
+            .route("/home", home)
+            .not_found(missing)
+            .public_dir(&dir)
+    };
+    let (status, body) = get_from(app(), "/css/site.css").await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body, "p{}");
+    // A page has priority over a file with the same path.
+    let (_, body) = get_from(app(), "/home").await;
+    assert_eq!(body, "<!DOCTYPE html><main><p>home</p></main>");
+    for path in ["/.secret", "/%2E%2E/css/site.css", "/css", "/nope"] {
+        let (status, body) = get_from(app(), path).await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{path}");
+        assert!(
+            body.starts_with("<!DOCTYPE html><main><p>No page at "),
+            "{body}"
+        );
+    }
+    std::fs::remove_dir_all(&dir).expect("the folder can be removed");
+}
+
 #[test]
 fn view_macro_reports_errors() {
     trybuild::TestCases::new().compile_fail("tests/compile_fail/*.rs");

@@ -26,7 +26,9 @@ cli-std = { git = "https://github.com/faberline/core", tag = "v0.5.0" }
 
 # Server.
 axum = { version = "0.8", default-features = false, features = ["http1", "tokio", "query"] }
+futures-util = { version = "0.3", default-features = false, features = ["std"] }
 http-body-util = "0.1"
+percent-encoding = "2"
 tokio = { version = "1", features = ["fs", "macros", "net", "rt-multi-thread"] }
 tower = { version = "0.5", features = ["util"] }
 
