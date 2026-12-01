@@ -26,16 +26,24 @@ fn route_modules(out: &mut String, indent: usize, folder: &Folder) {
     }
 }
 
-fn route_calls(out: &mut String, prefix: &str, folder: &Folder) {
+/// One `.page(…)` call for each page. `layouts` are the layout functions of
+/// the folders above, from the outside to the inside.
+fn route_calls(out: &mut String, prefix: &str, folder: &Folder, layouts: &[String]) {
+    let mut layouts = layouts.to_vec();
+    if folder.layout.is_some() {
+        layouts.push(format!("{prefix}::r#_layout::layout"));
+    }
     for page in &folder.pages {
         let _ = writeln!(
             out,
-            "        .route({:?}, {prefix}::r#{}::page)",
-            page.pattern, page.module
+            "        .page({:?}, {prefix}::r#{}::page, &[{}])",
+            page.pattern,
+            page.module,
+            layouts.join(", ")
         );
     }
     for (name, child) in &folder.folders {
-        route_calls(out, &format!("{prefix}::r#{name}"), child);
+        route_calls(out, &format!("{prefix}::r#{name}"), child, &layouts);
     }
 }
 
@@ -73,10 +81,7 @@ pub(crate) fn app(package: &str, routes: &Folder, islands: &[IslandFile]) -> Str
         out,
         "    ::weave::App::new()\n        .package({package:?})"
     );
-    if routes.layout.is_some() {
-        out.push_str("        .layout(routes::r#_layout::layout)\n");
-    }
-    route_calls(&mut out, "routes", routes);
+    route_calls(&mut out, "routes", routes, &[]);
     out.push_str("}\n\n");
 
     out.push_str(

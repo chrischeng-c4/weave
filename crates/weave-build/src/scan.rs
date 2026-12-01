@@ -71,12 +71,6 @@ fn scan_folder(dir: &Path, parents: &mut Vec<String>) -> Result<Folder, String> 
     let mut folder = Folder::default();
     for (stem, file) in files {
         if stem == "_layout" {
-            if !parents.is_empty() {
-                return Err(at(
-                    &file,
-                    "only `src/routes/_layout.rs` is a layout; a layout in a folder is not supported yet",
-                ));
-            }
             folder.layout = Some(file);
             continue;
         }

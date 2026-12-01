@@ -20,14 +20,22 @@ use crate::page::{PageRequest, PageResult};
 
 type PageFuture = Pin<Box<dyn Future<Output = PageResult> + Send>>;
 type Handler = Arc<dyn Fn(PageRequest) -> PageFuture + Send + Sync>;
+type Layout = fn(View) -> View;
+
+/// One page. Without `layouts`, the page uses the layout of the app.
+struct Route {
+    path: String,
+    handler: Handler,
+    layouts: Option<Vec<Layout>>,
+}
 
 /// The routes and settings of one app.
 ///
 /// The generated function `app()` of an app crate builds it. Turn it into an
 /// HTTP service with [`App::into_router`] or run it with [`crate::serve`].
 pub struct App {
-    routes: Vec<(String, Handler)>,
-    layout: Option<fn(View) -> View>,
+    routes: Vec<Route>,
+    layout: Option<Layout>,
     package: Option<String>,
     package_dir: PathBuf,
 }
@@ -39,7 +47,6 @@ impl Default for App {
 }
 
 struct Shared {
-    layout: Option<fn(View) -> View>,
     package: Option<String>,
 }
 
@@ -57,6 +64,7 @@ impl App {
     }
 
     /// Adds a page. `path` uses the axum syntax, for example `/blog/{slug}`.
+    /// The page uses the layout that [`App::layout`] sets.
     #[must_use]
     pub fn route<H, F, R>(mut self, path: &str, page: H) -> Self
     where
@@ -64,15 +72,34 @@ impl App {
         F: Future<Output = R> + Send + 'static,
         R: Into<PageResult>,
     {
-        let handler: Handler = Arc::new(move |request| {
-            let future = page(request);
-            Box::pin(async move { future.await.into() })
+        self.routes.push(Route {
+            path: path.to_owned(),
+            handler: handler(page),
+            layouts: None,
         });
-        self.routes.push((path.to_owned(), handler));
         self
     }
 
-    /// Sets the function that wraps each page, usually with `<html>` and `<body>`.
+    /// Adds a page with its own layouts, from the outside to the inside.
+    /// The generated function `app()` uses it: a `_layout.rs` in a folder of
+    /// `src/routes` wraps the pages of that folder.
+    #[must_use]
+    pub fn page<H, F, R>(mut self, path: &str, page: H, layouts: &[fn(View) -> View]) -> Self
+    where
+        H: Fn(PageRequest) -> F + Send + Sync + 'static,
+        F: Future<Output = R> + Send + 'static,
+        R: Into<PageResult>,
+    {
+        self.routes.push(Route {
+            path: path.to_owned(),
+            handler: handler(page),
+            layouts: Some(layouts.to_vec()),
+        });
+        self
+    }
+
+    /// Sets the function that wraps each page of [`App::route`], usually with
+    /// `<html>` and `<body>`.
     #[must_use]
     pub fn layout(mut self, layout: fn(View) -> View) -> Self {
         self.layout = Some(layout);
@@ -97,12 +124,19 @@ impl App {
     /// browser package, and a 404 page for every other path.
     pub fn into_router(self) -> Router {
         let shared = Arc::new(Shared {
-            layout: self.layout,
             package: self.package,
         });
         let mut router = Router::new();
-        for (path, handler) in self.routes {
+        for Route {
+            path,
+            handler,
+            layouts,
+        } in self.routes
+        {
             let shared = Arc::clone(&shared);
+            let layouts: Arc<[Layout]> = layouts
+                .unwrap_or_else(|| self.layout.into_iter().collect())
+                .into();
             let route = get(
                 move |params: RawPathParams,
                       Query(query): Query<HashMap<String, String>>,
@@ -118,7 +152,8 @@ impl App {
                         headers,
                     };
                     let page = handler(request);
-                    async move { respond(page.await, &shared) }
+                    let layouts = Arc::clone(&layouts);
+                    async move { respond(page.await, &layouts, &shared) }
                 },
             );
             router = router.route(&path, route);
@@ -129,13 +164,23 @@ impl App {
     }
 }
 
-fn respond(result: PageResult, shared: &Shared) -> Response {
+fn handler<H, F, R>(page: H) -> Handler
+where
+    H: Fn(PageRequest) -> F + Send + Sync + 'static,
+    F: Future<Output = R> + Send + 'static,
+    R: Into<PageResult>,
+{
+    Arc::new(move |request| {
+        let future = page(request);
+        Box::pin(async move { future.await.into() })
+    })
+}
+
+/// `layouts` go from the outside to the inside, so the last one wraps first.
+fn respond(result: PageResult, layouts: &[Layout], shared: &Shared) -> Response {
     match result {
         PageResult::View(view) => {
-            let view = match shared.layout {
-                Some(layout) => layout(view),
-                None => view,
-            };
+            let view = layouts.iter().rev().fold(view, |view, layout| layout(view));
             let rendered = weave_view::render(view);
             Html(document::page(rendered, shared.package.as_deref())).into_response()
         }
