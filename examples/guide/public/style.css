@@ -1,0 +1,5 @@
+body { font-family: system-ui, sans-serif; margin: 2rem auto; max-width: 44rem; }
+nav a { margin-right: 1rem; }
+.card { border: 1px solid #ccc; border-radius: 0.5rem; margin: 1rem 0; padding: 0 1rem; }
+.docs { display: flex; gap: 2rem; }
+.docs aside { min-width: 9rem; }

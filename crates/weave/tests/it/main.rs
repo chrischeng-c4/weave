@@ -1,12 +1,14 @@
-//! Integration tests: requests to the example app `hello`, without a network.
+//! Integration tests: requests to the example apps `hello` and `guide`, without a
+//! network.
 
 use axum::body::Body;
-use axum::http::{Request, StatusCode};
+use axum::http::header::{CONTENT_TYPE, LOCATION};
+use axum::http::{HeaderMap, Request, StatusCode};
 use http_body_util::BodyExt;
 use tower::ServiceExt;
 use weave::{App, PageRequest, PageResult, View, view};
 
-async fn get_from(app: App, path: &str) -> (StatusCode, String) {
+async fn send(app: App, path: &str) -> (StatusCode, HeaderMap, String) {
     let request = Request::builder()
         .uri(path)
         .body(Body::empty())
@@ -17,6 +19,7 @@ async fn get_from(app: App, path: &str) -> (StatusCode, String) {
         .await
         .expect("the router does not fail");
     let status = response.status();
+    let headers = response.headers().clone();
     let bytes = response
         .into_body()
         .collect()
@@ -24,7 +27,20 @@ async fn get_from(app: App, path: &str) -> (StatusCode, String) {
         .expect("the body can be read")
         .to_bytes();
     let body = String::from_utf8(bytes.to_vec()).expect("the body is UTF-8");
+    (status, headers, body)
+}
+
+async fn get_from(app: App, path: &str) -> (StatusCode, String) {
+    let (status, _, body) = send(app, path).await;
     (status, body)
+}
+
+/// The example app `guide`, with its own `public` folder.
+fn guide() -> App {
+    guide::app().public_dir(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../examples/guide/public"
+    ))
 }
 
 async fn get(path: &str) -> (StatusCode, String) {
@@ -192,6 +208,91 @@ async fn not_found_page_and_static_files() {
         );
     }
     std::fs::remove_dir_all(&dir).expect("the folder can be removed");
+}
+
+#[tokio::test]
+async fn nested_layout_wraps_inside_the_root_layout() {
+    let (status, body) = get_from(guide(), "/docs/intro").await;
+    assert_eq!(status, StatusCode::OK);
+    let root = body.find("<nav id=\"site-nav\">").expect("the root layout");
+    let main = body.find("<main>").expect("the root layout");
+    let docs = body.find("<div class=\"docs\">").expect("the docs layout");
+    let page = body.find("<h1>Docs: ").expect("the page");
+    assert!(root < main && main < docs && docs < page, "{body}");
+    assert!(
+        body.ends_with("</article></div></main></body></html>"),
+        "{body}"
+    );
+
+    // A page outside the folder gets only the root layout.
+    let (_, body) = get_from(guide(), "/").await;
+    assert!(body.contains("<nav id=\"site-nav\">"), "{body}");
+    assert!(!body.contains("<div class=\"docs\">"), "{body}");
+    assert!(body.contains("<section class=\"card\">"), "{body}");
+    assert!(!body.contains("<script"), "{body}");
+}
+
+#[tokio::test]
+async fn catch_all_gets_the_rest_of_the_path() {
+    let (status, body) = get_from(guide(), "/docs/a/b").await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(body.contains("<span id=\"doc-path\">a/b</span>"), "{body}");
+    // The catch-all does not take the empty path: the index page does.
+    let (status, body) = get_from(guide(), "/docs").await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(body.contains("<h1>Docs</h1>"), "{body}");
+    assert!(body.contains("<div class=\"docs\">"), "{body}");
+}
+
+#[tokio::test]
+async fn public_file_is_served_and_guarded() {
+    let (status, headers, body) = send(guide(), "/style.css").await;
+    assert_eq!(status, StatusCode::OK);
+    let content_type = headers[CONTENT_TYPE].to_str().expect("the header is text");
+    assert!(content_type.starts_with("text/css"), "{content_type}");
+    assert!(body.contains(".card"), "{body}");
+    let (status, body) = get_from(guide(), "/%2E%2E/Cargo.toml").await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert!(!body.contains("[package]"), "{body}");
+}
+
+#[tokio::test]
+async fn custom_not_found_page() {
+    let (status, body) = get_from(guide(), "/nope").await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert!(body.contains("<h1>Page not found</h1>"), "{body}");
+    assert!(body.contains("<code>/nope</code>"), "{body}");
+    assert!(body.contains("<nav id=\"site-nav\">"), "{body}");
+}
+
+#[tokio::test]
+async fn error_page_hides_the_message() {
+    let (status, body) = get_from(guide(), "/fail").await;
+    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
+    assert!(body.contains("<h1>Something went wrong</h1>"), "{body}");
+    assert!(body.contains("<nav id=\"site-nav\">"), "{body}");
+    assert!(!body.contains("notes file"), "{body}");
+}
+
+#[tokio::test]
+async fn guide_redirect_query_and_island() {
+    let (status, headers, _) = send(guide(), "/old").await;
+    assert_eq!(status, StatusCode::SEE_OTHER);
+    assert_eq!(headers[LOCATION], "/docs/intro");
+
+    let (status, body) = get_from(guide(), "/search?q=lay").await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(body.contains("<code id=\"query\">lay</code>"), "{body}");
+    assert!(body.contains("data-name=\"Filter\""), "{body}");
+    assert!(
+        body.contains("&quot;initial&quot;:&quot;lay&quot;"),
+        "{body}"
+    );
+    assert!(
+        body.contains("<p id=\"matches\">1 of 6: Nested layouts</p>"),
+        "{body}"
+    );
+    assert!(body.contains("/_weave/guide.js"), "{body}");
 }
 
 #[test]

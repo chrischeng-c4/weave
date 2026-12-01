@@ -52,7 +52,7 @@ jobs:
           shared-key: weave-test
       - run: cargo test --workspace --locked
 
-  # The browser half of the example app must compile for wasm, and the CLI must package it.
+  # The browser half of each example app must compile for wasm, and the CLI must package it.
   test-wasm:
     name: "test: wasm build"
     needs: [lint]
@@ -69,6 +69,8 @@ jobs:
           shared-key: weave-wasm
       - run: cargo check -p hello --lib --target wasm32-unknown-unknown --no-default-features --features hydrate --locked
       - run: cargo run --locked -p weave-cli -- build --manifest-path examples/hello/Cargo.toml
+      - run: cargo check -p guide --lib --target wasm32-unknown-unknown --no-default-features --features hydrate --locked
+      - run: cargo run --locked -p weave-cli -- build --manifest-path examples/guide/Cargo.toml
 
   gate:
     name: gate
