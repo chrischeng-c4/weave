@@ -1,0 +1,7 @@
+error[E0560]: struct `CardProps` has no field named `color`
+ --> tests/compile_fail/component_unknown_prop.rs:9:39
+  |
+9 |     let _ = view! { <Card title="one" color="red"/> };
+  |                                       ^^^^^ `CardProps` does not have this field
+  |
+  = note: all struct fields are already assigned
