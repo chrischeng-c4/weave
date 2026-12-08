@@ -1,0 +1,51 @@
+//! The macros of weave. Use them through the `weave` crate; the code they
+//! write names `::weave`.
+
+mod component;
+mod view;
+
+use proc_macro::TokenStream;
+
+/// Writes a view with an HTML-like syntax.
+///
+/// ```ignore
+/// view! {
+///     <p class="note">"Hello, " {name}</p>
+///     <Counter initial=3/>
+/// }
+/// ```
+///
+/// - A lowercase tag is an HTML element. A tag that starts with an uppercase
+///   letter is a component or an island.
+/// - Text is a string literal. `{expr}` inserts any value that implements `IntoView`.
+/// - `on:click=handler` adds an event listener. It runs only in the browser.
+#[proc_macro]
+pub fn view(input: TokenStream) -> TokenStream {
+    view::expand(input.into())
+        .unwrap_or_else(syn::Error::into_compile_error)
+        .into()
+}
+
+/// Makes a function a component: `fn Card(title: String) -> View` can be
+/// written as `<Card title="…"/>` in `view!`.
+///
+/// The macro writes a struct `CardProps` with one field for each argument.
+/// An argument with the name `children` receives the content of the tag.
+#[proc_macro_attribute]
+pub fn component(_args: TokenStream, input: TokenStream) -> TokenStream {
+    component::expand(input.into(), component::Kind::Component)
+        .unwrap_or_else(syn::Error::into_compile_error)
+        .into()
+}
+
+/// Makes a function an island: the server renders it, and the browser runs it
+/// again to attach events and signals.
+///
+/// The arguments go to the browser as JSON, so each type must implement
+/// `Serialize` and `Deserialize`.
+#[proc_macro_attribute]
+pub fn island(_args: TokenStream, input: TokenStream) -> TokenStream {
+    component::expand(input.into(), component::Kind::Island)
+        .unwrap_or_else(syn::Error::into_compile_error)
+        .into()
+}

@@ -1,0 +1,20 @@
+[package]
+name = "weave-macros"
+description = "The macros of weave: view!, #[component] and #[island]."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+
+[lib]
+proc-macro = true
+
+[dependencies]
+proc-macro2 = { workspace = true }
+quote = { workspace = true }
+rstml = { workspace = true }
+syn = { workspace = true }
+
+[lints]
+workspace = true

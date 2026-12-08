@@ -1,0 +1,17 @@
+# Glossary
+
+| Word | Meaning |
+|---|---|
+| App | A crate that uses weave. It has the folders `src/routes` and `src/islands`. |
+| Page | An `async fn page` in a route file. It runs on the server and returns a view. |
+| Route file | A file below `src/routes`. Its path gives the URL pattern. |
+| Layout | The function `layout` in `src/routes/_layout.rs`. It wraps each page. |
+| View | The tree that a page or a component returns. The server renders it to HTML. |
+| Component | A function with `#[component]`. It returns a view and runs only where its caller runs. |
+| Island | A function with `#[island]`. The server renders it, and the browser runs it again to make it interactive. |
+| Props | The arguments of a component or an island. Island props go to the browser as JSON. |
+| Signal | A value that records its readers. A write runs the effects that read it. |
+| Effect | A function that runs again when a signal it read changes. |
+| Scope | The owner of signals and effects. When it is disposed, they are removed. |
+| Mount | The step in the browser that builds the DOM nodes of an island and attaches its events. |
+| Package folder | The folder that holds the `.wasm` file and its JavaScript loader. The server serves it below `/_weave/`. |

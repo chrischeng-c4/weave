@@ -1,0 +1,53 @@
+[workspace]
+resolver = "2"
+members = ["crates/*", "examples/hello"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+authors = ["Faberline contributors"]
+repository = "https://github.com/faberline/weave"
+
+[workspace.lints.clippy]
+mod_module_files = "deny"
+
+[workspace.dependencies]
+# Internal crates.
+weave = { path = "crates/weave", default-features = false }
+weave-build = { path = "crates/weave-build" }
+weave-macros = { path = "crates/weave-macros" }
+weave-reactive = { path = "crates/weave-reactive" }
+weave-view = { path = "crates/weave-view" }
+
+# Shared Faberline crates (standard S4): one tag, declared once.
+build-stamp = { git = "https://github.com/faberline/core", tag = "v0.5.0" }
+cli-std = { git = "https://github.com/faberline/core", tag = "v0.5.0" }
+
+# Server.
+axum = { version = "0.8", default-features = false, features = ["http1", "tokio", "query"] }
+http-body-util = "0.1"
+tokio = { version = "1", features = ["fs", "macros", "net", "rt-multi-thread"] }
+tower = { version = "0.5", features = ["util"] }
+
+# Data.
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+# Macros and code generation.
+proc-macro2 = "1"
+quote = "1"
+rstml = "0.13"
+syn = { version = "3", features = ["full"] }
+
+# Browser. The CLI runs the same wasm-bindgen version as the app links.
+wasm-bindgen = "=0.2.130"
+wasm-bindgen-cli-support = "=0.2.130"
+web-sys = "0.3"
+
+# CLI.
+anyhow = "1"
+clap = { version = "4", features = ["derive"] }
+
+# Tests.
+trybuild = "1"

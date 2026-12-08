@@ -1,0 +1,38 @@
+[package]
+name = "weave"
+description = "A Rust web framework: pages render on the server, only islands run in the browser."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+
+[features]
+default = []
+# The server half of an app: routes, rendering and the HTTP server.
+ssr = ["dep:axum", "dep:tokio"]
+# The browser half of an app. The code is selected by the wasm32 target; the
+# feature exists so an app can name the build.
+hydrate = []
+
+[dependencies]
+serde = { workspace = true }
+weave-macros = { workspace = true }
+weave-reactive = { workspace = true }
+weave-view = { workspace = true }
+axum = { workspace = true, optional = true }
+tokio = { workspace = true, optional = true }
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+wasm-bindgen = { workspace = true }
+
+[dev-dependencies]
+hello = { path = "../../examples/hello" }
+http-body-util = { workspace = true }
+tokio = { workspace = true }
+tower = { workspace = true }
+trybuild = { workspace = true }
+weave = { path = ".", features = ["ssr"] }
+
+[lints]
+workspace = true

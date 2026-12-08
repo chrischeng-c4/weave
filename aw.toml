@@ -1,0 +1,24 @@
+# weave's settings for the Faberline standards (aw: docs/standards/).
+
+[project]
+name = "weave"
+cap_path = "README.md"
+label = "app:weave"
+
+[[workspaces]]
+name = "weave"
+paths = ["**"]
+target = "rust"
+test_cmd = "cargo test --workspace --locked"
+
+# Repo hygiene: docs/standards/repo-hygiene.md. The baseline is empty and stays empty.
+[hygiene]
+baseline = []
+
+[[hygiene.root]]
+path = "examples"
+reason = "Example apps that use the framework as an app author does; the integration tests serve examples/hello."
+
+[[hygiene.root]]
+path = "ddd.toml"
+reason = "The architecture contract that the Rust layout standard (S3) requires at the root."
