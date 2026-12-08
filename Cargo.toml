@@ -1,9 +1,9 @@
 [workspace]
 resolver = "2"
-members = ["crates/*", "examples/hello"]
+members = ["crates/*", "examples/guide", "examples/hello"]
 
 [workspace.package]
-version = "0.1.0"
+version = "0.2.0"
 edition = "2024"
 license = "MIT"
 authors = ["Faberline contributors"]
@@ -26,7 +26,9 @@ cli-std = { git = "https://github.com/faberline/core", tag = "v0.5.0" }
 
 # Server.
 axum = { version = "0.8", default-features = false, features = ["http1", "tokio", "query"] }
+futures-util = { version = "0.3", default-features = false, features = ["std"] }
 http-body-util = "0.1"
+percent-encoding = "2"
 tokio = { version = "1", features = ["fs", "macros", "net", "rt-multi-thread"] }
 tower = { version = "0.5", features = ["util"] }
 
@@ -48,6 +50,7 @@ web-sys = "0.3"
 # CLI.
 anyhow = "1"
 clap = { version = "4", features = ["derive"] }
+notify = "9"
 
 # Tests.
 trybuild = "1"

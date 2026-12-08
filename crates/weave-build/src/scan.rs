@@ -18,6 +18,10 @@ pub(crate) struct Folder {
     pub(crate) pages: Vec<Page>,
     pub(crate) folders: Vec<(String, Folder)>,
     pub(crate) layout: Option<PathBuf>,
+    /// `_404.rs`. Only `src/routes` itself can have it.
+    pub(crate) not_found: Option<PathBuf>,
+    /// `_error.rs`. Only `src/routes` itself can have it.
+    pub(crate) error: Option<PathBuf>,
 }
 
 /// One file below `src/islands` and the islands that it defines.
@@ -71,13 +75,21 @@ fn scan_folder(dir: &Path, parents: &mut Vec<String>) -> Result<Folder, String> 
     let mut folder = Folder::default();
     for (stem, file) in files {
         if stem == "_layout" {
+            folder.layout = Some(file);
+            continue;
+        }
+        if stem == "_404" || stem == "_error" {
             if !parents.is_empty() {
                 return Err(at(
                     &file,
-                    "only `src/routes/_layout.rs` is a layout; a layout in a folder is not supported yet",
+                    "only `src/routes` itself can have `_404.rs` and `_error.rs`",
                 ));
             }
-            folder.layout = Some(file);
+            if stem == "_404" {
+                folder.not_found = Some(file);
+            } else {
+                folder.error = Some(file);
+            }
             continue;
         }
         if stem.starts_with('_') {

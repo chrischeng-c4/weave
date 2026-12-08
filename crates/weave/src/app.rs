@@ -1,7 +1,8 @@
-//! The app: routes, a layout and the conversion to an axum router.
+//! The app: routes, layouts and the conversion to an axum router.
 
 use std::collections::HashMap;
 use std::future::Future;
+use std::panic::AssertUnwindSafe;
 use std::path::PathBuf;
 use std::pin::Pin;
 use std::sync::Arc;
@@ -9,27 +10,41 @@ use std::sync::Arc;
 use axum::Router;
 use axum::extract::{Query, RawPathParams};
 use axum::http::header::LOCATION;
-use axum::http::{HeaderMap, HeaderValue, StatusCode, Uri};
+use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, Uri};
 use axum::response::{Html, IntoResponse, Response};
 use axum::routing::get;
+use futures_util::FutureExt;
 use weave_view::View;
 
 use crate::assets;
+use crate::dev;
 use crate::document;
 use crate::page::{PageRequest, PageResult};
 
 type PageFuture = Pin<Box<dyn Future<Output = PageResult> + Send>>;
 type Handler = Arc<dyn Fn(PageRequest) -> PageFuture + Send + Sync>;
+type Layout = fn(View) -> View;
+
+/// One page. Without `layouts`, the page uses the layout of the app.
+struct Route {
+    path: String,
+    handler: Handler,
+    layouts: Option<Vec<Layout>>,
+}
 
 /// The routes and settings of one app.
 ///
 /// The generated function `app()` of an app crate builds it. Turn it into an
 /// HTTP service with [`App::into_router`] or run it with [`crate::serve`].
 pub struct App {
-    routes: Vec<(String, Handler)>,
-    layout: Option<fn(View) -> View>,
+    routes: Vec<Route>,
+    layout: Option<Layout>,
+    not_found: Option<Handler>,
+    error: Option<Handler>,
     package: Option<String>,
     package_dir: PathBuf,
+    public_dir: PathBuf,
+    dev: Option<String>,
 }
 
 impl Default for App {
@@ -38,25 +53,39 @@ impl Default for App {
     }
 }
 
+/// What every request needs.
 struct Shared {
-    layout: Option<fn(View) -> View>,
+    layout: Option<Layout>,
+    not_found: Option<Handler>,
+    error: Option<Handler>,
     package: Option<String>,
+    public_dir: PathBuf,
+    dev: Option<String>,
+}
+
+fn folder(variable: &str, default: &str) -> PathBuf {
+    std::env::var_os(variable).map_or_else(|| default.into(), Into::into)
 }
 
 impl App {
-    /// An app without routes. The package folder comes from `WEAVE_PKG_DIR`, or is `pkg`.
+    /// An app without routes. The package folder comes from `WEAVE_PKG_DIR`,
+    /// or is `pkg`. The folder of the static files comes from
+    /// `WEAVE_PUBLIC_DIR`, or is `public`.
     pub fn new() -> Self {
-        let package_dir =
-            std::env::var_os("WEAVE_PKG_DIR").map_or_else(|| "pkg".into(), Into::into);
         Self {
             routes: Vec::new(),
             layout: None,
+            not_found: None,
+            error: None,
             package: None,
-            package_dir,
+            package_dir: folder("WEAVE_PKG_DIR", "pkg"),
+            public_dir: folder("WEAVE_PUBLIC_DIR", "public"),
+            dev: None,
         }
     }
 
     /// Adds a page. `path` uses the axum syntax, for example `/blog/{slug}`.
+    /// The page uses the layout that [`App::layout`] sets.
     #[must_use]
     pub fn route<H, F, R>(mut self, path: &str, page: H) -> Self
     where
@@ -64,18 +93,64 @@ impl App {
         F: Future<Output = R> + Send + 'static,
         R: Into<PageResult>,
     {
-        let handler: Handler = Arc::new(move |request| {
-            let future = page(request);
-            Box::pin(async move { future.await.into() })
+        self.routes.push(Route {
+            path: path.to_owned(),
+            handler: handler(page),
+            layouts: None,
         });
-        self.routes.push((path.to_owned(), handler));
         self
     }
 
-    /// Sets the function that wraps each page, usually with `<html>` and `<body>`.
+    /// Adds a page with its own layouts, from the outside to the inside.
+    /// The generated function `app()` uses it: a `_layout.rs` in a folder of
+    /// `src/routes` wraps the pages of that folder.
+    #[must_use]
+    pub fn page<H, F, R>(mut self, path: &str, page: H, layouts: &[fn(View) -> View]) -> Self
+    where
+        H: Fn(PageRequest) -> F + Send + Sync + 'static,
+        F: Future<Output = R> + Send + 'static,
+        R: Into<PageResult>,
+    {
+        self.routes.push(Route {
+            path: path.to_owned(),
+            handler: handler(page),
+            layouts: Some(layouts.to_vec()),
+        });
+        self
+    }
+
+    /// Sets the function that wraps each page of [`App::route`], the 404 page
+    /// and the error page, usually with `<html>` and `<body>`.
     #[must_use]
     pub fn layout(mut self, layout: fn(View) -> View) -> Self {
         self.layout = Some(layout);
+        self
+    }
+
+    /// Sets the page for a path that has no page and no static file, and for
+    /// [`PageResult::NotFound`]. The status is 404.
+    #[must_use]
+    pub fn not_found<H, F, R>(mut self, page: H) -> Self
+    where
+        H: Fn(PageRequest) -> F + Send + Sync + 'static,
+        F: Future<Output = R> + Send + 'static,
+        R: Into<PageResult>,
+    {
+        self.not_found = Some(handler(page));
+        self
+    }
+
+    /// Sets the page for [`PageResult::Error`] and for a page function that
+    /// panics. The status is 500. The page does not receive the error: the
+    /// server writes it to the standard error stream.
+    #[must_use]
+    pub fn error<H, F, R>(mut self, page: H) -> Self
+    where
+        H: Fn(PageRequest) -> F + Send + Sync + 'static,
+        F: Future<Output = R> + Send + 'static,
+        R: Into<PageResult>,
+    {
+        self.error = Some(handler(page));
         self
     }
 
@@ -93,16 +168,50 @@ impl App {
         self
     }
 
+    /// Sets the folder that holds the static files of the app. The server
+    /// serves `<dir>/style.css` as `/style.css`. A page has priority over a
+    /// file. When the page answers [`PageResult::NotFound`], the file is used.
+    #[must_use]
+    pub fn public_dir(mut self, dir: impl Into<PathBuf>) -> Self {
+        self.public_dir = dir.into();
+        self
+    }
+
+    /// Turns on the development mode. Every page gets a small script. The
+    /// script loads the page again when the server starts again with another
+    /// `build`. `weave dev` sets `WEAVE_DEV_BUILD`, and [`crate::serve`] reads
+    /// it and calls this function. Do not use it in production.
+    #[must_use]
+    pub fn dev(mut self, build: &str) -> Self {
+        self.dev = Some(dev::build_id(build));
+        self
+    }
+
     /// Builds the axum router: one route for each page, `/_weave/` for the
-    /// browser package, and a 404 page for every other path.
+    /// browser package, then the static files, then the 404 page.
     pub fn into_router(self) -> Router {
         let shared = Arc::new(Shared {
             layout: self.layout,
+            not_found: self.not_found,
+            error: self.error,
             package: self.package,
+            public_dir: self.public_dir,
+            dev: self.dev.clone(),
         });
         let mut router = Router::new();
-        for (path, handler) in self.routes {
+        if let Some(build) = self.dev {
+            router = router.route(dev::EVENTS, get(move || async move { dev::events(&build) }));
+        }
+        for Route {
+            path,
+            handler,
+            layouts,
+        } in self.routes
+        {
             let shared = Arc::clone(&shared);
+            let layouts: Arc<[Layout]> = layouts
+                .unwrap_or_else(|| self.layout.into_iter().collect())
+                .into();
             let route = get(
                 move |params: RawPathParams,
                       Query(query): Query<HashMap<String, String>>,
@@ -117,36 +226,137 @@ impl App {
                         query,
                         headers,
                     };
-                    let page = handler(request);
-                    async move { respond(page.await, &shared) }
+                    let handler = Arc::clone(&handler);
+                    let layouts = Arc::clone(&layouts);
+                    let shared = Arc::clone(&shared);
+                    async move { respond(&handler, request, &layouts, &shared).await }
                 },
             );
             router = router.route(&path, route);
         }
-        router
-            .merge(assets::router(self.package_dir))
-            .fallback(|| async { not_found() })
+        router.merge(assets::router(self.package_dir)).fallback(
+            move |method: Method,
+                  Query(query): Query<HashMap<String, String>>,
+                  uri: Uri,
+                  headers: HeaderMap| {
+                let shared = Arc::clone(&shared);
+                async move {
+                    if (method == Method::GET || method == Method::HEAD)
+                        && let Some(file) =
+                            assets::public_file(&shared.public_dir, uri.path()).await
+                    {
+                        return file;
+                    }
+                    let request = PageRequest {
+                        path: uri.path().to_owned(),
+                        params: HashMap::new(),
+                        query,
+                        headers,
+                    };
+                    not_found(request, &shared).await
+                }
+            },
+        )
     }
 }
 
-fn respond(result: PageResult, shared: &Shared) -> Response {
-    match result {
-        PageResult::View(view) => {
-            let view = match shared.layout {
-                Some(layout) => layout(view),
-                None => view,
-            };
-            let rendered = weave_view::render(view);
-            Html(document::page(rendered, shared.package.as_deref())).into_response()
-        }
-        PageResult::Redirect(location) => match HeaderValue::try_from(location) {
-            Ok(location) => (StatusCode::SEE_OTHER, [(LOCATION, location)]).into_response(),
-            Err(_) => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
+fn handler<H, F, R>(page: H) -> Handler
+where
+    H: Fn(PageRequest) -> F + Send + Sync + 'static,
+    F: Future<Output = R> + Send + 'static,
+    R: Into<PageResult>,
+{
+    Arc::new(move |request| {
+        let future = page(request);
+        Box::pin(async move { future.await.into() })
+    })
+}
+
+/// Runs a page function. A panic becomes [`PageResult::Error`], so one bad
+/// page does not close the connection without an answer.
+async fn run(handler: &Handler, request: PageRequest) -> PageResult {
+    let path = request.path.clone();
+    match AssertUnwindSafe(async move { handler(request).await })
+        .catch_unwind()
+        .await
+    {
+        Ok(result) => result,
+        Err(_) => PageResult::Error(format!("the page function for {path} panicked")),
+    }
+}
+
+/// `layouts` go from the outside to the inside, so the last one wraps first.
+fn html(view: View, layouts: &[Layout], shared: &Shared) -> Html<String> {
+    let view = layouts.iter().rev().fold(view, |view, layout| layout(view));
+    let rendered = weave_view::render(view);
+    Html(document::page(
+        rendered,
+        shared.package.as_deref(),
+        shared.dev.as_deref(),
+    ))
+}
+
+async fn respond(
+    handler: &Handler,
+    request: PageRequest,
+    layouts: &[Layout],
+    shared: &Shared,
+) -> Response {
+    let again = request.clone();
+    match run(handler, request).await {
+        PageResult::View(view) => html(view, layouts, shared).into_response(),
+        PageResult::Redirect(location) => redirect(location),
+        // A route with a parameter at the root, for example `/{city}`, also
+        // matches `/style.css`. When its page has nothing for that name, the
+        // static file gets its turn before the 404 page.
+        PageResult::NotFound => match assets::public_file(&shared.public_dir, &again.path).await {
+            Some(file) => file,
+            None => not_found(again, shared).await,
         },
-        PageResult::NotFound => not_found(),
+        PageResult::Error(error) => failed(again, &error, shared).await,
     }
 }
 
-fn not_found() -> Response {
-    (StatusCode::NOT_FOUND, Html(document::NOT_FOUND)).into_response()
+fn redirect(location: String) -> Response {
+    match HeaderValue::try_from(location) {
+        Ok(location) => (StatusCode::SEE_OTHER, [(LOCATION, location)]).into_response(),
+        Err(_) => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
+    }
+}
+
+/// The page of the app for a status, inside the layout of the app. Only a
+/// view counts: a redirect or an error from this page gives `None`.
+async fn special(
+    handler: Option<&Handler>,
+    request: PageRequest,
+    shared: &Shared,
+) -> Option<Html<String>> {
+    let PageResult::View(view) = run(handler?, request).await else {
+        return None;
+    };
+    let layouts: Vec<Layout> = shared.layout.into_iter().collect();
+    Some(html(view, &layouts, shared))
+}
+
+async fn not_found(request: PageRequest, shared: &Shared) -> Response {
+    match special(shared.not_found.as_ref(), request, shared).await {
+        Some(page) => (StatusCode::NOT_FOUND, page).into_response(),
+        None => {
+            let page = document::plain(document::NOT_FOUND, shared.dev.as_deref());
+            (StatusCode::NOT_FOUND, Html(page)).into_response()
+        }
+    }
+}
+
+/// The browser gets the error page, not the message. The message can hold
+/// details of the server, so it goes only to the standard error stream.
+async fn failed(request: PageRequest, error: &str, shared: &Shared) -> Response {
+    eprintln!("weave: {}: {error}", request.path);
+    match special(shared.error.as_ref(), request, shared).await {
+        Some(page) => (StatusCode::INTERNAL_SERVER_ERROR, page).into_response(),
+        None => {
+            let page = document::plain(document::ERROR, shared.dev.as_deref());
+            (StatusCode::INTERNAL_SERVER_ERROR, Html(page)).into_response()
+        }
+    }
 }

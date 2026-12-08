@@ -1,0 +1,11 @@
+error: wrong close tag found
+ --> tests/compile_fail/unclosed_tag.rs:4:35
+  |
+4 |     let _ = view! { <div><p>"text"</div> };
+  |                                   ^
+
+error: [help] open tag that should be closed; it's started here
+ --> tests/compile_fail/unclosed_tag.rs:4:26
+  |
+4 |     let _ = view! { <div><p>"text"</div> };
+  |                          ^

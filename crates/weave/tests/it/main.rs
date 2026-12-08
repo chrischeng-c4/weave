@@ -1,12 +1,18 @@
-//! Integration tests: requests to the example app `hello`, without a network.
+//! Integration tests: requests to the example apps `hello` and `guide`, without a
+//! network.
+
+// `view!` must not make the compiler report its braces and parentheses.
+// `view_macro_has_no_lint_warnings` holds the forms that did.
+#![deny(unused_parens, unused_braces)]
 
 use axum::body::Body;
-use axum::http::{Request, StatusCode};
+use axum::http::header::{CONTENT_TYPE, LOCATION};
+use axum::http::{HeaderMap, Request, StatusCode};
 use http_body_util::BodyExt;
 use tower::ServiceExt;
 use weave::{App, PageRequest, PageResult, View, view};
 
-async fn get_from(app: App, path: &str) -> (StatusCode, String) {
+async fn send(app: App, path: &str) -> (StatusCode, HeaderMap, String) {
     let request = Request::builder()
         .uri(path)
         .body(Body::empty())
@@ -17,6 +23,7 @@ async fn get_from(app: App, path: &str) -> (StatusCode, String) {
         .await
         .expect("the router does not fail");
     let status = response.status();
+    let headers = response.headers().clone();
     let bytes = response
         .into_body()
         .collect()
@@ -24,7 +31,20 @@ async fn get_from(app: App, path: &str) -> (StatusCode, String) {
         .expect("the body can be read")
         .to_bytes();
     let body = String::from_utf8(bytes.to_vec()).expect("the body is UTF-8");
+    (status, headers, body)
+}
+
+async fn get_from(app: App, path: &str) -> (StatusCode, String) {
+    let (status, _, body) = send(app, path).await;
     (status, body)
+}
+
+/// The example app `guide`, with its own `public` folder.
+fn guide() -> App {
+    guide::app().public_dir(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../examples/guide/public"
+    ))
 }
 
 async fn get(path: &str) -> (StatusCode, String) {
@@ -126,6 +146,262 @@ async fn package_files_are_served_and_guarded() {
     let (status, _) = get_from(app(), "/_weave/%2E%2E/hello.js").await;
     assert_eq!(status, StatusCode::NOT_FOUND);
     std::fs::remove_dir_all(&dir).expect("the folder can be removed");
+}
+
+#[tokio::test]
+async fn failed_page_gives_500_without_the_message() {
+    async fn fails(_request: PageRequest) -> Result<View, String> {
+        Err("secret detail".to_owned())
+    }
+    async fn panics(request: PageRequest) -> View {
+        assert!(request.path().is_empty(), "secret panic");
+        View::Empty
+    }
+    async fn error(_request: PageRequest) -> View {
+        view! { <p>"Something went wrong"</p> }
+    }
+    let plain = || App::new().route("/fails", fails).route("/panics", panics);
+    for path in ["/fails", "/panics"] {
+        let (status, body) = get_from(plain(), path).await;
+        assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
+        assert!(body.contains("500"), "{body}");
+        assert!(!body.contains("secret"), "{body}");
+
+        let (status, body) = get_from(plain().error(error), path).await;
+        assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
+        assert_eq!(body, "<!DOCTYPE html><p>Something went wrong</p>");
+    }
+}
+
+#[tokio::test]
+async fn not_found_page_and_static_files() {
+    fn layout(page: View) -> View {
+        view! { <main>{page}</main> }
+    }
+    async fn home(_request: PageRequest) -> View {
+        view! { <p>"home"</p> }
+    }
+    async fn missing(request: PageRequest) -> View {
+        let path = request.path().to_owned();
+        view! { <p>"No page at " {path}</p> }
+    }
+    let dir = std::env::temp_dir().join(format!("weave-it-public-{}", std::process::id()));
+    std::fs::create_dir_all(dir.join("css")).expect("the folder can be made");
+    std::fs::write(dir.join("css/site.css"), "p{}").expect("the file can be written");
+    std::fs::write(dir.join("home"), "file").expect("the file can be written");
+    std::fs::write(dir.join(".secret"), "hidden").expect("the file can be written");
+    let app = || {
+        App::new()
+            .layout(layout)
+            .route("/home", home)
+            .not_found(missing)
+            .public_dir(&dir)
+    };
+    let (status, body) = get_from(app(), "/css/site.css").await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body, "p{}");
+    // A page has priority over a file with the same path.
+    let (_, body) = get_from(app(), "/home").await;
+    assert_eq!(body, "<!DOCTYPE html><main><p>home</p></main>");
+    for path in ["/.secret", "/%2E%2E/css/site.css", "/css", "/nope"] {
+        let (status, body) = get_from(app(), path).await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{path}");
+        assert!(
+            body.starts_with("<!DOCTYPE html><main><p>No page at "),
+            "{body}"
+        );
+    }
+    std::fs::remove_dir_all(&dir).expect("the folder can be removed");
+}
+
+#[tokio::test]
+async fn nested_layout_wraps_inside_the_root_layout() {
+    let (status, body) = get_from(guide(), "/docs/intro").await;
+    assert_eq!(status, StatusCode::OK);
+    let root = body.find("<nav id=\"site-nav\">").expect("the root layout");
+    let main = body.find("<main>").expect("the root layout");
+    let docs = body.find("<div class=\"docs\">").expect("the docs layout");
+    let page = body.find("<h1>Docs: ").expect("the page");
+    assert!(root < main && main < docs && docs < page, "{body}");
+    assert!(
+        body.ends_with("</article></div></main></body></html>"),
+        "{body}"
+    );
+
+    // A page outside the folder gets only the root layout.
+    let (_, body) = get_from(guide(), "/").await;
+    assert!(body.contains("<nav id=\"site-nav\">"), "{body}");
+    assert!(!body.contains("<div class=\"docs\">"), "{body}");
+    assert!(body.contains("<section class=\"card\">"), "{body}");
+    assert!(!body.contains("<script"), "{body}");
+}
+
+#[tokio::test]
+async fn catch_all_gets_the_rest_of_the_path() {
+    let (status, body) = get_from(guide(), "/docs/a/b").await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(body.contains("<span id=\"doc-path\">a/b</span>"), "{body}");
+    // The catch-all does not take the empty path: the index page does.
+    let (status, body) = get_from(guide(), "/docs").await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(body.contains("<h1>Docs</h1>"), "{body}");
+    assert!(body.contains("<div class=\"docs\">"), "{body}");
+}
+
+#[tokio::test]
+async fn public_file_is_served_and_guarded() {
+    let (status, headers, body) = send(guide(), "/style.css").await;
+    assert_eq!(status, StatusCode::OK);
+    let content_type = headers[CONTENT_TYPE].to_str().expect("the header is text");
+    assert!(content_type.starts_with("text/css"), "{content_type}");
+    assert!(body.contains(".card"), "{body}");
+    let (status, body) = get_from(guide(), "/%2E%2E/Cargo.toml").await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert!(!body.contains("[package]"), "{body}");
+}
+
+#[tokio::test]
+async fn custom_not_found_page() {
+    let (status, body) = get_from(guide(), "/nope").await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert!(body.contains("<h1>Page not found</h1>"), "{body}");
+    assert!(body.contains("<code>/nope</code>"), "{body}");
+    assert!(body.contains("<nav id=\"site-nav\">"), "{body}");
+}
+
+#[tokio::test]
+async fn error_page_hides_the_message() {
+    let (status, body) = get_from(guide(), "/fail").await;
+    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
+    assert!(body.contains("<h1>Something went wrong</h1>"), "{body}");
+    assert!(body.contains("<nav id=\"site-nav\">"), "{body}");
+    assert!(!body.contains("notes file"), "{body}");
+}
+
+#[tokio::test]
+async fn guide_redirect_query_and_island() {
+    let (status, headers, _) = send(guide(), "/old").await;
+    assert_eq!(status, StatusCode::SEE_OTHER);
+    assert_eq!(headers[LOCATION], "/docs/intro");
+
+    let (status, body) = get_from(guide(), "/search?q=lay").await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(body.contains("<code id=\"query\">lay</code>"), "{body}");
+    assert!(body.contains("data-name=\"Filter\""), "{body}");
+    assert!(
+        body.contains("&quot;initial&quot;:&quot;lay&quot;"),
+        "{body}"
+    );
+    assert!(
+        body.contains("<p id=\"matches\">1 of 6: Nested layouts</p>"),
+        "{body}"
+    );
+    assert!(body.contains("/_weave/guide.js"), "{body}");
+}
+
+#[tokio::test]
+async fn dev_mode_adds_the_reload_script() {
+    let app = || hello::app().dev("b1");
+    let (status, body) = get_from(app(), "/").await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(
+        body.contains("new EventSource(\"/_weave/dev/events\")"),
+        "{body}"
+    );
+    assert!(body.contains("const b=\"b1\";"), "{body}");
+    assert!(body.ends_with("</script></body></html>"), "{body}");
+    // The built-in 404 page gets the script too.
+    let (status, body) = get_from(app(), "/nope").await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert!(body.contains("/_weave/dev/events"), "{body}");
+    // The build cannot end the script.
+    let (_, body) = get_from(hello::app().dev("\"</script>"), "/").await;
+    assert!(body.contains("const b=\"script\";"), "{body}");
+
+    // The event stream does not end, so the test reads only the first part.
+    let request = Request::builder()
+        .uri("/_weave/dev/events")
+        .body(Body::empty())
+        .expect("the request is valid");
+    let response = app()
+        .into_router()
+        .oneshot(request)
+        .await
+        .expect("the router does not fail");
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(response.headers()[CONTENT_TYPE], "text/event-stream");
+    let mut body = response.into_body();
+    let frame = body
+        .frame()
+        .await
+        .expect("the stream has a first part")
+        .expect("the first part can be read");
+    let data = frame.into_data().expect("the first part is data");
+    assert_eq!(&data[..], b"retry: 300\ndata: b1\n\n");
+
+    // Without the development mode there is no event stream.
+    let (status, _) = get_from(hello::app(), "/_weave/dev/events").await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn static_file_wins_when_the_page_is_not_found() {
+    async fn city(request: PageRequest) -> PageResult {
+        match request.param("city") {
+            Some("taipei") => view! { <p>"Taipei"</p> }.into(),
+            _ => PageResult::NotFound,
+        }
+    }
+    async fn missing(_request: PageRequest) -> View {
+        view! { <p>"No page"</p> }
+    }
+    let dir = std::env::temp_dir().join(format!("weave-it-root-param-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("the folder can be made");
+    std::fs::write(dir.join("style.css"), "p{}").expect("the file can be written");
+    std::fs::write(dir.join("taipei"), "file").expect("the file can be written");
+    std::fs::write(dir.join(".secret"), "hidden").expect("the file can be written");
+    let app = || {
+        App::new()
+            .route("/{city}", city)
+            .not_found(missing)
+            .public_dir(&dir)
+    };
+    // The route matches, the page has nothing, the file is sent.
+    let (status, headers, body) = send(app(), "/style.css").await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body, "p{}");
+    let content_type = headers[CONTENT_TYPE].to_str().expect("the header is text");
+    assert!(content_type.starts_with("text/css"), "{content_type}");
+    // A page that exists keeps its priority over a file with the same path.
+    let (_, body) = get_from(app(), "/taipei").await;
+    assert_eq!(body, "<!DOCTYPE html><p>Taipei</p>");
+    // No page and no file, or a file the server does not send: the 404 page.
+    for path in ["/nope", "/.secret", "/%2E%2E/style.css"] {
+        let (status, body) = get_from(app(), path).await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{path}");
+        assert_eq!(body, "<!DOCTYPE html><p>No page</p>", "{path}");
+    }
+    std::fs::remove_dir_all(&dir).expect("the folder can be removed");
+}
+
+#[test]
+fn view_macro_has_no_lint_warnings() {
+    fn link(href: &str) -> View {
+        view! { <a href={href.to_owned()}>"x"</a> }
+    }
+    let on = true;
+    let items = vec!["a".to_owned(), "b".to_owned()];
+    let count = items.len();
+    let view = view! {
+        <p class={if on { "a" } else { "b" }}>{if on { "yes" } else { "no" }}</p>
+        <p>{link("/x")}</p>
+        <p>{format!("{count} items")}</p>
+        <ul>{items.into_iter().map(|item| view! { <li>{item}</li> }).collect::<Vec<_>>()}</ul>
+    };
+    assert_eq!(
+        weave::render(view).html,
+        "<p class=\"a\">yes</p><p><a href=\"/x\">x</a></p><p>2 items</p><ul><li>a</li><li>b</li></ul>"
+    );
 }
 
 #[test]

@@ -5,7 +5,10 @@
 | App | A crate that uses weave. It has the folders `src/routes` and `src/islands`. |
 | Page | An `async fn page` in a route file. It runs on the server and returns a view. |
 | Route file | A file below `src/routes`. Its path gives the URL pattern. |
-| Layout | The function `layout` in `src/routes/_layout.rs`. It wraps each page. |
+| Layout | The function `layout` in a `_layout.rs` file. It wraps each page of its folder and of the folders below it. |
+| Catch-all route | A route file `[...name].rs`. It takes the rest of the path. |
+| Static file | A file in the `public` folder of an app. The server serves it from the root of the site. |
+| Development mode | The mode that `weave dev` turns on. Each page gets the script that loads the page again after a build. |
 | View | The tree that a page or a component returns. The server renders it to HTML. |
 | Component | A function with `#[component]`. It returns a view and runs only where its caller runs. |
 | Island | A function with `#[island]`. The server renders it, and the browser runs it again to make it interactive. |

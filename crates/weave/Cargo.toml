@@ -10,7 +10,7 @@ repository.workspace = true
 [features]
 default = []
 # The server half of an app: routes, rendering and the HTTP server.
-ssr = ["dep:axum", "dep:tokio"]
+ssr = ["dep:axum", "dep:futures-util", "dep:percent-encoding", "dep:tokio"]
 # The browser half of an app. The code is selected by the wasm32 target; the
 # feature exists so an app can name the build.
 hydrate = []
@@ -21,12 +21,15 @@ weave-macros = { workspace = true }
 weave-reactive = { workspace = true }
 weave-view = { workspace = true }
 axum = { workspace = true, optional = true }
+futures-util = { workspace = true, optional = true }
+percent-encoding = { workspace = true, optional = true }
 tokio = { workspace = true, optional = true }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 wasm-bindgen = { workspace = true }
 
 [dev-dependencies]
+guide = { path = "../../examples/guide" }
 hello = { path = "../../examples/hello" }
 http-body-util = { workspace = true }
 tokio = { workspace = true }

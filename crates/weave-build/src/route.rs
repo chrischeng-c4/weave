@@ -7,15 +7,19 @@ pub enum Segment {
     Static(String),
     /// A parameter: the file `[slug].rs` gives the parameter `slug`.
     Param(String),
+    /// The rest of the path: the file `[...rest].rs` gives the parameter `rest`.
+    CatchAll(String),
 }
 
 impl Segment {
     /// The name of the Rust module for this part. A parameter gets the prefix
-    /// `p_`, because `[` and `]` cannot be in a module name.
+    /// `p_` and a catch-all gets `r_`, because `[`, `]` and `.` cannot be in a
+    /// module name.
     pub fn module(&self) -> String {
         match self {
             Segment::Static(name) => name.replace('-', "_"),
             Segment::Param(name) => format!("p_{name}"),
+            Segment::CatchAll(name) => format!("r_{name}"),
         }
     }
 }
@@ -30,11 +34,15 @@ pub fn segment(name: &str) -> Result<Segment, String> {
         .strip_prefix('[')
         .and_then(|rest| rest.strip_suffix(']'))
     {
-        if is_identifier(parameter) {
+        if let Some(rest) = parameter.strip_prefix("...") {
+            if is_identifier(rest) {
+                return Ok(Segment::CatchAll(rest.to_owned()));
+            }
+        } else if is_identifier(parameter) {
             return Ok(Segment::Param(parameter.to_owned()));
         }
         return Err(format!(
-            "`{name}`: the name of a parameter must be a Rust identifier, for example `[slug]`"
+            "`{name}`: the name of a parameter must be a Rust identifier, for example `[slug]` or `[...rest]`"
         ));
     }
     let is_plain = name
@@ -57,14 +65,22 @@ pub fn segment(name: &str) -> Result<Segment, String> {
 /// `src/routes`; `file` is the file name without `.rs`.
 ///
 /// `index` gives the path of its folder: `blog/index.rs` is `/blog`.
+/// `[...rest]` takes the rest of the path: `docs/[...rest].rs` is `/docs/{*rest}`.
 ///
 /// # Errors
 ///
-/// Returns a message when a name cannot be a part of a route.
+/// Returns a message when a name cannot be a part of a route, or when a
+/// folder is a catch-all.
 pub fn pattern(folders: &[&str], file: &str) -> Result<String, String> {
     let mut parts = Vec::new();
     for folder in folders {
-        parts.push(segment(folder)?);
+        let part = segment(folder)?;
+        if matches!(part, Segment::CatchAll(_)) {
+            return Err(format!(
+                "`{folder}`: a catch-all must be the last part of a route, so it must be a file"
+            ));
+        }
+        parts.push(part);
     }
     if file != "index" {
         parts.push(segment(file)?);
@@ -79,6 +95,11 @@ pub fn pattern(folders: &[&str], file: &str) -> Result<String, String> {
             Segment::Static(name) => pattern.push_str(&name),
             Segment::Param(name) => {
                 pattern.push('{');
+                pattern.push_str(&name);
+                pattern.push('}');
+            }
+            Segment::CatchAll(name) => {
+                pattern.push_str("{*");
                 pattern.push_str(&name);
                 pattern.push('}');
             }
@@ -121,6 +142,21 @@ mod tests {
         assert_eq!(
             pattern(&["[user]"], "posts").as_deref(),
             Ok("/{user}/posts")
+        );
+    }
+
+    #[test]
+    fn catch_all_is_the_last_part() {
+        assert_eq!(
+            pattern(&["docs"], "[...rest]").as_deref(),
+            Ok("/docs/{*rest}")
+        );
+        assert_eq!(pattern(&[], "[...all]").as_deref(), Ok("/{*all}"));
+        assert!(pattern(&["[...rest]"], "index").is_err());
+        assert!(segment("[...]").is_err());
+        assert_eq!(
+            segment("[...rest]").map(|part| part.module()).as_deref(),
+            Ok("r_rest")
         );
     }
 

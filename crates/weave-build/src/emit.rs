@@ -15,6 +15,12 @@ fn route_modules(out: &mut String, indent: usize, folder: &Folder) {
     if let Some(layout) = &folder.layout {
         module(out, indent, "_layout", layout);
     }
+    if let Some(not_found) = &folder.not_found {
+        module(out, indent, "_404", not_found);
+    }
+    if let Some(error) = &folder.error {
+        module(out, indent, "_error", error);
+    }
     for page in &folder.pages {
         module(out, indent, &page.module, &page.file);
     }
@@ -26,16 +32,24 @@ fn route_modules(out: &mut String, indent: usize, folder: &Folder) {
     }
 }
 
-fn route_calls(out: &mut String, prefix: &str, folder: &Folder) {
+/// One `.page(…)` call for each page. `layouts` are the layout functions of
+/// the folders above, from the outside to the inside.
+fn route_calls(out: &mut String, prefix: &str, folder: &Folder, layouts: &[String]) {
+    let mut layouts = layouts.to_vec();
+    if folder.layout.is_some() {
+        layouts.push(format!("{prefix}::r#_layout::layout"));
+    }
     for page in &folder.pages {
         let _ = writeln!(
             out,
-            "        .route({:?}, {prefix}::r#{}::page)",
-            page.pattern, page.module
+            "        .page({:?}, {prefix}::r#{}::page, &[{}])",
+            page.pattern,
+            page.module,
+            layouts.join(", ")
         );
     }
     for (name, child) in &folder.folders {
-        route_calls(out, &format!("{prefix}::r#{name}"), child);
+        route_calls(out, &format!("{prefix}::r#{name}"), child, &layouts);
     }
 }
 
@@ -76,7 +90,13 @@ pub(crate) fn app(package: &str, routes: &Folder, islands: &[IslandFile]) -> Str
     if routes.layout.is_some() {
         out.push_str("        .layout(routes::r#_layout::layout)\n");
     }
-    route_calls(&mut out, "routes", routes);
+    if routes.not_found.is_some() {
+        out.push_str("        .not_found(routes::r#_404::page)\n");
+    }
+    if routes.error.is_some() {
+        out.push_str("        .error(routes::r#_error::page)\n");
+    }
+    route_calls(&mut out, "routes", routes, &[]);
     out.push_str("}\n\n");
 
     out.push_str(

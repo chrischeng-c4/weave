@@ -22,7 +22,7 @@ use proc_macro::TokenStream;
 #[proc_macro]
 pub fn view(input: TokenStream) -> TokenStream {
     view::expand(input.into())
-        .unwrap_or_else(syn::Error::into_compile_error)
+        .unwrap_or_else(view::error)
         .into()
 }
 

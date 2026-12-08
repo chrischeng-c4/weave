@@ -1,7 +1,7 @@
 //! The `view!` macro: rstml nodes to builder calls.
 
-use proc_macro2::{Span, TokenStream};
-use quote::{ToTokens, format_ident, quote};
+use proc_macro2::{Delimiter, Group, Span, TokenStream};
+use quote::{ToTokens, format_ident, quote, quote_spanned};
 use rstml::node::{KeyedAttribute, Node, NodeAttribute, NodeBlock, NodeElement, NodeName};
 use syn::spanned::Spanned;
 use syn::{Error, ExprPath, Result, Stmt};
@@ -9,14 +9,33 @@ use syn::{Error, ExprPath, Result, Stmt};
 pub(crate) fn expand(tokens: TokenStream) -> Result<TokenStream> {
     let nodes = rstml::parse2(tokens)?;
     let mut views = children(&nodes)?;
-    Ok(match views.len() {
-        0 => quote!(::weave::View::Empty),
+    let view = match views.len() {
+        0 => return Ok(quote!(::weave::View::Empty)),
         1 => {
             let view = views.remove(0);
             quote!(::weave::IntoView::into_view(#view))
         }
         _ => fragment(&views),
-    })
+    };
+    // An expression of the caller keeps its own place in the source, so the
+    // compiler reports a type error there. It then also checks the braces of
+    // `attr={expr}` and the parentheses that the macro puts around `{expr}`,
+    // and reports them as not necessary. The syntax of `view!` needs them,
+    // so the macro turns these two lints off for its output.
+    Ok(quote!({
+        #[allow(unused_parens, unused_braces)]
+        let view = #view;
+        view
+    }))
+}
+
+/// The errors as an expression. `view!` stands where an expression is
+/// expected, and a parse can give more than one error. A block holds them
+/// all; without it, the compiler reports the second `compile_error!` as bad
+/// syntax and hides the real message.
+pub(crate) fn error(error: Error) -> TokenStream {
+    let errors = error.into_compile_error();
+    quote!({ #errors ::weave::View::Empty })
 }
 
 fn fragment(views: &[TokenStream]) -> TokenStream {
@@ -51,12 +70,16 @@ fn children(nodes: &[Node]) -> Result<Vec<TokenStream>> {
     Ok(views)
 }
 
-/// `{name}` becomes `name`, so the compiler does not warn about the braces.
+/// `{name}` becomes `(name)`, so the compiler does not warn about the braces.
+/// The parentheses carry the place of the expression, so a type error points
+/// at the expression and not at the whole macro.
 fn block_expr(block: &NodeBlock) -> TokenStream {
     if let Some(block) = block.try_block()
         && let [Stmt::Expr(expr, None)] = block.stmts.as_slice()
     {
-        return quote!((#expr));
+        let mut group = Group::new(Delimiter::Parenthesis, expr.to_token_stream());
+        group.set_span(expr.span());
+        return group.into_token_stream();
     }
     block.to_token_stream()
 }
@@ -104,15 +127,15 @@ fn html_element(element: &NodeElement<rstml::Infallible>, tag: &str) -> Result<T
                     format!("`{name}` needs a handler: write `{name}=move |event| {{ … }}`"),
                 ));
             };
-            calls.push(quote!(.on(#event, #handler)));
+            calls.push(quote_spanned!(handler.span()=> .on(#event, #handler)));
         } else if let Some(value) = value {
-            calls.push(quote!(.attr(#name, #value)));
+            calls.push(quote_spanned!(value.span()=> .attr(#name, #value)));
         } else {
             calls.push(quote!(.attr(#name, true)));
         }
     }
     for child in children(element.children())? {
-        calls.push(quote!(.child(#child)));
+        calls.push(quote_spanned!(child.span()=> .child(#child)));
     }
     Ok(quote!(::weave::el(#tag) #(#calls)*))
 }
@@ -135,7 +158,9 @@ fn component(element: &NodeElement<rstml::Infallible>, path: &ExprPath) -> Resul
         };
         let field = syn::Ident::new(&field.to_string(), attribute.key.span());
         fields.push(match attribute.value() {
-            Some(value) => quote!(#field: ::core::convert::Into::into(#value)),
+            Some(value) => {
+                quote_spanned!(value.span()=> #field: ::core::convert::Into::into(#value))
+            }
             None => quote!(#field: true),
         });
     }

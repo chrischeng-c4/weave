@@ -4,6 +4,7 @@ mod bundle;
 mod cli;
 mod docs;
 mod project;
+mod watch;
 
 use std::process::ExitCode;
 
