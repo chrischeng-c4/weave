@@ -286,9 +286,18 @@ async fn run(handler: &Handler, request: PageRequest) -> PageResult {
 }
 
 /// `layouts` go from the outside to the inside, so the last one wraps first.
-fn html(view: View, layouts: &[Layout], shared: &Shared) -> Html<String> {
-    let view = layouts.iter().rev().fold(view, |view, layout| layout(view));
-    let rendered = weave_view::render(view);
+///
+/// The `Head` items are taken after each step, so their order does not depend
+/// on the place of `Head` in a layout: the outer layout is first and the page
+/// is last. The last item of a kind wins, so the page wins over the layouts.
+fn html(mut view: View, layouts: &[Layout], shared: &Shared) -> Html<String> {
+    let mut steps = vec![weave_view::take_head(&mut view)];
+    for layout in layouts.iter().rev() {
+        view = layout(view);
+        steps.push(weave_view::take_head(&mut view));
+    }
+    let head = steps.into_iter().rev().flatten().collect();
+    let rendered = weave_view::render_with_head(view, head);
     Html(document::page(
         rendered,
         shared.package.as_deref(),

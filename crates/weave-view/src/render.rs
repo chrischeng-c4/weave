@@ -1,6 +1,9 @@
 //! The server renderer: a view tree to an HTML string.
 
+use std::borrow::Cow;
+
 use crate::escape;
+use crate::head;
 use crate::view::{AttrValue, Element, View};
 
 /// Elements that have no content and no end tag.
@@ -8,9 +11,6 @@ const VOID: &[&str] = &[
     "area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "param", "source",
     "track", "wbr",
 ];
-
-/// Elements whose text the browser does not decode, so the renderer must not escape it.
-const RAW_TEXT: &[&str] = &["script", "style"];
 
 /// The result of [`render`].
 pub struct Rendered {
@@ -25,24 +25,61 @@ pub struct Rendered {
 /// Each island runs in its own reactive scope, and the scope is disposed when
 /// the island is written. The function is synchronous, so a signal never
 /// crosses an `.await`.
-pub fn render(view: View) -> Rendered {
-    let mut rendered = Rendered {
-        html: String::new(),
-        islands: 0,
-    };
-    write(view, &mut rendered, false);
-    rendered
+///
+/// The children of each [`crate::Head`] go into the `<head>` element, in the
+/// order of the document.
+pub fn render(mut view: View) -> Rendered {
+    let head = head::take_head(&mut view);
+    render_with_head(view, head)
 }
 
-fn write(view: View, out: &mut Rendered, raw: bool) {
+/// Renders a view to HTML, with `head` as more children of its `<head>`
+/// element. A later item of `head` wins over an earlier item of the same kind.
+/// A [`crate::Head`] that is still in `view` is not written.
+pub fn render_with_head(view: View, head: Vec<View>) -> Rendered {
+    let mut items = Vec::new();
+    head::flatten(head, &mut items);
+    let mut state = State {
+        html_attrs: Some(head::html_attrs(&mut items)),
+        head: Some(items),
+        rendered: Rendered {
+            html: String::new(),
+            islands: 0,
+        },
+    };
+    write(view, &mut state, Text::Escaped);
+    state.rendered
+}
+
+/// What the renderer holds while it writes.
+struct State {
+    rendered: Rendered,
+    /// The attributes for the first `<html>` element. `None` after it.
+    html_attrs: Option<Vec<(Cow<'static, str>, AttrValue)>>,
+    /// The items for the first `<head>` element. `None` after it.
+    head: Option<Vec<View>>,
+}
+
+/// How the renderer writes the text of an element.
+#[derive(Clone, Copy)]
+enum Text {
+    Escaped,
+    /// `<style>`: as it is.
+    Raw,
+    /// `<script>`: as it is, but the text cannot close the element.
+    Script,
+}
+
+fn write(view: View, state: &mut State, text: Text) {
+    let out = &mut state.rendered;
     match view {
-        View::Empty => {}
-        View::Text(text) => write_text(&text, out, raw),
-        View::Dynamic(text) => write_text(&text(), out, raw),
-        View::Element(element) => write_element(element, out),
+        View::Empty | View::Head(_) => {}
+        View::Text(content) => write_text(&content, out, text),
+        View::Dynamic(content) => write_text(&content(), out, text),
+        View::Element(element) => write_element(element, state),
         View::Fragment(children) => {
             for child in children {
-                write(child, out, raw);
+                write(child, state, text);
             }
         }
         View::Island(island) => {
@@ -54,26 +91,44 @@ fn write(view: View, out: &mut Rendered, raw: bool) {
             escape::attr(&island.props, &mut out.html);
             out.html.push_str("\">");
             let (body, scope) = weave_reactive::scope(island.body);
-            write(body, out, false);
+            write(body, state, Text::Escaped);
             scope.dispose();
-            out.html.push_str("</weave-island>");
+            state.rendered.html.push_str("</weave-island>");
         }
     }
 }
 
-fn write_text(text: &str, out: &mut Rendered, raw: bool) {
-    if raw {
-        out.html.push_str(text);
-    } else {
-        escape::text(text, &mut out.html);
+fn write_text(content: &str, out: &mut Rendered, text: Text) {
+    match text {
+        Text::Escaped => escape::text(content, &mut out.html),
+        Text::Raw => out.html.push_str(content),
+        // The browser ends a script at `</script`, also inside a string. `<\/`
+        // is the same text for JavaScript and for JSON, and it does not end
+        // the element. So data in `<script type="application/ld+json">`
+        // cannot add markup to the page.
+        Text::Script => out.html.push_str(&content.replace("</", "<\\/")),
     }
 }
 
-fn write_element(element: Element, out: &mut Rendered) {
-    let tag = element.tag;
-    if !escape::is_name(&tag) {
+fn write_element(mut element: Element, state: &mut State) {
+    if !escape::is_name(&element.tag) {
         return;
     }
+    if element.tag == "html"
+        && let Some(attrs) = state.html_attrs.take()
+    {
+        head::set_attrs(&mut element, attrs);
+    }
+    if element.tag == "head"
+        && let Some(more) = state.head.take()
+    {
+        let mut items = Vec::new();
+        head::flatten(std::mem::take(&mut element.children), &mut items);
+        items.extend(more);
+        element.children = head::unique(items);
+    }
+    let out = &mut state.rendered;
+    let tag = element.tag;
     out.html.push('<');
     out.html.push_str(&tag);
     for (name, value) in element.attrs {
@@ -98,11 +153,15 @@ fn write_element(element: Element, out: &mut Rendered) {
     if VOID.contains(&tag.as_ref()) {
         return;
     }
-    let raw = RAW_TEXT.contains(&tag.as_ref());
+    let text = match tag.as_ref() {
+        "script" => Text::Script,
+        "style" => Text::Raw,
+        _ => Text::Escaped,
+    };
     for child in element.children {
-        write(child, out, raw);
+        write(child, state, text);
     }
-    out.html.push_str("</");
-    out.html.push_str(&tag);
-    out.html.push('>');
+    state.rendered.html.push_str("</");
+    state.rendered.html.push_str(&tag);
+    state.rendered.html.push('>');
 }

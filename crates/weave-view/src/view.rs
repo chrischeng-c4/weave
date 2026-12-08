@@ -29,6 +29,8 @@ pub enum View {
     Fragment(Vec<View>),
     /// A component that also runs in the browser.
     Island(Island),
+    /// Nodes for the `<head>` of the document. [`crate::Head`] makes it.
+    Head(Vec<View>),
 }
 
 /// The value of an attribute.

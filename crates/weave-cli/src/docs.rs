@@ -30,6 +30,7 @@ const TOPICS: &[Topic] = &[
 - A `_layout.rs` in a folder below `src/routes` wraps the pages of that folder. The layout of the outer folder wraps it.\n\
 - `src/routes/_404.rs` and `src/routes/_error.rs` have the same `page` function as a route. They are the pages for the status 404 and 500.\n\
 - `public/<file>` is served as `/<file>`. A page has priority over a file. A page that returns `PageResult::NotFound` gives the file its turn, so a route `/{name}` does not hide the files.\n\
+- `<Head>…</Head>` in a page, a layout or a component puts its children into the `<head>` of the root layout. Import `weave::{Head, HeadProps}`. The page wins over a layout for `<title>`, `<meta name|property|http-equiv>`, `<base>` and `<link rel=\"canonical\">`. `<html lang=\"de\"/>` inside `Head` sets the attributes of the `<html>` element.\n\
 - `src/islands/<name>.rs` has `#[island] pub fn Name(arg: T) -> View`. Only islands run in the browser.\n",
     ),
     Topic::new(

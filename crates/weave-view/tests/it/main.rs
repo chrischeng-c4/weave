@@ -1,7 +1,9 @@
 //! Tests of the server renderer.
 
 use serde::{Deserialize, Serialize};
-use weave_view::{IntoView, View, el, island, island_from_json, render};
+use weave_view::{
+    Head, HeadProps, IntoView, View, el, island, island_from_json, render, render_with_head,
+};
 
 fn html(view: impl IntoView) -> String {
     render(view.into_view()).html
@@ -103,4 +105,131 @@ fn island_is_built_from_json_or_refused() {
     scope.dispose();
     assert_eq!(text.as_deref(), Some("<b>x</b>"));
     assert!(island_from_json(r#"{"other":1}"#, body).is_none());
+}
+
+fn head(children: Vec<View>) -> View {
+    Head(HeadProps {
+        children: View::Fragment(children),
+    })
+}
+
+fn document(body: View) -> View {
+    el("html")
+        .attr("lang", "en")
+        .child(
+            el("head")
+                .child(el("meta").attr("charset", "utf-8"))
+                .child(el("title").child("Site"))
+                .child(
+                    el("meta")
+                        .attr("name", "description")
+                        .attr("content", "site"),
+                ),
+        )
+        .child(el("body").child(body))
+        .into_view()
+}
+
+#[test]
+fn head_items_go_into_the_head_element() {
+    let page = el("main")
+        .child(head(vec![
+            el("title").child("Page").into_view(),
+            el("meta")
+                .attr("property", "og:title")
+                .attr("content", "Page")
+                .into_view(),
+        ]))
+        .child(el("h1").child("Page"));
+    assert_eq!(
+        html(document(page.into_view())),
+        "<html lang=\"en\"><head><meta charset=\"utf-8\"><title>Page</title>\
+<meta name=\"description\" content=\"site\"><meta property=\"og:title\" content=\"Page\"></head>\
+<body><main><h1>Page</h1></main></body></html>"
+    );
+}
+
+#[test]
+fn the_last_head_item_of_a_kind_wins() {
+    let page = head(vec![
+        el("meta")
+            .attr("name", "description")
+            .attr("content", "one")
+            .into_view(),
+        el("link")
+            .attr("rel", "canonical")
+            .attr("href", "/one")
+            .into_view(),
+        el("link")
+            .attr("rel", "alternate")
+            .attr("hreflang", "en")
+            .attr("href", "/en")
+            .into_view(),
+        el("meta")
+            .attr("name", "description")
+            .attr("content", "two")
+            .into_view(),
+        el("link")
+            .attr("rel", "canonical")
+            .attr("href", "/two")
+            .into_view(),
+        el("link")
+            .attr("rel", "alternate")
+            .attr("hreflang", "de")
+            .attr("href", "/de")
+            .into_view(),
+    ]);
+    assert_eq!(
+        html(document(page)),
+        "<html lang=\"en\"><head><meta charset=\"utf-8\"><title>Site</title>\
+<meta name=\"description\" content=\"two\"><link rel=\"canonical\" href=\"/two\">\
+<link rel=\"alternate\" hreflang=\"en\" href=\"/en\"><link rel=\"alternate\" hreflang=\"de\" href=\"/de\"></head>\
+<body></body></html>"
+    );
+}
+
+#[test]
+fn html_in_head_sets_the_attributes_of_the_document() {
+    let page = head(vec![
+        el("html")
+            .attr("lang", "zh-Hant")
+            .attr("dir", "ltr")
+            .into_view(),
+    ]);
+    let html = html(document(page));
+    assert!(
+        html.starts_with("<html lang=\"zh-Hant\" dir=\"ltr\"><head>"),
+        "{html}"
+    );
+    assert_eq!(html.matches("<html").count(), 1, "{html}");
+}
+
+#[test]
+fn head_without_a_head_element_writes_nothing() {
+    let view = el("p").child(head(vec![el("title").child("x").into_view()]));
+    assert_eq!(html(view), "<p></p>");
+}
+
+#[test]
+fn render_with_head_puts_the_given_items_last() {
+    let given = vec![el("title").child("Given").into_view()];
+    let rendered = render_with_head(document(View::Empty), given);
+    assert!(
+        rendered.html.contains("<title>Given</title>"),
+        "{}",
+        rendered.html
+    );
+    assert!(!rendered.html.contains("Site"), "{}", rendered.html);
+}
+
+#[test]
+fn script_text_cannot_close_the_script() {
+    let data = r#"{"name":"</script><script>alert(1)</script>"}"#;
+    let view = el("script").attr("type", "application/ld+json").child(data);
+    assert_eq!(
+        html(view),
+        r#"<script type="application/ld+json">{"name":"<\/script><script>alert(1)<\/script>"}</script>"#
+    );
+    // A style element keeps its text as it is.
+    assert_eq!(html(el("style").child("a>b{}")), "<style>a>b{}</style>");
 }

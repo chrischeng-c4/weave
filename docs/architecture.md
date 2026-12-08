@@ -60,10 +60,11 @@ The examples are `examples/hello` (the smallest app) and `examples/guide` (layou
 1. axum matches the path and calls the page function with a `PageRequest`.
 2. The page returns a `PageResult`: a view, a redirect, "not found" or an error. A panic in the page function becomes an error.
 3. The layouts wrap the view, from the folder of the page out to the root.
-4. `weave_view::render` walks the tree and writes HTML. Text and attribute values are escaped.
-5. At an island node the renderer opens a scope, runs the island function, writes
+4. After the page and after each layout, the server takes the `Head` nodes out of the tree. Their order is: the root layout, the inner layouts, the page.
+5. `weave_view::render_with_head` walks the tree and writes HTML. Text and attribute values are escaped. At the `<head>` element it adds the `Head` items. The last item of a kind replaces the earlier ones, so the page wins over the layouts.
+6. At an island node the renderer opens a scope, runs the island function, writes
    `<weave-island data-name="…" data-props="…">` around its HTML, and disposes the scope.
-6. If the page has an island, the server adds one `<script type="module">` before `</body>`. If not, the page has no script.
+7. If the page has an island, the server adds one `<script type="module">` before `</body>`. If not, the page has no script.
 
 A path without a page goes this way:
 

@@ -1,0 +1,138 @@
+//! Head management: a page adds elements to the `<head>` of the document.
+
+use std::borrow::Cow;
+
+use crate::view::{AttrValue, Element, View};
+
+/// The arguments of [`Head`].
+pub struct HeadProps {
+    /// The elements for the `<head>` of the document.
+    pub children: View,
+}
+
+/// Puts its children into the `<head>` of the document, not at its own place.
+///
+/// A page, a layout or a component uses it: `<Head><title>"About"</title></Head>`.
+/// An element replaces an element of the same kind that came before it:
+/// `<title>`, `<base>`, `<meta>` with the same `name`, `property` or
+/// `http-equiv`, `<meta charset>` and `<link rel="canonical">`. All other
+/// elements are added. An `<html>` element in it gives its attributes to the
+/// `<html>` element of the document, for example `<html lang="de"/>`.
+///
+/// The document must have a `<head>` element, usually from the root layout.
+/// Inside an island it does nothing.
+#[allow(non_snake_case)]
+pub fn Head(props: HeadProps) -> View {
+    View::Head(vec![props.children])
+}
+
+/// Takes every [`Head`] out of `view` and returns their children in the order
+/// of the document. It does not look inside an island.
+pub fn take_head(view: &mut View) -> Vec<View> {
+    let mut found = Vec::new();
+    take(view, &mut found);
+    found
+}
+
+fn take(view: &mut View, found: &mut Vec<View>) {
+    match view {
+        View::Head(children) => {
+            found.append(children);
+            *view = View::Empty;
+        }
+        View::Element(element) => {
+            for child in &mut element.children {
+                take(child, found);
+            }
+        }
+        View::Fragment(children) => {
+            for child in children {
+                take(child, found);
+            }
+        }
+        View::Empty | View::Text(_) | View::Dynamic(_) | View::Island(_) => {}
+    }
+}
+
+/// Writes the items of `views` to `out` without the fragments around them.
+pub(crate) fn flatten(views: Vec<View>, out: &mut Vec<View>) {
+    for view in views {
+        match view {
+            View::Empty => {}
+            View::Fragment(children) | View::Head(children) => flatten(children, out),
+            other => out.push(other),
+        }
+    }
+}
+
+/// Takes the `<html>` elements out of `items` and returns their attributes.
+pub(crate) fn html_attrs(items: &mut Vec<View>) -> Vec<(Cow<'static, str>, AttrValue)> {
+    let mut attrs = Vec::new();
+    for item in std::mem::take(items) {
+        match item {
+            View::Element(element) if element.tag == "html" => attrs.extend(element.attrs),
+            other => items.push(other),
+        }
+    }
+    attrs
+}
+
+/// Sets `attrs` on `element`. An attribute replaces one with the same name.
+pub(crate) fn set_attrs(element: &mut Element, attrs: Vec<(Cow<'static, str>, AttrValue)>) {
+    for (name, value) in attrs {
+        element.attrs.retain(|(existing, _)| *existing != name);
+        element.attrs.push((name, value));
+    }
+}
+
+fn attr<'a>(element: &'a Element, name: &str) -> Option<&'a str> {
+    element.attrs.iter().find_map(|(key, value)| match value {
+        AttrValue::Text(text) if key == name => Some(text.as_ref()),
+        _ => None,
+    })
+}
+
+/// The identity of an element that the document can have only one time.
+fn key(view: &View) -> Option<String> {
+    let View::Element(element) = view else {
+        return None;
+    };
+    match element.tag.as_ref() {
+        "title" => Some("title".to_owned()),
+        "base" => Some("base".to_owned()),
+        "meta" => {
+            if element.attrs.iter().any(|(name, _)| name == "charset") {
+                return Some("meta charset".to_owned());
+            }
+            ["name", "property", "http-equiv"]
+                .iter()
+                .find_map(|name| Some(format!("meta {name} {}", attr(element, name)?)))
+        }
+        "link" => attr(element, "rel")
+            .is_some_and(|rel| rel.eq_ignore_ascii_case("canonical"))
+            .then(|| "link canonical".to_owned()),
+        _ => None,
+    }
+}
+
+/// Keeps the last item for each key, at the place of the first one. So
+/// `<meta charset>` of the layout stays first, and the `<title>` of a page
+/// takes the place of the `<title>` of the layout.
+pub(crate) fn unique(items: Vec<View>) -> Vec<View> {
+    let mut keys: Vec<Option<String>> = Vec::with_capacity(items.len());
+    let mut kept: Vec<View> = Vec::with_capacity(items.len());
+    for item in items {
+        let key = key(&item);
+        let earlier = key
+            .as_ref()
+            .and_then(|key| keys.iter().position(|other| other.as_ref() == Some(key)));
+        match earlier {
+            Some(index) => kept[index] = item,
+            None => {
+                keys.push(key);
+                kept.push(item);
+            }
+        }
+    }
+    kept
+}

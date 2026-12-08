@@ -109,6 +109,29 @@ Rules of the routes:
 - `_404.rs` and `_error.rs` are in `src/routes`, not in a folder below it. They have the same `page` function as a route, and the root layout wraps them.
 - A file in `public/` is served from the root of the site. A page has priority over a file. When a route with a parameter matches the path and its page returns `PageResult::NotFound`, the server sends the file. The server does not serve a file with a name that starts with `.`.
 
+The head of the document:
+
+```rust
+use weave::{Head, HeadProps, PageRequest, View, view};
+
+pub async fn page(_request: PageRequest) -> View {
+    view! {
+        <Head>
+            <html lang="de"/>
+            <title>"About"</title>
+            <meta name="description" content="About this site."/>
+            <link rel="canonical" href="/about"/>
+        </Head>
+        <h1>"About"</h1>
+    }
+}
+```
+
+- `Head` puts its children into the `<head>` element of the root layout. A page, a layout and a component can use it. It does nothing inside an island.
+- These replace an element of the same kind: `<title>`, `<base>`, `<meta charset>`, `<meta>` with the same `name`, `property` or `http-equiv`, and `<link rel="canonical">`. The page wins over a layout, and an inner layout wins over an outer layout. All other elements are added.
+- `<html>` inside `Head` gives its attributes to the `<html>` element of the document.
+- The text of a `<script>` is not escaped, so JSON-LD keeps its quotes. The renderer writes `</` as `<\/`, so the text cannot close the script.
+
 The server reads these environment variables:
 
 | Variable | Default | Meaning |

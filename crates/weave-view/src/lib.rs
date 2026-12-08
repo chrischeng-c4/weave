@@ -7,6 +7,7 @@
 mod dom;
 mod escape;
 mod event;
+mod head;
 mod into_view;
 mod island;
 mod render;
@@ -15,7 +16,8 @@ mod view;
 #[cfg(target_arch = "wasm32")]
 pub use dom::{mount, mount_islands};
 pub use event::Event;
+pub use head::{Head, HeadProps, take_head};
 pub use into_view::{IntoAttr, IntoView};
 pub use island::{IslandEntry, island, island_from_json};
-pub use render::{Rendered, render};
+pub use render::{Rendered, render, render_with_head};
 pub use view::{AttrValue, Element, View, el};
