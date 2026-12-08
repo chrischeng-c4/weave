@@ -106,6 +106,7 @@ Rules of the routes:
 - A `_layout.rs` in a folder wraps the pages of that folder and of the folders below it. The layout of an outer folder wraps the layout of an inner folder.
 - `[name].rs` takes one part of the path. `[...name].rs` takes the rest of the path, with at least one part. Read both with `request.param("name")`.
 - A page function returns `View`, `PageResult` or `Result<View, E>`. For `Err`, and for a panic, the browser gets the page of `_error.rs` with the status 500. The message goes only to the standard error stream of the server.
+- A page sets a response header with `PageResult::from(view).header("cache-control", "no-store")`. Call `header` again for another header. A view, a redirect and the 404 page send the headers. A static file and the error page do not.
 - `_404.rs` and `_error.rs` are in `src/routes`, not in a folder below it. They have the same `page` function as a route, and the root layout wraps them.
 - A file in `public/` is served from the root of the site. A page has priority over a file. When a route with a parameter matches the path and its page returns `PageResult::NotFound`, the server sends the file. The server does not serve a file with a name that starts with `.`.
 

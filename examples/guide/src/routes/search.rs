@@ -1,6 +1,6 @@
-//! `/search?q=…`: a query parameter and an island.
+//! `/search?q=…`: a query parameter, an island and a response header.
 
-use weave::{PageRequest, View, view};
+use weave::{PageRequest, PageResult, view};
 
 use crate::islands::filter::{Filter, FilterProps};
 
@@ -13,13 +13,15 @@ const TOPICS: [&str; 6] = [
     "Static files",
 ];
 
-pub async fn page(request: PageRequest) -> View {
+pub async fn page(request: PageRequest) -> PageResult {
     let query = request.query("q").unwrap_or_default().to_owned();
     let topics: Vec<String> = TOPICS.iter().map(|topic| (*topic).to_owned()).collect();
     let shown = query.clone();
-    view! {
+    let view = view! {
         <h1>"Search"</h1>
         <p>"The server read the query: " <code id="query">{shown}</code></p>
         <Filter topics=topics initial=query/>
-    }
+    };
+    // The answer depends on the query, so a cache must not keep it.
+    PageResult::from(view).header("cache-control", "no-store")
 }

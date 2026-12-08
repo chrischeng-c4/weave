@@ -19,7 +19,7 @@ use weave_view::View;
 use crate::assets;
 use crate::dev;
 use crate::document;
-use crate::page::{PageRequest, PageResult};
+use crate::page::{Outcome, PageRequest, PageResult};
 
 type PageFuture = Pin<Box<dyn Future<Output = PageResult> + Send>>;
 type Handler = Arc<dyn Fn(PageRequest) -> PageFuture + Send + Sync>;
@@ -312,18 +312,31 @@ async fn respond(
     shared: &Shared,
 ) -> Response {
     let again = request.clone();
-    match run(handler, request).await {
-        PageResult::View(view) => html(view, layouts, shared).into_response(),
-        PageResult::Redirect(location) => redirect(location),
+    let (outcome, headers) = run(handler, request).await.into_parts();
+    match outcome {
+        Outcome::View(view) => with(html(view, layouts, shared).into_response(), &headers),
+        Outcome::Redirect(location) => with(redirect(location), &headers),
         // A route with a parameter at the root, for example `/{city}`, also
         // matches `/style.css`. When its page has nothing for that name, the
         // static file gets its turn before the 404 page.
-        PageResult::NotFound => match assets::public_file(&shared.public_dir, &again.path).await {
+        Outcome::NotFound => match assets::public_file(&shared.public_dir, &again.path).await {
             Some(file) => file,
-            None => not_found(again, shared).await,
+            None => with(not_found(again, shared).await, &headers),
         },
-        PageResult::Error(error) => failed(again, &error, shared).await,
+        Outcome::Error(error) => failed(again, &error, shared).await,
     }
+}
+
+/// Sets the headers of a page on its response. A header of the page replaces
+/// a header of the same name that the response has.
+fn with(mut response: Response, headers: &HeaderMap) -> Response {
+    for name in headers.keys() {
+        response.headers_mut().remove(name);
+    }
+    for (name, value) in headers {
+        response.headers_mut().append(name, value.clone());
+    }
+    response
 }
 
 fn redirect(location: String) -> Response {
@@ -334,22 +347,26 @@ fn redirect(location: String) -> Response {
 }
 
 /// The page of the app for a status, inside the layout of the app. Only a
-/// view counts: a redirect or an error from this page gives `None`.
+/// view counts: a redirect or an error from this page gives `None`. The
+/// response has the headers of this page.
 async fn special(
     handler: Option<&Handler>,
     request: PageRequest,
+    status: StatusCode,
     shared: &Shared,
-) -> Option<Html<String>> {
-    let PageResult::View(view) = run(handler?, request).await else {
+) -> Option<Response> {
+    let (Outcome::View(view), headers) = run(handler?, request).await.into_parts() else {
         return None;
     };
     let layouts: Vec<Layout> = shared.layout.into_iter().collect();
-    Some(html(view, &layouts, shared))
+    let page = html(view, &layouts, shared);
+    Some(with((status, page).into_response(), &headers))
 }
 
 async fn not_found(request: PageRequest, shared: &Shared) -> Response {
-    match special(shared.not_found.as_ref(), request, shared).await {
-        Some(page) => (StatusCode::NOT_FOUND, page).into_response(),
+    let status = StatusCode::NOT_FOUND;
+    match special(shared.not_found.as_ref(), request, status, shared).await {
+        Some(page) => page,
         None => {
             let page = document::plain(document::NOT_FOUND, shared.dev.as_deref());
             (StatusCode::NOT_FOUND, Html(page)).into_response()
@@ -361,8 +378,9 @@ async fn not_found(request: PageRequest, shared: &Shared) -> Response {
 /// details of the server, so it goes only to the standard error stream.
 async fn failed(request: PageRequest, error: &str, shared: &Shared) -> Response {
     eprintln!("weave: {}: {error}", request.path);
-    match special(shared.error.as_ref(), request, shared).await {
-        Some(page) => (StatusCode::INTERNAL_SERVER_ERROR, page).into_response(),
+    let status = StatusCode::INTERNAL_SERVER_ERROR;
+    match special(shared.error.as_ref(), request, status, shared).await {
+        Some(page) => page,
         None => {
             let page = document::plain(document::ERROR, shared.dev.as_deref());
             (StatusCode::INTERNAL_SERVER_ERROR, Html(page)).into_response()
