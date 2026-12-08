@@ -10,7 +10,7 @@ use axum::http::header::{CONTENT_TYPE, LOCATION};
 use axum::http::{HeaderMap, Request, StatusCode};
 use http_body_util::BodyExt;
 use tower::ServiceExt;
-use weave::{App, PageRequest, PageResult, View, view};
+use weave::{App, Head, HeadProps, PageRequest, PageResult, View, view};
 
 async fn send(app: App, path: &str) -> (StatusCode, HeaderMap, String) {
     let request = Request::builder()
@@ -234,6 +234,73 @@ async fn nested_layout_wraps_inside_the_root_layout() {
     assert!(!body.contains("<div class=\"docs\">"), "{body}");
     assert!(body.contains("<section class=\"card\">"), "{body}");
     assert!(!body.contains("<script"), "{body}");
+}
+
+#[tokio::test]
+async fn page_sets_the_head_of_the_document() {
+    // The page wins over the docs layout, and the docs layout over the root.
+    let (_, body) = get_from(guide(), "/docs/routing/catch-all").await;
+    assert_eq!(body.matches("<title>").count(), 1, "{body}");
+    assert!(
+        body.contains("<title>routing/catch-all - Weave guide</title>"),
+        "{body}"
+    );
+    let head = &body[..body.find("</head>").expect("the head")];
+    for item in [
+        "<meta charset=\"utf-8\">",
+        "<link rel=\"stylesheet\" href=\"/style.css\">",
+        "<meta name=\"description\" content=\"The page routing/catch-all of the docs.\">",
+        "<link rel=\"canonical\" href=\"/docs/routing/catch-all\">",
+    ] {
+        assert!(head.contains(item), "{item}: {body}");
+    }
+
+    // A page without its own title gets the title of the nearest layout.
+    let (_, body) = get_from(guide(), "/docs").await;
+    assert_eq!(body.matches("<title>").count(), 1, "{body}");
+    assert!(body.contains("<title>Docs - Weave guide</title>"), "{body}");
+    let (_, body) = get_from(guide(), "/").await;
+    assert!(body.contains("<title>Weave guide</title>"), "{body}");
+}
+
+#[tokio::test]
+async fn head_does_not_depend_on_its_place_in_a_layout() {
+    // This layout has its `Head` after the page. The page still wins.
+    fn layout(page: View) -> View {
+        view! {
+            <html lang="en">
+                <head><title>"Site"</title></head>
+                <body>
+                    {page}
+                    <Head>
+                        <meta name="robots" content="index"/>
+                        <meta name="description" content="site"/>
+                    </Head>
+                </body>
+            </html>
+        }
+    }
+    async fn page(_request: PageRequest) -> View {
+        let data = r#"{"@type":"Hotel","name":"A </script> B"}"#;
+        view! {
+            <Head>
+                <html lang="zh-Hant"/>
+                <title>"Page"</title>
+                <meta name="robots" content="noindex"/>
+                <script type="application/ld+json">{data}</script>
+            </Head>
+            <p>"Text"</p>
+        }
+    }
+    let app = App::new().layout(layout).route("/", page);
+    let (_, body) = get_from(app, "/").await;
+    assert_eq!(
+        body,
+        "<!DOCTYPE html><html lang=\"zh-Hant\"><head><title>Page</title>\
+<meta name=\"robots\" content=\"noindex\"><meta name=\"description\" content=\"site\">\
+<script type=\"application/ld+json\">{\"@type\":\"Hotel\",\"name\":\"A <\\/script> B\"}</script></head>\
+<body><p>Text</p></body></html>"
+    );
 }
 
 #[tokio::test]

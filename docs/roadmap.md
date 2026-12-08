@@ -69,7 +69,7 @@ Scope:
 - True hydration: an island keeps the DOM nodes that the server sent.
 - Reactive conditions and keyed lists.
 - State that islands share.
-- Head management: a page sets its own `<title>` and `<meta>`.
+- Head management: a page sets its own `<title>` and `<meta>`. Done ahead of the version, with the component `Head`.
 
 Done when:
 

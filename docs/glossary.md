@@ -9,6 +9,7 @@
 | Catch-all route | A route file `[...name].rs`. It takes the rest of the path. |
 | Static file | A file in the `public` folder of an app. The server serves it from the root of the site. |
 | Development mode | The mode that `weave dev` turns on. Each page gets the script that loads the page again after a build. |
+| Head | The component `Head`. Its children go into the `<head>` element of the document. |
 | View | The tree that a page or a component returns. The server renders it to HTML. |
 | Component | A function with `#[component]`. It returns a view and runs only where its caller runs. |
 | Island | A function with `#[island]`. The server renders it, and the browser runs it again to make it interactive. |

@@ -80,6 +80,8 @@ fn build(view: View, parent: &Node, document: &Document) {
             }
         }
         View::Island(island) => build((island.body)(), parent, document),
+        // The server writes the head. An island does not change it.
+        View::Head(_) => {}
     }
 }
 

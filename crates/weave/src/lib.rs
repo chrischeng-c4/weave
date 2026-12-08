@@ -29,5 +29,6 @@ pub use serve::serve;
 pub use weave_macros::{component, island, view};
 pub use weave_reactive::{ReadSignal, Scope, WriteSignal, effect, scope, signal, untrack};
 pub use weave_view::{
-    AttrValue, Element, Event, IntoAttr, IntoView, IslandEntry, Rendered, View, el, render,
+    AttrValue, Element, Event, Head, HeadProps, IntoAttr, IntoView, IslandEntry, Rendered, View,
+    el, render,
 };
