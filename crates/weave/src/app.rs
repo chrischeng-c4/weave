@@ -169,7 +169,8 @@ impl App {
     }
 
     /// Sets the folder that holds the static files of the app. The server
-    /// serves `<dir>/style.css` as `/style.css`. A page has priority over a file.
+    /// serves `<dir>/style.css` as `/style.css`. A page has priority over a
+    /// file. When the page answers [`PageResult::NotFound`], the file is used.
     #[must_use]
     pub fn public_dir(mut self, dir: impl Into<PathBuf>) -> Self {
         self.public_dir = dir.into();
@@ -305,7 +306,13 @@ async fn respond(
     match run(handler, request).await {
         PageResult::View(view) => html(view, layouts, shared).into_response(),
         PageResult::Redirect(location) => redirect(location),
-        PageResult::NotFound => not_found(again, shared).await,
+        // A route with a parameter at the root, for example `/{city}`, also
+        // matches `/style.css`. When its page has nothing for that name, the
+        // static file gets its turn before the 404 page.
+        PageResult::NotFound => match assets::public_file(&shared.public_dir, &again.path).await {
+            Some(file) => file,
+            None => not_found(again, shared).await,
+        },
         PageResult::Error(error) => failed(again, &error, shared).await,
     }
 }

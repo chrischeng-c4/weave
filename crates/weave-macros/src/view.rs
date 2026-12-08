@@ -9,14 +9,24 @@ use syn::{Error, ExprPath, Result, Stmt};
 pub(crate) fn expand(tokens: TokenStream) -> Result<TokenStream> {
     let nodes = rstml::parse2(tokens)?;
     let mut views = children(&nodes)?;
-    Ok(match views.len() {
-        0 => quote!(::weave::View::Empty),
+    let view = match views.len() {
+        0 => return Ok(quote!(::weave::View::Empty)),
         1 => {
             let view = views.remove(0);
             quote!(::weave::IntoView::into_view(#view))
         }
         _ => fragment(&views),
-    })
+    };
+    // An expression of the caller keeps its own place in the source, so the
+    // compiler reports a type error there. It then also checks the braces of
+    // `attr={expr}` and the parentheses that the macro puts around `{expr}`,
+    // and reports them as not necessary. The syntax of `view!` needs them,
+    // so the macro turns these two lints off for its output.
+    Ok(quote!({
+        #[allow(unused_parens, unused_braces)]
+        let view = #view;
+        view
+    }))
 }
 
 /// The errors as an expression. `view!` stands where an expression is

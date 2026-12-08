@@ -1,6 +1,10 @@
 //! Integration tests: requests to the example apps `hello` and `guide`, without a
 //! network.
 
+// `view!` must not make the compiler report its braces and parentheses.
+// `view_macro_has_no_lint_warnings` holds the forms that did.
+#![deny(unused_parens, unused_braces)]
+
 use axum::body::Body;
 use axum::http::header::{CONTENT_TYPE, LOCATION};
 use axum::http::{HeaderMap, Request, StatusCode};
@@ -338,6 +342,66 @@ async fn dev_mode_adds_the_reload_script() {
     // Without the development mode there is no event stream.
     let (status, _) = get_from(hello::app(), "/_weave/dev/events").await;
     assert_eq!(status, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn static_file_wins_when_the_page_is_not_found() {
+    async fn city(request: PageRequest) -> PageResult {
+        match request.param("city") {
+            Some("taipei") => view! { <p>"Taipei"</p> }.into(),
+            _ => PageResult::NotFound,
+        }
+    }
+    async fn missing(_request: PageRequest) -> View {
+        view! { <p>"No page"</p> }
+    }
+    let dir = std::env::temp_dir().join(format!("weave-it-root-param-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("the folder can be made");
+    std::fs::write(dir.join("style.css"), "p{}").expect("the file can be written");
+    std::fs::write(dir.join("taipei"), "file").expect("the file can be written");
+    std::fs::write(dir.join(".secret"), "hidden").expect("the file can be written");
+    let app = || {
+        App::new()
+            .route("/{city}", city)
+            .not_found(missing)
+            .public_dir(&dir)
+    };
+    // The route matches, the page has nothing, the file is sent.
+    let (status, headers, body) = send(app(), "/style.css").await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body, "p{}");
+    let content_type = headers[CONTENT_TYPE].to_str().expect("the header is text");
+    assert!(content_type.starts_with("text/css"), "{content_type}");
+    // A page that exists keeps its priority over a file with the same path.
+    let (_, body) = get_from(app(), "/taipei").await;
+    assert_eq!(body, "<!DOCTYPE html><p>Taipei</p>");
+    // No page and no file, or a file the server does not send: the 404 page.
+    for path in ["/nope", "/.secret", "/%2E%2E/style.css"] {
+        let (status, body) = get_from(app(), path).await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{path}");
+        assert_eq!(body, "<!DOCTYPE html><p>No page</p>", "{path}");
+    }
+    std::fs::remove_dir_all(&dir).expect("the folder can be removed");
+}
+
+#[test]
+fn view_macro_has_no_lint_warnings() {
+    fn link(href: &str) -> View {
+        view! { <a href={href.to_owned()}>"x"</a> }
+    }
+    let on = true;
+    let items = vec!["a".to_owned(), "b".to_owned()];
+    let count = items.len();
+    let view = view! {
+        <p class={if on { "a" } else { "b" }}>{if on { "yes" } else { "no" }}</p>
+        <p>{link("/x")}</p>
+        <p>{format!("{count} items")}</p>
+        <ul>{items.into_iter().map(|item| view! { <li>{item}</li> }).collect::<Vec<_>>()}</ul>
+    };
+    assert_eq!(
+        weave::render(view).html,
+        "<p class=\"a\">yes</p><p><a href=\"/x\">x</a></p><p>2 items</p><ul><li>a</li><li>b</li></ul>"
+    );
 }
 
 #[test]

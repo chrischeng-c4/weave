@@ -29,7 +29,7 @@ const TOPICS: &[Topic] = &[
 - `src/routes/_layout.rs` has `pub fn layout(page: View) -> View`. It wraps every page.\n\
 - A `_layout.rs` in a folder below `src/routes` wraps the pages of that folder. The layout of the outer folder wraps it.\n\
 - `src/routes/_404.rs` and `src/routes/_error.rs` have the same `page` function as a route. They are the pages for the status 404 and 500.\n\
-- `public/<file>` is served as `/<file>`. A page has priority over a file.\n\
+- `public/<file>` is served as `/<file>`. A page has priority over a file. A page that returns `PageResult::NotFound` gives the file its turn, so a route `/{name}` does not hide the files.\n\
 - `src/islands/<name>.rs` has `#[island] pub fn Name(arg: T) -> View`. Only islands run in the browser.\n",
     ),
     Topic::new(
