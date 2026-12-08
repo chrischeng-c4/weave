@@ -58,7 +58,7 @@ The examples are `examples/hello` (the smallest app) and `examples/guide` (layou
 ## One request
 
 1. axum matches the path and calls the page function with a `PageRequest`.
-2. The page returns a `PageResult`: a view, a redirect, "not found" or an error. A panic in the page function becomes an error.
+2. The page returns a `PageResult`: a view, a redirect, "not found" or an error. A panic in the page function becomes an error. The result can carry response headers. The server sets them on the response for a view, a redirect and the 404 page.
 3. The layouts wrap the view, from the folder of the page out to the root.
 4. After the page and after each layout, the server takes the `Head` nodes out of the tree. Their order is: the root layout, the inner layouts, the page.
 5. `weave_view::render_with_head` walks the tree and writes HTML. Text and attribute values are escaped. At the `<head>` element it adds the `Head` items. The last item of a kind replaces the earlier ones, so the page wins over the layouts.

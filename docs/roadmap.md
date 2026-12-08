@@ -54,7 +54,7 @@ Scope:
 - App state that every page function can read, for example a database pool.
 - Server functions: an island calls a Rust function that runs on the server.
 - Form actions: a form posts to a Rust function. It works without JavaScript.
-- Cookies and response headers from a page.
+- Cookies and response headers from a page. Response headers are done ahead of the version, with `PageResult::header`. A page can send `set-cookie` with it. Functions to read and write cookies are not done.
 - Middleware: a documented interface, in place of the direct use of `App::into_router`.
 
 Done when:

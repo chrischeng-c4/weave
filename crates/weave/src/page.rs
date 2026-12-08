@@ -3,7 +3,7 @@
 use std::collections::HashMap;
 use std::fmt::Display;
 
-use axum::http::HeaderMap;
+use axum::http::{HeaderMap, HeaderName, HeaderValue};
 use weave_view::{Element, View};
 
 /// The request that a page function receives.
@@ -48,6 +48,70 @@ pub enum PageResult {
     /// The page failed. The status is 500. The server writes the message to
     /// the standard error stream and does not send it to the browser.
     Error(String),
+    /// A result with response headers. [`PageResult::header`] makes it.
+    With(Box<PageResult>, HeaderMap),
+}
+
+/// A [`PageResult`] without its headers.
+pub(crate) enum Outcome {
+    View(View),
+    Redirect(String),
+    NotFound,
+    Error(String),
+}
+
+impl PageResult {
+    /// Adds a header to the response of the page, for example
+    /// `PageResult::from(view).header("cache-control", "no-store")`.
+    ///
+    /// Call it again for another header. A second call with the same name
+    /// adds a second header, so it works for `set-cookie`. A header of the
+    /// page replaces a header of the same name that the server sets.
+    ///
+    /// The response for a view, for a redirect and for the 404 page has the
+    /// headers. A static file and the error page do not have them. A name or
+    /// a value that is not valid in HTTP makes the result an error.
+    #[must_use]
+    pub fn header(self, name: &str, value: &str) -> Self {
+        let (Ok(header), Ok(content)) = (HeaderName::try_from(name), HeaderValue::try_from(value))
+        else {
+            return PageResult::Error(format!(
+                "the response header `{name}` is not valid, or its value is not valid"
+            ));
+        };
+        match self {
+            PageResult::Error(_) => self,
+            PageResult::With(result, mut headers) => {
+                headers.append(header, content);
+                PageResult::With(result, headers)
+            }
+            other => {
+                let mut headers = HeaderMap::new();
+                headers.append(header, content);
+                PageResult::With(Box::new(other), headers)
+            }
+        }
+    }
+
+    /// Splits the result into what the page answered and its headers.
+    pub(crate) fn into_parts(self) -> (Outcome, HeaderMap) {
+        let mut headers = HeaderMap::new();
+        let mut result = self;
+        loop {
+            result = match result {
+                PageResult::View(view) => return (Outcome::View(view), headers),
+                PageResult::Redirect(location) => return (Outcome::Redirect(location), headers),
+                PageResult::NotFound => return (Outcome::NotFound, headers),
+                PageResult::Error(error) => return (Outcome::Error(error), headers),
+                PageResult::With(inner, more) => {
+                    for (name, value) in &more {
+                        headers.append(name, value.clone());
+                    }
+                    *inner
+                }
+            };
+        }
+    }
 }
 
 /// A page function can return a `Result`: an error becomes [`PageResult::Error`].

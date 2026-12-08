@@ -6,7 +6,7 @@
 #![deny(unused_parens, unused_braces)]
 
 use axum::body::Body;
-use axum::http::header::{CONTENT_TYPE, LOCATION};
+use axum::http::header::{CACHE_CONTROL, CONTENT_TYPE, LOCATION, SET_COOKIE};
 use axum::http::{HeaderMap, Request, StatusCode};
 use http_body_util::BodyExt;
 use tower::ServiceExt;
@@ -301,6 +301,76 @@ async fn head_does_not_depend_on_its_place_in_a_layout() {
 <script type=\"application/ld+json\">{\"@type\":\"Hotel\",\"name\":\"A <\\/script> B\"}</script></head>\
 <body><p>Text</p></body></html>"
     );
+}
+
+#[tokio::test]
+async fn page_sets_response_headers() {
+    async fn page(request: PageRequest) -> PageResult {
+        let result = match request.param("kind") {
+            Some("view") => PageResult::from(view! { <p>"Text"</p> }),
+            Some("redirect") => PageResult::Redirect("/view".to_owned()),
+            Some("error") => PageResult::Error("the secret reason".to_owned()),
+            Some("bad") => {
+                return PageResult::from(view! { <p>"Text"</p> }).header("x-note", "a\nb");
+            }
+            _ => PageResult::NotFound,
+        };
+        result
+            .header("cache-control", "no-store")
+            .header("set-cookie", "a=1")
+            .header("set-cookie", "b=2")
+            .header("content-type", "text/html; charset=big5")
+    }
+    let dir = std::env::temp_dir().join(format!("weave-it-headers-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("the folder can be made");
+    std::fs::write(dir.join("file.txt"), "file").expect("the file can be written");
+    let app = || App::new().route("/{kind}", page).public_dir(&dir);
+    let cookies = |headers: &HeaderMap| -> Vec<String> {
+        headers
+            .get_all(SET_COOKIE)
+            .iter()
+            .map(|value| value.to_str().expect("the header is text").to_owned())
+            .collect()
+    };
+
+    // A view, a redirect and the 404 page have the headers of the page.
+    for (path, status) in [
+        ("/view", StatusCode::OK),
+        ("/redirect", StatusCode::SEE_OTHER),
+        ("/nope", StatusCode::NOT_FOUND),
+    ] {
+        let (answer, headers, _) = send(app(), path).await;
+        assert_eq!(answer, status, "{path}");
+        assert_eq!(headers[CACHE_CONTROL], "no-store", "{path}");
+        assert_eq!(cookies(&headers), ["a=1", "b=2"], "{path}");
+    }
+    // A header of the page replaces the header of the server.
+    let (_, headers, _) = send(app(), "/view").await;
+    let types: Vec<_> = headers.get_all(CONTENT_TYPE).iter().collect();
+    assert_eq!(types, ["text/html; charset=big5"]);
+    let (_, headers, _) = send(app(), "/redirect").await;
+    assert_eq!(headers[LOCATION], "/view");
+
+    // A static file and the error page do not have them.
+    let (status, headers, body) = send(app(), "/file.txt").await;
+    assert_eq!((status, body.as_str()), (StatusCode::OK, "file"));
+    assert!(!headers.contains_key(CACHE_CONTROL) && cookies(&headers).is_empty());
+    let (status, headers, body) = send(app(), "/error").await;
+    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
+    assert!(!headers.contains_key(CACHE_CONTROL) && cookies(&headers).is_empty());
+    assert!(!body.contains("secret"), "{body}");
+
+    // A value that is not valid in HTTP makes the page an error.
+    let (status, headers, _) = send(app(), "/bad").await;
+    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
+    assert!(!headers.contains_key("x-note"));
+    std::fs::remove_dir_all(&dir).expect("the folder can be removed");
+
+    // The example: the search page is not kept by a cache, other pages say nothing.
+    let (_, headers, _) = send(guide(), "/search?q=a").await;
+    assert_eq!(headers[CACHE_CONTROL], "no-store");
+    let (_, headers, _) = send(guide(), "/").await;
+    assert!(!headers.contains_key(CACHE_CONTROL));
 }
 
 #[tokio::test]
