@@ -50,6 +50,24 @@ const TOPICS: &[Topic] = &[
 - The server reads `WEAVE_ADDR` (default `127.0.0.1:3000`), `WEAVE_PKG_DIR` (default `pkg`) and `WEAVE_PUBLIC_DIR` (default `public`).\n\
 - The build needs the Rust target `wasm32-unknown-unknown`.\n",
     ),
+    Topic::new(
+        "firebase",
+        "Google Analytics and Firebase App Check with the crate weave-firebase",
+        "# Firebase\n\n\
+- Add the crate `weave-firebase`. The feature `ssr` of the app turns on `weave-firebase/ssr`. The crate `weave` does not depend on it.\n\
+- `Firebase::new(FirebaseConfig { api_key, project_id, app_id, measurement_id: Some(id), ..Default::default() })` holds the settings. The values are public, not secrets.\n\
+- `.analytics(Analytics::new())` turns on Google Analytics. `.consent(Consent::Denied)` stores nothing until the page calls `window.__weaveFirebase.consent(true)`.\n\
+- `.app_check(AppCheckProvider::RecaptchaEnterprise(site_key))` turns on App Check in the browser.\n\
+- Put `{firebase.script()}` at the end of `<body>` in `src/routes/_layout.rs`. It is one module script that loads the Firebase SDK from `www.gstatic.com`.\n\
+- `AppCheck::new(project_number)?.protect(router)` makes each route of an axum router ask for a token in the header `x-firebase-appcheck`. Give the result to `App::merge`.\n\
+- A request without a valid token gets the status 401 with no reason. The reason goes to the standard error stream.\n\
+- A protected handler reads `Extension<AppCheckClaims>`. `claims.app_id` is the Firebase app ID.\n\
+- App Check protects API routes, not pages. A page request cannot carry the header.\n\
+- In an island, `get_with_app_check(url).await` sends a `GET` request with the token, and `app_check_token().await` gives the token. Call them inside `weave_firebase::spawn_local(async move { … })` in an event handler.\n\
+- `Firebase::app_check_debug(true)` is for your own machine. The browser writes a debug token to its console. Register it in the Firebase console. Do not put it in the repository.\n\
+- Not done: replay protection, App Check for pages, Firebase Auth, Firestore and Firebase Hosting.\n\
+- The example app is `examples/firebase`. It reads `FIREBASE_API_KEY`, `FIREBASE_PROJECT_ID`, `FIREBASE_APP_ID`, `FIREBASE_MEASUREMENT_ID`, `FIREBASE_PROJECT_NUMBER` and `FIREBASE_RECAPTCHA_KEY`.\n",
+    ),
 ];
 
 pub(crate) fn render(topic: &str, format: &str) -> Result<String> {
@@ -69,6 +87,7 @@ mod tests {
     #[test]
     fn every_topic_renders() {
         assert!(render("outline", "md").is_ok_and(|text| text.contains("`build`")));
+        assert!(render("firebase", "md").is_ok_and(|text| text.contains("weave-firebase")));
         for topic in TOPICS {
             assert!(render(topic.id(), "json").is_ok());
         }

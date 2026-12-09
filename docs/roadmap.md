@@ -130,6 +130,14 @@ These items are not in this roadmap:
 - Image optimization.
 - An edge runtime (WASI).
 
+## Integrations
+
+An integration is a crate of its own. The crate `weave` does not depend on it, and it is not part of a version above.
+
+| Crate | State |
+|---|---|
+| `weave-firebase` | Done: the script for Google Analytics and App Check, the check of App Check tokens on axum routes, and the token for islands. Not done: replay protection, App Check for pages, a nonce for the script, Firebase Auth, Firestore and Firebase Hosting. The path with a real Firebase project has no automatic test. |
+
 ## From the "Not in the MVP" list
 
 The list is in the [README](../README.md). This table gives the version of each item of the MVP list.
