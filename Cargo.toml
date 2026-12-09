@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/*", "examples/guide", "examples/hello"]
+members = ["crates/*", "examples/firebase", "examples/guide", "examples/hello"]
 
 [workspace.package]
 version = "0.2.0"
@@ -47,8 +47,10 @@ rstml = "0.13"
 syn = { version = "3", features = ["full"] }
 
 # Browser. The CLI runs the same wasm-bindgen version as the app links.
+js-sys = "0.3"
 wasm-bindgen = "=0.2.130"
 wasm-bindgen-cli-support = "=0.2.130"
+wasm-bindgen-futures = "0.4"
 web-sys = "0.3"
 
 # CLI.

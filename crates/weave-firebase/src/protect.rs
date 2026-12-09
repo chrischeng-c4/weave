@@ -6,11 +6,12 @@ use axum::http::StatusCode;
 use axum::middleware::{Next, from_fn_with_state};
 use axum::response::{IntoResponse, Response};
 
-use crate::app_check::{AppCheck, HEADER};
+use crate::app_check::AppCheck;
+use crate::config::HEADER;
 
 impl AppCheck {
     /// Makes each route of `router` ask for a valid App Check token in the
-    /// header [`HEADER`]. Give the result to `App::merge`.
+    /// header [`crate::HEADER`]. Give the result to `App::merge`.
     ///
     /// A request without a valid token gets the status 401 and no reason. The
     /// reason goes to the standard error stream. A handler of a protected

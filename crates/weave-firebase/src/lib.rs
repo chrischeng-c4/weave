@@ -1,11 +1,15 @@
 //! Firebase for a weave app: Google Analytics and App Check.
 //!
-//! [`Firebase::script`] gives the script that loads the Firebase SDK in the
-//! browser. With the feature `ssr`, `AppCheck` checks App Check tokens on axum
-//! routes. See `docs/adr/0003-firebase-crate.md` in the repository.
+//! - [`Firebase::script`] gives the script that loads the Firebase SDK in the
+//!   browser.
+//! - With the feature `ssr`, `AppCheck` checks App Check tokens on axum routes.
+//! - In an island, [`get_with_app_check`] sends a request with the token.
+//!
+//! See `docs/adr/0003-firebase-crate.md` in the repository.
 
 #[cfg(feature = "ssr")]
 mod app_check;
+mod browser;
 mod config;
 #[cfg(feature = "ssr")]
 mod keys;
@@ -14,6 +18,7 @@ mod protect;
 mod script;
 
 #[cfg(feature = "ssr")]
-pub use app_check::{AppCheck, AppCheckClaims, AppCheckError, HEADER};
-pub use config::{Analytics, AppCheckProvider, Consent, Firebase, FirebaseConfig};
+pub use app_check::{AppCheck, AppCheckClaims, AppCheckError};
+pub use browser::{Reply, TokenError, app_check_token, get_with_app_check, spawn_local};
+pub use config::{Analytics, AppCheckProvider, Consent, Firebase, FirebaseConfig, HEADER};
 pub use script::SDK_VERSION;

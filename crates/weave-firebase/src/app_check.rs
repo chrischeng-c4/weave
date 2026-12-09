@@ -9,10 +9,6 @@ use serde::Deserialize;
 
 use crate::keys::Keys;
 
-/// The name of the request header that holds the App Check token. Both halves
-/// of an app use it: the island sends it, and the server reads it.
-pub const HEADER: &str = "x-firebase-appcheck";
-
 /// Why a token, or a setting of [`AppCheck`], is refused.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]

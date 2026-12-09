@@ -4,6 +4,10 @@ use serde::Serialize;
 
 use crate::script::SDK_VERSION;
 
+/// The name of the request header that holds the App Check token. Both halves
+/// of an app use it: the island sends it, and the server reads it.
+pub const HEADER: &str = "x-firebase-appcheck";
+
 /// The Firebase configuration of a web app, from the Firebase console.
 ///
 /// These values are public: the browser gets them. They are not secrets.
