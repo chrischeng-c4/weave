@@ -32,6 +32,8 @@ http-body-util = "0.1"
 percent-encoding = "2"
 tokio = { version = "1", features = ["fs", "macros", "net", "rt-multi-thread"] }
 tower = { version = "0.5", features = ["util"] }
+jsonwebtoken = { version = "12", default-features = false, features = ["aws_lc_rs"] }
+reqwest = { version = "0.13", default-features = false, features = ["json", "rustls"] }
 tower-http = { version = "0.7", default-features = false, features = ["compression-br", "compression-gzip"] }
 
 # Data.
@@ -55,4 +57,6 @@ clap = { version = "4", features = ["derive"] }
 notify = "9"
 
 # Tests.
+base64 = "0.23"
+rsa = "0.10"
 trybuild = "1"

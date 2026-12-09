@@ -10,12 +10,27 @@ repository.workspace = true
 [features]
 default = []
 # The server half: the check of App Check tokens on axum routes.
-ssr = []
+ssr = ["dep:axum", "dep:jsonwebtoken", "dep:reqwest", "dep:tokio"]
 
 [dependencies]
 serde = { workspace = true }
 serde_json = { workspace = true }
 weave-view = { workspace = true }
+axum = { workspace = true, optional = true }
+jsonwebtoken = { workspace = true, optional = true }
+reqwest = { workspace = true, optional = true }
+tokio = { workspace = true, optional = true, features = ["sync"] }
+
+[dev-dependencies]
+axum = { workspace = true }
+base64 = { workspace = true }
+http-body-util = { workspace = true }
+jsonwebtoken = { workspace = true }
+rsa = { workspace = true }
+tokio = { workspace = true }
+tower = { workspace = true }
+weave = { workspace = true, features = ["ssr"] }
+weave-firebase = { path = ".", features = ["ssr"] }
 
 [lints]
 workspace = true
