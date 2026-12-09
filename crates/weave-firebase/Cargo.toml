@@ -1,0 +1,21 @@
+[package]
+name = "weave-firebase"
+description = "Firebase for a weave app: Google Analytics and App Check."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+
+[features]
+default = []
+# The server half: the check of App Check tokens on axum routes.
+ssr = []
+
+[dependencies]
+serde = { workspace = true }
+serde_json = { workspace = true }
+weave-view = { workspace = true }
+
+[lints]
+workspace = true

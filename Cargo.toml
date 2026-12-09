@@ -16,6 +16,7 @@ mod_module_files = "deny"
 # Internal crates.
 weave = { path = "crates/weave", default-features = false }
 weave-build = { path = "crates/weave-build" }
+weave-firebase = { path = "crates/weave-firebase" }
 weave-macros = { path = "crates/weave-macros" }
 weave-reactive = { path = "crates/weave-reactive" }
 weave-view = { path = "crates/weave-view" }
