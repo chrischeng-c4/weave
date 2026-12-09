@@ -6,7 +6,10 @@
 #![deny(unused_parens, unused_braces)]
 
 use axum::body::Body;
-use axum::http::header::{CACHE_CONTROL, CONTENT_TYPE, LOCATION, SET_COOKIE};
+use axum::http::header::{
+    ACCEPT_ENCODING, CACHE_CONTROL, CONTENT_ENCODING, CONTENT_TYPE, ETAG, IF_NONE_MATCH, LOCATION,
+    SET_COOKIE, VARY,
+};
 use axum::http::{HeaderMap, Request, StatusCode};
 use http_body_util::BodyExt;
 use tower::ServiceExt;
@@ -37,6 +40,34 @@ async fn send(app: App, path: &str) -> (StatusCode, HeaderMap, String) {
 async fn get_from(app: App, path: &str) -> (StatusCode, String) {
     let (status, _, body) = send(app, path).await;
     (status, body)
+}
+
+/// A request with headers. The body stays as bytes: it can be compressed.
+async fn fetch(app: App, path: &str, request: &[(&str, &str)]) -> (StatusCode, HeaderMap, Vec<u8>) {
+    let mut builder = Request::builder().uri(path);
+    for (name, value) in request {
+        builder = builder.header(*name, *value);
+    }
+    let response = app
+        .into_router()
+        .oneshot(builder.body(Body::empty()).expect("the request is valid"))
+        .await
+        .expect("the router does not fail");
+    let status = response.status();
+    let headers = response.headers().clone();
+    let bytes = response
+        .into_body()
+        .collect()
+        .await
+        .expect("the body can be read")
+        .to_bytes();
+    (status, headers, bytes.to_vec())
+}
+
+fn text(headers: &HeaderMap, name: axum::http::HeaderName) -> &str {
+    headers
+        .get(name)
+        .map_or("", |value| value.to_str().expect("the header is text"))
 }
 
 /// The example app `guide`, with its own `public` folder.
@@ -518,6 +549,141 @@ async fn static_file_wins_when_the_page_is_not_found() {
         assert_eq!(status, StatusCode::NOT_FOUND, "{path}");
         assert_eq!(body, "<!DOCTYPE html><p>No page</p>", "{path}");
     }
+    std::fs::remove_dir_all(&dir).expect("the folder can be removed");
+}
+
+#[tokio::test]
+async fn responses_are_compressed_when_the_request_accepts_it() {
+    let accept = ACCEPT_ENCODING.as_str();
+    let (_, _, plain) = fetch(guide(), "/style.css", &[]).await;
+    // A page, a static file and the browser package path all go through the
+    // same layer. Brotli wins when the request accepts both.
+    for path in ["/docs/intro", "/style.css"] {
+        let (status, headers, body) = fetch(guide(), path, &[(accept, "gzip, br")]).await;
+        assert_eq!(status, StatusCode::OK, "{path}");
+        assert_eq!(text(&headers, CONTENT_ENCODING), "br", "{path}");
+        assert!(text(&headers, VARY).contains("accept-encoding"), "{path}");
+        assert!(!body.is_empty(), "{path}");
+    }
+    let (_, headers, body) = fetch(guide(), "/style.css", &[(accept, "gzip")]).await;
+    assert_eq!(text(&headers, CONTENT_ENCODING), "gzip");
+    // The gzip magic number, and fewer bytes than the file.
+    assert_eq!(body[..2], [0x1f, 0x8b]);
+    assert!(body.len() < plain.len(), "{} < {}", body.len(), plain.len());
+    // Without `accept-encoding` the body is the file.
+    let (_, headers, body) = fetch(guide(), "/style.css", &[]).await;
+    assert!(!headers.contains_key(CONTENT_ENCODING));
+    assert_eq!(body, plain);
+}
+
+#[tokio::test]
+async fn compression_can_be_turned_off() {
+    let request = [(ACCEPT_ENCODING.as_str(), "gzip, br")];
+    for path in ["/docs/intro", "/style.css"] {
+        let (status, headers, _) = fetch(guide().compression(false), path, &request).await;
+        assert_eq!(status, StatusCode::OK, "{path}");
+        assert!(!headers.contains_key(CONTENT_ENCODING), "{path}");
+        assert!(!headers.contains_key(VARY), "{path}");
+    }
+}
+
+#[tokio::test]
+async fn merged_routes_are_served_and_compressed() {
+    fn app() -> App {
+        let text = || async { "weave ".repeat(100) };
+        let image = || async { ([(CONTENT_TYPE, "image/png")], "weave ".repeat(100)) };
+        let routes = axum::Router::new()
+            .route("/api/text", axum::routing::get(text))
+            .route("/api/image", axum::routing::get(image));
+        App::new()
+            .route("/", |_request: PageRequest| async {
+                view! { <p>"Home"</p> }
+            })
+            .merge(routes)
+    }
+    let request = [(ACCEPT_ENCODING.as_str(), "gzip")];
+    let (status, headers, body) = fetch(app(), "/api/text", &request).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(text(&headers, CONTENT_ENCODING), "gzip");
+    assert!(body.len() < 600, "{}", body.len());
+    // An image is compressed already, so the server sends it as it is.
+    let (status, headers, body) = fetch(app(), "/api/image", &request).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(!headers.contains_key(CONTENT_ENCODING));
+    assert_eq!(body.len(), 600);
+    // The pages of the app are still there.
+    let (status, body) = get_from(app(), "/").await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body, "<!DOCTYPE html><p>Home</p>");
+}
+
+#[tokio::test]
+async fn static_file_has_an_etag_and_answers_not_modified() {
+    let none = IF_NONE_MATCH.as_str();
+    let (status, headers, body) = fetch(guide(), "/style.css", &[]).await;
+    assert_eq!(status, StatusCode::OK);
+    let tag = text(&headers, ETAG).to_owned();
+    assert!(tag.starts_with("W/\"") && tag.ends_with('"'), "{tag}");
+    assert!(!body.is_empty());
+    // The same tag: 304, no body, and the tag again.
+    let strong = tag.trim_start_matches("W/").to_owned();
+    let list = format!("\"other\", {tag}");
+    for value in [tag.as_str(), strong.as_str(), list.as_str(), "*"] {
+        let (status, headers, body) = fetch(guide(), "/style.css", &[(none, value)]).await;
+        assert_eq!(status, StatusCode::NOT_MODIFIED, "{value}");
+        assert_eq!(text(&headers, ETAG), tag, "{value}");
+        assert!(body.is_empty(), "{value}");
+    }
+    // Another tag: the file.
+    let (status, headers, again) = fetch(guide(), "/style.css", &[(none, "\"other\"")]).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(text(&headers, ETAG), tag);
+    assert_eq!(again, body);
+    // The tag is the same with compression, so the browser can use it.
+    let request = [(ACCEPT_ENCODING.as_str(), "gzip")];
+    let (_, headers, _) = fetch(guide(), "/style.css", &request).await;
+    assert_eq!(text(&headers, CONTENT_ENCODING), "gzip");
+    assert_eq!(text(&headers, ETAG), tag);
+    // A page has no tag.
+    let (_, headers, _) = fetch(guide(), "/docs/intro", &[]).await;
+    assert!(!headers.contains_key(ETAG));
+}
+
+#[tokio::test]
+async fn etag_changes_with_the_file_and_works_behind_a_root_parameter() {
+    let dir = std::env::temp_dir().join(format!("weave-etag-{}", std::process::id()));
+    std::fs::create_dir_all(dir.join("_weave")).expect("the folder can be made");
+    std::fs::write(dir.join("a.css"), "p{}").expect("the file can be written");
+    std::fs::write(dir.join("_weave/app.js"), "let a;").expect("the file can be written");
+    let app = || {
+        App::new()
+            .route("/{city}", |_request: PageRequest| async {
+                PageResult::NotFound
+            })
+            .public_dir(&dir)
+            .package_dir(dir.join("_weave"))
+    };
+    let none = IF_NONE_MATCH.as_str();
+    let (_, headers, _) = fetch(app(), "/a.css", &[]).await;
+    let first = text(&headers, ETAG).to_owned();
+    assert!(!first.is_empty());
+    let (status, _, _) = fetch(app(), "/a.css", &[(none, &first)]).await;
+    assert_eq!(status, StatusCode::NOT_MODIFIED);
+    // The browser package has a tag too.
+    let (_, headers, _) = fetch(app(), "/_weave/app.js", &[]).await;
+    let package = text(&headers, ETAG).to_owned();
+    assert!(!package.is_empty());
+    let (status, _, _) = fetch(app(), "/_weave/app.js", &[(none, &package)]).await;
+    assert_eq!(status, StatusCode::NOT_MODIFIED);
+    // Another content with another size: another tag, and the old tag gets the file.
+    std::fs::write(dir.join("a.css"), "p{color:red}").expect("the file can be written");
+    let (status, headers, body) = fetch(app(), "/a.css", &[(none, &first)]).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_ne!(text(&headers, ETAG), first);
+    assert_eq!(body, b"p{color:red}");
+    // A folder is not a file.
+    let (status, _, _) = fetch(app(), "/_weave", &[]).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
     std::fs::remove_dir_all(&dir).expect("the folder can be removed");
 }
 

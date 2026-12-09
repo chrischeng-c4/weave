@@ -14,6 +14,7 @@ use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, Uri};
 use axum::response::{Html, IntoResponse, Response};
 use axum::routing::get;
 use futures_util::FutureExt;
+use tower_http::compression::CompressionLayer;
 use weave_view::View;
 
 use crate::assets;
@@ -45,6 +46,8 @@ pub struct App {
     package_dir: PathBuf,
     public_dir: PathBuf,
     dev: Option<String>,
+    extra: Option<Router>,
+    compression: bool,
 }
 
 impl Default for App {
@@ -81,6 +84,8 @@ impl App {
             package_dir: folder("WEAVE_PKG_DIR", "pkg"),
             public_dir: folder("WEAVE_PUBLIC_DIR", "public"),
             dev: None,
+            extra: None,
+            compression: true,
         }
     }
 
@@ -177,6 +182,35 @@ impl App {
         self
     }
 
+    /// Adds axum routes of the app, for example an API or a sitemap. A page
+    /// with the same path and method is an error: axum panics in
+    /// [`App::into_router`]. The compression of [`App::compression`] also
+    /// applies to these routes. It does not apply to a route that you add to
+    /// the router after [`App::into_router`].
+    #[must_use]
+    pub fn merge(mut self, router: Router) -> Self {
+        self.extra = Some(match self.extra {
+            Some(extra) => extra.merge(router),
+            None => router,
+        });
+        self
+    }
+
+    /// Turns the compression of responses on or off. It is on at the start.
+    ///
+    /// When the request accepts it, the server compresses a response with
+    /// Brotli or gzip and sends `vary: accept-encoding`. This applies to
+    /// pages, static files, the browser package and the routes of
+    /// [`App::merge`]. The server does not compress an image (SVG is
+    /// compressed), an event stream, a response below 32 bytes, or a response
+    /// that already has `content-encoding`. Turn it off when a proxy in front
+    /// of the server compresses.
+    #[must_use]
+    pub fn compression(mut self, on: bool) -> Self {
+        self.compression = on;
+        self
+    }
+
     /// Turns on the development mode. Every page gets a small script. The
     /// script loads the page again when the server starts again with another
     /// `build`. `weave dev` sets `WEAVE_DEV_BUILD`, and [`crate::serve`] reads
@@ -187,8 +221,9 @@ impl App {
         self
     }
 
-    /// Builds the axum router: one route for each page, `/_weave/` for the
-    /// browser package, then the static files, then the 404 page.
+    /// Builds the axum router: one route for each page, the routes of
+    /// [`App::merge`], `/_weave/` for the browser package, then the static
+    /// files, then the 404 page. The compression wraps all of them.
     pub fn into_router(self) -> Router {
         let shared = Arc::new(Shared {
             layout: self.layout,
@@ -234,7 +269,10 @@ impl App {
             );
             router = router.route(&path, route);
         }
-        router.merge(assets::router(self.package_dir)).fallback(
+        if let Some(extra) = self.extra {
+            router = router.merge(extra);
+        }
+        let router = router.merge(assets::router(self.package_dir)).fallback(
             move |method: Method,
                   Query(query): Query<HashMap<String, String>>,
                   uri: Uri,
@@ -243,7 +281,7 @@ impl App {
                 async move {
                     if (method == Method::GET || method == Method::HEAD)
                         && let Some(file) =
-                            assets::public_file(&shared.public_dir, uri.path()).await
+                            assets::public_file(&shared.public_dir, uri.path(), &headers).await
                     {
                         return file;
                     }
@@ -256,7 +294,12 @@ impl App {
                     not_found(request, &shared).await
                 }
             },
-        )
+        );
+        if self.compression {
+            router.layer(CompressionLayer::new())
+        } else {
+            router
+        }
     }
 }
 
@@ -319,10 +362,12 @@ async fn respond(
         // A route with a parameter at the root, for example `/{city}`, also
         // matches `/style.css`. When its page has nothing for that name, the
         // static file gets its turn before the 404 page.
-        Outcome::NotFound => match assets::public_file(&shared.public_dir, &again.path).await {
-            Some(file) => file,
-            None => with(not_found(again, shared).await, &headers),
-        },
+        Outcome::NotFound => {
+            match assets::public_file(&shared.public_dir, &again.path, &again.headers).await {
+                Some(file) => file,
+                None => with(not_found(again, shared).await, &headers),
+            }
+        }
         Outcome::Error(error) => failed(again, &error, shared).await,
     }
 }

@@ -72,6 +72,12 @@ A path without a page goes this way:
 2. For GET and HEAD, the server looks for the file in the `public` folder. It refuses `..`, a backslash and a name that starts with `.`.
 3. If there is no file, the answer is the 404 page: `_404.rs` inside the root layout, or a built-in page.
 
+A file of the browser package and a file of the `public` folder have a weak `etag` from the size and the modification time. When `if-none-match` of the request has the tag, the answer is 304 and the server does not read the content.
+
+The routes of `App::merge` are axum routes of the app. They are beside the pages.
+
+One layer wraps the whole router: `tower_http::compression::CompressionLayer`. It compresses a response with Brotli or gzip when the request accepts it, and it sends `vary: accept-encoding`. It leaves images (not SVG), event streams and small responses as they are, so the event stream of the development mode is not compressed. `App::compression(false)` leaves the layer out.
+
 For "not found" from a page the server also looks for the file in the `public` folder, then the answer is the same 404 page. So `/style.css` reaches the file when a route such as `/{city}` matches it first.
 For an error the server writes the message to the standard error stream. The answer is `_error.rs` inside the root layout, or a built-in page, with the status 500. The message does not go to the browser.
 
