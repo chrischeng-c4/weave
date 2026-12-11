@@ -16,20 +16,28 @@ mod dev;
 #[cfg(feature = "ssr")]
 mod document;
 #[cfg(feature = "ssr")]
+mod metadata;
+#[cfg(feature = "ssr")]
 mod page;
 #[cfg(feature = "ssr")]
 mod redirect;
 #[cfg(feature = "ssr")]
 mod serve;
 #[cfg(feature = "ssr")]
+mod site;
+#[cfg(feature = "ssr")]
 mod url;
 
 #[cfg(feature = "ssr")]
 pub use app::App;
 #[cfg(feature = "ssr")]
+pub use metadata::Metadata;
+#[cfg(feature = "ssr")]
 pub use page::{PageRequest, PageResult};
 #[cfg(feature = "ssr")]
 pub use serve::serve;
+#[cfg(feature = "ssr")]
+pub use site::{Site, SiteError};
 pub use weave_macros::{component, island, view};
 pub use weave_reactive::{ReadSignal, Scope, WriteSignal, effect, scope, signal, untrack};
 pub use weave_view::{

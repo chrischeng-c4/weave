@@ -6,6 +6,8 @@ use std::fmt::Display;
 use axum::http::{HeaderMap, HeaderName, HeaderValue};
 use weave_view::{Element, View};
 
+use crate::metadata::Metadata;
+
 /// The request that a page function receives.
 #[derive(Clone)]
 pub struct PageRequest {
@@ -61,6 +63,8 @@ pub enum PageResult {
     With(Box<PageResult>, HeaderMap),
     /// A permanent redirect. [`PageResult::permanent`] makes it.
     Permanent(Box<PageResult>),
+    /// A result with page metadata. [`PageResult::meta`] makes it.
+    Meta(Box<PageResult>, Box<Metadata>),
 }
 
 /// A [`PageResult`] without its headers.
@@ -116,9 +120,19 @@ impl PageResult {
         PageResult::Permanent(Box::new(self))
     }
 
-    /// Splits the result into what the page answered and its headers.
-    pub(crate) fn into_parts(self) -> (Outcome, HeaderMap) {
+    /// Adds the metadata of the page: see [`Metadata`]. It applies to a view,
+    /// also of the 404 page and the error page. A second call replaces the
+    /// first one.
+    #[must_use]
+    pub fn meta(self, metadata: Metadata) -> Self {
+        PageResult::Meta(Box::new(self), Box::new(metadata))
+    }
+
+    /// Splits the result into what the page answered, its headers and its
+    /// metadata.
+    pub(crate) fn into_parts(self) -> (Outcome, HeaderMap, Option<Box<Metadata>>) {
         let mut headers = HeaderMap::new();
+        let mut meta = None;
         let mut result = self;
         let mut permanent = false;
         let redirect = |target, external, permanent| Outcome::Redirect {
@@ -128,19 +142,24 @@ impl PageResult {
         };
         loop {
             result = match result {
-                PageResult::View(view) => return (Outcome::View(view), headers),
+                PageResult::View(view) => return (Outcome::View(view), headers, meta),
                 PageResult::Redirect(target) => {
-                    return (redirect(target, false, permanent), headers);
+                    return (redirect(target, false, permanent), headers, meta);
                 }
                 PageResult::ExternalRedirect(target) => {
-                    return (redirect(target, true, permanent), headers);
+                    return (redirect(target, true, permanent), headers, meta);
+                }
+                // The outer one is the later call.
+                PageResult::Meta(inner, metadata) => {
+                    meta.get_or_insert(metadata);
+                    *inner
                 }
                 PageResult::Permanent(inner) => {
                     permanent = true;
                     *inner
                 }
-                PageResult::NotFound => return (Outcome::NotFound, headers),
-                PageResult::Error(error) => return (Outcome::Error(error), headers),
+                PageResult::NotFound => return (Outcome::NotFound, headers, meta),
+                PageResult::Error(error) => return (Outcome::Error(error), headers, meta),
                 PageResult::With(inner, more) => {
                     for (name, value) in &more {
                         headers.append(name, value.clone());
