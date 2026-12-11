@@ -6,6 +6,7 @@ use std::future::Future;
 use std::panic::AssertUnwindSafe;
 use std::pin::Pin;
 use std::sync::Arc;
+use std::time::Duration;
 
 use axum::http::StatusCode;
 use axum::http::header::CONTENT_TYPE;
@@ -113,7 +114,7 @@ impl Sitemap {
     /// It runs for each request of the sitemap, so keep the data in a cache
     /// when it is expensive. An error gives status 500; the message goes to
     /// the standard error stream. An entry replaces a static page of the same
-    /// path.
+    /// path. [`crate::App::timeout`] limits the time of all functions together.
     #[must_use]
     pub fn entries<H, F, E>(mut self, entries: H) -> Self
     where
@@ -160,8 +161,15 @@ impl Sitemap {
         site: &Site,
         pages: &[String],
         page: Option<&str>,
+        limit: Option<Duration>,
     ) -> Response {
-        let entries = match self.collect(pages).await {
+        let collected = match limit {
+            Some(limit) => tokio::time::timeout(limit, self.collect(pages))
+                .await
+                .unwrap_or_else(|_| Err("the entries did not finish in time".to_owned())),
+            None => self.collect(pages).await,
+        };
+        let entries = match collected {
             Ok(entries) => entries,
             Err(error) => {
                 eprintln!("weave: /sitemap.xml: {error}");

@@ -3,6 +3,7 @@
 use std::collections::HashMap;
 use std::fmt;
 use std::sync::Arc;
+use std::time::Duration;
 
 use axum::Router;
 use axum::extract::Query;
@@ -119,8 +120,8 @@ impl Site {
     }
 
     /// The routes of the files above. `pages` are the paths of the app that
-    /// have no parameter.
-    pub(crate) fn router(&self, pages: Vec<String>) -> Router {
+    /// have no parameter. `limit` is the time limit of the app.
+    pub(crate) fn router(&self, pages: Vec<String>, limit: Option<Duration>) -> Router {
         let mut router = Router::new();
         if let Some(sitemap) = self.sitemap.clone() {
             let site = Arc::new(self.clone());
@@ -131,7 +132,7 @@ impl Site {
                 let pages = Arc::clone(&pages);
                 async move {
                     let page = query.get("page").map(String::as_str);
-                    sitemap.respond(&site, &pages, page).await
+                    sitemap.respond(&site, &pages, page, limit).await
                 }
             };
             router = router.route("/sitemap.xml", get(answer));

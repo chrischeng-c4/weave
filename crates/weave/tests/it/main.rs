@@ -1500,3 +1500,43 @@ async fn csp_is_not_on_files_and_merged_routes() {
         assert_eq!(value(&headers, "content-security-policy"), "", "{path}");
     }
 }
+
+const SHORT: std::time::Duration = std::time::Duration::from_millis(50);
+
+/// A page function that never finishes.
+async fn stuck(_: PageRequest) -> PageResult {
+    std::future::pending().await
+}
+
+#[tokio::test]
+async fn a_slow_page_is_an_error() {
+    let app = || App::new().route("/slow", stuck).timeout(SHORT);
+    let (status, body) = get_from(app(), "/slow").await;
+    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
+    assert!(body.contains("500 Internal server error"), "{body}");
+    assert!(!body.contains("in time"), "{body}");
+
+    // The error page is still written when it needs no time of its own.
+    let own = app().error(|_: PageRequest| async {
+        view! { <p>"our error page"</p> }
+    });
+    let (_, body) = get_from(own, "/slow").await;
+    assert!(body.contains("our error page"), "{body}");
+
+    // An error page that is stuck too gives the built-in page.
+    let (status, body) = get_from(app().error(stuck), "/slow").await;
+    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
+    assert!(body.contains("500 Internal server error"), "{body}");
+
+    let (status, body) = get_from(app().not_found(stuck), "/nothing").await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert!(body.contains("404 Not found"), "{body}");
+}
+
+#[tokio::test]
+async fn a_slow_sitemap_function_is_an_error() {
+    let sitemap = Sitemap::new().entries(std::future::pending::<Result<Vec<SitemapEntry>, String>>);
+    let (status, body) = get_from(listed(sitemap).timeout(SHORT), "/sitemap.xml").await;
+    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
+    assert_eq!(body, "");
+}
