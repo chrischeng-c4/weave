@@ -10,7 +10,7 @@ use std::sync::Arc;
 use axum::Router;
 use axum::extract::{Query, RawPathParams};
 use axum::http::header::LOCATION;
-use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, Uri};
+use axum::http::{HeaderMap, Method, StatusCode, Uri};
 use axum::response::{Html, IntoResponse, Response};
 use axum::routing::get;
 use futures_util::FutureExt;
@@ -21,6 +21,7 @@ use crate::assets;
 use crate::dev;
 use crate::document;
 use crate::page::{Outcome, PageRequest, PageResult};
+use crate::redirect;
 
 type PageFuture = Pin<Box<dyn Future<Output = PageResult> + Send>>;
 type Handler = Arc<dyn Fn(PageRequest) -> PageFuture + Send + Sync>;
@@ -358,7 +359,21 @@ async fn respond(
     let (outcome, headers) = run(handler, request).await.into_parts();
     match outcome {
         Outcome::View(view) => with(html(view, layouts, shared).into_response(), &headers),
-        Outcome::Redirect(location) => with(redirect(location), &headers),
+        Outcome::Redirect {
+            target,
+            external,
+            permanent,
+        } => {
+            // A `location` header of the page would replace the checked target.
+            if headers.contains_key(LOCATION) {
+                let error = "a redirect cannot also set the `location` header";
+                return failed(again, error, shared).await;
+            }
+            match redirect::response(&target, external, permanent) {
+                Ok(response) => with(response, &headers),
+                Err(error) => failed(again, &error, shared).await,
+            }
+        }
         // A route with a parameter at the root, for example `/{city}`, also
         // matches `/style.css`. When its page has nothing for that name, the
         // static file gets its turn before the 404 page.
@@ -382,13 +397,6 @@ fn with(mut response: Response, headers: &HeaderMap) -> Response {
         response.headers_mut().append(name, value.clone());
     }
     response
-}
-
-fn redirect(location: String) -> Response {
-    match HeaderValue::try_from(location) {
-        Ok(location) => (StatusCode::SEE_OTHER, [(LOCATION, location)]).into_response(),
-        Err(_) => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
-    }
 }
 
 /// The page of the app for a status, inside the layout of the app. Only a

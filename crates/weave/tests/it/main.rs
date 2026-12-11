@@ -163,6 +163,114 @@ async fn page_can_redirect_and_refuse() {
     assert_eq!(status, StatusCode::NOT_FOUND);
 }
 
+/// An app whose page at `/` redirects to the `to` of the query.
+fn redirects() -> App {
+    fn target(request: &PageRequest) -> String {
+        request.query("to").unwrap_or_default().to_owned()
+    }
+    App::new()
+        .route("/", |request: PageRequest| async move {
+            PageResult::Redirect(target(&request))
+        })
+        .route("/external", |request: PageRequest| async move {
+            PageResult::ExternalRedirect(target(&request))
+        })
+}
+
+#[tokio::test]
+async fn redirect_stays_on_the_site() {
+    // The query is percent-encoded, so the page gets the raw characters.
+    for to in [
+        "%2F%2Fevil.example",
+        "%2F%5Cevil.example",
+        "%5C%5Cevil.example",
+        "%2F%09%2Fevil.example",
+        "%2Fa%0D%0Ab",
+        "https%3A%2F%2Fevil.example",
+        "javascript%3Aalert(1)",
+        "%20%2F%2Fevil.example",
+        "docs",
+        "",
+    ] {
+        let (status, headers, _) = send(redirects(), &format!("/?to={to}")).await;
+        assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR, "{to}");
+        assert!(!headers.contains_key(LOCATION), "{to}");
+    }
+    for (to, location) in [
+        ("%2F", "/"),
+        ("%2Fdocs%3Fa%3D1%23b", "/docs?a=1#b"),
+        // Text outside ASCII is encoded, and encoded text does not change.
+        ("%2F%E5%8F%B0%E5%8C%97%20a", "/%E5%8F%B0%E5%8C%97%20a"),
+        ("%2F%252F%252Fx", "/%2F%2Fx"),
+    ] {
+        let (status, headers, _) = send(redirects(), &format!("/?to={to}")).await;
+        assert_eq!(status, StatusCode::SEE_OTHER, "{to}");
+        assert_eq!(headers[LOCATION], location, "{to}");
+    }
+}
+
+#[tokio::test]
+async fn external_redirect_takes_only_http_urls() {
+    for to in ["https%3A%2F%2Fexample.com%2Fa", "HTTP%3A%2F%2Fexample.com"] {
+        let (status, headers, _) = send(redirects(), &format!("/external?to={to}")).await;
+        assert_eq!(status, StatusCode::SEE_OTHER, "{to}");
+        assert!(text(&headers, LOCATION).contains("example.com"), "{to}");
+    }
+    for to in [
+        "%2Fdocs",
+        "%2F%2Fexample.com",
+        "javascript%3Aalert(1)",
+        "https%3A%2F%2F",
+        "https%3A%2F%2F%2Fexample.com",
+        "https%3A%2F%2Fexample.com%5C%40evil.example",
+        "https%3A%2F%2Fexample.com%0Ax",
+    ] {
+        let (status, headers, _) = send(redirects(), &format!("/external?to={to}")).await;
+        assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR, "{to}");
+        assert!(!headers.contains_key(LOCATION), "{to}");
+    }
+}
+
+#[tokio::test]
+async fn permanent_redirect_is_308() {
+    async fn page(request: PageRequest) -> PageResult {
+        match request.param("kind") {
+            // The order of `permanent` and `header` does not matter.
+            Some("first") => PageResult::Redirect("/new".to_owned())
+                .permanent()
+                .header("cache-control", "no-store"),
+            Some("last") => PageResult::Redirect("/new".to_owned())
+                .header("cache-control", "no-store")
+                .permanent(),
+            Some("away") => {
+                PageResult::ExternalRedirect("https://example.com/".to_owned()).permanent()
+            }
+            _ => PageResult::from(view! { <p>"Text"</p> }).permanent(),
+        }
+    }
+    let app = || App::new().route("/{kind}", page);
+    for path in ["/first", "/last"] {
+        let (status, headers, _) = send(app(), path).await;
+        assert_eq!(status, StatusCode::PERMANENT_REDIRECT, "{path}");
+        assert_eq!(headers[LOCATION], "/new", "{path}");
+        assert_eq!(headers[CACHE_CONTROL], "no-store", "{path}");
+    }
+    let (status, _) = get_from(app(), "/away").await;
+    assert_eq!(status, StatusCode::PERMANENT_REDIRECT);
+    let (status, _) = get_from(app(), "/view").await;
+    assert_eq!(status, StatusCode::OK);
+}
+
+#[tokio::test]
+async fn redirect_location_cannot_be_replaced() {
+    async fn page(_request: PageRequest) -> PageResult {
+        PageResult::Redirect("/here".to_owned()).header("location", "https://evil.example/")
+    }
+    let (status, headers, _) = send(App::new().route("/", page), "/").await;
+    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
+    assert!(!headers.contains_key(LOCATION));
+}
+
 #[tokio::test]
 async fn package_files_are_served_and_guarded() {
     let dir = std::env::temp_dir().join(format!("weave-it-pkg-{}", std::process::id()));

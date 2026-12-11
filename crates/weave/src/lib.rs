@@ -18,7 +18,11 @@ mod document;
 #[cfg(feature = "ssr")]
 mod page;
 #[cfg(feature = "ssr")]
+mod redirect;
+#[cfg(feature = "ssr")]
 mod serve;
+#[cfg(feature = "ssr")]
+mod url;
 
 #[cfg(feature = "ssr")]
 pub use app::App;

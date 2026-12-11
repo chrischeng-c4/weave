@@ -38,11 +38,20 @@ impl PageRequest {
 }
 
 /// What a page function returns.
+#[non_exhaustive]
 pub enum PageResult {
     /// Render this view inside the layout. The status is 200.
     View(View),
-    /// Send the browser to another URL. The status is 303.
+    /// Send the browser to another page of this site. The status is 303.
+    ///
+    /// The value is a path: it starts with `/` and not with `//`, and it has
+    /// no `\` and no control character. Another value makes the page an error.
+    /// For another site, use [`PageResult::ExternalRedirect`].
     Redirect(String),
+    /// Send the browser to another site. The status is 303. The value is a
+    /// complete `http` or `https` URL. Do not build it from text of the
+    /// request without a check of the host.
+    ExternalRedirect(String),
     /// The page does not exist. The status is 404.
     NotFound,
     /// The page failed. The status is 500. The server writes the message to
@@ -50,12 +59,18 @@ pub enum PageResult {
     Error(String),
     /// A result with response headers. [`PageResult::header`] makes it.
     With(Box<PageResult>, HeaderMap),
+    /// A permanent redirect. [`PageResult::permanent`] makes it.
+    Permanent(Box<PageResult>),
 }
 
 /// A [`PageResult`] without its headers.
 pub(crate) enum Outcome {
     View(View),
-    Redirect(String),
+    Redirect {
+        target: String,
+        external: bool,
+        permanent: bool,
+    },
     NotFound,
     Error(String),
 }
@@ -93,14 +108,37 @@ impl PageResult {
         }
     }
 
+    /// Makes a redirect permanent: the status is 308, not 303. A search engine
+    /// then keeps the new URL, and a browser can remember the redirect. It
+    /// does nothing for a result that is not a redirect.
+    #[must_use]
+    pub fn permanent(self) -> Self {
+        PageResult::Permanent(Box::new(self))
+    }
+
     /// Splits the result into what the page answered and its headers.
     pub(crate) fn into_parts(self) -> (Outcome, HeaderMap) {
         let mut headers = HeaderMap::new();
         let mut result = self;
+        let mut permanent = false;
+        let redirect = |target, external, permanent| Outcome::Redirect {
+            target,
+            external,
+            permanent,
+        };
         loop {
             result = match result {
                 PageResult::View(view) => return (Outcome::View(view), headers),
-                PageResult::Redirect(location) => return (Outcome::Redirect(location), headers),
+                PageResult::Redirect(target) => {
+                    return (redirect(target, false, permanent), headers);
+                }
+                PageResult::ExternalRedirect(target) => {
+                    return (redirect(target, true, permanent), headers);
+                }
+                PageResult::Permanent(inner) => {
+                    permanent = true;
+                    *inner
+                }
                 PageResult::NotFound => return (Outcome::NotFound, headers),
                 PageResult::Error(error) => return (Outcome::Error(error), headers),
                 PageResult::With(inner, more) => {
