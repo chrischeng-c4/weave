@@ -14,8 +14,8 @@ use axum::http::{HeaderMap, Request, StatusCode};
 use http_body_util::BodyExt;
 use tower::ServiceExt;
 use weave::{
-    App, Head, HeadProps, Metadata, PageRequest, PageResult, Robots, Site, Sitemap, SitemapEntry,
-    View, view,
+    App, Head, HeadProps, Metadata, PageRequest, PageResult, Robots, Security, Site, Sitemap,
+    SitemapEntry, View, view,
 };
 
 async fn send(app: App, path: &str) -> (StatusCode, HeaderMap, String) {
@@ -1220,4 +1220,79 @@ fn view_macro_has_no_lint_warnings() {
 #[test]
 fn view_macro_reports_errors() {
     trybuild::TestCases::new().compile_fail("tests/compile_fail/*.rs");
+}
+
+/// The headers that every response has at the start.
+const SECURITY_HEADERS: [(&str, &str); 3] = [
+    ("x-content-type-options", "nosniff"),
+    ("referrer-policy", "strict-origin-when-cross-origin"),
+    ("x-frame-options", "SAMEORIGIN"),
+];
+
+fn value<'a>(headers: &'a HeaderMap, name: &str) -> &'a str {
+    headers
+        .get(name)
+        .map_or("", |value| value.to_str().expect("the header is text"))
+}
+
+fn api() -> axum::Router {
+    axum::Router::new().route("/api/ping", axum::routing::get(|| async { "pong" }))
+}
+
+#[tokio::test]
+async fn every_response_has_the_security_headers() {
+    for path in [
+        "/",
+        "/search",
+        "/nothing",
+        "/old",
+        "/fail",
+        "/style.css",
+        "/api/ping",
+    ] {
+        let (_, headers, _) = send(guide().merge(api()), path).await;
+        for (name, expected) in SECURITY_HEADERS {
+            assert_eq!(value(&headers, name), expected, "{path} {name}");
+        }
+        assert_eq!(value(&headers, "strict-transport-security"), "", "{path}");
+    }
+}
+
+#[tokio::test]
+async fn a_header_of_the_response_wins_over_the_default() {
+    let app = || {
+        App::new()
+            .route("/", |_: PageRequest| async {
+                PageResult::from(view! { <p>"own"</p> }).header("referrer-policy", "no-referrer")
+            })
+            .merge(axum::Router::new().route(
+                "/frame",
+                axum::routing::get(|| async { ([("x-frame-options", "DENY")], "x") }),
+            ))
+    };
+    let (_, headers, _) = send(app(), "/").await;
+    assert_eq!(headers.get_all("referrer-policy").iter().count(), 1);
+    assert_eq!(value(&headers, "referrer-policy"), "no-referrer");
+    assert_eq!(value(&headers, "x-frame-options"), "SAMEORIGIN");
+    let (_, headers, _) = send(app(), "/frame").await;
+    assert_eq!(headers.get_all("x-frame-options").iter().count(), 1);
+    assert_eq!(value(&headers, "x-frame-options"), "DENY");
+}
+
+#[tokio::test]
+async fn security_headers_can_be_changed_and_turned_off() {
+    let day = std::time::Duration::from_secs(86_400);
+    let security = Security::new().allow_framing().hsts(day);
+    let (_, headers, _) = send(hello::app().security(security), "/").await;
+    assert_eq!(
+        value(&headers, "strict-transport-security"),
+        "max-age=86400"
+    );
+    assert_eq!(value(&headers, "x-frame-options"), "");
+    assert_eq!(value(&headers, "x-content-type-options"), "nosniff");
+
+    let (_, headers, _) = send(hello::app().security(Security::none()), "/").await;
+    for (name, _) in SECURITY_HEADERS {
+        assert_eq!(value(&headers, name), "", "{name}");
+    }
 }

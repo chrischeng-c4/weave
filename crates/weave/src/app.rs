@@ -24,6 +24,7 @@ use crate::document;
 use crate::metadata::Metadata;
 use crate::page::{Outcome, PageRequest, PageResult};
 use crate::redirect;
+use crate::security::Security;
 use crate::site::Site;
 
 type PageFuture = Pin<Box<dyn Future<Output = PageResult> + Send>>;
@@ -53,6 +54,7 @@ pub struct App {
     extra: Option<Router>,
     compression: bool,
     site: Option<Site>,
+    security: Security,
 }
 
 impl Default for App {
@@ -93,6 +95,7 @@ impl App {
             extra: None,
             compression: true,
             site: None,
+            security: Security::new(),
         }
     }
 
@@ -227,6 +230,14 @@ impl App {
         self
     }
 
+    /// Sets the security headers: see [`Security`]. Without this call, the app
+    /// has [`Security::new`].
+    #[must_use]
+    pub fn security(mut self, security: Security) -> Self {
+        self.security = security;
+        self
+    }
+
     /// Turns on the development mode. Every page gets a small script. The
     /// script loads the page again when the server starts again with another
     /// `build`. `weave dev` sets `WEAVE_DEV_BUILD`, and [`crate::serve`] reads
@@ -240,7 +251,7 @@ impl App {
     /// Builds the axum router: one route for each page, the routes of
     /// [`App::merge`], `/sitemap.xml` and `/robots.txt` of [`App::site`],
     /// `/_weave/` for the browser package, then the static files, then the 404
-    /// page. The compression wraps all of them.
+    /// page. The compression and the security headers wrap all of them.
     pub fn into_router(self) -> Router {
         let hidden = self.site.as_ref().is_some_and(|site| !site.indexable);
         let files = self.site.as_ref().map(|site| {
@@ -324,6 +335,14 @@ impl App {
         if hidden {
             router = router.layer(map_response(noindex));
         }
+        let security = Arc::new(self.security);
+        router = router.layer(map_response(move |mut response: Response| {
+            let security = Arc::clone(&security);
+            async move {
+                security.apply(response.headers_mut());
+                response
+            }
+        }));
         if self.compression {
             router.layer(CompressionLayer::new())
         } else {

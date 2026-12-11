@@ -24,6 +24,8 @@ mod redirect;
 #[cfg(feature = "ssr")]
 mod robots;
 #[cfg(feature = "ssr")]
+mod security;
+#[cfg(feature = "ssr")]
 mod serve;
 #[cfg(feature = "ssr")]
 mod site;
@@ -40,6 +42,8 @@ pub use metadata::Metadata;
 pub use page::{PageRequest, PageResult};
 #[cfg(feature = "ssr")]
 pub use robots::Robots;
+#[cfg(feature = "ssr")]
+pub use security::Security;
 #[cfg(feature = "ssr")]
 pub use serve::serve;
 #[cfg(feature = "ssr")]
