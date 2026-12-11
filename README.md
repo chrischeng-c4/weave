@@ -145,6 +145,86 @@ The server reads these environment variables:
 | `WEAVE_PUBLIC_DIR` | `public` | The folder with the static files. `weave dev` sets it to the `public` folder of the app. |
 | `WEAVE_DEV_BUILD` | not set | `weave dev` sets it. Every page then gets the script that loads the page again after a build. Do not set it in production. |
 
+## Firebase
+
+The crate `weave-firebase` adds Google Analytics and Firebase App Check to an app. The crate `weave` does not depend on it.
+The example is [`examples/firebase`](examples/firebase).
+
+Add `weave-firebase` to the dependencies of the app, and `weave-firebase/ssr` to its feature `ssr`. Copy both from the `Cargo.toml` of the example.
+
+**The script.** Build `Firebase` from the configuration of your web app, and put its script in the root layout:
+
+```rust
+use weave_firebase::{Analytics, AppCheckProvider, Consent, Firebase, FirebaseConfig};
+
+let firebase = Firebase::new(FirebaseConfig {
+    api_key, project_id, app_id,
+    measurement_id: Some(measurement_id),
+    ..FirebaseConfig::default()
+})
+.analytics(Analytics::new().consent(Consent::Denied))
+.app_check(AppCheckProvider::RecaptchaEnterprise(site_key));
+
+view! { <body><main>{page}</main>{firebase.script()}</body> }
+```
+
+- The script loads the Firebase SDK from `www.gstatic.com` and starts the products that are on.
+- Analytics sends one page view for each page load.
+- With `Consent::Denied`, Analytics stores nothing until the page calls `window.__weaveFirebase.consent(true)`.
+- The values of `FirebaseConfig` are public. The browser gets them. They are not secrets.
+
+**App Check on the server.** App Check protects routes of an API. It does not protect pages: the browser cannot send a header when it opens a page.
+
+```rust
+use axum::{Extension, Router, routing::get};
+use weave_firebase::{AppCheck, AppCheckClaims};
+
+async fn ping(Extension(claims): Extension<AppCheckClaims>) -> String {
+    format!("pong, app {}", claims.app_id)
+}
+
+let app_check = AppCheck::new(project_number)?;
+let api = Router::new().route("/api/ping", get(ping));
+let app = app().merge(app_check.protect(api));
+```
+
+- A request without a valid token in the header `x-firebase-appcheck` gets the status 401, with no reason. The reason goes to the standard error stream.
+- `AppCheck::new` takes the project number, not the project ID.
+- The server gets the public keys of App Check from Google and keeps them for 6 hours.
+- `AppCheck::allow_apps` accepts only the app IDs that you name.
+
+**App Check in an island.**
+
+```rust
+use weave_firebase::{get_with_app_check, spawn_local};
+
+spawn_local(async move {
+    match get_with_app_check("/api/ping").await {
+        Ok(reply) => set_result.set(format!("{}: {}", reply.status, reply.body)),
+        Err(error) => set_result.set(error.to_string()),
+    }
+});
+```
+
+`app_check_token` gives only the token. Send it in the header `weave_firebase::HEADER`, never in a URL.
+
+**The debug provider.** On your own machine reCAPTCHA does not accept `localhost`. Call `Firebase::app_check_debug(true)`.
+The browser then writes a debug token to its console. Register that token in the Firebase console.
+The token is a secret. Do not put it in the repository. Do not turn the debug provider on in production.
+
+**Content security policy.** An app with a policy must allow these hosts:
+
+| Directive | Hosts |
+|---|---|
+| `script-src` | `https://www.gstatic.com/firebasejs/`, `https://www.googletagmanager.com`, `https://www.google.com/recaptcha/`, `https://www.gstatic.com/recaptcha/` |
+| `connect-src` | `https://firebase.googleapis.com`, `https://firebaseinstallations.googleapis.com`, `https://content-firebaseappcheck.googleapis.com`, `https://*.google-analytics.com`, `https://www.googletagmanager.com` |
+| `frame-src` | `https://www.google.com/recaptcha/`, `https://recaptcha.google.com/recaptcha/` |
+
+The script of `Firebase::script` is an inline script, so it needs a nonce or a hash. Weave does not set a nonce yet.
+The list is from the documents of Firebase and reCAPTCHA on 2026-12-09. Check it against them when you write a policy.
+
+The reasons are in [ADR 0003](docs/adr/0003-firebase-crate.md).
+
 ## Not in the MVP
 
 - Streaming SSR
@@ -158,6 +238,7 @@ The server reads these environment variables:
 - Middleware. Use `App::into_router` and add axum layers yourself.
 - Asset names with a content hash, `cache-control` for static files, and `last-modified`.
 - `weave upgrade` and `weave issue`
+- In `weave-firebase`: replay protection for App Check tokens, App Check for pages, a nonce for the script, Firebase Auth, Firestore and Firebase Hosting.
 
 ## Documents
 
@@ -165,6 +246,7 @@ The server reads these environment variables:
 - [Roadmap](docs/roadmap.md)
 - [ADR 0001: SSR with islands](docs/adr/0001-ssr-islands.md)
 - [ADR 0002: reload in `weave dev`](docs/adr/0002-dev-reload.md)
+- [ADR 0003: Firebase in its own crate](docs/adr/0003-firebase-crate.md)
 - [Contributing](CONTRIBUTING.md)
 
 ## License

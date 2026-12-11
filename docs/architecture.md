@@ -12,9 +12,10 @@ Weave renders pages on the server. Only islands run in the browser.
 | `weave-reactive` | Signals, effects and scopes. It has no dependency and runs on one thread. |
 | `weave-macros` | The macros `view!`, `#[component]` and `#[island]`. |
 | `weave-build` | The library for an app's `build.rs`. It reads `src/routes` and `src/islands` and writes `weave_app.rs`. |
+| `weave-firebase` | Firebase for an app: the script for Google Analytics and App Check, the check of App Check tokens on axum routes, and the token for islands. An app adds it by itself. |
 | `weave-cli` | The `weave` program: `weave build` and `weave dev`, with the file watch. |
 
-Dependencies point one way: `weave` → `weave-view` → `weave-reactive`. `weave-macros` and `weave-build` produce code that names `::weave`.
+Dependencies point one way: `weave` → `weave-view` → `weave-reactive`. `weave-firebase` depends on `weave-view`, and `weave` does not depend on `weave-firebase`. `weave-macros` and `weave-build` produce code that names `::weave`.
 
 ## Layout of an app
 
@@ -35,7 +36,7 @@ my-app/
   public/style.css                                                               → /style.css
 ```
 
-The examples are `examples/hello` (the smallest app) and `examples/guide` (layouts in folders, a catch-all route, static files, the special pages and a component). The integration tests of `weave` send requests to both.
+The examples are `examples/hello` (the smallest app) and `examples/guide` (layouts in folders, a catch-all route, static files, the special pages and a component). The integration tests of `weave` send requests to both. `examples/firebase` uses `weave-firebase`: the script in the root layout, one protected route and one island that calls it.
 
 ## Build time
 

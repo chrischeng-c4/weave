@@ -1,0 +1,35 @@
+[package]
+name = "firebase"
+description = "An example app of weave with weave-firebase: Google Analytics and App Check."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+publish = false
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[[bin]]
+name = "firebase"
+required-features = ["ssr"]
+
+[features]
+default = ["ssr"]
+# The server build.
+ssr = ["weave/ssr", "weave-firebase/ssr", "dep:axum", "dep:tokio"]
+# The browser build: `--no-default-features --features hydrate --lib`, target wasm32.
+hydrate = ["weave/hydrate"]
+
+[dependencies]
+weave = { workspace = true }
+weave-firebase = { workspace = true }
+axum = { workspace = true, optional = true }
+tokio = { workspace = true, optional = true }
+
+[build-dependencies]
+weave-build = { workspace = true }
+
+[lints]
+workspace = true

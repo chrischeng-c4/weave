@@ -18,4 +18,5 @@
 | Effect | A function that runs again when a signal it read changes. |
 | Scope | The owner of signals and effects. When it is disposed, they are removed. |
 | Mount | The step in the browser that builds the DOM nodes of an island and attaches its events. |
+| App Check token | A JSON Web Token that Firebase App Check gives to a browser that runs the real app. The browser sends it in the header `x-firebase-appcheck`, and `weave-firebase` checks it on the server. |
 | Package folder | The folder that holds the `.wasm` file and its JavaScript loader. The server serves it below `/_weave/`. |
