@@ -34,7 +34,7 @@ const TOPICS: &[Topic] = &[
 - A static file has an `etag`, and `if-none-match` with that tag gets the status 304.\n\
 - The server compresses responses with Brotli or gzip when the request accepts it. `App::compression(false)` turns it off.\n\
 - `App::merge(router)` adds your own axum routes. The compression applies to them.\n\
-- `<Head>…</Head>` in a page, a layout or a component puts its children into the `<head>` of the root layout. Import `weave::{Head, HeadProps}`. The page wins over a layout for `<title>`, `<meta name|property|http-equiv>`, `<base>` and `<link rel=\"canonical\">`. `<html lang=\"de\"/>` inside `Head` sets the attributes of the `<html>` element.\n\
+- `<Head>…</Head>` in a page, a layout or a component puts its children into the `<head>` of the root layout. Import `weave::{Head, HeadProps}`. The page wins over a layout for `<title>`, `<meta name|property|http-equiv>`, `<base>` `<link rel=\"canonical\">` and `<link rel=\"alternate\">` with the same `hreflang`, `type` and `media`. `<html lang=\"de\"/>` inside `Head` sets the attributes of the `<html>` element.\n\
 - `src/islands/<name>.rs` has `#[island] pub fn Name(arg: T) -> View`. Only islands run in the browser.\n",
     ),
     Topic::new(
@@ -49,6 +49,22 @@ const TOPICS: &[Topic] = &[
 - `weave dev` does not return. Run it in the background, and stop it when the work is done.\n\
 - The server reads `WEAVE_ADDR` (default `127.0.0.1:3000`), `WEAVE_PKG_DIR` (default `pkg`) and `WEAVE_PUBLIC_DIR` (default `public`).\n\
 - The build needs the Rust target `wasm32-unknown-unknown`.\n",
+    ),
+    Topic::new(
+        "seo",
+        "page metadata, sitemap.xml, robots.txt and redirects",
+        "# SEO\n\n\
+- `app().site(Site::new(\"https://example.com\").expect(\"an origin\"))` says where the site is public. Weave never takes that URL from a request.\n\
+- `Site` has `.name(..)`, `.title_template(\"%s | Example\")`, `.indexable(false)`, `.sitemap(..)` and `.robots(..)`.\n\
+- A page returns `PageResult::from(view).meta(Metadata::new(title).description(..).canonical(\"/path\"))`.\n\
+- `Metadata` also has `.alternate(language, url)`, `.image(url)`, `.noindex()`, `.nofollow()` and `.title_template(..)`.\n\
+- An element that the page writes in `<Head>` wins over the same element of the metadata.\n\
+- Without `App::site`, a metadata URL that is a path is not written.\n\
+- `Sitemap::new().static_pages().exclude(&[\"/search\"]).entries(function)` serves `/sitemap.xml`. `function` is `async fn() -> Result<Vec<SitemapEntry>, E>`.\n\
+- `Robots::new().disallow(\"/search\")` serves `/robots.txt`. Without `.robots(..)`, `public/robots.txt` is served.\n\
+- `.indexable(false)` sends `x-robots-tag: noindex, nofollow` with every response. It is not access control.\n\
+- `PageResult::Redirect(path)` takes only a path of this site. `PageResult::ExternalRedirect(url)` takes an `http` or `https` URL. Both give 303, and `.permanent()` gives 308.\n\
+- The example app is `examples/guide`: see `src/site.rs`.\n",
     ),
     Topic::new(
         "firebase",

@@ -130,6 +130,23 @@ These items are not in this roadmap:
 - Image optimization.
 - An edge runtime (WASI).
 
+## SEO
+
+SEO support is in the crate `weave`. It was done ahead of the versions above.
+
+Done: `Site`, the metadata of a page, `/sitemap.xml`, `/robots.txt`, a switch that stops the listing of a whole site, permanent redirects, and redirects that stay on the site.
+[ADR 0004](adr/0004-seo.md) gives the design.
+
+Not done:
+
+- Routes for more than one language. See "After 1.0". A page can already name its language versions.
+- A component for JSON-LD. A page can write the script in `Head`.
+- Share images that weave makes.
+- One form of a URL: the `/` at the end and upper case. A page can send a permanent redirect itself.
+- A command that checks the pages of an app.
+
+The tests check the text of the responses. How a search engine or a social network reads it was not checked: that needs a public site.
+
 ## Integrations
 
 An integration is a crate of its own. The crate `weave` does not depend on it, and it is not part of a version above.

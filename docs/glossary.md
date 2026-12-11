@@ -10,6 +10,10 @@
 | Static file | A file in the `public` folder of an app. The server serves it from the root of the site. |
 | Development mode | The mode that `weave dev` turns on. Each page gets the script that loads the page again after a build. |
 | Head | The component `Head`. Its children go into the `<head>` element of the document. |
+| Site | The value `Site`: the public URL of a site and the settings that search engines see. |
+| Metadata | The value `Metadata`: the title, the description and the links of one page. Weave writes them into the `<head>`. |
+| Canonical URL | The one URL that stands for a content. A search engine lists it in place of the other URLs of the same content. |
+| Sitemap | The file `/sitemap.xml`. It lists the URLs that a search engine should know. |
 | View | The tree that a page or a component returns. The server renders it to HTML. |
 | Component | A function with `#[component]`. It returns a view and runs only where its caller runs. |
 | Island | A function with `#[island]`. The server renders it, and the browser runs it again to make it interactive. |

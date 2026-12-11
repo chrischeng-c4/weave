@@ -10,7 +10,8 @@ use std::sync::Arc;
 use axum::Router;
 use axum::extract::{Query, RawPathParams};
 use axum::http::header::LOCATION;
-use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, Uri};
+use axum::http::{HeaderMap, HeaderName, HeaderValue, Method, StatusCode, Uri};
+use axum::middleware::map_response;
 use axum::response::{Html, IntoResponse, Response};
 use axum::routing::get;
 use futures_util::FutureExt;
@@ -20,7 +21,10 @@ use weave_view::View;
 use crate::assets;
 use crate::dev;
 use crate::document;
+use crate::metadata::Metadata;
 use crate::page::{Outcome, PageRequest, PageResult};
+use crate::redirect;
+use crate::site::Site;
 
 type PageFuture = Pin<Box<dyn Future<Output = PageResult> + Send>>;
 type Handler = Arc<dyn Fn(PageRequest) -> PageFuture + Send + Sync>;
@@ -48,6 +52,7 @@ pub struct App {
     dev: Option<String>,
     extra: Option<Router>,
     compression: bool,
+    site: Option<Site>,
 }
 
 impl Default for App {
@@ -64,6 +69,7 @@ struct Shared {
     package: Option<String>,
     public_dir: PathBuf,
     dev: Option<String>,
+    site: Option<Site>,
 }
 
 fn folder(variable: &str, default: &str) -> PathBuf {
@@ -86,6 +92,7 @@ impl App {
             dev: None,
             extra: None,
             compression: true,
+            site: None,
         }
     }
 
@@ -182,9 +189,10 @@ impl App {
         self
     }
 
-    /// Adds axum routes of the app, for example an API or a sitemap. A page
-    /// with the same path and method is an error: axum panics in
-    /// [`App::into_router`]. The compression of [`App::compression`] also
+    /// Adds axum routes of the app, for example an API. A page with the same
+    /// path and method is an error: axum panics in [`App::into_router`]. So is
+    /// a route for `/sitemap.xml` or `/robots.txt` when [`Site`] serves that
+    /// file. The compression of [`App::compression`] also
     /// applies to these routes. It does not apply to a route that you add to
     /// the router after [`App::into_router`].
     #[must_use]
@@ -211,6 +219,14 @@ impl App {
         self
     }
 
+    /// Sets the public URL of the site and what search engines see: see
+    /// [`Site`].
+    #[must_use]
+    pub fn site(mut self, site: Site) -> Self {
+        self.site = Some(site);
+        self
+    }
+
     /// Turns on the development mode. Every page gets a small script. The
     /// script loads the page again when the server starts again with another
     /// `build`. `weave dev` sets `WEAVE_DEV_BUILD`, and [`crate::serve`] reads
@@ -222,9 +238,15 @@ impl App {
     }
 
     /// Builds the axum router: one route for each page, the routes of
-    /// [`App::merge`], `/_weave/` for the browser package, then the static
-    /// files, then the 404 page. The compression wraps all of them.
+    /// [`App::merge`], `/sitemap.xml` and `/robots.txt` of [`App::site`],
+    /// `/_weave/` for the browser package, then the static files, then the 404
+    /// page. The compression wraps all of them.
     pub fn into_router(self) -> Router {
+        let hidden = self.site.as_ref().is_some_and(|site| !site.indexable);
+        let files = self.site.as_ref().map(|site| {
+            let pages = self.routes.iter().map(|route| &route.path);
+            site.router(pages.filter(|path| !path.contains('{')).cloned().collect())
+        });
         let shared = Arc::new(Shared {
             layout: self.layout,
             not_found: self.not_found,
@@ -232,6 +254,7 @@ impl App {
             package: self.package,
             public_dir: self.public_dir,
             dev: self.dev.clone(),
+            site: self.site,
         });
         let mut router = Router::new();
         if let Some(build) = self.dev {
@@ -272,7 +295,10 @@ impl App {
         if let Some(extra) = self.extra {
             router = router.merge(extra);
         }
-        let router = router.merge(assets::router(self.package_dir)).fallback(
+        if let Some(files) = files {
+            router = router.merge(files);
+        }
+        let mut router = router.merge(assets::router(self.package_dir)).fallback(
             move |method: Method,
                   Query(query): Query<HashMap<String, String>>,
                   uri: Uri,
@@ -295,12 +321,24 @@ impl App {
                 }
             },
         );
+        if hidden {
+            router = router.layer(map_response(noindex));
+        }
         if self.compression {
             router.layer(CompressionLayer::new())
         } else {
             router
         }
     }
+}
+
+/// For a site that is not indexable: see [`Site::indexable`].
+async fn noindex(mut response: Response) -> Response {
+    response.headers_mut().insert(
+        HeaderName::from_static("x-robots-tag"),
+        HeaderValue::from_static("noindex, nofollow"),
+    );
+    response
 }
 
 fn handler<H, F, R>(page: H) -> Handler
@@ -331,16 +369,31 @@ async fn run(handler: &Handler, request: PageRequest) -> PageResult {
 /// `layouts` go from the outside to the inside, so the last one wraps first.
 ///
 /// The `Head` items are taken after each step, so their order does not depend
-/// on the place of `Head` in a layout: the outer layout is first and the page
-/// is last. The last item of a kind wins, so the page wins over the layouts.
-fn html(mut view: View, layouts: &[Layout], shared: &Shared) -> Html<String> {
-    let mut steps = vec![weave_view::take_head(&mut view)];
+/// on the place of `Head` in a layout: the outer layout is first, then the
+/// metadata and then the page. The last item of a kind wins, so the metadata
+/// wins over the layouts, and a `Head` of the page wins over the metadata.
+fn html(
+    mut view: View,
+    layouts: &[Layout],
+    meta: Option<&Metadata>,
+    path: &str,
+    shared: &Shared,
+) -> Html<String> {
+    let page = weave_view::take_head(&mut view);
+    let mut steps = Vec::with_capacity(layouts.len());
     for layout in layouts.iter().rev() {
         view = layout(view);
         steps.push(weave_view::take_head(&mut view));
     }
-    let head = steps.into_iter().rev().flatten().collect();
+    let mut head: Vec<View> = steps.into_iter().rev().flatten().collect();
+    if let Some(meta) = meta {
+        head.extend(meta.head(shared.site.as_ref(), path));
+    }
+    head.extend(page);
     let rendered = weave_view::render_with_head(view, head);
+    if meta.is_some() && !rendered.html.contains("</head>") {
+        eprintln!("weave: {path}: the document has no <head>, so the metadata is not written");
+    }
     Html(document::page(
         rendered,
         shared.package.as_deref(),
@@ -355,10 +408,27 @@ async fn respond(
     shared: &Shared,
 ) -> Response {
     let again = request.clone();
-    let (outcome, headers) = run(handler, request).await.into_parts();
+    let (outcome, headers, meta) = run(handler, request).await.into_parts();
     match outcome {
-        Outcome::View(view) => with(html(view, layouts, shared).into_response(), &headers),
-        Outcome::Redirect(location) => with(redirect(location), &headers),
+        Outcome::View(view) => {
+            let page = html(view, layouts, meta.as_deref(), &again.path, shared);
+            with(page.into_response(), &headers)
+        }
+        Outcome::Redirect {
+            target,
+            external,
+            permanent,
+        } => {
+            // A `location` header of the page would replace the checked target.
+            if headers.contains_key(LOCATION) {
+                let error = "a redirect cannot also set the `location` header";
+                return failed(again, error, shared).await;
+            }
+            match redirect::response(&target, external, permanent) {
+                Ok(response) => with(response, &headers),
+                Err(error) => failed(again, &error, shared).await,
+            }
+        }
         // A route with a parameter at the root, for example `/{city}`, also
         // matches `/style.css`. When its page has nothing for that name, the
         // static file gets its turn before the 404 page.
@@ -384,13 +454,6 @@ fn with(mut response: Response, headers: &HeaderMap) -> Response {
     response
 }
 
-fn redirect(location: String) -> Response {
-    match HeaderValue::try_from(location) {
-        Ok(location) => (StatusCode::SEE_OTHER, [(LOCATION, location)]).into_response(),
-        Err(_) => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
-    }
-}
-
 /// The page of the app for a status, inside the layout of the app. Only a
 /// view counts: a redirect or an error from this page gives `None`. The
 /// response has the headers of this page.
@@ -400,11 +463,12 @@ async fn special(
     status: StatusCode,
     shared: &Shared,
 ) -> Option<Response> {
-    let (Outcome::View(view), headers) = run(handler?, request).await.into_parts() else {
+    let path = request.path.clone();
+    let (Outcome::View(view), headers, meta) = run(handler?, request).await.into_parts() else {
         return None;
     };
     let layouts: Vec<Layout> = shared.layout.into_iter().collect();
-    let page = html(view, &layouts, shared);
+    let page = html(view, &layouts, meta.as_deref(), &path, shared);
     Some(with((status, page).into_response(), &headers))
 }
 

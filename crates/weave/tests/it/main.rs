@@ -13,7 +13,10 @@ use axum::http::header::{
 use axum::http::{HeaderMap, Request, StatusCode};
 use http_body_util::BodyExt;
 use tower::ServiceExt;
-use weave::{App, Head, HeadProps, PageRequest, PageResult, View, view};
+use weave::{
+    App, Head, HeadProps, Metadata, PageRequest, PageResult, Robots, Site, Sitemap, SitemapEntry,
+    View, view,
+};
 
 async fn send(app: App, path: &str) -> (StatusCode, HeaderMap, String) {
     let request = Request::builder()
@@ -70,9 +73,9 @@ fn text(headers: &HeaderMap, name: axum::http::HeaderName) -> &str {
         .map_or("", |value| value.to_str().expect("the header is text"))
 }
 
-/// The example app `guide`, with its own `public` folder.
+/// The example app `guide`, with its site and its own `public` folder.
 fn guide() -> App {
-    guide::app().public_dir(concat!(
+    guide::app().site(guide::site::site()).public_dir(concat!(
         env!("CARGO_MANIFEST_DIR"),
         "/../../examples/guide/public"
     ))
@@ -161,6 +164,513 @@ async fn page_can_redirect_and_refuse() {
     assert_eq!(body, "<!DOCTYPE html><p>new</p>");
     let (status, _) = get_from(app(), "/item/other").await;
     assert_eq!(status, StatusCode::NOT_FOUND);
+}
+
+/// An app whose page at `/` redirects to the `to` of the query.
+fn redirects() -> App {
+    fn target(request: &PageRequest) -> String {
+        request.query("to").unwrap_or_default().to_owned()
+    }
+    App::new()
+        .route("/", |request: PageRequest| async move {
+            PageResult::Redirect(target(&request))
+        })
+        .route("/external", |request: PageRequest| async move {
+            PageResult::ExternalRedirect(target(&request))
+        })
+}
+
+#[tokio::test]
+async fn redirect_stays_on_the_site() {
+    // The query is percent-encoded, so the page gets the raw characters.
+    for to in [
+        "%2F%2Fevil.example",
+        "%2F%5Cevil.example",
+        "%5C%5Cevil.example",
+        "%2F%09%2Fevil.example",
+        "%2Fa%0D%0Ab",
+        "https%3A%2F%2Fevil.example",
+        "javascript%3Aalert(1)",
+        "%20%2F%2Fevil.example",
+        "docs",
+        "",
+    ] {
+        let (status, headers, _) = send(redirects(), &format!("/?to={to}")).await;
+        assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR, "{to}");
+        assert!(!headers.contains_key(LOCATION), "{to}");
+    }
+    for (to, location) in [
+        ("%2F", "/"),
+        ("%2Fdocs%3Fa%3D1%23b", "/docs?a=1#b"),
+        // Text outside ASCII is encoded, and encoded text does not change.
+        ("%2F%E5%8F%B0%E5%8C%97%20a", "/%E5%8F%B0%E5%8C%97%20a"),
+        ("%2F%252F%252Fx", "/%2F%2Fx"),
+    ] {
+        let (status, headers, _) = send(redirects(), &format!("/?to={to}")).await;
+        assert_eq!(status, StatusCode::SEE_OTHER, "{to}");
+        assert_eq!(headers[LOCATION], location, "{to}");
+    }
+}
+
+#[tokio::test]
+async fn external_redirect_takes_only_http_urls() {
+    for to in ["https%3A%2F%2Fexample.com%2Fa", "HTTP%3A%2F%2Fexample.com"] {
+        let (status, headers, _) = send(redirects(), &format!("/external?to={to}")).await;
+        assert_eq!(status, StatusCode::SEE_OTHER, "{to}");
+        assert!(text(&headers, LOCATION).contains("example.com"), "{to}");
+    }
+    for to in [
+        "%2Fdocs",
+        "%2F%2Fexample.com",
+        "javascript%3Aalert(1)",
+        "https%3A%2F%2F",
+        "https%3A%2F%2F%2Fexample.com",
+        "https%3A%2F%2Fexample.com%5C%40evil.example",
+        "https%3A%2F%2Fexample.com%0Ax",
+    ] {
+        let (status, headers, _) = send(redirects(), &format!("/external?to={to}")).await;
+        assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR, "{to}");
+        assert!(!headers.contains_key(LOCATION), "{to}");
+    }
+}
+
+#[tokio::test]
+async fn permanent_redirect_is_308() {
+    async fn page(request: PageRequest) -> PageResult {
+        match request.param("kind") {
+            // The order of `permanent` and `header` does not matter.
+            Some("first") => PageResult::Redirect("/new".to_owned())
+                .permanent()
+                .header("cache-control", "no-store"),
+            Some("last") => PageResult::Redirect("/new".to_owned())
+                .header("cache-control", "no-store")
+                .permanent(),
+            Some("away") => {
+                PageResult::ExternalRedirect("https://example.com/".to_owned()).permanent()
+            }
+            _ => PageResult::from(view! { <p>"Text"</p> }).permanent(),
+        }
+    }
+    let app = || App::new().route("/{kind}", page);
+    for path in ["/first", "/last"] {
+        let (status, headers, _) = send(app(), path).await;
+        assert_eq!(status, StatusCode::PERMANENT_REDIRECT, "{path}");
+        assert_eq!(headers[LOCATION], "/new", "{path}");
+        assert_eq!(headers[CACHE_CONTROL], "no-store", "{path}");
+    }
+    let (status, _) = get_from(app(), "/away").await;
+    assert_eq!(status, StatusCode::PERMANENT_REDIRECT);
+    let (status, _) = get_from(app(), "/view").await;
+    assert_eq!(status, StatusCode::OK);
+}
+
+#[tokio::test]
+async fn redirect_location_cannot_be_replaced() {
+    async fn page(_request: PageRequest) -> PageResult {
+        PageResult::Redirect("/here".to_owned()).header("location", "https://evil.example/")
+    }
+    let (status, headers, _) = send(App::new().route("/", page), "/").await;
+    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
+    assert!(!headers.contains_key(LOCATION));
+}
+
+fn document(page: View) -> View {
+    view! {
+        <html lang="en">
+            <head><meta charset="utf-8"/><title>"Layout"</title></head>
+            <body>{page}</body>
+        </html>
+    }
+}
+
+fn site() -> Site {
+    Site::new("https://example.com").expect("the URL is an origin")
+}
+
+#[test]
+fn site_url_must_be_an_origin() {
+    for url in [
+        "https://example.com",
+        "https://example.com/",
+        "http://localhost:3000",
+        "HTTPS://[::1]:8080",
+    ] {
+        assert!(Site::new(url).is_ok(), "{url}");
+    }
+    for url in [
+        "",
+        "example.com",
+        "ftp://example.com",
+        "https://",
+        "https://:80",
+        "https://example.com//",
+        "https://example.com/base",
+        "https://example.com?a=1",
+        "https://example.com#a",
+        "https://user@example.com",
+        "https://exa mple.com",
+        "https://example.com\n",
+        "https://evil.example\\@example.com",
+    ] {
+        let error = Site::new(url).err().map(|error| error.to_string());
+        assert!(error.is_some_and(|text| text.contains("origin")), "{url:?}");
+    }
+}
+
+#[tokio::test]
+async fn metadata_writes_the_head() {
+    async fn page(_request: PageRequest) -> PageResult {
+        PageResult::from(view! { <p>"Text"</p> }).meta(
+            Metadata::new("台北")
+                .description("Where to stay.")
+                .canonical("/city/台北")
+                .alternate("en", "/en/city/taipei")
+                .alternate("x-default", "https://example.org/a b")
+                .image("/og/taipei.png"),
+        )
+    }
+    async fn hidden(_request: PageRequest) -> PageResult {
+        PageResult::from(view! { <p>"Text"</p> })
+            .meta(Metadata::new("First"))
+            .meta(
+                Metadata::new("Hidden")
+                    .title_template("%s, hidden")
+                    .noindex()
+                    .nofollow(),
+            )
+    }
+    async fn missing(_request: PageRequest) -> PageResult {
+        PageResult::from(view! { <p>"No page"</p> }).meta(Metadata::new("Not found"))
+    }
+    let app = || {
+        App::new()
+            .layout(document)
+            .route("/", page)
+            .route("/hidden", hidden)
+            .not_found(missing)
+            .site(site().name("Stays").title_template("%s | Stays"))
+    };
+    let (_, body) = get_from(app(), "/").await;
+    for item in [
+        "<meta charset=\"utf-8\"><title>台北 | Stays</title>",
+        "<meta name=\"description\" content=\"Where to stay.\">",
+        "<meta property=\"og:title\" content=\"台北\">",
+        "<meta property=\"og:description\" content=\"Where to stay.\">",
+        "<meta property=\"og:type\" content=\"website\">",
+        "<meta property=\"og:url\" content=\"https://example.com/city/%E5%8F%B0%E5%8C%97\">",
+        "<meta property=\"og:site_name\" content=\"Stays\">",
+        "<meta property=\"og:image\" content=\"https://example.com/og/taipei.png\">",
+        "<meta name=\"twitter:card\" content=\"summary_large_image\">",
+        "<link rel=\"canonical\" href=\"https://example.com/city/%E5%8F%B0%E5%8C%97\">",
+        "<link rel=\"alternate\" hreflang=\"en\" href=\"https://example.com/en/city/taipei\">",
+        "<link rel=\"alternate\" hreflang=\"x-default\" href=\"https://example.org/a%20b\">",
+    ] {
+        assert!(body.contains(item), "{item}: {body}");
+    }
+    assert!(!body.contains("name=\"robots\""), "{body}");
+    assert!(!body.contains("Layout"), "{body}");
+
+    // The second call wins, and its title form replaces the form of the site.
+    let (_, body) = get_from(app(), "/hidden").await;
+    assert!(body.contains("<title>Hidden, hidden</title>"), "{body}");
+    assert!(
+        body.contains("<meta name=\"robots\" content=\"noindex, nofollow\">"),
+        "{body}"
+    );
+    assert!(body.contains("content=\"summary\""), "{body}");
+
+    let (status, body) = get_from(app(), "/nope").await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert!(body.contains("<title>Not found | Stays</title>"), "{body}");
+
+    // The URL of the site does not come from the request.
+    let (_, _, body) = fetch(app(), "/", &[("host", "evil.example")]).await;
+    assert!(!String::from_utf8_lossy(&body).contains("evil.example"));
+}
+
+#[tokio::test]
+async fn hand_written_head_wins_over_metadata() {
+    async fn page(_request: PageRequest) -> PageResult {
+        let view = view! {
+            <Head>
+                <title>"By hand"</title>
+                <link rel="alternate" hreflang="EN" href="https://example.com/by-hand"/>
+                <link rel="alternate" type="application/rss+xml" hreflang="en" href="/feed"/>
+            </Head>
+            <p>"Text"</p>
+        };
+        PageResult::from(view).meta(
+            Metadata::new("From metadata")
+                .description("Kept.")
+                .alternate("en", "/en"),
+        )
+    }
+    let app = App::new().layout(document).route("/", page).site(site());
+    let (_, body) = get_from(app, "/").await;
+    assert_eq!(body.matches("<title>").count(), 1, "{body}");
+    assert!(body.contains("<title>By hand</title>"), "{body}");
+    assert!(body.contains("content=\"Kept.\""), "{body}");
+    assert!(
+        body.contains("href=\"https://example.com/by-hand\""),
+        "{body}"
+    );
+    assert!(!body.contains("href=\"https://example.com/en\""), "{body}");
+    // A feed has a type, so it stays next to the page of the same language.
+    assert!(body.contains("href=\"/feed\""), "{body}");
+}
+
+#[tokio::test]
+async fn metadata_without_a_site_writes_no_relative_urls() {
+    async fn page(_request: PageRequest) -> PageResult {
+        PageResult::from(view! { <p>"Text"</p> }).meta(
+            Metadata::new("Title")
+                .canonical("/a")
+                .image("picture.png")
+                .alternate("en", "//example.org/en")
+                .alternate("de", "https://example.org/de"),
+        )
+    }
+    let app = App::new().layout(document).route("/", page);
+    let (_, body) = get_from(app, "/").await;
+    assert!(body.contains("<title>Title</title>"), "{body}");
+    for part in [
+        "canonical",
+        "og:url",
+        "og:image",
+        "picture",
+        "hreflang=\"en\"",
+    ] {
+        assert!(!body.contains(part), "{part}: {body}");
+    }
+    assert!(body.contains("href=\"https://example.org/de\""), "{body}");
+
+    // A document without `<head>` has no place for the metadata.
+    let (status, body) = get_from(App::new().route("/", page), "/").await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body, "<!DOCTYPE html><p>Text</p>");
+}
+
+#[tokio::test]
+async fn metadata_text_is_escaped() {
+    async fn page(request: PageRequest) -> PageResult {
+        let text = request.query("text").unwrap_or_default().to_owned();
+        PageResult::from(view! { <p>"Text"</p> }).meta(
+            Metadata::new(text.clone())
+                .description(text.clone())
+                .alternate(text.clone(), "/a")
+                .canonical(format!("/{text}")),
+        )
+    }
+    let app = App::new().layout(document).route("/", page).site(site());
+    let path = "/?text=%22%3E%3C%2Ftitle%3E%3Cscript%3Ex%3C%2Fscript%3E";
+    let (_, body) = get_from(app, path).await;
+    assert!(!body.contains("<script"), "{body}");
+    assert!(!body.contains("content=\"\">"), "{body}");
+    assert_eq!(body.matches("</title>").count(), 1, "{body}");
+}
+
+#[tokio::test]
+async fn site_that_is_not_indexable_says_noindex_everywhere() {
+    let dir = std::env::temp_dir().join(format!("weave-it-noindex-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("the folder can be made");
+    std::fs::write(dir.join("a.txt"), "a").expect("the file can be written");
+    let app = |site: Site| {
+        let api = axum::Router::new().route("/api", axum::routing::get(|| async { "api" }));
+        App::new()
+            .route("/", |_request: PageRequest| async {
+                PageResult::from(view! { <p>"Home"</p> }).header("x-robots-tag", "all")
+            })
+            .merge(api)
+            .public_dir(&dir)
+            .site(site)
+    };
+    for path in ["/", "/nope", "/a.txt", "/api"] {
+        let (_, headers, _) = send(app(site().indexable(false)), path).await;
+        let values: Vec<_> = headers.get_all("x-robots-tag").iter().collect();
+        assert_eq!(values, ["noindex, nofollow"], "{path}");
+    }
+    let (_, headers, _) = send(app(site()), "/a.txt").await;
+    assert!(!headers.contains_key("x-robots-tag"));
+    // The crawler may still fetch the pages, so that it sees the header.
+    let hidden = site().indexable(false).robots(Robots::new());
+    let (_, headers, body) = send(app(hidden), "/robots.txt").await;
+    assert_eq!(body, "User-agent: *\nDisallow:\n");
+    assert_eq!(
+        text(&headers, "x-robots-tag".parse().expect("a header name")),
+        "noindex, nofollow"
+    );
+    std::fs::remove_dir_all(&dir).expect("the folder can be removed");
+}
+
+/// An app with three static pages and one page with a parameter.
+fn listed(sitemap: Sitemap) -> App {
+    async fn page(_request: PageRequest) -> View {
+        view! { <p>"Text"</p> }
+    }
+    App::new()
+        .route("/", page)
+        .route("/about", page)
+        .route("/search", page)
+        .route("/{city}", page)
+        .site(site().sitemap(sitemap))
+}
+
+#[tokio::test]
+async fn sitemap_lists_static_pages_and_entries() {
+    async fn cities() -> Result<Vec<SitemapEntry>, String> {
+        Ok(vec![
+            SitemapEntry::new("/台北 a&b'c")
+                .lastmod("2026-01-31")
+                .alternate("en", "/en/taipei")
+                .alternate("de", "https://example.org/taipei")
+                .alternate("fr", "taipei"),
+            SitemapEntry::new("/about").lastmod("2026-02-01"),
+            SitemapEntry::new("/search"),
+            SitemapEntry::new("https://evil.example/"),
+            SitemapEntry::new("//evil.example/"),
+            SitemapEntry::new(format!("/{}", "a".repeat(2_100))),
+        ])
+    }
+    let app = || {
+        listed(
+            Sitemap::new()
+                .static_pages()
+                .exclude(&["/search"])
+                .entries(cities),
+        )
+    };
+    let (status, headers, body) = send(app(), "/sitemap.xml").await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(headers[CONTENT_TYPE], "application/xml; charset=utf-8");
+    assert!(body.starts_with("<?xml "), "{body}");
+    assert_eq!(body.matches("<url>").count(), 3, "{body}");
+    for item in [
+        "<url><loc>https://example.com/</loc></url>",
+        "<url><loc>https://example.com/about</loc><lastmod>2026-02-01</lastmod></url>",
+        "<loc>https://example.com/%E5%8F%B0%E5%8C%97%20a&amp;b&apos;c</loc>",
+        "<xhtml:link rel=\"alternate\" hreflang=\"en\" href=\"https://example.com/en/taipei\"/>",
+        "hreflang=\"de\" href=\"https://example.org/taipei\"",
+    ] {
+        assert!(body.contains(item), "{item}: {body}");
+    }
+    for part in ["search", "evil", "{city}", "hreflang=\"fr\"", "aaaa"] {
+        assert!(!body.contains(part), "{part}: {body}");
+    }
+    let (_, one) = get_from(app(), "/sitemap.xml?page=1").await;
+    assert_eq!(one, body);
+    for path in [
+        "/sitemap.xml?page=2",
+        "/sitemap.xml?page=0",
+        "/sitemap.xml?page=x",
+    ] {
+        let (status, _) = get_from(app(), path).await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{path}");
+    }
+    // Without `static_pages`, only the entries are listed.
+    let (_, body) = get_from(listed(Sitemap::new()), "/sitemap.xml").await;
+    assert!(!body.contains("<url>"), "{body}");
+}
+
+#[tokio::test]
+async fn large_sitemap_becomes_an_index() {
+    async fn many() -> Result<Vec<SitemapEntry>, String> {
+        Ok((0..50_001)
+            .map(|n| SitemapEntry::new(format!("/p/{n}")))
+            .collect())
+    }
+    let app = || listed(Sitemap::new().entries(many));
+    let (_, body) = get_from(app(), "/sitemap.xml").await;
+    assert!(body.contains("<sitemapindex "), "{body}");
+    assert!(
+        body.contains("<loc>https://example.com/sitemap.xml?page=2</loc>"),
+        "{body}"
+    );
+    assert!(!body.contains("page=3"), "{body}");
+    let (_, first) = get_from(app(), "/sitemap.xml?page=1").await;
+    assert_eq!(first.matches("<url>").count(), 50_000);
+    let (_, second) = get_from(app(), "/sitemap.xml?page=2").await;
+    assert_eq!(second.matches("<url>").count(), 1);
+    assert!(second.contains("/p/50000</loc>"), "{second}");
+}
+
+#[tokio::test]
+async fn sitemap_error_does_not_leak() {
+    async fn fails() -> Result<Vec<SitemapEntry>, String> {
+        Err("secret detail".to_owned())
+    }
+    async fn panics() -> Result<Vec<SitemapEntry>, String> {
+        let entries: Vec<SitemapEntry> = Vec::new();
+        assert!(!entries.is_empty(), "secret panic");
+        Ok(entries)
+    }
+    for sitemap in [
+        Sitemap::new().entries(fails),
+        Sitemap::new().entries(panics),
+    ] {
+        let (status, body) = get_from(listed(sitemap), "/sitemap.xml").await;
+        assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
+        assert_eq!(body, "");
+    }
+}
+
+#[tokio::test]
+async fn robots_txt_has_the_rules_and_the_sitemap() {
+    let robots = Robots::new()
+        .disallow("/search")
+        .allow("/search/help")
+        .disallow("/a\nSitemap: https://evil.example/")
+        .disallow("/a#b");
+    let app = |site: Site| {
+        App::new()
+            .route("/{page}", |_request: PageRequest| async {
+                PageResult::NotFound
+            })
+            .site(site)
+    };
+    let (status, headers, body) = send(
+        app(site().robots(robots.clone()).sitemap(Sitemap::new())),
+        "/robots.txt",
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(headers[CONTENT_TYPE], "text/plain; charset=utf-8");
+    assert_eq!(
+        body,
+        "User-agent: *\nDisallow: /search\nAllow: /search/help\n\n\
+         Sitemap: https://example.com/sitemap.xml\n"
+    );
+    let (_, body) = get_from(app(site().robots(robots)), "/robots.txt").await;
+    assert!(!body.contains("Sitemap"), "{body}");
+}
+
+#[tokio::test]
+async fn public_robots_txt_still_works_without_robots() {
+    let dir = std::env::temp_dir().join(format!("weave-it-robots-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("the folder can be made");
+    std::fs::write(dir.join("robots.txt"), "by hand\n").expect("the file can be written");
+    let app = || App::new().public_dir(&dir).site(site());
+    let (status, body) = get_from(app(), "/robots.txt").await;
+    assert_eq!((status, body.as_str()), (StatusCode::OK, "by hand\n"));
+    let (status, _) = get_from(app(), "/sitemap.xml").await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    std::fs::remove_dir_all(&dir).expect("the folder can be removed");
+}
+
+#[tokio::test]
+async fn guide_has_metadata_a_sitemap_and_robots_txt() {
+    let (_, body) = get_from(guide(), "/").await;
+    assert!(
+        body.contains("<link rel=\"canonical\" href=\"https://example.com/\">"),
+        "{body}"
+    );
+    let (_, body) = get_from(guide(), "/sitemap.xml").await;
+    for path in ["/", "/docs", "/docs/intro", "/docs/routing/catch-all"] {
+        let item = format!("<loc>https://example.com{path}</loc>");
+        assert!(body.contains(&item), "{item}: {body}");
+    }
+    assert_eq!(body.matches("<url>").count(), 4, "{body}");
+    let (_, body) = get_from(guide(), "/robots.txt").await;
+    assert!(body.contains("Disallow: /search\n"), "{body}");
 }
 
 #[tokio::test]

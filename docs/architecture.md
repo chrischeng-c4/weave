@@ -7,7 +7,7 @@ Weave renders pages on the server. Only islands run in the browser.
 
 | Crate | Responsibility |
 |---|---|
-| `weave` | The crate an app depends on. It re-exports the other crates and holds the server: `App`, `PageRequest`, `PageResult`, `serve`. |
+| `weave` | The crate an app depends on. It re-exports the other crates and holds the server: `App`, `PageRequest`, `PageResult`, `serve`, and the SEO types `Site`, `Metadata`, `Sitemap` and `Robots`. |
 | `weave-view` | The `View` tree, HTML escaping and `render`. For `wasm32` it also builds DOM nodes and mounts islands. |
 | `weave-reactive` | Signals, effects and scopes. It has no dependency and runs on one thread. |
 | `weave-macros` | The macros `view!`, `#[component]` and `#[island]`. |
@@ -59,10 +59,11 @@ The examples are `examples/hello` (the smallest app) and `examples/guide` (layou
 ## One request
 
 1. axum matches the path and calls the page function with a `PageRequest`.
-2. The page returns a `PageResult`: a view, a redirect, "not found" or an error. A panic in the page function becomes an error. The result can carry response headers. The server sets them on the response for a view, a redirect and the 404 page.
+2. The page returns a `PageResult`: a view, a redirect, "not found" or an error. A panic in the page function becomes an error. The result can carry response headers. The server sets them on the response for a view, a redirect and the 404 page. It can also carry `Metadata`.
+   A redirect of the site takes only a path, and an external redirect only an `http` or `https` URL. Another target is an error.
 3. The layouts wrap the view, from the folder of the page out to the root.
-4. After the page and after each layout, the server takes the `Head` nodes out of the tree. Their order is: the root layout, the inner layouts, the page.
-5. `weave_view::render_with_head` walks the tree and writes HTML. Text and attribute values are escaped. At the `<head>` element it adds the `Head` items. The last item of a kind replaces the earlier ones, so the page wins over the layouts.
+4. After the page and after each layout, the server takes the `Head` nodes out of the tree. Their order is: the root layout, the inner layouts, the page. The elements of `Metadata` come before the ones of the page.
+5. `weave_view::render_with_head` walks the tree and writes HTML. Text and attribute values are escaped. At the `<head>` element it adds the `Head` items. The last item of a kind replaces the earlier ones, so the page wins over the metadata and the layouts. A document without `<head>` cannot hold the metadata, and the server says so on the standard error stream.
 6. At an island node the renderer opens a scope, runs the island function, writes
    `<weave-island data-name="…" data-props="…">` around its HTML, and disposes the scope.
 7. If the page has an island, the server adds one `<script type="module">` before `</body>`. If not, the page has no script.
@@ -77,7 +78,11 @@ A file of the browser package and a file of the `public` folder have a weak `eta
 
 The routes of `App::merge` are axum routes of the app. They are beside the pages.
 
-One layer wraps the whole router: `tower_http::compression::CompressionLayer`. It compresses a response with Brotli or gzip when the request accepts it, and it sends `vary: accept-encoding`. It leaves images (not SVG), event streams and small responses as they are, so the event stream of the development mode is not compressed. `App::compression(false)` leaves the layer out.
+`App::site` can add two more routes. `/sitemap.xml` collects its URLs for each request: the pages without a parameter, then the entries of the app. `/robots.txt` is a text that the server makes one time. Weave takes the public URL of the site only from `Site`, never from the request.
+
+For a site that is not indexable, a layer sets `x-robots-tag: noindex, nofollow` on every response.
+
+Another layer wraps the whole router: `tower_http::compression::CompressionLayer`. It compresses a response with Brotli or gzip when the request accepts it, and it sends `vary: accept-encoding`. It leaves images (not SVG), event streams and small responses as they are, so the event stream of the development mode is not compressed. `App::compression(false)` leaves the layer out.
 
 For "not found" from a page the server also looks for the file in the `public` folder, then the answer is the same 404 page. So `/style.css` reaches the file when a route such as `/{city}` matches it first.
 For an error the server writes the message to the standard error stream. The answer is `_error.rs` inside the root layout, or a built-in page, with the status 500. The message does not go to the browser.

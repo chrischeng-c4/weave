@@ -15,8 +15,9 @@ pub struct HeadProps {
 /// A page, a layout or a component uses it: `<Head><title>"About"</title></Head>`.
 /// An element replaces an element of the same kind that came before it:
 /// `<title>`, `<base>`, `<meta>` with the same `name`, `property` or
-/// `http-equiv`, `<meta charset>` and `<link rel="canonical">`. All other
-/// elements are added. An `<html>` element in it gives its attributes to the
+/// `http-equiv`, `<meta charset>`, `<link rel="canonical">` and
+/// `<link rel="alternate">` with the same `hreflang`, `type` and `media`. All
+/// other elements are added. An `<html>` element in it gives its attributes to the
 /// `<html>` element of the document, for example `<html lang="de"/>`.
 ///
 /// The document must have a `<head>` element, usually from the root layout.
@@ -108,9 +109,21 @@ fn key(view: &View) -> Option<String> {
                 .iter()
                 .find_map(|name| Some(format!("meta {name} {}", attr(element, name)?)))
         }
-        "link" => attr(element, "rel")
-            .is_some_and(|rel| rel.eq_ignore_ascii_case("canonical"))
-            .then(|| "link canonical".to_owned()),
+        "link" => {
+            let rel = attr(element, "rel")?;
+            if rel.eq_ignore_ascii_case("canonical") {
+                return Some("link canonical".to_owned());
+            }
+            if !rel.eq_ignore_ascii_case("alternate") {
+                return None;
+            }
+            // One URL for each language. A feed has a `type`, so it does not
+            // take the place of a page.
+            let language = attr(element, "hreflang")?.to_ascii_lowercase();
+            let kind = attr(element, "type").unwrap_or_default();
+            let media = attr(element, "media").unwrap_or_default();
+            Some(format!("link alternate {language} {kind} {media}"))
+        }
         _ => None,
     }
 }
