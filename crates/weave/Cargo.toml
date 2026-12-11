@@ -10,7 +10,15 @@ repository.workspace = true
 [features]
 default = []
 # The server half of an app: routes, rendering and the HTTP server.
-ssr = ["dep:axum", "dep:futures-util", "dep:percent-encoding", "dep:tokio", "dep:tower-http"]
+ssr = [
+    "dep:axum",
+    "dep:base64",
+    "dep:futures-util",
+    "dep:percent-encoding",
+    "dep:sha2",
+    "dep:tokio",
+    "dep:tower-http",
+]
 # The browser half of an app. The code is selected by the wasm32 target; the
 # feature exists so an app can name the build.
 hydrate = []
@@ -21,8 +29,10 @@ weave-macros = { workspace = true }
 weave-reactive = { workspace = true }
 weave-view = { workspace = true }
 axum = { workspace = true, optional = true }
+base64 = { workspace = true, optional = true }
 futures-util = { workspace = true, optional = true }
 percent-encoding = { workspace = true, optional = true }
+sha2 = { workspace = true, optional = true }
 tokio = { workspace = true, optional = true }
 tower-http = { workspace = true, optional = true }
 

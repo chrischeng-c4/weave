@@ -43,7 +43,7 @@ pub use page::{PageRequest, PageResult};
 #[cfg(feature = "ssr")]
 pub use robots::Robots;
 #[cfg(feature = "ssr")]
-pub use security::Security;
+pub use security::{Csp, Security};
 #[cfg(feature = "ssr")]
 pub use serve::serve;
 #[cfg(feature = "ssr")]

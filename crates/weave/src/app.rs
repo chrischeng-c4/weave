@@ -9,7 +9,7 @@ use std::sync::Arc;
 
 use axum::Router;
 use axum::extract::{Query, RawPathParams};
-use axum::http::header::LOCATION;
+use axum::http::header::{CONTENT_SECURITY_POLICY, CONTENT_SECURITY_POLICY_REPORT_ONLY, LOCATION};
 use axum::http::{HeaderMap, HeaderName, HeaderValue, Method, StatusCode, Uri};
 use axum::middleware::map_response;
 use axum::response::{Html, IntoResponse, Response};
@@ -20,7 +20,7 @@ use weave_view::View;
 
 use crate::assets;
 use crate::dev;
-use crate::document;
+use crate::document::{self, Document};
 use crate::metadata::Metadata;
 use crate::page::{Outcome, PageRequest, PageResult};
 use crate::redirect;
@@ -72,6 +72,7 @@ struct Shared {
     public_dir: PathBuf,
     dev: Option<String>,
     site: Option<Site>,
+    security: Arc<Security>,
 }
 
 fn folder(variable: &str, default: &str) -> PathBuf {
@@ -258,6 +259,7 @@ impl App {
             let pages = self.routes.iter().map(|route| &route.path);
             site.router(pages.filter(|path| !path.contains('{')).cloned().collect())
         });
+        let security = Arc::new(self.security);
         let shared = Arc::new(Shared {
             layout: self.layout,
             not_found: self.not_found,
@@ -266,6 +268,7 @@ impl App {
             public_dir: self.public_dir,
             dev: self.dev.clone(),
             site: self.site,
+            security: Arc::clone(&security),
         });
         let mut router = Router::new();
         if let Some(build) = self.dev {
@@ -335,7 +338,6 @@ impl App {
         if hidden {
             router = router.layer(map_response(noindex));
         }
-        let security = Arc::new(self.security);
         router = router.layer(map_response(move |mut response: Response| {
             let security = Arc::clone(&security);
             async move {
@@ -397,7 +399,7 @@ fn html(
     meta: Option<&Metadata>,
     path: &str,
     shared: &Shared,
-) -> Html<String> {
+) -> Document {
     let page = weave_view::take_head(&mut view);
     let mut steps = Vec::with_capacity(layouts.len());
     for layout in layouts.iter().rev() {
@@ -413,11 +415,29 @@ fn html(
     if meta.is_some() && !rendered.html.contains("</head>") {
         eprintln!("weave: {path}: the document has no <head>, so the metadata is not written");
     }
-    Html(document::page(
-        rendered,
-        shared.package.as_deref(),
-        shared.dev.as_deref(),
-    ))
+    document::page(rendered, shared.package.as_deref(), shared.dev.as_deref())
+}
+
+/// The response for a document: its content security policy, then the headers
+/// of the page. A page that sets a policy header gets no policy of weave.
+fn answer(
+    status: StatusCode,
+    document: Document,
+    headers: &HeaderMap,
+    shared: &Shared,
+) -> Response {
+    let own = headers.contains_key(CONTENT_SECURITY_POLICY)
+        || headers.contains_key(CONTENT_SECURITY_POLICY_REPORT_ONLY);
+    let policy = if own {
+        None
+    } else {
+        shared.security.policy(&document)
+    };
+    let mut response = (status, Html(document.html)).into_response();
+    if let Some((name, value)) = policy {
+        response.headers_mut().insert(name, value);
+    }
+    with(response, headers)
 }
 
 async fn respond(
@@ -431,7 +451,7 @@ async fn respond(
     match outcome {
         Outcome::View(view) => {
             let page = html(view, layouts, meta.as_deref(), &again.path, shared);
-            with(page.into_response(), &headers)
+            answer(StatusCode::OK, page, &headers, shared)
         }
         Outcome::Redirect {
             target,
@@ -488,7 +508,7 @@ async fn special(
     };
     let layouts: Vec<Layout> = shared.layout.into_iter().collect();
     let page = html(view, &layouts, meta.as_deref(), &path, shared);
-    Some(with((status, page).into_response(), &headers))
+    Some(answer(status, page, &headers, shared))
 }
 
 async fn not_found(request: PageRequest, shared: &Shared) -> Response {
@@ -497,7 +517,7 @@ async fn not_found(request: PageRequest, shared: &Shared) -> Response {
         Some(page) => page,
         None => {
             let page = document::plain(document::NOT_FOUND, shared.dev.as_deref());
-            (StatusCode::NOT_FOUND, Html(page)).into_response()
+            answer(status, page, &HeaderMap::new(), shared)
         }
     }
 }
@@ -511,7 +531,7 @@ async fn failed(request: PageRequest, error: &str, shared: &Shared) -> Response 
         Some(page) => page,
         None => {
             let page = document::plain(document::ERROR, shared.dev.as_deref());
-            (StatusCode::INTERNAL_SERVER_ERROR, Html(page)).into_response()
+            answer(status, page, &HeaderMap::new(), shared)
         }
     }
 }

@@ -13,11 +13,19 @@ const VOID: &[&str] = &[
 ];
 
 /// The result of [`render`].
+#[non_exhaustive]
 pub struct Rendered {
     /// The HTML.
     pub html: String,
     /// The number of islands in the HTML. The server adds the script only when it is not zero.
     pub islands: usize,
+    /// The text of each `<script>` that the browser runs from the page: no
+    /// `src`, and a JavaScript type, `module`, `importmap` or
+    /// `speculationrules`. It is the text as it is in [`Rendered::html`]. A
+    /// content security policy needs a hash of each one.
+    pub scripts: Vec<String>,
+    /// The text of each `<style>`, as it is in [`Rendered::html`].
+    pub styles: Vec<String>,
 }
 
 /// Renders a view to HTML.
@@ -45,6 +53,8 @@ pub fn render_with_head(view: View, head: Vec<View>) -> Rendered {
         rendered: Rendered {
             html: String::new(),
             islands: 0,
+            scripts: Vec::new(),
+            styles: Vec::new(),
         },
     };
     write(view, &mut state, Text::Escaped);
@@ -98,6 +108,28 @@ fn write(view: View, state: &mut State, text: Text) {
     }
 }
 
+/// Whether a content security policy checks a `<script>` of this `type`.
+/// A data block, for example `application/ld+json`, does not run.
+fn is_script_type(kind: &str) -> bool {
+    let kind = kind.trim_ascii().to_ascii_lowercase();
+    matches!(
+        kind.as_str(),
+        "" | "module"
+            | "importmap"
+            | "speculationrules"
+            | "text/javascript"
+            | "application/javascript"
+            | "application/ecmascript"
+            | "application/x-javascript"
+            | "application/x-ecmascript"
+            | "text/ecmascript"
+            | "text/jscript"
+            | "text/livescript"
+            | "text/x-javascript"
+            | "text/x-ecmascript"
+    )
+}
+
 fn write_text(content: &str, out: &mut Rendered, text: Text) {
     match text {
         Text::Escaped => escape::text(content, &mut out.html),
@@ -131,6 +163,9 @@ fn write_element(mut element: Element, state: &mut State) {
     let tag = element.tag;
     out.html.push('<');
     out.html.push_str(&tag);
+    // For `<script>`: whether the browser takes its code from the page.
+    let mut external = false;
+    let mut runs = true;
     for (name, value) in element.attrs {
         if !escape::is_name(&name) {
             continue;
@@ -141,6 +176,12 @@ fn write_element(mut element: Element, state: &mut State) {
             AttrValue::Text(text) => Some(text.into_owned()),
             AttrValue::Dynamic(text) => Some(text()),
         };
+        if name.eq_ignore_ascii_case("src") {
+            external = true;
+        }
+        if name.eq_ignore_ascii_case("type") {
+            runs = value.as_deref().is_none_or(is_script_type);
+        }
         out.html.push(' ');
         out.html.push_str(&name);
         if let Some(value) = value {
@@ -158,8 +199,18 @@ fn write_element(mut element: Element, state: &mut State) {
         "style" => Text::Raw,
         _ => Text::Escaped,
     };
+    let start = state.rendered.html.len();
     for child in element.children {
         write(child, state, text);
+    }
+    let out = &mut state.rendered;
+    let content = &out.html[start..];
+    if !content.is_empty() {
+        match text {
+            Text::Script if runs && !external => out.scripts.push(content.to_owned()),
+            Text::Raw => out.styles.push(content.to_owned()),
+            _ => {}
+        }
     }
     state.rendered.html.push_str("</");
     state.rendered.html.push_str(&tag);
