@@ -22,5 +22,7 @@
 | Effect | A function that runs again when a signal it read changes. |
 | Scope | The owner of signals and effects. When it is disposed, they are removed. |
 | Mount | The step in the browser that builds the DOM nodes of an island and attaches its events. |
+| Content security policy | A response header that says which scripts, styles and other files a browser may use for a page. Weave builds it from `Csp`. |
+| Inline hash | The SHA-256 of the text of a script or a `<style>` in a page. The policy lists it, so the browser accepts that text and no other. |
 | App Check token | A JSON Web Token that Firebase App Check gives to a browser that runs the real app. The browser sends it in the header `x-firebase-appcheck`, and `weave-firebase` checks it on the server. |
 | Package folder | The folder that holds the `.wasm` file and its JavaScript loader. The server serves it below `/_weave/`. |

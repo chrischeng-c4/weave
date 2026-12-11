@@ -147,13 +147,29 @@ Not done:
 
 The tests check the text of the responses. How a search engine or a social network reads it was not checked: that needs a public site.
 
+## Security
+
+This was done ahead of the versions above.
+
+Done: security headers on every response, HSTS and a content security policy that the app turns on, and a time limit for page functions.
+[ADR 0005](adr/0005-security-headers.md) gives the design.
+
+Not done:
+
+- A nonce, and a `Csp` value for one page.
+- A time limit for reading a request in `weave::serve`, and rate limits. A proxy in front of the server gives both.
+- Protection against cross-site requests. It comes with the form actions of v0.3.
+- Limits for the size of a form body, also with v0.3.
+
+The security check of v1.0 is a separate item.
+
 ## Integrations
 
 An integration is a crate of its own. The crate `weave` does not depend on it, and it is not part of a version above.
 
 | Crate | State |
 |---|---|
-| `weave-firebase` | Done: the script for Google Analytics and App Check, the check of App Check tokens on axum routes, and the token for islands. Not done: replay protection, App Check for pages, a nonce for the script, Firebase Auth, Firestore and Firebase Hosting. The path with a real Firebase project has no automatic test. |
+| `weave-firebase` | Done: the script for Google Analytics and App Check, the check of App Check tokens on axum routes, and the token for islands. Not done: replay protection, App Check for pages, Firebase Auth, Firestore and Firebase Hosting. The path with a real Firebase project has no automatic test. |
 
 ## From the "Not in the MVP" list
 

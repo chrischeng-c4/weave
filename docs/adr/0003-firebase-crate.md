@@ -51,7 +51,7 @@ The browser opens a page with a plain `GET`. It cannot add a header to that requ
 
 - A token can be sent again until it expires. Replay protection is not done.
 - The server needs the network to get the keys. With no network at the first check, each token is refused.
-- The app must allow the hosts of Firebase in its content security policy. The README has the list.
+- The app must allow the hosts of Firebase in its content security policy. The README has the list. With `Csp`, weave adds the hash of the script ([ADR 0005](0005-security-headers.md)).
 - The SDK version is in the crate. A new version of the SDK needs a new version of the crate, or a call of `Firebase::sdk_version`.
 - The path with a real token has no automatic test: it needs a Firebase project. The tests sign tokens with a key that they make when they run.
 - `weave-firebase` with the feature `ssr` adds `jsonwebtoken`, `reqwest` and a TLS library to the server.
