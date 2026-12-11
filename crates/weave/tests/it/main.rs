@@ -73,9 +73,9 @@ fn text(headers: &HeaderMap, name: axum::http::HeaderName) -> &str {
         .map_or("", |value| value.to_str().expect("the header is text"))
 }
 
-/// The example app `guide`, with its own `public` folder.
+/// The example app `guide`, with its site and its own `public` folder.
 fn guide() -> App {
-    guide::app().public_dir(concat!(
+    guide::app().site(guide::site::site()).public_dir(concat!(
         env!("CARGO_MANIFEST_DIR"),
         "/../../examples/guide/public"
     ))
@@ -654,6 +654,23 @@ async fn public_robots_txt_still_works_without_robots() {
     let (status, _) = get_from(app(), "/sitemap.xml").await;
     assert_eq!(status, StatusCode::NOT_FOUND);
     std::fs::remove_dir_all(&dir).expect("the folder can be removed");
+}
+
+#[tokio::test]
+async fn guide_has_metadata_a_sitemap_and_robots_txt() {
+    let (_, body) = get_from(guide(), "/").await;
+    assert!(
+        body.contains("<link rel=\"canonical\" href=\"https://example.com/\">"),
+        "{body}"
+    );
+    let (_, body) = get_from(guide(), "/sitemap.xml").await;
+    for path in ["/", "/docs", "/docs/intro", "/docs/routing/catch-all"] {
+        let item = format!("<loc>https://example.com{path}</loc>");
+        assert!(body.contains(&item), "{item}: {body}");
+    }
+    assert_eq!(body.matches("<url>").count(), 4, "{body}");
+    let (_, body) = get_from(guide(), "/robots.txt").await;
+    assert!(body.contains("Disallow: /search\n"), "{body}");
 }
 
 #[tokio::test]

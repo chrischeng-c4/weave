@@ -25,7 +25,7 @@ Then open `http://127.0.0.1:3000/`.
 - `/blog/abc` shows the path parameter `abc`.
 - `/counter` has one island. The button counts in the browser.
 
-[`examples/guide`](examples/guide) shows the other features: a layout in a folder, a catch-all route, static files, the 404 page and the error page, a redirect, a query parameter and a component.
+[`examples/guide`](examples/guide) shows the other features: a layout in a folder, a catch-all route, static files, the 404 page and the error page, a redirect, a query parameter, a component, and the metadata, sitemap and `robots.txt` of the [SEO](#seo) section.
 
 `weave dev` builds the app and runs it. It watches `src/`, `public/`, `Cargo.toml` and `build.rs` of the app.
 After a change it builds again, starts the server again, and the browser loads the page again.
@@ -106,7 +106,7 @@ Rules of the routes:
 - A `_layout.rs` in a folder wraps the pages of that folder and of the folders below it. The layout of an outer folder wraps the layout of an inner folder.
 - `[name].rs` takes one part of the path. `[...name].rs` takes the rest of the path, with at least one part. Read both with `request.param("name")`.
 - A page function returns `View`, `PageResult` or `Result<View, E>`. For `Err`, and for a panic, the browser gets the page of `_error.rs` with the status 500. The message goes only to the standard error stream of the server.
-- A page sets a response header with `PageResult::from(view).header("cache-control", "no-store")`. Call `header` again for another header. A view, a redirect and the 404 page send the headers. A static file and the error page do not.
+- A page sets a response header with `PageResult::from(view).header("cache-control", "no-store")`. Call `header` again for another header. A view, a redirect and the 404 page send the headers. A static file and the error page do not. A redirect cannot set `location` this way.
 - `_404.rs` and `_error.rs` are in `src/routes`, not in a folder below it. They have the same `page` function as a route, and the root layout wraps them.
 - A file in `public/` is served from the root of the site. A page has priority over a file. When a route with a parameter matches the path and its page returns `PageResult::NotFound`, the server sends the file. The server does not serve a file with a name that starts with `.`.
 - A static file and a file of the browser package have an `etag`. The tag comes from the size and the modification time of the file. A request with that tag in `if-none-match` gets the status 304 without a body.
@@ -132,7 +132,7 @@ pub async fn page(_request: PageRequest) -> View {
 ```
 
 - `Head` puts its children into the `<head>` element of the root layout. A page, a layout and a component can use it. It does nothing inside an island.
-- These replace an element of the same kind: `<title>`, `<base>`, `<meta charset>`, `<meta>` with the same `name`, `property` or `http-equiv`, and `<link rel="canonical">`. The page wins over a layout, and an inner layout wins over an outer layout. All other elements are added.
+- These replace an element of the same kind: `<title>`, `<base>`, `<meta charset>`, `<meta>` with the same `name`, `property` or `http-equiv`, `<link rel="canonical">`, and `<link rel="alternate">` with the same `hreflang`, `type` and `media`. The page wins over a layout, and an inner layout wins over an outer layout. All other elements are added.
 - `<html>` inside `Head` gives its attributes to the `<html>` element of the document.
 - The text of a `<script>` is not escaped, so JSON-LD keeps its quotes. The renderer writes `</` as `<\/`, so the text cannot close the script.
 
@@ -144,6 +144,82 @@ The server reads these environment variables:
 | `WEAVE_PKG_DIR` | `pkg` | The folder with the browser package. `weave build` prints it. |
 | `WEAVE_PUBLIC_DIR` | `public` | The folder with the static files. `weave dev` sets it to the `public` folder of the app. |
 | `WEAVE_DEV_BUILD` | not set | `weave dev` sets it. Every page then gets the script that loads the page again after a build. Do not set it in production. |
+
+## SEO
+
+Weave gives search engines and share cards what they read. The example is [`examples/guide`](examples/guide).
+
+**The site.** Say where the site is public. Weave never takes that URL from the `host` header of a request.
+
+```rust
+use weave::{Robots, Site, Sitemap};
+
+let site = Site::new("https://example.com")
+    .expect("the URL is an origin")
+    .name("Example")
+    .title_template("%s | Example")
+    .sitemap(Sitemap::new().static_pages().exclude(&["/search"]))
+    .robots(Robots::new().disallow("/search"));
+
+weave::serve(my_app::app().site(site)).await
+```
+
+**Metadata of a page.**
+
+```rust
+use weave::{Metadata, PageRequest, PageResult, view};
+
+pub async fn page(_request: PageRequest) -> PageResult {
+    let page = view! { <h1>"Taipei"</h1> };
+    PageResult::from(page).meta(
+        Metadata::new("Taipei")
+            .description("Where to stay in Taipei.")
+            .canonical("/taipei")
+            .alternate("en", "/taipei")
+            .alternate("zh-Hant", "/zh/taipei")
+            .image("/share/taipei.png"),
+    )
+}
+```
+
+- Weave writes the `<title>`, the description, the canonical URL, the language links, the Open Graph tags and the Twitter card into the `<head>`.
+- A URL is a path of the site or a complete `http` or `https` URL. Weave completes a path with the URL of the site. Without `App::site`, it does not write a path and says so on the standard error stream.
+- The order in the `<head>` is: the layouts, the metadata, the `Head` of the page. So an element that the page writes itself wins.
+- `noindex()` and `nofollow()` write the `robots` meta element.
+- The 404 page and the error page can return metadata. A redirect and `PageResult::NotFound` ignore it.
+
+**Sitemap.** `/sitemap.xml` lists what you ask for:
+
+- `static_pages()` adds every page whose path has no parameter. Without it, no page is added.
+- `entries(function)` adds the URLs that an `async` function returns, as `SitemapEntry` values with `lastmod` and language links. The function runs for each request of the sitemap. If it fails, the status is 500 and the message goes only to the standard error stream.
+- `exclude(&[path])` leaves paths out.
+- Above 50,000 URLs or 50 MB, `/sitemap.xml` is an index, and the URLs are in `/sitemap.xml?page=1` and the pages after it.
+
+**robots.txt.** `Site::robots` serves `/robots.txt` for every crawler, with a `Sitemap:` line when the site has a sitemap. Without it, `public/robots.txt` is served as it is.
+
+**A site that search engines must not list**, for example a test copy: `Site::indexable(false)`.
+Every response then has `x-robots-tag: noindex, nofollow`.
+`robots.txt` does not forbid the pages: a crawler must read a page to see that it may not list it.
+A `noindex` is not access control. Protect a private site with a password.
+
+**Redirects.**
+
+| The page returns | Status | The target |
+|---|---|---|
+| `PageResult::Redirect(path)` | 303 | A path of this site |
+| `PageResult::ExternalRedirect(url)` | 303 | A complete `http` or `https` URL |
+
+- `.permanent()` makes the status 308. Use it when a page has moved for good.
+- A target that breaks the rule gives the error page with the status 500. The value goes to the standard error stream.
+- Characters outside ASCII are percent-encoded.
+
+**Breaking changes.**
+
+- `PageResult::Redirect` takes only a path of this site. Before, it took any text. Use `ExternalRedirect` for another site.
+- A redirect with `.header("location", …)` is now an error.
+- `PageResult` is `#[non_exhaustive]`. A `match` on it needs a `_` arm.
+
+The reasons are in [ADR 0004](docs/adr/0004-seo.md).
 
 ## Firebase
 
@@ -238,6 +314,7 @@ The reasons are in [ADR 0003](docs/adr/0003-firebase-crate.md).
 - Middleware. Use `App::into_router` and add axum layers yourself.
 - Asset names with a content hash, `cache-control` for static files, and `last-modified`.
 - `weave upgrade` and `weave issue`
+- For SEO: routes for more than one language, a component for JSON-LD, share images that weave makes, one form of a URL (the `/` at the end, upper case), and a command that checks the pages.
 - In `weave-firebase`: replay protection for App Check tokens, App Check for pages, a nonce for the script, Firebase Auth, Firestore and Firebase Hosting.
 
 ## Documents
@@ -247,6 +324,7 @@ The reasons are in [ADR 0003](docs/adr/0003-firebase-crate.md).
 - [ADR 0001: SSR with islands](docs/adr/0001-ssr-islands.md)
 - [ADR 0002: reload in `weave dev`](docs/adr/0002-dev-reload.md)
 - [ADR 0003: Firebase in its own crate](docs/adr/0003-firebase-crate.md)
+- [ADR 0004: SEO support](docs/adr/0004-seo.md)
 - [Contributing](CONTRIBUTING.md)
 
 ## License

@@ -2,5 +2,5 @@
 
 #[tokio::main]
 async fn main() -> std::io::Result<()> {
-    weave::serve(guide::app()).await
+    weave::serve(guide::app().site(guide::site::site())).await
 }
