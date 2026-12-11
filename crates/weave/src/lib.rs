@@ -22,9 +22,13 @@ mod page;
 #[cfg(feature = "ssr")]
 mod redirect;
 #[cfg(feature = "ssr")]
+mod robots;
+#[cfg(feature = "ssr")]
 mod serve;
 #[cfg(feature = "ssr")]
 mod site;
+#[cfg(feature = "ssr")]
+mod sitemap;
 #[cfg(feature = "ssr")]
 mod url;
 
@@ -35,9 +39,13 @@ pub use metadata::Metadata;
 #[cfg(feature = "ssr")]
 pub use page::{PageRequest, PageResult};
 #[cfg(feature = "ssr")]
+pub use robots::Robots;
+#[cfg(feature = "ssr")]
 pub use serve::serve;
 #[cfg(feature = "ssr")]
 pub use site::{Site, SiteError};
+#[cfg(feature = "ssr")]
+pub use sitemap::{Sitemap, SitemapEntry};
 pub use weave_macros::{component, island, view};
 pub use weave_reactive::{ReadSignal, Scope, WriteSignal, effect, scope, signal, untrack};
 pub use weave_view::{

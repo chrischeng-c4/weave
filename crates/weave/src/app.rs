@@ -189,9 +189,10 @@ impl App {
         self
     }
 
-    /// Adds axum routes of the app, for example an API or a sitemap. A page
-    /// with the same path and method is an error: axum panics in
-    /// [`App::into_router`]. The compression of [`App::compression`] also
+    /// Adds axum routes of the app, for example an API. A page with the same
+    /// path and method is an error: axum panics in [`App::into_router`]. So is
+    /// a route for `/sitemap.xml` or `/robots.txt` when [`Site`] serves that
+    /// file. The compression of [`App::compression`] also
     /// applies to these routes. It does not apply to a route that you add to
     /// the router after [`App::into_router`].
     #[must_use]
@@ -237,10 +238,15 @@ impl App {
     }
 
     /// Builds the axum router: one route for each page, the routes of
-    /// [`App::merge`], `/_weave/` for the browser package, then the static
-    /// files, then the 404 page. The compression wraps all of them.
+    /// [`App::merge`], `/sitemap.xml` and `/robots.txt` of [`App::site`],
+    /// `/_weave/` for the browser package, then the static files, then the 404
+    /// page. The compression wraps all of them.
     pub fn into_router(self) -> Router {
         let hidden = self.site.as_ref().is_some_and(|site| !site.indexable);
+        let files = self.site.as_ref().map(|site| {
+            let pages = self.routes.iter().map(|route| &route.path);
+            site.router(pages.filter(|path| !path.contains('{')).cloned().collect())
+        });
         let shared = Arc::new(Shared {
             layout: self.layout,
             not_found: self.not_found,
@@ -288,6 +294,9 @@ impl App {
         }
         if let Some(extra) = self.extra {
             router = router.merge(extra);
+        }
+        if let Some(files) = files {
+            router = router.merge(files);
         }
         let mut router = router.merge(assets::router(self.package_dir)).fallback(
             move |method: Method,

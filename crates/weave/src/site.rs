@@ -1,7 +1,16 @@
 //! The public identity of a site.
 
+use std::collections::HashMap;
 use std::fmt;
+use std::sync::Arc;
 
+use axum::Router;
+use axum::extract::Query;
+use axum::http::header::CONTENT_TYPE;
+use axum::routing::get;
+
+use crate::robots::Robots;
+use crate::sitemap::Sitemap;
 use crate::url;
 
 /// The public URL of a site and the settings that search engines see.
@@ -21,6 +30,8 @@ pub struct Site {
     pub(crate) name: Option<String>,
     pub(crate) title_template: Option<String>,
     pub(crate) indexable: bool,
+    sitemap: Option<Sitemap>,
+    robots: Option<Robots>,
 }
 
 /// The value for [`Site::new`] is not the origin of a website.
@@ -60,6 +71,8 @@ impl Site {
             name: None,
             title_template: None,
             indexable: true,
+            sitemap: None,
+            robots: None,
         })
     }
 
@@ -87,6 +100,55 @@ impl Site {
     pub fn indexable(mut self, indexable: bool) -> Self {
         self.indexable = indexable;
         self
+    }
+
+    /// Serves `/sitemap.xml`: see [`Sitemap`].
+    #[must_use]
+    pub fn sitemap(mut self, sitemap: Sitemap) -> Self {
+        self.sitemap = Some(sitemap);
+        self
+    }
+
+    /// Serves `/robots.txt`: see [`Robots`]. When the site has a sitemap, the
+    /// file names it. Without this, a `robots.txt` in the folder of the static
+    /// files is served as it is.
+    #[must_use]
+    pub fn robots(mut self, robots: Robots) -> Self {
+        self.robots = Some(robots);
+        self
+    }
+
+    /// The routes of the files above. `pages` are the paths of the app that
+    /// have no parameter.
+    pub(crate) fn router(&self, pages: Vec<String>) -> Router {
+        let mut router = Router::new();
+        if let Some(sitemap) = self.sitemap.clone() {
+            let site = Arc::new(self.clone());
+            let sitemap = Arc::new(sitemap);
+            let pages: Arc<[String]> = pages.into();
+            let answer = move |Query(query): Query<HashMap<String, String>>| {
+                let (site, sitemap) = (Arc::clone(&site), Arc::clone(&sitemap));
+                let pages = Arc::clone(&pages);
+                async move {
+                    let page = query.get("page").map(String::as_str);
+                    sitemap.respond(&site, &pages, page).await
+                }
+            };
+            router = router.route("/sitemap.xml", get(answer));
+        }
+        if let Some(robots) = &self.robots {
+            let sitemap = self.sitemap.as_ref().map(|_| self.url("/sitemap.xml"));
+            let text: Arc<str> = robots.text(sitemap.as_deref()).into();
+            let answer = move || {
+                let text = Arc::clone(&text);
+                async move {
+                    let kind = [(CONTENT_TYPE, "text/plain; charset=utf-8")];
+                    (kind, text.to_string())
+                }
+            };
+            router = router.route("/robots.txt", get(answer));
+        }
+        router
     }
 
     /// The complete URL of a path of this site.

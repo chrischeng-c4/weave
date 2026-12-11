@@ -13,7 +13,10 @@ use axum::http::header::{
 use axum::http::{HeaderMap, Request, StatusCode};
 use http_body_util::BodyExt;
 use tower::ServiceExt;
-use weave::{App, Head, HeadProps, Metadata, PageRequest, PageResult, Site, View, view};
+use weave::{
+    App, Head, HeadProps, Metadata, PageRequest, PageResult, Robots, Site, Sitemap, SitemapEntry,
+    View, view,
+};
 
 async fn send(app: App, path: &str) -> (StatusCode, HeaderMap, String) {
     let request = Request::builder()
@@ -488,6 +491,168 @@ async fn site_that_is_not_indexable_says_noindex_everywhere() {
     }
     let (_, headers, _) = send(app(site()), "/a.txt").await;
     assert!(!headers.contains_key("x-robots-tag"));
+    // The crawler may still fetch the pages, so that it sees the header.
+    let hidden = site().indexable(false).robots(Robots::new());
+    let (_, headers, body) = send(app(hidden), "/robots.txt").await;
+    assert_eq!(body, "User-agent: *\nDisallow:\n");
+    assert_eq!(
+        text(&headers, "x-robots-tag".parse().expect("a header name")),
+        "noindex, nofollow"
+    );
+    std::fs::remove_dir_all(&dir).expect("the folder can be removed");
+}
+
+/// An app with three static pages and one page with a parameter.
+fn listed(sitemap: Sitemap) -> App {
+    async fn page(_request: PageRequest) -> View {
+        view! { <p>"Text"</p> }
+    }
+    App::new()
+        .route("/", page)
+        .route("/about", page)
+        .route("/search", page)
+        .route("/{city}", page)
+        .site(site().sitemap(sitemap))
+}
+
+#[tokio::test]
+async fn sitemap_lists_static_pages_and_entries() {
+    async fn cities() -> Result<Vec<SitemapEntry>, String> {
+        Ok(vec![
+            SitemapEntry::new("/台北 a&b'c")
+                .lastmod("2026-01-31")
+                .alternate("en", "/en/taipei")
+                .alternate("de", "https://example.org/taipei")
+                .alternate("fr", "taipei"),
+            SitemapEntry::new("/about").lastmod("2026-02-01"),
+            SitemapEntry::new("/search"),
+            SitemapEntry::new("https://evil.example/"),
+            SitemapEntry::new("//evil.example/"),
+            SitemapEntry::new(format!("/{}", "a".repeat(2_100))),
+        ])
+    }
+    let app = || {
+        listed(
+            Sitemap::new()
+                .static_pages()
+                .exclude(&["/search"])
+                .entries(cities),
+        )
+    };
+    let (status, headers, body) = send(app(), "/sitemap.xml").await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(headers[CONTENT_TYPE], "application/xml; charset=utf-8");
+    assert!(body.starts_with("<?xml "), "{body}");
+    assert_eq!(body.matches("<url>").count(), 3, "{body}");
+    for item in [
+        "<url><loc>https://example.com/</loc></url>",
+        "<url><loc>https://example.com/about</loc><lastmod>2026-02-01</lastmod></url>",
+        "<loc>https://example.com/%E5%8F%B0%E5%8C%97%20a&amp;b&apos;c</loc>",
+        "<xhtml:link rel=\"alternate\" hreflang=\"en\" href=\"https://example.com/en/taipei\"/>",
+        "hreflang=\"de\" href=\"https://example.org/taipei\"",
+    ] {
+        assert!(body.contains(item), "{item}: {body}");
+    }
+    for part in ["search", "evil", "{city}", "hreflang=\"fr\"", "aaaa"] {
+        assert!(!body.contains(part), "{part}: {body}");
+    }
+    let (_, one) = get_from(app(), "/sitemap.xml?page=1").await;
+    assert_eq!(one, body);
+    for path in [
+        "/sitemap.xml?page=2",
+        "/sitemap.xml?page=0",
+        "/sitemap.xml?page=x",
+    ] {
+        let (status, _) = get_from(app(), path).await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{path}");
+    }
+    // Without `static_pages`, only the entries are listed.
+    let (_, body) = get_from(listed(Sitemap::new()), "/sitemap.xml").await;
+    assert!(!body.contains("<url>"), "{body}");
+}
+
+#[tokio::test]
+async fn large_sitemap_becomes_an_index() {
+    async fn many() -> Result<Vec<SitemapEntry>, String> {
+        Ok((0..50_001)
+            .map(|n| SitemapEntry::new(format!("/p/{n}")))
+            .collect())
+    }
+    let app = || listed(Sitemap::new().entries(many));
+    let (_, body) = get_from(app(), "/sitemap.xml").await;
+    assert!(body.contains("<sitemapindex "), "{body}");
+    assert!(
+        body.contains("<loc>https://example.com/sitemap.xml?page=2</loc>"),
+        "{body}"
+    );
+    assert!(!body.contains("page=3"), "{body}");
+    let (_, first) = get_from(app(), "/sitemap.xml?page=1").await;
+    assert_eq!(first.matches("<url>").count(), 50_000);
+    let (_, second) = get_from(app(), "/sitemap.xml?page=2").await;
+    assert_eq!(second.matches("<url>").count(), 1);
+    assert!(second.contains("/p/50000</loc>"), "{second}");
+}
+
+#[tokio::test]
+async fn sitemap_error_does_not_leak() {
+    async fn fails() -> Result<Vec<SitemapEntry>, String> {
+        Err("secret detail".to_owned())
+    }
+    async fn panics() -> Result<Vec<SitemapEntry>, String> {
+        let entries: Vec<SitemapEntry> = Vec::new();
+        assert!(!entries.is_empty(), "secret panic");
+        Ok(entries)
+    }
+    for sitemap in [
+        Sitemap::new().entries(fails),
+        Sitemap::new().entries(panics),
+    ] {
+        let (status, body) = get_from(listed(sitemap), "/sitemap.xml").await;
+        assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
+        assert_eq!(body, "");
+    }
+}
+
+#[tokio::test]
+async fn robots_txt_has_the_rules_and_the_sitemap() {
+    let robots = Robots::new()
+        .disallow("/search")
+        .allow("/search/help")
+        .disallow("/a\nSitemap: https://evil.example/")
+        .disallow("/a#b");
+    let app = |site: Site| {
+        App::new()
+            .route("/{page}", |_request: PageRequest| async {
+                PageResult::NotFound
+            })
+            .site(site)
+    };
+    let (status, headers, body) = send(
+        app(site().robots(robots.clone()).sitemap(Sitemap::new())),
+        "/robots.txt",
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(headers[CONTENT_TYPE], "text/plain; charset=utf-8");
+    assert_eq!(
+        body,
+        "User-agent: *\nDisallow: /search\nAllow: /search/help\n\n\
+         Sitemap: https://example.com/sitemap.xml\n"
+    );
+    let (_, body) = get_from(app(site().robots(robots)), "/robots.txt").await;
+    assert!(!body.contains("Sitemap"), "{body}");
+}
+
+#[tokio::test]
+async fn public_robots_txt_still_works_without_robots() {
+    let dir = std::env::temp_dir().join(format!("weave-it-robots-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("the folder can be made");
+    std::fs::write(dir.join("robots.txt"), "by hand\n").expect("the file can be written");
+    let app = || App::new().public_dir(&dir).site(site());
+    let (status, body) = get_from(app(), "/robots.txt").await;
+    assert_eq!((status, body.as_str()), (StatusCode::OK, "by hand\n"));
+    let (status, _) = get_from(app(), "/sitemap.xml").await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
     std::fs::remove_dir_all(&dir).expect("the folder can be removed");
 }
 
