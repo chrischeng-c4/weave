@@ -8,29 +8,64 @@ pub(crate) const NOT_FOUND: &str = "<!DOCTYPE html><html><head><meta charset=\"u
 
 pub(crate) const ERROR: &str = "<!DOCTYPE html><html><head><meta charset=\"utf-8\"><title>Error</title></head><body><h1>500 Internal server error</h1></body></html>";
 
+/// A complete HTML document, and what its content security policy needs.
+pub(crate) struct Document {
+    pub(crate) html: String,
+    /// The text of each inline script that the browser runs.
+    pub(crate) scripts: Vec<String>,
+    /// The text of each `<style>`.
+    pub(crate) styles: Vec<String>,
+    /// Whether the document loads the browser package, which is WebAssembly.
+    pub(crate) wasm: bool,
+}
+
 /// Adds the doctype. Adds the loader script only when the page has an island
 /// and the app has a browser package, so a page without an island has no
 /// script. In the development mode, every page also gets the reload script.
-pub(crate) fn page(rendered: Rendered, package: Option<&str>, dev: Option<&str>) -> String {
+pub(crate) fn page(rendered: Rendered, package: Option<&str>, dev: Option<&str>) -> Document {
     let loader = match package {
         Some(package) if rendered.islands > 0 && is_package_name(package) => Some(format!(
-            "<script type=\"module\">import init from \"/_weave/{package}.js\";init({{module_or_path:\"/_weave/{package}_bg.wasm\"}});</script>"
+            "import init from \"/_weave/{package}.js\";init({{module_or_path:\"/_weave/{package}_bg.wasm\"}});"
         )),
         _ => None,
     };
-    let scripts: String = loader.into_iter().chain(dev.map(dev::script)).collect();
-    let mut html = String::with_capacity(rendered.html.len() + scripts.len() + 15);
+    let wasm = loader.is_some();
+    let mut tags: String = loader
+        .iter()
+        .map(|code| format!("<script type=\"module\">{code}</script>"))
+        .collect();
+    let mut scripts = rendered.scripts;
+    scripts.extend(loader);
+    if let Some(code) = dev.map(dev::script) {
+        tags.push_str(&format!("<script>{code}</script>"));
+        scripts.push(code);
+    }
+    let mut html = String::with_capacity(rendered.html.len() + tags.len() + 15);
     html.push_str("<!DOCTYPE html>");
-    insert(&mut html, &rendered.html, &scripts);
-    html
+    insert(&mut html, &rendered.html, &tags);
+    Document {
+        html,
+        scripts,
+        styles: rendered.styles,
+        wasm,
+    }
 }
 
 /// A built-in page, with the reload script in the development mode.
-pub(crate) fn plain(document: &str, dev: Option<&str>) -> String {
-    let scripts = dev.map(dev::script).unwrap_or_default();
-    let mut html = String::with_capacity(document.len() + scripts.len());
-    insert(&mut html, document, &scripts);
-    html
+pub(crate) fn plain(document: &str, dev: Option<&str>) -> Document {
+    let code = dev.map(dev::script);
+    let tag = code
+        .as_ref()
+        .map(|code| format!("<script>{code}</script>"))
+        .unwrap_or_default();
+    let mut html = String::with_capacity(document.len() + tag.len());
+    insert(&mut html, document, &tag);
+    Document {
+        html,
+        scripts: code.into_iter().collect(),
+        styles: Vec::new(),
+        wasm: false,
+    }
 }
 
 /// Writes `document` with `scripts` at the end of its body.

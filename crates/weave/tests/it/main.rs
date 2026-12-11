@@ -14,8 +14,8 @@ use axum::http::{HeaderMap, Request, StatusCode};
 use http_body_util::BodyExt;
 use tower::ServiceExt;
 use weave::{
-    App, Head, HeadProps, Metadata, PageRequest, PageResult, Robots, Site, Sitemap, SitemapEntry,
-    View, view,
+    App, Csp, Head, HeadProps, Metadata, PageRequest, PageResult, Robots, Security, Site, Sitemap,
+    SitemapEntry, View, view,
 };
 
 async fn send(app: App, path: &str) -> (StatusCode, HeaderMap, String) {
@@ -73,12 +73,16 @@ fn text(headers: &HeaderMap, name: axum::http::HeaderName) -> &str {
         .map_or("", |value| value.to_str().expect("the header is text"))
 }
 
-/// The example app `guide`, with its site and its own `public` folder.
+/// The example app `guide`, as its `main.rs` sets it up, with its own `public`
+/// folder.
 fn guide() -> App {
-    guide::app().site(guide::site::site()).public_dir(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../../examples/guide/public"
-    ))
+    guide::app()
+        .site(guide::site::site())
+        .security(guide::security::security())
+        .public_dir(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../examples/guide/public"
+        ))
 }
 
 async fn get(path: &str) -> (StatusCode, String) {
@@ -1220,4 +1224,319 @@ fn view_macro_has_no_lint_warnings() {
 #[test]
 fn view_macro_reports_errors() {
     trybuild::TestCases::new().compile_fail("tests/compile_fail/*.rs");
+}
+
+/// The headers that every response has at the start.
+const SECURITY_HEADERS: [(&str, &str); 3] = [
+    ("x-content-type-options", "nosniff"),
+    ("referrer-policy", "strict-origin-when-cross-origin"),
+    ("x-frame-options", "SAMEORIGIN"),
+];
+
+fn value<'a>(headers: &'a HeaderMap, name: &str) -> &'a str {
+    headers
+        .get(name)
+        .map_or("", |value| value.to_str().expect("the header is text"))
+}
+
+fn api() -> axum::Router {
+    axum::Router::new().route("/api/ping", axum::routing::get(|| async { "pong" }))
+}
+
+#[tokio::test]
+async fn every_response_has_the_security_headers() {
+    for path in [
+        "/",
+        "/search",
+        "/nothing",
+        "/old",
+        "/fail",
+        "/style.css",
+        "/api/ping",
+    ] {
+        let (_, headers, _) = send(guide().merge(api()), path).await;
+        for (name, expected) in SECURITY_HEADERS {
+            assert_eq!(value(&headers, name), expected, "{path} {name}");
+        }
+        assert_eq!(value(&headers, "strict-transport-security"), "", "{path}");
+    }
+}
+
+#[tokio::test]
+async fn a_header_of_the_response_wins_over_the_default() {
+    let app = || {
+        App::new()
+            .route("/", |_: PageRequest| async {
+                PageResult::from(view! { <p>"own"</p> }).header("referrer-policy", "no-referrer")
+            })
+            .merge(axum::Router::new().route(
+                "/frame",
+                axum::routing::get(|| async { ([("x-frame-options", "DENY")], "x") }),
+            ))
+    };
+    let (_, headers, _) = send(app(), "/").await;
+    assert_eq!(headers.get_all("referrer-policy").iter().count(), 1);
+    assert_eq!(value(&headers, "referrer-policy"), "no-referrer");
+    assert_eq!(value(&headers, "x-frame-options"), "SAMEORIGIN");
+    let (_, headers, _) = send(app(), "/frame").await;
+    assert_eq!(headers.get_all("x-frame-options").iter().count(), 1);
+    assert_eq!(value(&headers, "x-frame-options"), "DENY");
+}
+
+#[tokio::test]
+async fn security_headers_can_be_changed_and_turned_off() {
+    let day = std::time::Duration::from_secs(86_400);
+    let security = Security::new().allow_framing().hsts(day);
+    let (_, headers, _) = send(hello::app().security(security), "/").await;
+    assert_eq!(
+        value(&headers, "strict-transport-security"),
+        "max-age=86400"
+    );
+    assert_eq!(value(&headers, "x-frame-options"), "");
+    assert_eq!(value(&headers, "x-content-type-options"), "nosniff");
+
+    let (_, headers, _) = send(hello::app().security(Security::none()), "/").await;
+    for (name, _) in SECURITY_HEADERS {
+        assert_eq!(value(&headers, name), "", "{name}");
+    }
+}
+
+/// The source expression of an inline text, as a browser computes it.
+fn source_of(text: &str) -> String {
+    use base64::Engine;
+    use sha2::Digest;
+    let text = text.replace("\r\n", "\n").replace('\r', "\n");
+    let digest = sha2::Sha256::digest(text);
+    format!(
+        "'sha256-{}'",
+        base64::engine::general_purpose::STANDARD.encode(digest)
+    )
+}
+
+/// The text of every `<tag>` of a page. A data block does not run.
+fn inline<'a>(body: &'a str, tag: &str) -> Vec<&'a str> {
+    let close = format!("</{tag}>");
+    body.split(&format!("<{tag}"))
+        .skip(1)
+        .filter_map(|rest| {
+            let (attributes, rest) = rest.split_once('>')?;
+            let text = rest.split_once(&close)?.0;
+            (!attributes.contains("ld+json") && !attributes.contains("src=")).then_some(text)
+        })
+        .collect()
+}
+
+/// The sources of one directive of a policy.
+fn directive<'a>(policy: &'a str, name: &str) -> Vec<&'a str> {
+    policy
+        .split("; ")
+        .map(|part| part.split(' '))
+        .find_map(|mut words| (words.next() == Some(name)).then(|| words.collect()))
+        .unwrap_or_default()
+}
+
+fn secured(app: App) -> App {
+    app.security(Security::new().csp(Csp::new()))
+}
+
+async fn policy_of(app: App, path: &str) -> (String, String) {
+    let (_, headers, body) = send(app, path).await;
+    (value(&headers, "content-security-policy").to_owned(), body)
+}
+
+/// Every inline script and style of the page has its hash in the policy.
+fn assert_covered(policy: &str, body: &str) {
+    for (tag, name) in [("script", "script-src"), ("style", "style-src")] {
+        let allowed = directive(policy, name);
+        for text in inline(body, tag) {
+            let source = source_of(text);
+            assert!(allowed.contains(&source.as_str()), "{text}\n{policy}");
+        }
+    }
+}
+
+fn inline_app() -> App {
+    App::new().route("/", |_: PageRequest| async {
+        view! {
+            <html>
+                <head>
+                    <style>"p > a { color: red }\r\nb { margin: 0 }"</style>
+                    <script>"let a = \"</p>\";\r\nlet b = 1;"</script>
+                    <script type="importmap">"{}"</script>
+                    <script type="application/ld+json">"{}"</script>
+                    <script src="/app.js"></script>
+                </head>
+                <body></body>
+            </html>
+        }
+    })
+}
+
+#[tokio::test]
+async fn csp_hashes_match_the_inline_scripts_and_styles() {
+    let (policy, body) = policy_of(secured(inline_app()), "/").await;
+    assert_eq!(inline(&body, "script").len(), 2, "{body}");
+    assert_covered(&policy, &body);
+    // Two scripts have a hash: not the data block and not the file.
+    assert_eq!(directive(&policy, "script-src").len(), 3, "{policy}");
+    assert_eq!(directive(&policy, "style-src").len(), 2, "{policy}");
+    assert_eq!(directive(&policy, "style-src-attr"), ["'unsafe-inline'"]);
+
+    let (policy, body) = policy_of(secured(hello::app()), "/greet/a").await;
+    assert_covered(&policy, &body);
+}
+
+#[tokio::test]
+async fn csp_covers_dev_mode_and_the_built_in_pages() {
+    let app = || {
+        secured(
+            App::new()
+                .route("/", |_: PageRequest| async {
+                    view! { <p>"a"</p> }
+                })
+                .route("/fail", |_: PageRequest| async {
+                    PageResult::Error("broken".to_owned())
+                })
+                .dev("build-1"),
+        )
+    };
+    for path in ["/", "/nothing", "/fail"] {
+        let (policy, body) = policy_of(app(), path).await;
+        assert_eq!(inline(&body, "script").len(), 1, "{path} {body}");
+        assert_covered(&policy, &body);
+    }
+}
+
+#[tokio::test]
+async fn csp_allows_wasm_only_where_there_are_islands() {
+    let (policy, body) = policy_of(guide(), "/search").await;
+    assert!(body.contains("<weave-island"), "{body}");
+    assert_covered(&policy, &body);
+    assert!(directive(&policy, "script-src").contains(&"'wasm-unsafe-eval'"));
+
+    let (policy, body) = policy_of(guide(), "/").await;
+    assert!(!body.contains("<weave-island"), "{body}");
+    assert!(!policy.contains("wasm"), "{policy}");
+}
+
+#[tokio::test]
+async fn a_csp_source_keeps_the_fallback() {
+    let csp = Csp::new()
+        .source("connect-src", "https://api.example.com")
+        .source("frame-src", "https://frames.example.com")
+        .source("script-src-elem", "https://cdn.example.com")
+        .source("object-src", "https://objects.example.com")
+        .source("style-src", "'unsafe-inline'")
+        .source("img-src", "a; script-src *")
+        .source("img-src", "two words");
+    let app = inline_app().security(Security::new().csp(csp));
+    let (policy, body) = policy_of(app, "/").await;
+    assert_eq!(
+        directive(&policy, "connect-src"),
+        ["'self'", "https://api.example.com"]
+    );
+    assert_eq!(
+        directive(&policy, "frame-src"),
+        ["'self'", "https://frames.example.com"]
+    );
+    assert_eq!(
+        directive(&policy, "object-src"),
+        ["https://objects.example.com"]
+    );
+    assert_eq!(
+        directive(&policy, "style-src"),
+        ["'self'", "'unsafe-inline'"]
+    );
+    assert_eq!(directive(&policy, "img-src"), ["'self'", "data:"]);
+    for text in inline(&body, "script") {
+        let source = source_of(text);
+        assert!(directive(&policy, "script-src-elem").contains(&source.as_str()));
+    }
+
+    let report = Security::new().allow_framing().csp(Csp::new());
+    let (policy, _) = policy_of(hello::app().security(report), "/").await;
+    assert!(!policy.contains("frame-ancestors"), "{policy}");
+
+    let report = Security::new().csp(Csp::new().report_only());
+    let (_, headers, _) = send(hello::app().security(report), "/").await;
+    assert_eq!(value(&headers, "content-security-policy"), "");
+    let policy = value(&headers, "content-security-policy-report-only");
+    assert!(policy.starts_with("default-src 'self'"), "{policy}");
+    assert!(!policy.contains("frame-ancestors"), "{policy}");
+}
+
+#[tokio::test]
+async fn a_page_with_its_own_csp_gets_no_other() {
+    let app = || {
+        secured(
+            App::new().route("/{header}", |request: PageRequest| async move {
+                let name: &'static str = if request.param("header") == Some("report") {
+                    "content-security-policy-report-only"
+                } else {
+                    "content-security-policy"
+                };
+                PageResult::from(view! { <p>"own"</p> }).header(name, "default-src 'none'")
+            }),
+        )
+    };
+    let (_, headers, _) = send(app(), "/enforce").await;
+    assert_eq!(headers.get_all("content-security-policy").iter().count(), 1);
+    assert_eq!(
+        value(&headers, "content-security-policy"),
+        "default-src 'none'"
+    );
+    let (_, headers, _) = send(app(), "/report").await;
+    assert_eq!(value(&headers, "content-security-policy"), "");
+    assert_eq!(
+        value(&headers, "content-security-policy-report-only"),
+        "default-src 'none'"
+    );
+}
+
+#[tokio::test]
+async fn csp_is_not_on_files_and_merged_routes() {
+    for path in ["/style.css", "/api/ping", "/robots.txt", "/old"] {
+        let (_, headers, _) = send(guide().merge(api()), path).await;
+        assert_eq!(value(&headers, "content-security-policy"), "", "{path}");
+    }
+}
+
+const SHORT: std::time::Duration = std::time::Duration::from_millis(50);
+
+/// A page function that never finishes.
+async fn stuck(_: PageRequest) -> PageResult {
+    std::future::pending().await
+}
+
+#[tokio::test]
+async fn a_slow_page_is_an_error() {
+    let app = || App::new().route("/slow", stuck).timeout(SHORT);
+    let (status, body) = get_from(app(), "/slow").await;
+    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
+    assert!(body.contains("500 Internal server error"), "{body}");
+    assert!(!body.contains("in time"), "{body}");
+
+    // The error page is still written when it needs no time of its own.
+    let own = app().error(|_: PageRequest| async {
+        view! { <p>"our error page"</p> }
+    });
+    let (_, body) = get_from(own, "/slow").await;
+    assert!(body.contains("our error page"), "{body}");
+
+    // An error page that is stuck too gives the built-in page.
+    let (status, body) = get_from(app().error(stuck), "/slow").await;
+    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
+    assert!(body.contains("500 Internal server error"), "{body}");
+
+    let (status, body) = get_from(app().not_found(stuck), "/nothing").await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert!(body.contains("404 Not found"), "{body}");
+}
+
+#[tokio::test]
+async fn a_slow_sitemap_function_is_an_error() {
+    let sitemap = Sitemap::new().entries(std::future::pending::<Result<Vec<SitemapEntry>, String>>);
+    let (status, body) = get_from(listed(sitemap).timeout(SHORT), "/sitemap.xml").await;
+    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
+    assert_eq!(body, "");
 }

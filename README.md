@@ -25,7 +25,7 @@ Then open `http://127.0.0.1:3000/`.
 - `/blog/abc` shows the path parameter `abc`.
 - `/counter` has one island. The button counts in the browser.
 
-[`examples/guide`](examples/guide) shows the other features: a layout in a folder, a catch-all route, static files, the 404 page and the error page, a redirect, a query parameter, a component, and the metadata, sitemap and `robots.txt` of the [SEO](#seo) section.
+[`examples/guide`](examples/guide) shows the other features: a layout in a folder, a catch-all route, static files, the 404 page and the error page, a redirect, a query parameter, a component, the metadata, sitemap and `robots.txt` of the [SEO](#seo) section, and the content security policy of the [Security](#security) section.
 
 `weave dev` builds the app and runs it. It watches `src/`, `public/`, `Cargo.toml` and `build.rs` of the app.
 After a change it builds again, starts the server again, and the browser loads the page again.
@@ -221,6 +221,68 @@ A `noindex` is not access control. Protect a private site with a password.
 
 The reasons are in [ADR 0004](docs/adr/0004-seo.md).
 
+## Security
+
+**Headers.** Every response has these headers, also a static file and a route of `App::merge`:
+
+- `x-content-type-options: nosniff`
+- `referrer-policy: strict-origin-when-cross-origin`
+- `x-frame-options: SAMEORIGIN`
+
+A response that already has one of them keeps its own value. Change them with `App::security`:
+
+```rust
+use std::time::Duration;
+use weave::{Csp, Security};
+
+let security = Security::new()
+    .hsts(Duration::from_secs(31_536_000))
+    .csp(Csp::new().source("img-src", "https://images.example.com"));
+
+weave::serve(my_app::app().security(security)).await
+```
+
+- `hsts` sends `strict-transport-security`. It is off at the start. Turn it on only when the site has HTTPS: a browser keeps it until the time passes.
+- `allow_framing()` lets other sites show the pages in a frame.
+- `Security::none()` sends no header, for example when a proxy sets them.
+
+**Content security policy.** It is off at the start. `Csp::new()` is this policy:
+
+```text
+default-src 'self'; script-src 'self'; style-src 'self'; style-src-attr 'unsafe-inline';
+img-src 'self' data:; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'self'
+```
+
+- Weave adds the hash of every inline script and `<style>` that a view writes, also the script that loads the islands and the script of `weave dev`. You write no hash and no nonce. The HTML and its header can be cached together.
+- A page with islands also gets `'wasm-unsafe-eval'`.
+- `source(directive, value)` allows one more source. A new directive such as `connect-src` keeps `'self'`.
+- `report_only()` blocks nothing. The browser reports what it would block. Start with it on a site that runs.
+- Only the pages of weave get the policy, not a static file and not a route of `App::merge`.
+- A page that sets `content-security-policy` itself gets no policy of weave. It then has no hash, so its inline scripts need their own rules.
+- The check of `source` is only for the form of a value. A value that allows too much, such as `*`, is added.
+
+What the policy does not allow, or does not protect:
+
+- The policy trusts every script that a view writes. Do not build the text of a script from the data of a request. Put data in `<script type="application/ld+json">` or in a `data-` attribute.
+- A `style` attribute is always allowed.
+- An attribute such as `onclick`, a `javascript:` URL, and a `<style>` that changes in an island are blocked.
+- Some browsers also block a form that the server sends on to another site. Add that site with `source("form-action", …)`.
+
+**Time limit.** The page functions of a request have 30 seconds together. After that the status is 500.
+Change it with `App::timeout`; `None` removes it. The functions of the sitemap have the same limit.
+The limit cannot stop code that blocks the thread, and it does not apply to the routes of `App::merge`.
+
+**Put a proxy in front of a public server.** `weave::serve` has no limit for the time that a client takes to send a request, and no rate limit.
+A platform such as Cloud Run has such a proxy.
+
+**Breaking changes.**
+
+- Another site can no longer show a page in a frame. Call `allow_framing()` if it must.
+- A page function that takes more than 30 seconds now gives the status 500.
+- `Rendered` is `#[non_exhaustive]` and has the new fields `scripts` and `styles`.
+
+The reasons are in [ADR 0005](docs/adr/0005-security-headers.md).
+
 ## Firebase
 
 The crate `weave-firebase` adds Google Analytics and Firebase App Check to an app. The crate `weave` does not depend on it.
@@ -288,16 +350,19 @@ spawn_local(async move {
 The browser then writes a debug token to its console. Register that token in the Firebase console.
 The token is a secret. Do not put it in the repository. Do not turn the debug provider on in production.
 
-**Content security policy.** An app with a policy must allow these hosts:
+**Content security policy.** Weave adds the hash of the script. An app with a [policy](#security) must also allow these hosts:
 
 | Directive | Hosts |
 |---|---|
 | `script-src` | `https://www.gstatic.com/firebasejs/`, `https://www.googletagmanager.com`, `https://www.google.com/recaptcha/`, `https://www.gstatic.com/recaptcha/` |
 | `connect-src` | `https://firebase.googleapis.com`, `https://firebaseinstallations.googleapis.com`, `https://content-firebaseappcheck.googleapis.com`, `https://*.google-analytics.com`, `https://www.googletagmanager.com` |
+| `img-src` | `https://*.google-analytics.com`, `https://www.googletagmanager.com` |
 | `frame-src` | `https://www.google.com/recaptcha/`, `https://recaptcha.google.com/recaptcha/` |
 
-The script of `Firebase::script` is an inline script, so it needs a nonce or a hash. Weave does not set a nonce yet.
-The list is from the documents of Firebase and reCAPTCHA on 2026-12-09. Check it against them when you write a policy.
+Add each host with `Csp::source`, for example `Csp::new().source("script-src", "https://www.googletagmanager.com")`.
+
+The list is from the documents of Firebase and reCAPTCHA on 2026-12-09. The `img-src` row was added later and is not checked against them.
+No test runs Firebase under a policy: that needs a Firebase project. Try it with `Csp::report_only` first.
 
 The reasons are in [ADR 0003](docs/adr/0003-firebase-crate.md).
 
@@ -315,7 +380,8 @@ The reasons are in [ADR 0003](docs/adr/0003-firebase-crate.md).
 - Asset names with a content hash, `cache-control` for static files, and `last-modified`.
 - `weave upgrade` and `weave issue`
 - For SEO: routes for more than one language, a component for JSON-LD, share images that weave makes, one form of a URL (the `/` at the end, upper case), and a command that checks the pages.
-- In `weave-firebase`: replay protection for App Check tokens, App Check for pages, a nonce for the script, Firebase Auth, Firestore and Firebase Hosting.
+- For security: a nonce, a `Csp` value for one page, a limit for the time that a client takes to send a request, rate limits, and protection against cross-site requests.
+- In `weave-firebase`: replay protection for App Check tokens, App Check for pages, Firebase Auth, Firestore and Firebase Hosting.
 
 ## Documents
 
@@ -325,6 +391,7 @@ The reasons are in [ADR 0003](docs/adr/0003-firebase-crate.md).
 - [ADR 0002: reload in `weave dev`](docs/adr/0002-dev-reload.md)
 - [ADR 0003: Firebase in its own crate](docs/adr/0003-firebase-crate.md)
 - [ADR 0004: SEO support](docs/adr/0004-seo.md)
+- [ADR 0005: security headers](docs/adr/0005-security-headers.md)
 - [Contributing](CONTRIBUTING.md)
 
 ## License

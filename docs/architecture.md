@@ -7,7 +7,7 @@ Weave renders pages on the server. Only islands run in the browser.
 
 | Crate | Responsibility |
 |---|---|
-| `weave` | The crate an app depends on. It re-exports the other crates and holds the server: `App`, `PageRequest`, `PageResult`, `serve`, and the SEO types `Site`, `Metadata`, `Sitemap` and `Robots`. |
+| `weave` | The crate an app depends on. It re-exports the other crates and holds the server: `App`, `PageRequest`, `PageResult`, `serve`, the SEO types `Site`, `Metadata`, `Sitemap` and `Robots`, and `Security` and `Csp`. |
 | `weave-view` | The `View` tree, HTML escaping and `render`. For `wasm32` it also builds DOM nodes and mounts islands. |
 | `weave-reactive` | Signals, effects and scopes. It has no dependency and runs on one thread. |
 | `weave-macros` | The macros `view!`, `#[component]` and `#[island]`. |
@@ -58,7 +58,7 @@ The examples are `examples/hello` (the smallest app) and `examples/guide` (layou
 
 ## One request
 
-1. axum matches the path and calls the page function with a `PageRequest`.
+1. axum matches the path and calls the page function with a `PageRequest`. The page functions of the request have one deadline (`App::timeout`). A function that is not done by then becomes an error.
 2. The page returns a `PageResult`: a view, a redirect, "not found" or an error. A panic in the page function becomes an error. The result can carry response headers. The server sets them on the response for a view, a redirect and the 404 page. It can also carry `Metadata`.
    A redirect of the site takes only a path, and an external redirect only an `http` or `https` URL. Another target is an error.
 3. The layouts wrap the view, from the folder of the page out to the root.
@@ -67,6 +67,7 @@ The examples are `examples/hello` (the smallest app) and `examples/guide` (layou
 6. At an island node the renderer opens a scope, runs the island function, writes
    `<weave-island data-name="…" data-props="…">` around its HTML, and disposes the scope.
 7. If the page has an island, the server adds one `<script type="module">` before `</body>`. If not, the page has no script.
+8. With a content security policy, the server adds the header with the hash of each inline script and `<style>` of the document. `Rendered` gives the text of the ones that the view wrote.
 
 A path without a page goes this way:
 
@@ -81,6 +82,8 @@ The routes of `App::merge` are axum routes of the app. They are beside the pages
 `App::site` can add two more routes. `/sitemap.xml` collects its URLs for each request: the pages without a parameter, then the entries of the app. `/robots.txt` is a text that the server makes one time. Weave takes the public URL of the site only from `Site`, never from the request.
 
 For a site that is not indexable, a layer sets `x-robots-tag: noindex, nofollow` on every response.
+
+Another layer adds the security headers that a response does not have. It covers pages, files, the routes of `App::merge` and the 404 page.
 
 Another layer wraps the whole router: `tower_http::compression::CompressionLayer`. It compresses a response with Brotli or gzip when the request accepts it, and it sends `vary: accept-encoding`. It leaves images (not SVG), event streams and small responses as they are, so the event stream of the development mode is not compressed. `App::compression(false)` leaves the layer out.
 

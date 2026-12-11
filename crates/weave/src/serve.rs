@@ -10,6 +10,9 @@ use crate::app::App;
 /// graceful shutdown or other middleware, use [`App::into_router`] and serve
 /// the router yourself.
 ///
+/// It has no limit for the time that a client takes to send a request. Put a
+/// proxy in front of a public server.
+///
 /// When `WEAVE_DEV_BUILD` is set, the app runs in the development mode. See
 /// [`App::dev`]. `weave dev` sets the variable.
 ///

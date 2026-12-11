@@ -6,29 +6,35 @@ use std::panic::AssertUnwindSafe;
 use std::path::PathBuf;
 use std::pin::Pin;
 use std::sync::Arc;
+use std::time::Duration;
 
 use axum::Router;
 use axum::extract::{Query, RawPathParams};
-use axum::http::header::LOCATION;
+use axum::http::header::{CONTENT_SECURITY_POLICY, CONTENT_SECURITY_POLICY_REPORT_ONLY, LOCATION};
 use axum::http::{HeaderMap, HeaderName, HeaderValue, Method, StatusCode, Uri};
 use axum::middleware::map_response;
 use axum::response::{Html, IntoResponse, Response};
 use axum::routing::get;
 use futures_util::FutureExt;
+use tokio::time::Instant;
 use tower_http::compression::CompressionLayer;
 use weave_view::View;
 
 use crate::assets;
 use crate::dev;
-use crate::document;
+use crate::document::{self, Document};
 use crate::metadata::Metadata;
 use crate::page::{Outcome, PageRequest, PageResult};
 use crate::redirect;
+use crate::security::Security;
 use crate::site::Site;
 
 type PageFuture = Pin<Box<dyn Future<Output = PageResult> + Send>>;
 type Handler = Arc<dyn Fn(PageRequest) -> PageFuture + Send + Sync>;
 type Layout = fn(View) -> View;
+
+/// How long the page functions of a request may run, at the start.
+const TIMEOUT: Duration = Duration::from_secs(30);
 
 /// One page. Without `layouts`, the page uses the layout of the app.
 struct Route {
@@ -53,6 +59,8 @@ pub struct App {
     extra: Option<Router>,
     compression: bool,
     site: Option<Site>,
+    security: Security,
+    timeout: Option<Duration>,
 }
 
 impl Default for App {
@@ -70,6 +78,8 @@ struct Shared {
     public_dir: PathBuf,
     dev: Option<String>,
     site: Option<Site>,
+    security: Arc<Security>,
+    timeout: Option<Duration>,
 }
 
 fn folder(variable: &str, default: &str) -> PathBuf {
@@ -93,6 +103,8 @@ impl App {
             extra: None,
             compression: true,
             site: None,
+            security: Security::new(),
+            timeout: Some(TIMEOUT),
         }
     }
 
@@ -227,6 +239,29 @@ impl App {
         self
     }
 
+    /// Sets the security headers: see [`Security`]. Without this call, the app
+    /// has [`Security::new`].
+    #[must_use]
+    pub fn security(mut self, security: Security) -> Self {
+        self.security = security;
+        self
+    }
+
+    /// Sets how long a request may wait for the page functions. It is 30
+    /// seconds at the start, and `None` removes the limit. A page that takes
+    /// longer gives status 500. The error page or the 404 page of the request
+    /// has only the time that is left.
+    ///
+    /// The functions of [`crate::Sitemap::entries`] have this limit together.
+    /// It does not apply to the routes of [`App::merge`]. It can stop a
+    /// function only at an `.await`, so it cannot stop code that blocks the
+    /// thread.
+    #[must_use]
+    pub fn timeout(mut self, limit: impl Into<Option<Duration>>) -> Self {
+        self.timeout = limit.into();
+        self
+    }
+
     /// Turns on the development mode. Every page gets a small script. The
     /// script loads the page again when the server starts again with another
     /// `build`. `weave dev` sets `WEAVE_DEV_BUILD`, and [`crate::serve`] reads
@@ -240,13 +275,15 @@ impl App {
     /// Builds the axum router: one route for each page, the routes of
     /// [`App::merge`], `/sitemap.xml` and `/robots.txt` of [`App::site`],
     /// `/_weave/` for the browser package, then the static files, then the 404
-    /// page. The compression wraps all of them.
+    /// page. The compression and the security headers wrap all of them.
     pub fn into_router(self) -> Router {
         let hidden = self.site.as_ref().is_some_and(|site| !site.indexable);
         let files = self.site.as_ref().map(|site| {
             let pages = self.routes.iter().map(|route| &route.path);
-            site.router(pages.filter(|path| !path.contains('{')).cloned().collect())
+            let pages = pages.filter(|path| !path.contains('{')).cloned().collect();
+            site.router(pages, self.timeout)
         });
+        let security = Arc::new(self.security);
         let shared = Arc::new(Shared {
             layout: self.layout,
             not_found: self.not_found,
@@ -255,6 +292,8 @@ impl App {
             public_dir: self.public_dir,
             dev: self.dev.clone(),
             site: self.site,
+            security: Arc::clone(&security),
+            timeout: self.timeout,
         });
         let mut router = Router::new();
         if let Some(build) = self.dev {
@@ -287,7 +326,10 @@ impl App {
                     let handler = Arc::clone(&handler);
                     let layouts = Arc::clone(&layouts);
                     let shared = Arc::clone(&shared);
-                    async move { respond(&handler, request, &layouts, &shared).await }
+                    async move {
+                        let deadline = deadline(shared.timeout);
+                        respond(&handler, request, &layouts, &shared, deadline).await
+                    }
                 },
             );
             router = router.route(&path, route);
@@ -317,13 +359,20 @@ impl App {
                         query,
                         headers,
                     };
-                    not_found(request, &shared).await
+                    not_found(request, &shared, deadline(shared.timeout)).await
                 }
             },
         );
         if hidden {
             router = router.layer(map_response(noindex));
         }
+        router = router.layer(map_response(move |mut response: Response| {
+            let security = Arc::clone(&security);
+            async move {
+                security.apply(response.headers_mut());
+                response
+            }
+        }));
         if self.compression {
             router.layer(CompressionLayer::new())
         } else {
@@ -353,16 +402,30 @@ where
     })
 }
 
-/// Runs a page function. A panic becomes [`PageResult::Error`], so one bad
-/// page does not close the connection without an answer.
-async fn run(handler: &Handler, request: PageRequest) -> PageResult {
+/// When the page functions of a request must be done. `None` is no limit.
+fn deadline(limit: Option<Duration>) -> Option<Instant> {
+    limit.and_then(|limit| Instant::now().checked_add(limit))
+}
+
+/// Runs a page function. A panic or a function that does not finish in time
+/// becomes [`PageResult::Error`], so one bad page does not close or hold the
+/// connection without an answer.
+///
+/// A function that is ready at once still gives its result after the deadline,
+/// so the error page of a page that was too slow can still be written.
+async fn run(handler: &Handler, request: PageRequest, deadline: Option<Instant>) -> PageResult {
     let path = request.path.clone();
-    match AssertUnwindSafe(async move { handler(request).await })
-        .catch_unwind()
-        .await
-    {
-        Ok(result) => result,
-        Err(_) => PageResult::Error(format!("the page function for {path} panicked")),
+    let page = AssertUnwindSafe(async move { handler(request).await }).catch_unwind();
+    let done = match deadline {
+        Some(deadline) => tokio::time::timeout_at(deadline, page).await,
+        None => Ok(page.await),
+    };
+    match done {
+        Ok(Ok(result)) => result,
+        Ok(Err(_)) => PageResult::Error(format!("the page function for {path} panicked")),
+        Err(_) => PageResult::Error(format!(
+            "the page function for {path} did not finish in time"
+        )),
     }
 }
 
@@ -378,7 +441,7 @@ fn html(
     meta: Option<&Metadata>,
     path: &str,
     shared: &Shared,
-) -> Html<String> {
+) -> Document {
     let page = weave_view::take_head(&mut view);
     let mut steps = Vec::with_capacity(layouts.len());
     for layout in layouts.iter().rev() {
@@ -394,11 +457,29 @@ fn html(
     if meta.is_some() && !rendered.html.contains("</head>") {
         eprintln!("weave: {path}: the document has no <head>, so the metadata is not written");
     }
-    Html(document::page(
-        rendered,
-        shared.package.as_deref(),
-        shared.dev.as_deref(),
-    ))
+    document::page(rendered, shared.package.as_deref(), shared.dev.as_deref())
+}
+
+/// The response for a document: its content security policy, then the headers
+/// of the page. A page that sets a policy header gets no policy of weave.
+fn answer(
+    status: StatusCode,
+    document: Document,
+    headers: &HeaderMap,
+    shared: &Shared,
+) -> Response {
+    let own = headers.contains_key(CONTENT_SECURITY_POLICY)
+        || headers.contains_key(CONTENT_SECURITY_POLICY_REPORT_ONLY);
+    let policy = if own {
+        None
+    } else {
+        shared.security.policy(&document)
+    };
+    let mut response = (status, Html(document.html)).into_response();
+    if let Some((name, value)) = policy {
+        response.headers_mut().insert(name, value);
+    }
+    with(response, headers)
 }
 
 async fn respond(
@@ -406,13 +487,14 @@ async fn respond(
     request: PageRequest,
     layouts: &[Layout],
     shared: &Shared,
+    deadline: Option<Instant>,
 ) -> Response {
     let again = request.clone();
-    let (outcome, headers, meta) = run(handler, request).await.into_parts();
+    let (outcome, headers, meta) = run(handler, request, deadline).await.into_parts();
     match outcome {
         Outcome::View(view) => {
             let page = html(view, layouts, meta.as_deref(), &again.path, shared);
-            with(page.into_response(), &headers)
+            answer(StatusCode::OK, page, &headers, shared)
         }
         Outcome::Redirect {
             target,
@@ -422,11 +504,11 @@ async fn respond(
             // A `location` header of the page would replace the checked target.
             if headers.contains_key(LOCATION) {
                 let error = "a redirect cannot also set the `location` header";
-                return failed(again, error, shared).await;
+                return failed(again, error, shared, deadline).await;
             }
             match redirect::response(&target, external, permanent) {
                 Ok(response) => with(response, &headers),
-                Err(error) => failed(again, &error, shared).await,
+                Err(error) => failed(again, &error, shared, deadline).await,
             }
         }
         // A route with a parameter at the root, for example `/{city}`, also
@@ -435,10 +517,10 @@ async fn respond(
         Outcome::NotFound => {
             match assets::public_file(&shared.public_dir, &again.path, &again.headers).await {
                 Some(file) => file,
-                None => with(not_found(again, shared).await, &headers),
+                None => with(not_found(again, shared, deadline).await, &headers),
             }
         }
-        Outcome::Error(error) => failed(again, &error, shared).await,
+        Outcome::Error(error) => failed(again, &error, shared, deadline).await,
     }
 }
 
@@ -462,37 +544,51 @@ async fn special(
     request: PageRequest,
     status: StatusCode,
     shared: &Shared,
+    deadline: Option<Instant>,
 ) -> Option<Response> {
     let path = request.path.clone();
-    let (Outcome::View(view), headers, meta) = run(handler?, request).await.into_parts() else {
-        return None;
+    let (outcome, headers, meta) = run(handler?, request, deadline).await.into_parts();
+    let view = match outcome {
+        Outcome::View(view) => view,
+        Outcome::Error(error) => {
+            eprintln!("weave: {path}: {error}");
+            return None;
+        }
+        _ => return None,
     };
     let layouts: Vec<Layout> = shared.layout.into_iter().collect();
     let page = html(view, &layouts, meta.as_deref(), &path, shared);
-    Some(with((status, page).into_response(), &headers))
+    Some(answer(status, page, &headers, shared))
 }
 
-async fn not_found(request: PageRequest, shared: &Shared) -> Response {
+async fn not_found(request: PageRequest, shared: &Shared, deadline: Option<Instant>) -> Response {
     let status = StatusCode::NOT_FOUND;
-    match special(shared.not_found.as_ref(), request, status, shared).await {
+    let page = shared.not_found.as_ref();
+    match special(page, request, status, shared, deadline).await {
         Some(page) => page,
         None => {
             let page = document::plain(document::NOT_FOUND, shared.dev.as_deref());
-            (StatusCode::NOT_FOUND, Html(page)).into_response()
+            answer(status, page, &HeaderMap::new(), shared)
         }
     }
 }
 
 /// The browser gets the error page, not the message. The message can hold
 /// details of the server, so it goes only to the standard error stream.
-async fn failed(request: PageRequest, error: &str, shared: &Shared) -> Response {
+async fn failed(
+    request: PageRequest,
+    error: &str,
+    shared: &Shared,
+    deadline: Option<Instant>,
+) -> Response {
     eprintln!("weave: {}: {error}", request.path);
     let status = StatusCode::INTERNAL_SERVER_ERROR;
-    match special(shared.error.as_ref(), request, status, shared).await {
+    let page = shared.error.as_ref();
+    match special(page, request, status, shared, deadline).await {
         Some(page) => page,
         None => {
             let page = document::plain(document::ERROR, shared.dev.as_deref());
-            (StatusCode::INTERNAL_SERVER_ERROR, Html(page)).into_response()
+            answer(status, page, &HeaderMap::new(), shared)
         }
     }
 }
