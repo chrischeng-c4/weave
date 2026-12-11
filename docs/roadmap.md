@@ -92,7 +92,7 @@ Done when:
 Scope:
 
 - Static generation (SSG): the build writes the pages as files.
-- Asset names with a content hash, and cache headers.
+- Asset names with a content hash, and cache headers. Two parts are done ahead of the version: the compression of responses, and an `etag` with the status 304 for static files.
 - Response compression.
 - `wasm-opt` to make the WebAssembly file smaller.
 - `weave new` to create an app.

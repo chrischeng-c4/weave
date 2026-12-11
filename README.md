@@ -109,6 +109,9 @@ Rules of the routes:
 - A page sets a response header with `PageResult::from(view).header("cache-control", "no-store")`. Call `header` again for another header. A view, a redirect and the 404 page send the headers. A static file and the error page do not.
 - `_404.rs` and `_error.rs` are in `src/routes`, not in a folder below it. They have the same `page` function as a route, and the root layout wraps them.
 - A file in `public/` is served from the root of the site. A page has priority over a file. When a route with a parameter matches the path and its page returns `PageResult::NotFound`, the server sends the file. The server does not serve a file with a name that starts with `.`.
+- A static file and a file of the browser package have an `etag`. The tag comes from the size and the modification time of the file. A request with that tag in `if-none-match` gets the status 304 without a body.
+- The server compresses a response with Brotli or gzip when the request accepts it, and sends `vary: accept-encoding`. It does not compress an image, except SVG. Turn it off with `App::compression(false)`, for example when a proxy in front of the server compresses.
+- Add your own axum routes with `App::merge(router)`. The compression applies to them. It does not apply to a route that you add after `App::into_router`.
 
 The head of the document:
 
@@ -153,6 +156,7 @@ The server reads these environment variables:
 - State that islands share
 - Form actions
 - Middleware. Use `App::into_router` and add axum layers yourself.
+- Asset names with a content hash, `cache-control` for static files, and `last-modified`.
 - `weave upgrade` and `weave issue`
 
 ## Documents

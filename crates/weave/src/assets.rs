@@ -1,13 +1,15 @@
 //! The files that the server sends as they are: the browser package below
 //! `/_weave/`, and the static files of the app.
 
+use std::fs::Metadata;
 use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
+use std::time::UNIX_EPOCH;
 
 use axum::Router;
 use axum::extract::Path as UrlPath;
-use axum::http::StatusCode;
-use axum::http::header::CONTENT_TYPE;
+use axum::http::header::{CONTENT_TYPE, ETAG, IF_NONE_MATCH};
+use axum::http::{HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use percent_encoding::percent_decode_str;
@@ -16,10 +18,10 @@ pub(crate) fn router(dir: PathBuf) -> Router {
     let dir = Arc::new(dir);
     Router::new().route(
         "/_weave/{*file}",
-        get(move |UrlPath(file): UrlPath<String>| {
+        get(move |UrlPath(file): UrlPath<String>, headers: HeaderMap| {
             let dir = Arc::clone(&dir);
             async move {
-                match read(&dir, &file).await {
+                match read(&dir, &file, &headers).await {
                     Some(file) => file,
                     None => StatusCode::NOT_FOUND.into_response(),
                 }
@@ -29,15 +31,20 @@ pub(crate) fn router(dir: PathBuf) -> Router {
 }
 
 /// The static file of the app for the path of a URL, if there is one.
-pub(crate) async fn public_file(dir: &Path, path: &str) -> Option<Response> {
+/// `headers` are the headers of the request.
+pub(crate) async fn public_file(dir: &Path, path: &str, headers: &HeaderMap) -> Option<Response> {
     let file = percent_decode_str(path.strip_prefix('/')?)
         .decode_utf8()
         .ok()?;
-    read(dir, &file).await
+    read(dir, &file, headers).await
 }
 
 /// Reads `file` below `dir`. `file` is the decoded text from the URL.
-async fn read(dir: &Path, file: &str) -> Option<Response> {
+///
+/// The response has an `etag`. When `if-none-match` of the request has that
+/// tag, the answer is 304 without a body, and the server does not read the
+/// content of the file.
+async fn read(dir: &Path, file: &str, headers: &HeaderMap) -> Option<Response> {
     let relative = Path::new(file);
     // Only plain names may follow the folder: no `..`, no root, no drive.
     // A name that starts with `.` is a hidden file; the server does not send it.
@@ -48,8 +55,51 @@ async fn read(dir: &Path, file: &str) -> Option<Response> {
     if file.is_empty() || !is_plain || file.contains('\\') {
         return None;
     }
-    let bytes = tokio::fs::read(dir.join(relative)).await.ok()?;
-    Some(([(CONTENT_TYPE, content_type(relative))], bytes).into_response())
+    let path = dir.join(relative);
+    let metadata = tokio::fs::metadata(&path).await.ok()?;
+    if !metadata.is_file() {
+        return None;
+    }
+    let tag = etag(&metadata);
+    if let Some(tag) = &tag
+        && matches(headers, tag)
+    {
+        return Some((StatusCode::NOT_MODIFIED, [(ETAG, tag.clone())]).into_response());
+    }
+    let bytes = tokio::fs::read(path).await.ok()?;
+    let mut response = ([(CONTENT_TYPE, content_type(relative))], bytes).into_response();
+    if let Some(tag) = tag {
+        response.headers_mut().insert(ETAG, tag);
+    }
+    Some(response)
+}
+
+/// A weak tag from the size and the modification time of the file. It is
+/// weak because the server can send the same file with different encodings.
+/// A file system without a modification time gives no tag.
+fn etag(metadata: &Metadata) -> Option<HeaderValue> {
+    let modified = metadata.modified().ok()?;
+    let since = modified.duration_since(UNIX_EPOCH).ok()?;
+    let tag = format!("W/\"{:x}-{:x}\"", metadata.len(), since.as_nanos());
+    HeaderValue::try_from(tag).ok()
+}
+
+/// Whether `if-none-match` of the request has `tag`, or is `*`. The
+/// comparison is weak: `W/` does not count.
+fn matches(headers: &HeaderMap, tag: &HeaderValue) -> bool {
+    fn opaque(tag: &str) -> &str {
+        let tag = tag.trim();
+        tag.strip_prefix("W/").unwrap_or(tag)
+    }
+    let Ok(tag) = tag.to_str() else {
+        return false;
+    };
+    headers
+        .get_all(IF_NONE_MATCH)
+        .iter()
+        .filter_map(|value| value.to_str().ok())
+        .flat_map(|value| value.split(','))
+        .any(|candidate| candidate.trim() == "*" || opaque(candidate) == opaque(tag))
 }
 
 fn content_type(file: &Path) -> &'static str {
