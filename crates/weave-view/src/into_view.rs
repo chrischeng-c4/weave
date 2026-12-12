@@ -1,5 +1,6 @@
 //! Conversions into views and attribute values.
 
+use std::any::{Any, TypeId};
 use std::borrow::Cow;
 use std::fmt::Display;
 
@@ -133,7 +134,44 @@ impl<T: Display + 'static> IntoView for ReadSignal<T> {
 
 impl<T: Display + 'static> IntoAttr for ReadSignal<T> {
     fn into_attr(self) -> AttrValue {
-        AttrValue::Dynamic(Box::new(move || self.with(ToString::to_string)))
+        if is_bool::<T>() {
+            AttrValue::DynamicFlag(Box::new(move || self.with(as_bool)))
+        } else {
+            AttrValue::Dynamic(Box::new(move || self.with(ToString::to_string)))
+        }
+    }
+}
+
+// A reactive value of type `bool` is a boolean attribute, as a plain `bool`
+// is. `bool` is `Display`, so a separate impl would overlap the impls for
+// `Display` values. The type is checked when the attribute is made instead.
+
+fn is_bool<T: 'static>() -> bool {
+    TypeId::of::<T>() == TypeId::of::<bool>()
+}
+
+fn as_bool<T: 'static>(value: &T) -> bool {
+    (value as &dyn Any)
+        .downcast_ref::<bool>()
+        .copied()
+        .unwrap_or(false)
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn reactive_attr<T: Display + 'static>(f: impl Fn() -> T + Send + 'static) -> AttrValue {
+    if is_bool::<T>() {
+        AttrValue::DynamicFlag(Box::new(move || as_bool(&f())))
+    } else {
+        AttrValue::Dynamic(Box::new(move || f().to_string()))
+    }
+}
+
+#[cfg(target_arch = "wasm32")]
+fn reactive_attr<T: Display + 'static>(f: impl Fn() -> T + 'static) -> AttrValue {
+    if is_bool::<T>() {
+        AttrValue::DynamicFlag(Box::new(move || as_bool(&f())))
+    } else {
+        AttrValue::Dynamic(Box::new(move || f().to_string()))
     }
 }
 
@@ -166,10 +204,10 @@ where
 impl<F, T> IntoAttr for F
 where
     F: Fn() -> T + Send + 'static,
-    T: Display,
+    T: Display + 'static,
 {
     fn into_attr(self) -> AttrValue {
-        AttrValue::Dynamic(Box::new(move || self().to_string()))
+        reactive_attr(self)
     }
 }
 
@@ -177,9 +215,9 @@ where
 impl<F, T> IntoAttr for F
 where
     F: Fn() -> T + 'static,
-    T: Display,
+    T: Display + 'static,
 {
     fn into_attr(self) -> AttrValue {
-        AttrValue::Dynamic(Box::new(move || self().to_string()))
+        reactive_attr(self)
     }
 }

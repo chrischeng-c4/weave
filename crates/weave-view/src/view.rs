@@ -15,6 +15,13 @@ pub type TextFn = Box<dyn Fn() -> String + Send>;
 #[cfg(target_arch = "wasm32")]
 pub type TextFn = Box<dyn Fn() -> String>;
 
+/// A function that gives the current state of a reactive boolean attribute.
+#[cfg(not(target_arch = "wasm32"))]
+pub type FlagFn = Box<dyn Fn() -> bool + Send>;
+/// A function that gives the current state of a reactive boolean attribute.
+#[cfg(target_arch = "wasm32")]
+pub type FlagFn = Box<dyn Fn() -> bool>;
+
 /// One node of the tree that a page or a component returns.
 pub enum View {
     /// Nothing.
@@ -41,6 +48,41 @@ pub enum AttrValue {
     Flag(bool),
     /// A value that changes when a signal changes.
     Dynamic(TextFn),
+    /// Like [`AttrValue::Flag`], and it changes when a signal changes: the
+    /// bare attribute is there while the function gives `true`.
+    DynamicFlag(FlagFn),
+}
+
+impl AttrValue {
+    /// For the attributes that need the text `true` or `false`: the value of
+    /// a boolean becomes that text instead of a present or absent attribute.
+    fn text_for(self, name: &str) -> Self {
+        if !wants_text(name) {
+            return self;
+        }
+        match self {
+            AttrValue::Flag(on) => {
+                AttrValue::Text(Cow::Borrowed(if on { "true" } else { "false" }))
+            }
+            AttrValue::DynamicFlag(flag) => {
+                AttrValue::Dynamic(Box::new(move || flag().to_string()))
+            }
+            other => other,
+        }
+    }
+}
+
+/// Whether an attribute holds the text `true` or `false`, and not a boolean
+/// presence: `aria-*` and `data-*`, and the enumerated `contenteditable`,
+/// `draggable` and `spellcheck`.
+fn wants_text(name: &str) -> bool {
+    let name = name.to_ascii_lowercase();
+    name.starts_with("aria-")
+        || name.starts_with("data-")
+        || matches!(
+            name.as_str(),
+            "contenteditable" | "draggable" | "spellcheck"
+        )
 }
 
 #[cfg(target_arch = "wasm32")]
@@ -90,9 +132,16 @@ pub fn el(tag: impl Into<Cow<'static, str>>) -> Element {
 
 impl Element {
     /// Adds an attribute.
+    ///
+    /// A `bool`, or a signal or closure of `bool`, is a boolean attribute:
+    /// `true` writes the bare name and `false` writes nothing. The attributes
+    /// `aria-*`, `data-*`, `contenteditable`, `draggable` and `spellcheck` are
+    /// the exception. They get the text `true` or `false`.
     #[must_use]
     pub fn attr(mut self, name: impl Into<Cow<'static, str>>, value: impl IntoAttr) -> Self {
-        self.attrs.push((name.into(), value.into_attr()));
+        let name = name.into();
+        let value = value.into_attr().text_for(&name);
+        self.attrs.push((name, value));
         self
     }
 

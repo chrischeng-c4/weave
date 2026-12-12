@@ -119,7 +119,7 @@ pub fn mount(view: View, parent: &Node) {
         return;
     };
     let mut mount = Mount::new(document);
-    build(view, parent, &mut mount);
+    build(view, parent, &mut mount, Ns::Html);
     mount.run_hooks();
     for (_, _, callback) in std::mem::take(&mut mount.listeners) {
         callback.forget();
@@ -144,7 +144,7 @@ pub fn mount_owned(view: View, parent: &Node) -> Mounted {
 fn build_roots(view: View, parent: &Node, document: Document) -> (Vec<Node>, Listeners) {
     let before = parent.child_nodes().length();
     let mut mount = Mount::new(document);
-    build(view, parent, &mut mount);
+    build(view, parent, &mut mount, Ns::Html);
     let children = parent.child_nodes();
     let roots = (before..children.length())
         .filter_map(|index| children.item(index))
@@ -209,7 +209,39 @@ fn document() -> Option<Document> {
     web_sys::window()?.document()
 }
 
-fn build(view: View, parent: &Node, mount: &mut Mount) {
+const SVG_NS: &str = "http://www.w3.org/2000/svg";
+const MATHML_NS: &str = "http://www.w3.org/1998/Math/MathML";
+
+/// The namespace that the elements of a view get in the browser.
+#[derive(Clone, Copy, PartialEq)]
+enum Ns {
+    Html,
+    Svg,
+    MathMl,
+}
+
+impl Ns {
+    /// The namespace of an element with this tag, inside a parent of `self`.
+    fn of(self, tag: &str) -> Self {
+        match tag {
+            "svg" => Ns::Svg,
+            "math" => Ns::MathMl,
+            _ => self,
+        }
+    }
+
+    /// The namespace of the children of an element with this tag. HTML starts
+    /// again inside `foreignObject`.
+    fn children(self, tag: &str) -> Self {
+        if self == Ns::Svg && tag == "foreignObject" {
+            Ns::Html
+        } else {
+            self
+        }
+    }
+}
+
+fn build(view: View, parent: &Node, mount: &mut Mount, ns: Ns) {
     match view {
         View::Empty => {}
         View::Text(text) => {
@@ -220,22 +252,31 @@ fn build(view: View, parent: &Node, mount: &mut Mount) {
             let _ = parent.append_child(&node);
             weave_reactive::effect(move || node.set_data(&text()));
         }
-        View::Element(element) => build_element(element, parent, mount),
+        View::Element(element) => build_element(element, parent, mount, ns),
         View::Fragment(children) => {
             for child in children {
-                build(child, parent, mount);
+                build(child, parent, mount, ns);
             }
         }
-        View::Island(island) => build((island.body)(), parent, mount),
+        View::Island(island) => build((island.body)(), parent, mount, ns),
         // The server writes the head. An island does not change it.
         View::Head(_) => {}
     }
 }
 
-fn build_element(element: Element, parent: &Node, mount: &mut Mount) {
-    let Ok(node) = mount.document.create_element(&element.tag) else {
+fn build_element(element: Element, parent: &Node, mount: &mut Mount, ns: Ns) {
+    let own = ns.of(&element.tag);
+    let created = match own {
+        Ns::Html => mount.document.create_element(&element.tag),
+        Ns::Svg => mount.document.create_element_ns(Some(SVG_NS), &element.tag),
+        Ns::MathMl => mount
+            .document
+            .create_element_ns(Some(MATHML_NS), &element.tag),
+    };
+    let Ok(node) = created else {
         return;
     };
+    let inner = own.children(&element.tag);
     for (name, value) in element.attrs {
         match value {
             AttrValue::Flag(false) => {}
@@ -244,6 +285,16 @@ fn build_element(element: Element, parent: &Node, mount: &mut Mount) {
             }
             AttrValue::Text(text) => {
                 let _ = node.set_attribute(&name, &text);
+            }
+            AttrValue::DynamicFlag(flag) => {
+                let node = node.clone();
+                weave_reactive::effect(move || {
+                    if flag() {
+                        let _ = node.set_attribute(&name, "");
+                    } else {
+                        let _ = node.remove_attribute(&name);
+                    }
+                });
             }
             AttrValue::Dynamic(text) => {
                 let node = node.clone();
@@ -268,7 +319,7 @@ fn build_element(element: Element, parent: &Node, mount: &mut Mount) {
         mount.hooks.push((node.clone(), hook));
     }
     for child in element.children {
-        build(child, &node, mount);
+        build(child, &node, mount, inner);
     }
     let _ = parent.append_child(&node);
 }

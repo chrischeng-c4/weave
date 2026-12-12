@@ -119,7 +119,7 @@ Without `WEAVE_DEV_BUILD` none of this is in the response: a page without an isl
 2. The start function finds each `weave-island` element.
 3. It reads the name and the props, finds the island in `ISLANDS`, and runs the island function.
 4. It replaces the children of the element with new DOM nodes, and attaches the event listeners.
-5. For each reactive text or attribute it creates an effect. A signal write updates only that node.
+5. For each reactive text or attribute it creates an effect. A reactive boolean attribute adds or removes the bare attribute. A signal write updates only that node.
 6. After the island is in the document, it runs the `on:mount` hooks (`Element::on_mount`) in the scope of the island. A hook gets the DOM node and can register `on_cleanup`. See [ADR 0007](adr/0007-island-mount-hook.md).
 
 ## Thread model

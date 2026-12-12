@@ -22,12 +22,20 @@ impl Event {
         self.inner.prevent_default();
     }
 
-    /// The `value` of the `<input>` that the event came from.
+    /// The `value` of the `<input>`, `<textarea>` or `<select>` that the
+    /// event came from. `None` for any other target.
     pub fn target_value(&self) -> Option<String> {
         use wasm_bindgen::JsCast;
         let target = self.inner.target()?;
-        let input = target.dyn_into::<web_sys::HtmlInputElement>().ok()?;
-        Some(input.value())
+        if let Some(input) = target.dyn_ref::<web_sys::HtmlInputElement>() {
+            return Some(input.value());
+        }
+        if let Some(area) = target.dyn_ref::<web_sys::HtmlTextAreaElement>() {
+            return Some(area.value());
+        }
+        target
+            .dyn_ref::<web_sys::HtmlSelectElement>()
+            .map(web_sys::HtmlSelectElement::value)
     }
 
     /// The `web_sys` event, for anything this type does not cover.
@@ -41,7 +49,8 @@ impl Event {
     /// Stops the default action of the browser, for example a form submit.
     pub fn prevent_default(&self) {}
 
-    /// The `value` of the `<input>` that the event came from.
+    /// The `value` of the `<input>`, `<textarea>` or `<select>` that the
+    /// event came from. `None` for any other target.
     pub fn target_value(&self) -> Option<String> {
         None
     }

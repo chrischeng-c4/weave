@@ -233,3 +233,73 @@ fn script_text_cannot_close_the_script() {
     // A style element keeps its text as it is.
     assert_eq!(html(el("style").child("a>b{}")), "<style>a>b{}</style>");
 }
+
+#[test]
+fn a_leading_line_break_in_textarea_and_pre_is_kept() {
+    // Static text, a fragment that starts with an empty child, and reactive text.
+    let (text, _) = weave_reactive::signal(String::from("\nb"));
+    let view = el("div")
+        .child(el("textarea").child("\na"))
+        .child(el("pre").child(View::Fragment(vec![View::Empty, "\nc".into_view()])))
+        .child(el("textarea").child(text))
+        .child(el("pre").child("a\nb"))
+        .child(el("textarea").child(""))
+        .child(el("p").child("\nd"));
+    assert_eq!(
+        html(view),
+        "<div><textarea>\n\na</textarea><pre>\n\nc</pre><textarea>\n\nb</textarea>\
+         <pre>a\nb</pre><textarea></textarea><p>\nd</p></div>"
+    );
+}
+
+#[test]
+fn boolean_attributes_follow_a_signal_or_a_closure() {
+    let (on, set_on) = weave_reactive::signal(true);
+    let (text, _) = weave_reactive::signal(3);
+    let view = el("button")
+        .attr("disabled", on)
+        .attr("hidden", move || !on.get())
+        .attr("data-n", text);
+    assert_eq!(html(view), "<button disabled data-n=\"3\"></button>");
+    set_on.set(false);
+    let view = el("button")
+        .attr("disabled", on)
+        .attr("hidden", move || !on.get());
+    assert_eq!(html(view), "<button hidden></button>");
+}
+
+#[test]
+fn aria_and_data_attributes_get_the_text_true_or_false() {
+    for (flag, word) in [(true, "true"), (false, "false")] {
+        let (signal, _) = weave_reactive::signal(flag);
+        let view = el("div")
+            .attr("aria-expanded", flag)
+            .attr("data-open", flag)
+            .attr("aria-pressed", signal)
+            .attr("DATA-x", move || flag)
+            .attr("draggable", flag)
+            .attr("hidden", flag)
+            .attr("data-text", "yes");
+        let hidden = if flag { " hidden" } else { "" };
+        assert_eq!(
+            html(view),
+            format!(
+                "<div aria-expanded=\"{word}\" data-open=\"{word}\" aria-pressed=\"{word}\" \
+                 DATA-x=\"{word}\" draggable=\"{word}\"{hidden} data-text=\"yes\"></div>"
+            )
+        );
+    }
+}
+
+#[test]
+fn a_leading_crlf_or_cr_in_textarea_is_kept() {
+    let view = el("div")
+        .child(el("textarea").child("\r\nline"))
+        .child(el("textarea").child("\rline"))
+        .child(el("pre").child("\r\nline"));
+    assert_eq!(
+        html(view),
+        "<div><textarea>\n\r\nline</textarea><textarea>\n\rline</textarea>\
+         <pre>\n\r\nline</pre></div>"
+    );
+}

@@ -100,6 +100,9 @@ Rules of `view!`:
 - `{expr}` inserts a value. The renderer escapes text and attribute values.
 - A lowercase tag is an HTML element. An uppercase tag is a component (`#[component]`) or an island.
 - `on:click=handler` adds an event listener. It works only inside an island.
+- A `bool` attribute is present or absent: `disabled=true` writes `disabled`, `disabled=false` writes nothing. A signal or a closure of `bool` does the same and follows the signal, on the server and in the browser: `disabled=busy`, `hidden=move || !open.get()`.
+- The attributes `aria-*`, `data-*`, `contenteditable`, `draggable` and `spellcheck` take the text instead: a `bool` gives `"true"` or `"false"`, also for a signal. A bare `<div data-x>` is `data-x="true"`.
+- `<svg>` and `<math>` in an island get their own namespace, and `<foreignObject>` goes back to HTML. `Event::target_value` reads `<input>`, `<textarea>` and `<select>`. The server keeps a line break at the start of the text of `<textarea>` and `<pre>`.
 
 Rules of the routes:
 

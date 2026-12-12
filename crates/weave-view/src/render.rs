@@ -175,6 +175,12 @@ fn write_element(mut element: Element, state: &mut State) {
             AttrValue::Flag(true) => None,
             AttrValue::Text(text) => Some(text.into_owned()),
             AttrValue::Dynamic(text) => Some(text()),
+            AttrValue::DynamicFlag(flag) => {
+                if !flag() {
+                    continue;
+                }
+                None
+            }
         };
         if name.eq_ignore_ascii_case("src") {
             external = true;
@@ -204,6 +210,16 @@ fn write_element(mut element: Element, state: &mut State) {
         write(child, state, text);
     }
     let out = &mut state.rendered;
+    // The parser turns CRLF and CR into LF, then drops one LF right after
+    // these start tags. So a text that starts with a line break of any kind
+    // needs another LF. The extra LF goes before a CR or CRLF too.
+    if ["textarea", "pre", "listing"]
+        .iter()
+        .any(|name| tag.eq_ignore_ascii_case(name))
+        && out.html[start..].starts_with(['\n', '\r'])
+    {
+        out.html.insert(start, '\n');
+    }
     let content = &out.html[start..];
     if !content.is_empty() {
         match text {
