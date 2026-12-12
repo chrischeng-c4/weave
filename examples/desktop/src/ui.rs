@@ -4,7 +4,7 @@ use std::thread;
 use std::time::Duration;
 
 use surface::{Align, Node, Role, Style};
-use surface_app::View;
+use surface_app::{CloseDecision, Key, Modifiers, Shortcut, View};
 use surface_material::{ButtonKind, Theme, typography};
 use weave_desktop::{Action, WeaveApp, action};
 use weave_reactive::signal;
@@ -20,6 +20,23 @@ pub fn app(wake: impl Fn() + Send + Sync + 'static) -> WeaveApp {
         let done = cx.sender(move |value: u64| {
             set_sum.set(Some(value));
             set_working.set(false);
+        });
+
+        // The `a` key does what the first button does.
+        cx.shortcuts(move || {
+            vec![Shortcut::new(
+                Key::Character("a".into()),
+                Modifiers::default(),
+                action(move || set_clicks.update(|n| *n += 1)),
+            )]
+        });
+        // The window does not close while the background work runs.
+        cx.close_requested(move || {
+            if working.get() {
+                CloseDecision::Cancel
+            } else {
+                CloseDecision::Allow
+            }
         });
 
         move || {

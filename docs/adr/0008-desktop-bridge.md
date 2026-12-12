@@ -1,6 +1,6 @@
 # ADR 0008: a desktop bridge from Weave state to Surface views
 
-Status: accepted as a prototype (2026-12-12)
+Status: accepted as a prototype (2026-12-12). The hooks, the merged notices and the state from `setup` were added on the same day, for the first consumer.
 
 ## Context
 
@@ -31,6 +31,27 @@ The later `weave-surface` crate, for a canvas island in a web page, is a differe
    The host then calls `Application::wake` on the UI thread, and the function that the app gave to `sender` writes the signals.
 3. When the app ends, `send` drops the value and returns `false`. `true` does not promise that the value arrives.
 4. One `wake` takes the values that are ready. A value that arrives during the call waits for the next one.
+5. `Setup::notifier` gives a `Notifier` for "something changed". It carries no value: many notices before one `wake` run the receiver one time. The mark is cleared before the receiver runs, so a notice during the run gives one more run at the next `wake`.
+6. The receivers run in the order in which they were registered.
+
+### The hooks
+
+1. An app registers its hooks on `Setup`. Each one is optional. Without it the bridge does what `surface_app::Application` does by default.
+2. The bridge forwards `attach_queue`, `viewport_changed`, `close_requested` and `shortcuts`. The hooks are dropped with the app, after the receivers and before the signals.
+3. `attach_queue` runs in `Runtime::new`, after `setup` and before the first view. The queue is not `Send`. The bridge keeps no copy of it.
+4. `after_change` runs after each `update` and each `wake`, before Surface builds the view. In one flush with several actions it runs after each action, and one view follows. It does not run for `viewport_changed` or `close_requested`. An action that it posts runs in the same flush, so a post on each run never ends.
+5. `viewport_changed` returns whether to build again. Surface does not call it again for the same size, also when the new view is refused. The hook must store its state.
+6. `shortcuts` is a function of the current state. The macOS host can read the table two times for one key, so the function has no side effects and makes no signals.
+
+### The title
+
+1. `Application::title` returns a reference, so the bridge holds the current text. `Setup::title_from` gives the function that makes it. The bridge runs it after `setup`, in `attach_queue`, and after each `update`, `wake`, `viewport_changed` and `close_requested`.
+2. At the pinned revision, `surface-platform` reads the title when it creates the window, after `Runtime::new`. It never sets the title of a window again. So the window shows the title of that moment. A later title is what `Application::title` returns, and a devtools snapshot shows it. To change the title of an open window needs a change in Surface.
+
+### State out of `setup`
+
+1. `WeaveApp::with_state` returns a value of `setup` to the caller. The value is not part of the app.
+2. A receiver can need a value that needs the sender. `Setup::channel` and `Setup::merged_channel` make the sending side first, and `Setup::receive` takes the receiver later. Values and notices that come in between wait. A dropped `Inbox` closes the channel.
 
 ### The rebuild rule
 
@@ -40,7 +61,7 @@ The later `weave-surface` crate, for a canvas island in a web page, is a differe
 3. There can be more builds than events:
    - one input event can send several messages, and each one is a flush;
    - a build can send a cancel message, for example for a drag whose node is gone, and then it builds again;
-   - a build can happen with no message, for example after a `wake`. The viewport and appearance hooks of Surface can ask for one too. `WeaveApp` does not override them today.
+   - a build can happen with no message, for example after a `wake`, or when `viewport_changed` asks for one. The appearance hooks of Surface can ask for one too. `WeaveApp` does not override them.
 4. So the view function must have no side effects, and it must not depend on how often it runs.
 5. The view function builds the whole view each time.
 6. Each build runs in its own scope. What the view function makes goes away with that scope.
@@ -55,7 +76,7 @@ The old view stays usable only for a caller that drives `Runtime` itself and ign
 
 ### Surface and the workspace
 
-1. Surface is a git dependency with one revision.
+1. Surface is a git dependency with one revision. An app must name each Surface crate with the URL `https://github.com/faberline/surface` and the same `rev` as Weave. With another form of the URL or another revision, Cargo builds two copies of Surface, and their types do not match.
 2. At that revision, `surface-platform` requires `wasm-bindgen` `=0.2.129`, and Weave requires `=0.2.130`.
    Cargo cannot put both in one dependency graph, also when the host is behind `cfg(target_os = "macos")`.
 3. So `examples/desktop` is its own workspace with its own `Cargo.lock`. The root workspace excludes it.
@@ -71,28 +92,30 @@ The old view stays usable only for a caller that drives `Runtime` itself and ign
 - Each change builds the whole view. There is no update of one node from one signal.
 - `surface-app` stays below the bridge. Focus, scroll, text input, layout and hit testing are its behavior.
 - After two refused views in a row, the scope of the view that is still installed is gone. An action of that view that uses a signal of the view function then panics. Only a caller that drives `Runtime` itself can get there.
-- A signal that an action or a `sender` function makes has no scope. It lives as long as the thread. Make signals in `setup`.
-- The API does not give these to an app: timers, subscriptions, menus, dialogs, keyboard shortcuts, the appearance of the system, the size of the window and the other hooks of `surface_app::Application`.
+- A signal that an action, a receiver or a hook makes has no scope. It lives as long as the thread. Make signals in `setup`.
+- The API does not give these to an app: timers, subscriptions, menus, dialogs, the appearance of the system and the other hooks of `surface_app::Application`, for example the text scale, the animation frames and `wake_on_redraw`.
+- A native menu and a file-open handler are part of `HostConfig`, which the host needs before it makes the app. Their actions must find the state later, for example through a `OnceCell` that the app fills with the value of `with_state`.
+- The title of an open window does not change. See "The title".
 - A list of some hundred rows is built again on each change. Its speed is not measured.
 - A queue has no limit. A producer that is faster than the UI grows it, for example with thumbnails.
 
 ## The first consumer: what the API allows
 
-The first planned use is a sidebar with a folder list, a filter, a sort order and thumbnails.
-"Can" means that the current API does it. "Later" means that the bridge can add it without a change to the current API.
-None of these points is blocked.
+The first consumer is a sidebar with a folder list, a filter, a sort order and thumbnails.
+"Can" means that the current API does it. "Partly" names what is left.
 
 | Need | State | How |
 |---|---|---|
-| Make a message before the app exists, for `HostConfig` (native menus, file open) | Can, with one more step | Make the signals before `HostConfig`, in a `scope` of the app, and make each `Action` from them. `WeaveApp` does not own these signals. A `Sender` exists only after `setup`. An early action that needs one reads it from a shared slot that `setup` fills. |
+| Make a message before the app exists, for `HostConfig` (native menus, file open) | Partly | The action reads a slot that the app fills after `setup`, with the value of `WeaveApp::with_state`. Or make the signals before `HostConfig`, in a `scope` of the app. `WeaveApp` does not own those signals. |
 | Create the app inside `run_with_host_config`, with `WakeHandle` and `WindowControls` | Can | `setup` is a `FnOnce` closure. It takes any value of the caller. |
-| One result from background work | Can | `Sender::send` one time. |
-| Many results from one task | Can | Call `send` many times. One `wake` runs `receive` for each ready value and builds one view. |
-| A "something changed" notice, for example from a folder watch | Can | A `Sender<()>`. Notices do not merge in the queue: `receive` runs for each one. |
+| Get handles to the state out of `setup` | Can | `WeaveApp::with_state`. |
+| State that holds a sender, and a receiver that needs the state | Can | `Setup::channel` or `Setup::merged_channel`, then `Setup::receive`. |
+| One result, or many, from background work | Can | `Sender::send`. One `wake` runs `receive` for each ready value and builds one view. |
+| A "something changed" notice, for example from a folder watch or a tick | Can | `Setup::notifier`. |
 | Cancel old work, or replace it by key | Can in the app, later in the bridge | Send the key or a generation with the value, and let `receive` drop an old one. An `Arc<AtomicBool>` can stop a thread. The bridge has no cancel of its own. |
-| `attach_queue` | Later | `Runtime` gives the queue after `setup`. The bridge can hand it to a function that `setup` registers. |
-| `viewport_changed` | Later | A function that `setup` registers, which returns whether to build again. |
-| `close_requested` | Later | A function that `setup` registers. To close the window afterward, it needs the queue. |
-| `shortcuts` | Later | A function that `setup` registers, which returns the table. It runs for each key, so it must not make signals. |
+| Scroll a list, or post an action from a native monitor | Can | `Setup::attach_queue`. |
+| Work after each change, for example the place of native layers | Can | `Setup::after_change`. |
+| The size of the window, the close request and the keyboard shortcuts | Can | `Setup::viewport_changed`, `Setup::close_requested` and `Setup::shortcuts`. |
+| A window title that follows the state | Partly | `Setup::title_from`. The native host shows only the first title. |
 
-Until then, an app can wrap `WeaveApp` in its own `Application`, send `title`, `update`, `wake` and `view` to it, and add the other methods.
+An app does not need its own `Application` for these.

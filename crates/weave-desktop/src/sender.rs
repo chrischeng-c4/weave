@@ -39,24 +39,45 @@ impl<T: Send> Sender<T> {
     }
 }
 
-/// Makes a sender and the function that delivers what is queued. The function
-/// owns the queue: when it is dropped, the sender has nowhere to send.
-pub(crate) fn channel<T: Send + 'static>(
-    wake: Wake,
-    mut receive: impl FnMut(T) + 'static,
-) -> (Sender<T>, Box<dyn FnMut()>) {
+/// Delivers what is queued. It runs on the UI thread at each `wake`.
+pub(crate) type Pump = Box<dyn FnMut()>;
+
+type Connect<T> = Box<dyn FnOnce(Box<dyn FnMut(T)>) -> Pump>;
+
+/// The UI side of a [`Sender`] or a [`crate::Notifier`] that has no receiver
+/// yet. Give it to [`crate::Setup::receive`]. When it is dropped, the sending
+/// side has nowhere to send.
+#[must_use = "give it to `Setup::receive`, or nothing is delivered"]
+pub struct Inbox<T>(Connect<T>);
+
+impl<T> Inbox<T> {
+    pub(crate) fn new(connect: impl FnOnce(Box<dyn FnMut(T)>) -> Pump + 'static) -> Self {
+        Self(Box::new(connect))
+    }
+
+    pub(crate) fn connect(self, receive: Box<dyn FnMut(T)>) -> Pump {
+        (self.0)(receive)
+    }
+}
+
+/// Makes a sender and its inbox. The inbox owns the queue: when it is dropped,
+/// the sender has nowhere to send.
+pub(crate) fn channel<T: Send + 'static>(wake: Wake) -> (Sender<T>, Inbox<T>) {
     let queue: Arc<Queue<T>> = Arc::default();
     let sender = Sender {
         queue: Arc::downgrade(&queue),
         wake,
     };
-    let inbox = move || {
-        // Take what is ready now. A thread that sends all the time then cannot
-        // hold the UI thread here: its later values come with the next wake.
-        let ready = std::mem::take(&mut *lock(&queue));
-        ready.into_iter().for_each(&mut receive);
-    };
-    (sender, Box::new(inbox))
+    let inbox = Inbox::new(move |mut receive: Box<dyn FnMut(T)>| {
+        Box::new(move || {
+            // Take what is ready now. A thread that sends all the time then
+            // cannot hold the UI thread here: its later values come with the
+            // next wake.
+            let ready = std::mem::take(&mut *lock(&queue));
+            ready.into_iter().for_each(&mut receive);
+        })
+    });
+    (sender, inbox)
 }
 
 fn lock<T>(queue: &Queue<T>) -> MutexGuard<'_, VecDeque<T>> {

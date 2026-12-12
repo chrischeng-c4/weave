@@ -5,10 +5,11 @@ use std::collections::VecDeque;
 use std::rc::Rc;
 use std::sync::Arc;
 
-use surface_app::{Application, View};
+use surface_app::{Application, CloseDecision, Queue, Shortcut, View};
 use weave_reactive::{Scope, scope};
 
-use crate::sender::{self, Sender, Wake};
+use crate::sender::Pump;
+use crate::setup::{Hooks, Setup};
 
 /// What a control does when the user acts on it. Make one with [`action`].
 pub type Action = Rc<dyn Fn()>;
@@ -16,31 +17,6 @@ pub type Action = Rc<dyn Fn()>;
 /// Makes the [`Action`] of a control. It runs on the UI thread.
 pub fn action(f: impl Fn() + 'static) -> Action {
     Rc::new(f)
-}
-
-/// What the setup function of [`WeaveApp::new`] can ask for.
-pub struct Setup {
-    title: String,
-    wake: Wake,
-    inboxes: Vec<Box<dyn FnMut()>>,
-}
-
-impl Setup {
-    /// Sets the window title. The default is "Weave".
-    pub fn title(&mut self, title: impl Into<String>) {
-        self.title = title.into();
-    }
-
-    /// Makes the way from another thread to the signals.
-    ///
-    /// Give a clone of the [`Sender`] to a thread. `receive` runs on the UI
-    /// thread for each value, in the order of one sender, and it may write
-    /// signals. It is dropped when the app ends.
-    pub fn sender<T: Send + 'static>(&mut self, receive: impl FnMut(T) + 'static) -> Sender<T> {
-        let (sender, inbox) = sender::channel(Arc::clone(&self.wake), receive);
-        self.inboxes.push(inbox);
-        sender
-    }
 }
 
 /// A Surface application whose state is weave signals.
@@ -56,12 +32,14 @@ impl Setup {
 /// lives until two later runs, so prefer to make signals in the setup function:
 /// a signal made in the view function starts again at each rebuild.
 ///
-/// A signal made inside an [`Action`] or a [`Setup::sender`] function has no
+/// A signal made inside an [`Action`], a receiver or a hook of [`Setup`] has no
 /// owner and lives as long as the thread. Do not make signals there.
 pub struct WeaveApp {
+    /// The current title, because `Application::title` returns a reference.
     title: String,
     view: Box<dyn Fn() -> View<Action>>,
-    inboxes: Vec<Box<dyn FnMut()>>,
+    pumps: Vec<Pump>,
+    hooks: Hooks,
     root: Option<Scope>,
     /// The scopes of the last two runs of the view function, the newest last.
     /// Surface keeps the old view, and its actions, when it rejects a new one.
@@ -82,19 +60,49 @@ impl WeaveApp {
     where
         V: Fn() -> View<Action> + 'static,
     {
-        let mut cx = Setup {
-            title: "Weave".to_owned(),
-            wake: Arc::new(wake),
-            inboxes: Vec::new(),
-        };
-        let (view, root) = scope(|| setup(&mut cx));
-        Self {
-            title: cx.title,
+        Self::with_state(wake, |cx| ((), setup(cx))).0
+    }
+
+    /// Like [`WeaveApp::new`], and `setup` also returns a value for the caller.
+    ///
+    /// Use it to get handles to the state out of `setup`, for example for code
+    /// that runs before the host starts. The value is not part of the app, and
+    /// it does not keep the signals alive: do not use a signal of it after the
+    /// app is dropped.
+    pub fn with_state<S, V>(
+        wake: impl Fn() + Send + Sync + 'static,
+        setup: impl FnOnce(&mut Setup) -> (S, V),
+    ) -> (Self, S)
+    where
+        V: Fn() -> View<Action> + 'static,
+    {
+        let mut cx = Setup::new(Arc::new(wake));
+        let ((state, view), root) = scope(|| setup(&mut cx));
+        let title = cx.hooks.title.take();
+        let mut app = Self {
+            title: title.unwrap_or_else(|| "Weave".to_owned()),
             view: Box::new(view),
-            inboxes: cx.inboxes,
+            pumps: cx.pumps,
+            hooks: cx.hooks,
             root: Some(root),
             views: RefCell::default(),
+        };
+        app.refresh_title();
+        (app, state)
+    }
+
+    fn refresh_title(&mut self) {
+        if let Some(title) = &self.hooks.title_from {
+            self.title = title();
         }
+    }
+
+    /// What follows an action and a wake, before Surface builds the view.
+    fn changed(&mut self) {
+        if let Some(after) = &mut self.hooks.after_change {
+            after();
+        }
+        self.refresh_title();
     }
 }
 
@@ -107,12 +115,47 @@ impl Application for WeaveApp {
 
     fn update(&mut self, action: Action) {
         action();
+        self.changed();
+    }
+
+    fn attach_queue(&mut self, queue: Queue<Action>) {
+        if let Some(attach) = self.hooks.attach_queue.take() {
+            attach(queue);
+        }
+        // The caller can write the state between `new` and `Runtime::new`.
+        self.refresh_title();
     }
 
     fn wake(&mut self) {
-        for inbox in &mut self.inboxes {
-            inbox();
+        for pump in &mut self.pumps {
+            pump();
         }
+        self.changed();
+    }
+
+    fn viewport_changed(&mut self, width: f32, height: f32) -> bool {
+        let Some(changed) = &mut self.hooks.viewport_changed else {
+            return false;
+        };
+        let rebuild = changed(width, height);
+        self.refresh_title();
+        rebuild
+    }
+
+    fn close_requested(&mut self) -> CloseDecision {
+        let Some(decide) = &mut self.hooks.close_requested else {
+            return CloseDecision::Allow;
+        };
+        let decision = decide();
+        self.refresh_title();
+        decision
+    }
+
+    fn shortcuts(&self) -> Vec<Shortcut<Action>> {
+        self.hooks
+            .shortcuts
+            .as_ref()
+            .map_or_else(Vec::new, |table| table())
     }
 
     fn view(&self) -> View<Action> {
@@ -132,9 +175,11 @@ impl Application for WeaveApp {
 
 impl Drop for WeaveApp {
     fn drop(&mut self) {
-        // The inboxes go first, so a late `send` returns false. The view
+        // The receivers go first, so a late `send` or `notify` returns false.
+        // The hooks go next, while the signals are still there. The view
         // scopes go before the root, because they may use its signals.
-        self.inboxes.clear();
+        self.pumps.clear();
+        self.hooks = Hooks::default();
         while let Some(owner) = self.views.get_mut().pop_back() {
             owner.dispose();
         }

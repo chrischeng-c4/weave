@@ -1,0 +1,358 @@
+//! The queue, the hook after a change, and the hooks of the window.
+
+use std::cell::{Cell, OnceCell, RefCell};
+use std::rc::Rc;
+
+use surface_app::{Application, CloseDecision, Key, KeyPress, Modifiers, Queue, Runtime, Shortcut};
+use weave_desktop::{Action, WeaveApp, action};
+use weave_reactive::{ReadSignal, on_cleanup, signal};
+
+use crate::{Count, button, label, shown, window};
+
+/// What happened, in order.
+#[derive(Clone, Default)]
+struct Log(Rc<RefCell<Vec<&'static str>>>);
+
+impl Log {
+    fn add(&self, entry: &'static str) {
+        self.0.borrow_mut().push(entry);
+    }
+
+    fn take(&self) -> Vec<&'static str> {
+        std::mem::take(&mut *self.0.borrow_mut())
+    }
+
+    fn action(&self, entry: &'static str) -> Action {
+        let log = self.clone();
+        action(move || log.add(entry))
+    }
+}
+
+fn press(key: Key) -> KeyPress {
+    KeyPress::new(key, Modifiers::default())
+}
+
+#[test]
+fn an_app_with_no_hooks_has_the_defaults_of_surface() {
+    let builds = Count::default();
+    let built = builds.clone();
+    let app = WeaveApp::new(
+        || {},
+        move |_| {
+            move || {
+                built.add();
+                window([])
+            }
+        },
+    );
+    let mut runtime = Runtime::new(app).unwrap();
+
+    assert_eq!(runtime.app().title(), "Weave");
+    assert!(runtime.app().shortcuts().is_empty());
+    assert!(!runtime.shortcut(&press(Key::Enter)).unwrap());
+    runtime.set_viewport(800.0, 600.0).unwrap();
+    assert_eq!(builds.get(), 1, "a new size builds nothing");
+    assert!(runtime.request_close().unwrap());
+}
+
+#[test]
+fn the_queue_comes_before_the_first_view_and_runs_posted_actions() {
+    let log = Log::default();
+    let slot: Rc<OnceCell<Queue<Action>>> = Rc::default();
+    let (in_attach, in_view, keep) = (log.clone(), log.clone(), slot.clone());
+    let app = WeaveApp::new(
+        || {},
+        move |cx| {
+            cx.attach_queue(move |queue| {
+                in_attach.add("attach");
+                let _ = keep.set(queue);
+            });
+            move || {
+                in_view.add("view");
+                window([])
+            }
+        },
+    );
+    assert!(slot.get().is_none(), "Surface gives it, not `new`");
+    let mut runtime = Runtime::new(app).unwrap();
+    assert_eq!(log.take(), ["attach", "view"]);
+
+    slot.get().expect("attached").post(log.action("posted"));
+    runtime.wake().unwrap();
+
+    assert_eq!(log.take(), ["posted", "view"]);
+}
+
+#[test]
+fn the_hook_after_a_change_runs_between_the_change_and_the_view() {
+    let log = Log::default();
+    let mut sender = None;
+    let slot: Rc<OnceCell<Queue<Action>>> = Rc::default();
+    let (kept, keep) = (log.clone(), slot.clone());
+    let app = WeaveApp::new(
+        || {},
+        |cx| {
+            let received = kept.clone();
+            sender = Some(cx.sender(move |(): ()| received.add("receive")));
+            let after = kept.clone();
+            cx.after_change(move || after.add("after"));
+            cx.attach_queue(move |queue| {
+                let _ = keep.set(queue);
+            });
+            let pressed = kept.clone();
+            move || {
+                kept.add("view");
+                window([button("press", pressed.action("action"))])
+            }
+        },
+    );
+    let mut runtime = Runtime::new(app).unwrap();
+    assert_eq!(log.take(), ["view"], "the first view follows no change");
+
+    runtime.activate("press").unwrap();
+    assert_eq!(log.take(), ["action", "after", "view"]);
+
+    sender.expect("setup ran").send(());
+    let queue = slot.get().expect("attached");
+    queue.post(log.action("first"));
+    queue.post(log.action("second"));
+    runtime.wake().unwrap();
+    assert_eq!(
+        log.take(),
+        [
+            "receive", "after", "first", "after", "second", "after", "view"
+        ]
+    );
+}
+
+#[test]
+fn the_view_shows_what_the_hook_after_a_change_writes() {
+    let app = WeaveApp::new(
+        || {},
+        |cx| {
+            let (count, set_count) = signal(0);
+            let (double, set_double) = signal(0);
+            cx.after_change(move || set_double.set(count.get_untracked() * 2));
+            move || {
+                window([
+                    label(format!("{} {}", count.get(), double.get())),
+                    button("add", action(move || set_count.update(|n| *n += 1))),
+                ])
+            }
+        },
+    );
+    let mut runtime = Runtime::new(app).unwrap();
+
+    runtime.activate("add").unwrap();
+
+    assert_eq!(shown(&runtime), "1 2");
+}
+
+#[test]
+fn a_viewport_change_builds_only_when_the_hook_says_so() {
+    let builds = Count::default();
+    let built = builds.clone();
+    let calls = Count::default();
+    let called = calls.clone();
+    let app = WeaveApp::new(
+        || {},
+        move |cx| {
+            let (width, set_width) = signal(0.0);
+            cx.viewport_changed(move |next, _| {
+                called.add();
+                set_width.set(next);
+                next < 500.0
+            });
+            move || {
+                built.add();
+                window([label(format!("{}", width.get()))])
+            }
+        },
+    );
+    let mut runtime = Runtime::new(app).unwrap();
+
+    assert!(!runtime.set_viewport(800.0, 600.0).unwrap());
+    assert_eq!((calls.get(), builds.get()), (1, 1));
+    assert_eq!(shown(&runtime), "0");
+
+    assert!(runtime.set_viewport(400.0, 600.0).unwrap());
+    assert_eq!((calls.get(), builds.get()), (2, 2));
+    assert_eq!(shown(&runtime), "400");
+
+    assert!(!runtime.set_viewport(400.0, 600.0).unwrap());
+    assert_eq!(calls.get(), 2, "the same size is not reported again");
+}
+
+#[test]
+fn a_refused_close_keeps_the_window_until_the_app_closes_it() {
+    let slot: Rc<OnceCell<Queue<Action>>> = Rc::default();
+    let keep = slot.clone();
+    let app = WeaveApp::new(
+        || {},
+        move |cx| {
+            let (asked, set_asked) = signal(0);
+            cx.attach_queue(move |queue| {
+                let _ = keep.set(queue);
+            });
+            cx.close_requested(move || {
+                set_asked.update(|n| *n += 1);
+                CloseDecision::Cancel
+            });
+            move || window([label(asked.get().to_string())])
+        },
+    );
+    let mut runtime = Runtime::new(app).unwrap();
+
+    assert!(!runtime.request_close().unwrap());
+    assert_eq!(shown(&runtime), "1", "the hook can show a question");
+
+    slot.get().expect("attached").close();
+    assert!(runtime.take_close());
+}
+
+#[test]
+fn shortcuts_follow_the_state() {
+    let app = WeaveApp::new(
+        || {},
+        |cx| {
+            let (second, set_second) = signal(false);
+            let (text, set_text) = signal("none");
+            cx.shortcuts(move || {
+                let next = if second.get() { "second" } else { "first" };
+                vec![Shortcut::new(
+                    Key::ArrowDown,
+                    Modifiers::default(),
+                    action(move || set_text.set(next)),
+                )]
+            });
+            move || {
+                window([
+                    label(text.get().to_owned()),
+                    button("switch", action(move || set_second.set(true))),
+                ])
+            }
+        },
+    );
+    let mut runtime = Runtime::new(app).unwrap();
+
+    assert!(runtime.shortcut(&press(Key::ArrowDown)).unwrap());
+    assert_eq!(shown(&runtime), "first");
+    runtime.activate("switch").unwrap();
+    assert!(runtime.shortcut(&press(Key::ArrowDown)).unwrap());
+
+    assert_eq!(shown(&runtime), "second");
+}
+
+/// Reads a signal when it is dropped, as a captured value of a hook can do.
+struct ReadsAtDrop {
+    signal: ReadSignal<u32>,
+    read: Rc<Cell<u32>>,
+}
+
+impl Drop for ReadsAtDrop {
+    fn drop(&mut self) {
+        self.read.set(self.read.get() + self.signal.get_untracked());
+    }
+}
+
+#[test]
+fn the_hooks_are_dropped_with_the_app_while_the_signals_live() {
+    let held = Rc::new(());
+    let read = Rc::new(Cell::new(0));
+    let cleaned = Count::default();
+    let (token, reads, clean) = (held.clone(), read.clone(), cleaned.clone());
+    let app = WeaveApp::new(
+        || {},
+        move |cx| {
+            let (one, _) = signal(1);
+            on_cleanup(move || clean.add());
+            let guard = || {
+                (
+                    token.clone(),
+                    ReadsAtDrop {
+                        signal: one,
+                        read: reads.clone(),
+                    },
+                )
+            };
+            let held = guard();
+            cx.title_from(move || {
+                let _ = &held;
+                String::new()
+            });
+            let held = guard();
+            cx.attach_queue(move |_| {
+                let _ = &held;
+            });
+            let held = guard();
+            cx.after_change(move || {
+                let _ = &held;
+            });
+            let held = guard();
+            cx.viewport_changed(move |_, _| {
+                let _ = &held;
+                false
+            });
+            let held = guard();
+            cx.close_requested(move || {
+                let _ = &held;
+                CloseDecision::Allow
+            });
+            let held = guard();
+            cx.shortcuts(move || {
+                let _ = &held;
+                Vec::new()
+            });
+            let held = guard();
+            cx.notifier(move || {
+                let _ = &held;
+            });
+            drop(token);
+            || window([])
+        },
+    );
+    let runtime = Runtime::new(app).unwrap();
+    assert_eq!(read.get(), 1, "the queue function ran and is gone");
+
+    drop(runtime);
+
+    assert_eq!(Rc::strong_count(&held), 1);
+    assert_eq!(read.get(), 7);
+    assert_eq!(cleaned.get(), 1);
+}
+
+#[test]
+fn a_refused_view_does_not_report_the_same_size_again() {
+    let calls = Count::default();
+    let called = calls.clone();
+    let app = WeaveApp::new(
+        || {},
+        move |cx| {
+            let (narrow, set_narrow) = signal(false);
+            cx.viewport_changed(move |width, _| {
+                called.add();
+                set_narrow.set(width < 500.0);
+                true
+            });
+            move || {
+                let mut children = vec![button("one", action(|| {}))];
+                if narrow.get() {
+                    children.push(button("one", action(|| {})));
+                }
+                window(children)
+            }
+        },
+    );
+    let mut runtime = Runtime::new(app).unwrap();
+
+    assert!(
+        runtime.set_viewport(400.0, 600.0).is_err(),
+        "a duplicate ID"
+    );
+    assert!(
+        runtime.set_viewport(400.0, 600.0).is_err(),
+        "it tries again"
+    );
+
+    assert_eq!(calls.get(), 1);
+}

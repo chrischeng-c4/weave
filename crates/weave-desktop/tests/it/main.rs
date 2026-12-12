@@ -1,5 +1,10 @@
 //! The bridge in a `surface_app::Runtime`, which needs no window.
 
+mod hooks;
+mod notify;
+mod state;
+mod title;
+
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::sync::Arc;

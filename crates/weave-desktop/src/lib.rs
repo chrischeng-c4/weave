@@ -27,17 +27,42 @@
 //! # Ok::<(), surface_app::AppError>(())
 //! ```
 //!
+//! # Hooks
+//!
+//! `setup` can register more than the view. Each registration is optional.
+//!
+//! - [`Setup::title_from`]: a title that follows the state.
+//! - [`Setup::attach_queue`]: the message queue of the runtime.
+//! - [`Setup::after_change`]: code that runs after each action and each wake.
+//! - [`Setup::viewport_changed`], [`Setup::close_requested`] and
+//!   [`Setup::shortcuts`]: the same hooks of `surface_app::Application`.
+//!
+//! [`WeaveApp::with_state`] returns a value of `setup` to the caller.
+//!
 //! # Threads
 //!
 //! Signals belong to the UI thread. A signal handle is `Send`, so the compiler
 //! lets a thread take one, but a read or write there panics or reaches another
 //! signal. A thread returns data through a [`Sender`], and the function given to
-//! [`Setup::sender`] writes the signals on the UI thread.
+//! [`Setup::sender`] writes the signals on the UI thread. A thread that only
+//! says "something changed" uses a [`Notifier`], which merges its notices.
+//!
+//! # The Surface source
+//!
+//! An app uses the Surface types next to this crate. It must name each Surface
+//! crate with the git URL `https://github.com/faberline/surface` and with the
+//! same `rev` as Weave. With another form of the URL, or another revision,
+//! Cargo builds two copies of Surface, and the types of one do not match the
+//! types of the other.
 //!
 //! [Surface]: https://github.com/faberline/surface
 
 mod app;
+mod notifier;
 mod sender;
+mod setup;
 
-pub use app::{Action, Setup, WeaveApp, action};
-pub use sender::Sender;
+pub use app::{Action, WeaveApp, action};
+pub use notifier::Notifier;
+pub use sender::{Inbox, Sender};
+pub use setup::Setup;
