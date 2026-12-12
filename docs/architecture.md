@@ -138,6 +138,6 @@ A desktop app does not render HTML. It keeps its state in Weave signals and draw
 3. A component carries an `Action`, a closure. `surface-app` runs the queued closures, then asks for one new view, however many signals they wrote. One event can cause more than one such flush, and a view can also be built without an action. So the view function has no side effects.
 4. The view function builds the whole view each time, in a new scope.
 5. Background work sends data through a `Sender`, or says "something changed" through a `Notifier`. Both wake the host, and the UI thread writes the signals.
-6. `setup` can also register hooks: the message queue, code that runs after each change, a title that follows the state, the viewport, the close request and the keyboard shortcuts.
+6. `setup` can also register hooks: the message queue, code that runs after each change, a title that follows the state, the viewport, the close request, the keyboard shortcuts and `wake_on_redraw`, which holds frequent wakes until the next frame.
 
 `examples/desktop` is one window with these parts. It is its own workspace, because `surface-platform` and Weave require different versions of `wasm-bindgen`.

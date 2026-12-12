@@ -151,6 +151,10 @@ impl Application for WeaveApp {
         decision
     }
 
+    fn wake_on_redraw(&self) -> bool {
+        self.hooks.wake_on_redraw
+    }
+
     fn shortcuts(&self) -> Vec<Shortcut<Action>> {
         self.hooks
             .shortcuts

@@ -29,6 +29,7 @@ pub(crate) struct Hooks {
     pub(crate) viewport_changed: Option<Box<dyn FnMut(f32, f32) -> bool>>,
     pub(crate) close_requested: Option<Box<dyn FnMut() -> CloseDecision>>,
     pub(crate) shortcuts: Option<Box<dyn Fn() -> Vec<Shortcut<Action>>>>,
+    pub(crate) wake_on_redraw: bool,
 }
 
 impl Setup {
@@ -106,6 +107,23 @@ impl Setup {
     /// [`Setup::attach_queue`].
     pub fn close_requested(&mut self, decide: impl FnMut() -> CloseDecision + 'static) {
         self.hooks.close_requested = Some(Box::new(decide));
+    }
+
+    /// Holds each `wake` until the next frame is drawn, so a frequent wake
+    /// does not run and rebuild the view more often than the window draws.
+    ///
+    /// Use it when the state changes many times a second, for example from a
+    /// stream of text or a terminal screen. The wakes that arrive before a
+    /// frame run once, just before that frame. Input that comes before the
+    /// frame still uses the layout on screen. Without this call, each wake runs
+    /// at once.
+    ///
+    /// The host runs a held wake at once while the window cannot draw, for
+    /// example when it is hidden or minimized. A direct call of
+    /// `Runtime::wake` is not held: it runs at once. Use it only for wakes that
+    /// come from the threads of the app. The default is false.
+    pub fn wake_on_redraw(&mut self) {
+        self.hooks.wake_on_redraw = true;
     }
 
     /// Gives the global keyboard shortcuts of the current state.

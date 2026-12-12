@@ -2,9 +2,10 @@
 
 use std::cell::{Cell, OnceCell, RefCell};
 use std::rc::Rc;
+use std::thread;
 
 use surface_app::{Application, CloseDecision, Key, KeyPress, Modifiers, Queue, Runtime, Shortcut};
-use weave_desktop::{Action, WeaveApp, action};
+use weave_desktop::{Action, Notifier, Sender, WeaveApp, action};
 use weave_reactive::{ReadSignal, on_cleanup, signal};
 
 use crate::{Count, button, label, shown, window};
@@ -319,6 +320,57 @@ fn the_hooks_are_dropped_with_the_app_while_the_signals_live() {
     assert_eq!(Rc::strong_count(&held), 1);
     assert_eq!(read.get(), 7);
     assert_eq!(cleaned.get(), 1);
+}
+
+#[test]
+fn wake_on_redraw_is_off_by_default() {
+    let app = WeaveApp::new(|| {}, |_| || window([]));
+
+    assert!(!app.wake_on_redraw());
+}
+
+#[test]
+fn wake_on_redraw_is_on_after_the_call() {
+    let app = WeaveApp::new(
+        || {},
+        |cx| {
+            cx.wake_on_redraw();
+            || window([])
+        },
+    );
+
+    assert!(app.wake_on_redraw());
+}
+
+#[test]
+fn with_wake_on_redraw_a_sent_value_and_a_notice_still_arrive() {
+    let mut sender = None;
+    let mut notifier = None;
+    let app = WeaveApp::new(
+        || {},
+        |cx| {
+            let (count, set_count) = signal(0u32);
+            let (notices, set_notices) = signal(0u32);
+            sender = Some(cx.sender(move |value: u32| set_count.set(value)));
+            notifier = Some(cx.notifier(move || set_notices.update(|n| *n += 1)));
+            cx.wake_on_redraw();
+            move || window([label(format!("{} {}", count.get(), notices.get()))])
+        },
+    );
+    let mut runtime = Runtime::new(app).unwrap();
+    assert_eq!(shown(&runtime), "0 0");
+    let sender: Sender<u32> = sender.expect("setup ran");
+    let notifier: Notifier = notifier.expect("setup ran");
+
+    thread::spawn(move || {
+        assert!(sender.send(7));
+        assert!(notifier.notify());
+    })
+    .join()
+    .unwrap();
+    runtime.wake().unwrap();
+
+    assert_eq!(shown(&runtime), "7 1");
 }
 
 #[test]

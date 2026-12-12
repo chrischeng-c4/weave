@@ -34,6 +34,8 @@
 //! - [`Setup::title_from`]: a title that follows the state.
 //! - [`Setup::attach_queue`]: the message queue of the runtime.
 //! - [`Setup::after_change`]: code that runs after each action and each wake.
+//! - [`Setup::wake_on_redraw`]: holds each wake until the next frame, for a
+//!   state that changes many times a second.
 //! - [`Setup::viewport_changed`], [`Setup::close_requested`] and
 //!   [`Setup::shortcuts`]: the same hooks of `surface_app::Application`.
 //!
