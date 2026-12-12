@@ -1,0 +1,19 @@
+[package]
+name = "weave-desktop"
+description = "Experimental: weave signals as the state of a Surface native app."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+publish = false
+
+[dependencies]
+surface-app = { workspace = true }
+weave-reactive = { workspace = true }
+
+[dev-dependencies]
+surface = { workspace = true }
+
+[lints]
+workspace = true

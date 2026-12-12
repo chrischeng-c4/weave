@@ -9,6 +9,19 @@ The server is a Rust program built on axum. There is no Node.js.
 This is version 0.2. The API can change.
 The [roadmap](docs/roadmap.md) gives the versions from the MVP to 1.0.
 
+## Desktop (experimental)
+
+`weave-desktop` is a prototype. It lets a native app keep its state in Weave signals and draw its UI with the [Surface](https://github.com/faberline/surface) component library. Its API can change, and it can also be removed.
+
+[`examples/desktop`](examples/desktop) opens one window. It runs on macOS only:
+
+```bash
+export CARGO_TARGET_DIR=/tmp/cargo-target/weave-main
+cargo run --manifest-path examples/desktop/Cargo.toml
+```
+
+[ADR 0008](docs/adr/0008-desktop-bridge.md) gives the design and the limits.
+
 ## Quick start
 
 Run an example app:

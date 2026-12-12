@@ -1,0 +1,23 @@
+# This app is its own workspace, with its own lock file. The Surface window host
+# pins another wasm-bindgen than weave does, so one workspace cannot hold both.
+# See docs/adr/0008-desktop-bridge.md.
+[workspace]
+
+[package]
+name = "desktop"
+description = "Experimental: a native macOS app with weave state and a Surface UI."
+version = "0.0.0"
+edition = "2024"
+license = "MIT"
+publish = false
+
+# The Surface revision must be the one in the root `Cargo.toml`.
+[dependencies]
+surface = { git = "https://github.com/faberline/surface", rev = "be588c6354686c92fc36919a7e0149c893cc635b" }
+surface-app = { git = "https://github.com/faberline/surface", rev = "be588c6354686c92fc36919a7e0149c893cc635b" }
+surface-material = { git = "https://github.com/faberline/surface", rev = "be588c6354686c92fc36919a7e0149c893cc635b" }
+weave-desktop = { path = "../../crates/weave-desktop" }
+weave-reactive = { path = "../../crates/weave-reactive" }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+surface-platform = { git = "https://github.com/faberline/surface", rev = "be588c6354686c92fc36919a7e0149c893cc635b" }

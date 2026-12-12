@@ -1,6 +1,9 @@
 [workspace]
 resolver = "2"
 members = ["crates/*", "examples/firebase", "examples/guide", "examples/hello", "examples/todos"]
+# A native app with its own lock file: the Surface window host pins another
+# wasm-bindgen than weave does. See docs/adr/0008-desktop-bridge.md.
+exclude = ["examples/desktop"]
 
 [workspace.package]
 version = "0.2.0"
@@ -16,6 +19,7 @@ mod_module_files = "deny"
 # Internal crates.
 weave = { path = "crates/weave", default-features = false }
 weave-build = { path = "crates/weave-build" }
+weave-desktop = { path = "crates/weave-desktop" }
 weave-firebase = { path = "crates/weave-firebase" }
 weave-macros = { path = "crates/weave-macros" }
 weave-reactive = { path = "crates/weave-reactive" }
@@ -24,6 +28,11 @@ weave-view = { path = "crates/weave-view" }
 # Shared Faberline crates (standard S4): one tag, declared once.
 build-stamp = { git = "https://github.com/faberline/core", tag = "v0.5.0" }
 cli-std = { git = "https://github.com/faberline/core", tag = "v0.5.0" }
+
+# Surface, for the desktop bridge only. `examples/desktop/Cargo.toml` uses the
+# same revision: change both together.
+surface = { git = "https://github.com/faberline/surface", rev = "be588c6354686c92fc36919a7e0149c893cc635b" }
+surface-app = { git = "https://github.com/faberline/surface", rev = "be588c6354686c92fc36919a7e0149c893cc635b" }
 
 # Server.
 base64 = "0.23"

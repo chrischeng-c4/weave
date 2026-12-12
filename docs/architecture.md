@@ -14,8 +14,9 @@ Weave renders pages on the server. Only islands run in the browser.
 | `weave-build` | The library for an app's `build.rs`. It reads `src/routes` and `src/islands` and writes `weave_app.rs`. |
 | `weave-firebase` | Firebase for an app: the script for Google Analytics and App Check, the check of App Check tokens on axum routes, and the token for islands. An app adds it by itself. |
 | `weave-cli` | The `weave` program: `weave build` and `weave dev`, with the file watch. |
+| `weave-desktop` | Experimental. The bridge from signals to the views of the [Surface](https://github.com/faberline/surface) component library, for a native app. See [Desktop apps](#desktop-apps). |
 
-Dependencies point one way: `weave` → `weave-view` → `weave-reactive`. `weave-firebase` depends on `weave-view`, and `weave` does not depend on `weave-firebase`. `weave-macros` and `weave-build` produce code that names `::weave`.
+Dependencies point one way: `weave` → `weave-view` → `weave-reactive`. `weave-firebase` depends on `weave-view`, and `weave` does not depend on `weave-firebase`. `weave-desktop` depends on `weave-reactive` and `surface-app`. No other crate depends on Surface. `weave-macros` and `weave-build` produce code that names `::weave`.
 
 ## Layout of an app
 
@@ -127,3 +128,15 @@ Without `WEAVE_DEV_BUILD` none of this is in the response: a page without an isl
 - A page function is `async`, and its view is `Send`. It must not hold a signal.
 - The signal runtime is thread-local. On the server it is used only inside `render`, which is synchronous.
 - In the browser there is one thread. Island scopes live as long as the page, unless the app keeps a `Mounted` handle (`mount_islands_with_handles`) and calls `unmount`.
+
+## Desktop apps
+
+A desktop app does not render HTML. It keeps its state in Weave signals and draws with Surface. [ADR 0008](adr/0008-desktop-bridge.md) gives the design.
+
+1. `weave_desktop::WeaveApp` implements `surface_app::Application`. A `setup` function makes the signals in a root scope and returns the view function.
+2. A native host, for example `surface-platform`, runs the app in a `surface_app::Runtime`. The app chooses the host. The bridge does not depend on one.
+3. A component carries an `Action`, a closure. `surface-app` runs the queued closures, then asks for one new view, however many signals they wrote. One event can cause more than one such flush, and a view can also be built without an action. So the view function has no side effects.
+4. The view function builds the whole view each time, in a new scope.
+5. Background work sends data through a `Sender`. The sender wakes the host, and the UI thread writes the signals.
+
+`examples/desktop` is one window with these parts. It is its own workspace, because `surface-platform` and Weave require different versions of `wasm-bindgen`.
