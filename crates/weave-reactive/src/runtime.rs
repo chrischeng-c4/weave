@@ -20,6 +20,8 @@ pub(crate) struct EffectSlot {
     pub(crate) run: Rc<RefCell<dyn FnMut()>>,
     pub(crate) sources: Vec<Id>,
     pub(crate) owned: Owned,
+    /// The effect is about to be removed: it must not run again.
+    pub(crate) stopped: bool,
 }
 
 /// The signals and effects that one scope or one effect made.
@@ -27,7 +29,11 @@ pub(crate) struct EffectSlot {
 pub(crate) struct Owned {
     signals: Vec<Id>,
     effects: Vec<Id>,
+    /// Cleanup functions with the id they got when they were registered.
+    cleanups: Vec<(Id, Cleanup)>,
 }
+
+pub(crate) type Cleanup = Box<dyn FnOnce()>;
 
 #[derive(Clone, Copy)]
 pub(crate) enum Owner {
@@ -97,9 +103,80 @@ impl Runtime {
             run,
             sources: Vec::new(),
             owned: Owned::default(),
+            stopped: false,
         };
         self.effects.insert(id, slot);
         id
+    }
+
+    /// Adds a cleanup to the running scope or effect. Gives it back when there is none.
+    pub(crate) fn insert_cleanup(&mut self, cleanup: Cleanup) -> Option<Cleanup> {
+        let id = self.new_id();
+        match self.owned_mut() {
+            Some(owned) => {
+                owned.cleanups.push((id, cleanup));
+                None
+            }
+            None => Some(cleanup),
+        }
+    }
+
+    /// Stops every effect that an owner owns, nested ones too: they leave the
+    /// signals they read, and they do not run again. The owner itself is not
+    /// stopped. The effects stay in the store until they are removed.
+    fn stop_owned(&mut self, owner: Owner) {
+        let owned = match owner {
+            Owner::Scope(id) => self.scopes.get(&id),
+            Owner::Effect(id) => self.effects.get(&id).map(|slot| &slot.owned),
+        };
+        let Some(owned) = owned else {
+            return;
+        };
+        let effects = owned.effects.clone();
+        self.stop_effects(&effects);
+    }
+
+    fn stop_effects(&mut self, effects: &[Id]) {
+        for id in effects {
+            let Some(slot) = self.effects.get_mut(id) else {
+                continue;
+            };
+            slot.stopped = true;
+            let sources = std::mem::take(&mut slot.sources);
+            let inner = slot.owned.effects.clone();
+            self.unsubscribe(*id, &sources);
+            self.stop_effects(&inner);
+        }
+    }
+
+    /// Stops the effects of an owner, then takes the cleanups of the owner and
+    /// of everything it owns. The newest comes first.
+    pub(crate) fn take_cleanups(&mut self, owner: Owner) -> Vec<Cleanup> {
+        self.stop_owned(owner);
+        let mut found = Vec::new();
+        let owned = match owner {
+            Owner::Scope(id) => self.scopes.get_mut(&id),
+            Owner::Effect(id) => self.effects.get_mut(&id).map(|slot| &mut slot.owned),
+        };
+        let Some(owned) = owned else {
+            return Vec::new();
+        };
+        found.append(&mut owned.cleanups);
+        let effects = owned.effects.clone();
+        self.collect_cleanups(&effects, &mut found);
+        found.sort_by_key(|(id, _)| std::cmp::Reverse(*id));
+        found.into_iter().map(|(_, cleanup)| cleanup).collect()
+    }
+
+    fn collect_cleanups(&mut self, effects: &[Id], found: &mut Vec<(Id, Cleanup)>) {
+        for id in effects {
+            let Some(slot) = self.effects.get_mut(id) else {
+                continue;
+            };
+            found.append(&mut slot.owned.cleanups);
+            let inner = slot.owned.effects.clone();
+            self.collect_cleanups(&inner, found);
+        }
     }
 
     pub(crate) fn insert_scope(&mut self) -> Id {
@@ -119,6 +196,9 @@ impl Runtime {
         ) else {
             return;
         };
+        if effect_slot.stopped {
+            return;
+        }
         if !signal_slot.subscribers.contains(&observer) {
             signal_slot.subscribers.push(observer);
             effect_slot.sources.push(signal);

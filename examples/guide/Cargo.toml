@@ -26,6 +26,17 @@ hydrate = ["weave/hydrate"]
 weave = { workspace = true }
 tokio = { workspace = true, optional = true }
 
+# The canvas island draws through the DOM node of its hook. Browser only.
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+wasm-bindgen = { workspace = true }
+web-sys = { workspace = true, features = [
+  "CanvasRenderingContext2d",
+  "Document",
+  "HtmlCanvasElement",
+  "HtmlElement",
+  "Window",
+] }
+
 [build-dependencies]
 weave-build = { workspace = true }
 

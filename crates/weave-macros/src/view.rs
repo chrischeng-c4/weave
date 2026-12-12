@@ -121,13 +121,18 @@ fn html_element(element: &NodeElement<rstml::Infallible>, tag: &str) -> Result<T
         let name = attribute.key.to_string();
         let value = attribute.value();
         if let Some(event) = name.strip_prefix("on:") {
+            let is_mount = event == "mount";
             let Some(handler) = value else {
                 return Err(Error::new(
                     attribute.key.span(),
                     format!("`{name}` needs a handler: write `{name}=move |event| {{ … }}`"),
                 ));
             };
-            calls.push(quote_spanned!(handler.span()=> .on(#event, #handler)));
+            if is_mount {
+                calls.push(quote_spanned!(handler.span()=> .on_mount(#handler)));
+            } else {
+                calls.push(quote_spanned!(handler.span()=> .on(#event, #handler)));
+            }
         } else if let Some(value) = value {
             calls.push(quote_spanned!(value.span()=> .attr(#name, #value)));
         } else {

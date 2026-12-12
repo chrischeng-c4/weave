@@ -14,10 +14,10 @@ mod render;
 mod view;
 
 #[cfg(target_arch = "wasm32")]
-pub use dom::{mount, mount_islands};
+pub use dom::{Mounted, mount, mount_islands, mount_islands_with_handles, mount_owned};
 pub use event::Event;
 pub use head::{Head, HeadProps, take_head};
 pub use into_view::{IntoAttr, IntoView};
 pub use island::{IslandEntry, island, island_from_json};
 pub use render::{Rendered, render, render_with_head};
-pub use view::{AttrValue, Element, View, el};
+pub use view::{AttrValue, DomElement, Element, View, el};

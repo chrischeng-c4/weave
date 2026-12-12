@@ -784,8 +784,10 @@ name = "guide"
 version = "0.2.0"
 dependencies = [
  "tokio",
+ "wasm-bindgen",
  "weave",
  "weave-build",
+ "web-sys",
 ]
 
 [[package]]

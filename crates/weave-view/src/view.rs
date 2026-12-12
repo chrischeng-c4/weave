@@ -46,6 +46,24 @@ pub enum AttrValue {
 #[cfg(target_arch = "wasm32")]
 pub(crate) type Listener = Box<dyn FnMut(Event)>;
 
+/// The DOM node of an element, as [`Element::on_mount`] hands it over.
+///
+/// In the browser this is `web_sys::Element`. Use `JsCast::dyn_into` to reach
+/// a type such as `HtmlCanvasElement`.
+#[cfg(target_arch = "wasm32")]
+pub type DomElement = web_sys::Element;
+
+/// The DOM node of an element, as [`Element::on_mount`] hands it over.
+///
+/// On the server no node exists and the hook never runs. This type has no
+/// value, so code that uses the node must compile only for `wasm32`.
+#[cfg(not(target_arch = "wasm32"))]
+#[derive(Debug)]
+pub struct DomElement(std::convert::Infallible);
+
+#[cfg(target_arch = "wasm32")]
+pub(crate) type MountHook = Box<dyn FnOnce(DomElement)>;
+
 /// An HTML element: a tag, attributes, event listeners and children.
 pub struct Element {
     pub(crate) tag: Cow<'static, str>,
@@ -53,6 +71,8 @@ pub struct Element {
     pub(crate) children: Vec<View>,
     #[cfg(target_arch = "wasm32")]
     pub(crate) listeners: Vec<(Cow<'static, str>, Listener)>,
+    #[cfg(target_arch = "wasm32")]
+    pub(crate) mount_hooks: Vec<MountHook>,
 }
 
 /// Starts an element. The `view!` macro expands to calls of this function.
@@ -63,6 +83,8 @@ pub fn el(tag: impl Into<Cow<'static, str>>) -> Element {
         children: Vec::new(),
         #[cfg(target_arch = "wasm32")]
         listeners: Vec::new(),
+        #[cfg(target_arch = "wasm32")]
+        mount_hooks: Vec::new(),
     }
 }
 
@@ -106,6 +128,32 @@ impl Element {
         handler: impl FnMut(Event) + 'static,
     ) -> Self {
         let _ = (event.into(), handler);
+        self
+    }
+
+    /// Registers a function that receives the DOM node of this element.
+    ///
+    /// The function runs once in the browser, after the whole island is
+    /// connected to the document, inside the reactive scope of the island. An
+    /// effect or a cleanup that it makes belongs to the island. The server
+    /// drops the function, and the HTML does not change.
+    #[must_use]
+    #[cfg(target_arch = "wasm32")]
+    pub fn on_mount(mut self, hook: impl FnOnce(DomElement) + 'static) -> Self {
+        self.mount_hooks.push(Box::new(hook));
+        self
+    }
+
+    /// Registers a function that receives the DOM node of this element.
+    ///
+    /// The function runs once in the browser, after the whole island is
+    /// connected to the document, inside the reactive scope of the island. An
+    /// effect or a cleanup that it makes belongs to the island. The server
+    /// drops the function, and the HTML does not change.
+    #[must_use]
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn on_mount(self, hook: impl FnOnce(DomElement) + 'static) -> Self {
+        let _ = hook;
         self
     }
 }

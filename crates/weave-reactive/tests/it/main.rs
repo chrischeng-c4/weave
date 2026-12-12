@@ -168,3 +168,176 @@ fn read_after_dispose_panics() {
     owner.dispose();
     value.get();
 }
+
+type Log = Rc<std::cell::RefCell<Vec<String>>>;
+
+fn log() -> Log {
+    Rc::default()
+}
+
+#[test]
+fn cleanups_run_once_newest_first_when_the_scope_is_disposed() {
+    let log = log();
+    let ((), owner) = scope(|| {
+        for name in ["a", "b", "c"] {
+            let log = Rc::clone(&log);
+            weave_reactive::on_cleanup(move || log.borrow_mut().push(name.to_owned()));
+        }
+    });
+    assert!(log.borrow().is_empty());
+    owner.dispose();
+    assert_eq!(*log.borrow(), ["c", "b", "a"]);
+}
+
+#[test]
+fn a_cleanup_can_still_read_the_signals_of_the_scope() {
+    let log = log();
+    let ((), owner) = scope(|| {
+        let (value, _) = signal(7);
+        let log = Rc::clone(&log);
+        weave_reactive::on_cleanup(move || log.borrow_mut().push(value.get().to_string()));
+    });
+    owner.dispose();
+    assert_eq!(*log.borrow(), ["7"]);
+}
+
+#[test]
+fn cleanups_of_nested_effects_run_with_the_scope() {
+    let log = log();
+    let ((), owner) = scope(|| {
+        let log = Rc::clone(&log);
+        effect(move || {
+            let log = Rc::clone(&log);
+            weave_reactive::on_cleanup({
+                let log = Rc::clone(&log);
+                move || log.borrow_mut().push("outer".into())
+            });
+            effect(move || {
+                let log = Rc::clone(&log);
+                weave_reactive::on_cleanup(move || log.borrow_mut().push("inner".into()));
+            });
+        });
+    });
+    owner.dispose();
+    assert_eq!(*log.borrow(), ["inner", "outer"]);
+}
+
+#[test]
+fn an_effect_cleanup_runs_before_the_next_run() {
+    let log = log();
+    let ((), owner) = scope(|| {
+        let (value, set_value) = signal(1);
+        let log = Rc::clone(&log);
+        effect(move || {
+            let now = value.get();
+            log.borrow_mut().push(format!("run {now}"));
+            let log = Rc::clone(&log);
+            weave_reactive::on_cleanup(move || log.borrow_mut().push(format!("clean {now}")));
+        });
+        set_value.set(2);
+    });
+    owner.dispose();
+    assert_eq!(*log.borrow(), ["run 1", "clean 1", "run 2", "clean 2"]);
+}
+
+#[test]
+fn a_cleanup_outside_a_scope_never_runs() {
+    let (runs, seen) = counter();
+    weave_reactive::on_cleanup(move || seen.set(1));
+    assert_eq!(runs.get(), 0);
+}
+
+#[test]
+fn effects_stop_after_dispose() {
+    let (runs, seen) = counter();
+    let (set_value, outer) = scope(|| {
+        let (value, set_value) = signal(0);
+        let ((), inner) = scope(|| {
+            effect(move || {
+                value.get();
+                seen.set(seen.get() + 1);
+            });
+        });
+        inner.dispose();
+        set_value
+    });
+    set_value.set(1);
+    assert_eq!(runs.get(), 1);
+    outer.dispose();
+}
+
+#[test]
+fn a_cleanup_that_writes_a_signal_does_not_run_the_effects_of_its_scope() {
+    let log = log();
+    let ((), owner) = scope(|| {
+        let (value, set_value) = signal(1);
+        let effect_log = Rc::clone(&log);
+        effect(move || {
+            let now = value.get();
+            effect_log.borrow_mut().push(format!("open {now}"));
+            let close_log = Rc::clone(&effect_log);
+            weave_reactive::on_cleanup(move || close_log.borrow_mut().push(format!("close {now}")));
+        });
+        let scope_log = Rc::clone(&log);
+        weave_reactive::on_cleanup(move || {
+            scope_log
+                .borrow_mut()
+                .push("scope cleanup writes signal".into());
+            set_value.set(2);
+        });
+    });
+    owner.dispose();
+    assert_eq!(
+        *log.borrow(),
+        ["open 1", "scope cleanup writes signal", "close 1"]
+    );
+}
+
+#[test]
+fn a_cleanup_that_writes_a_signal_does_not_run_nested_effects_of_an_effect() {
+    let log = log();
+    let ((), owner) = scope(|| {
+        let (trigger, set_trigger) = signal(0);
+        let (inner_value, set_inner) = signal(1);
+        let outer_log = Rc::clone(&log);
+        effect(move || {
+            let round = trigger.get();
+            let inner_log = Rc::clone(&outer_log);
+            effect(move || {
+                let now = inner_value.get();
+                inner_log.borrow_mut().push(format!("open {round}/{now}"));
+                let close_log = Rc::clone(&inner_log);
+                weave_reactive::on_cleanup(move || {
+                    close_log.borrow_mut().push(format!("close {round}/{now}"));
+                });
+            });
+            // Runs before the next run of this effect, and writes a signal
+            // that the nested effect read.
+            weave_reactive::on_cleanup(move || set_inner.set(2));
+        });
+        set_trigger.set(1);
+    });
+    owner.dispose();
+    assert_eq!(
+        *log.borrow(),
+        ["open 0/1", "close 0/1", "open 1/2", "close 1/2"]
+    );
+}
+
+#[test]
+fn a_cleanup_that_writes_an_outer_signal_runs_the_outer_effects() {
+    let log = log();
+    let ((value, set_value), outer) = scope(|| {
+        let (value, set_value) = signal(0);
+        let seen = Rc::clone(&log);
+        effect(move || seen.borrow_mut().push(format!("outer {}", value.get())));
+        (value, set_value)
+    });
+    let _ = value;
+    let ((), inner) = scope(|| {
+        weave_reactive::on_cleanup(move || set_value.set(5));
+    });
+    inner.dispose();
+    assert_eq!(*log.borrow(), ["outer 0", "outer 5"]);
+    outer.dispose();
+}

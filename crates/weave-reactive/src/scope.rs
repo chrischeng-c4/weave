@@ -29,8 +29,22 @@ pub fn scope<R>(f: impl FnOnce() -> R) -> (R, Scope) {
 }
 
 impl Scope {
-    /// Removes the signals and effects of the scope. Its effects do not run again.
+    /// Stops the effects of the scope, runs its cleanups, then removes its
+    /// signals and effects.
+    ///
+    /// The effects, nested ones too, stop first: a write in a cleanup does not
+    /// run them. The cleanups then run, newest first. Signals are still
+    /// readable and writable in them, and the effects of other scopes still
+    /// react. See [`crate::on_cleanup`].
     pub fn dispose(self) {
+        let cleanups = runtime::with(|runtime| runtime.take_cleanups(Owner::Scope(self.id)));
+        // A cleanup is user code: it runs outside the runtime borrow, and it
+        // does not subscribe the effect that may be running.
+        crate::effect::untrack(|| {
+            for cleanup in cleanups {
+                cleanup();
+            }
+        });
         let mut garbage = Garbage::default();
         runtime::with(|runtime| runtime.remove_scope(self.id, &mut garbage));
     }

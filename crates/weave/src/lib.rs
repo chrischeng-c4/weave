@@ -55,8 +55,12 @@ pub use site::{Site, SiteError};
 #[cfg(feature = "ssr")]
 pub use sitemap::{Sitemap, SitemapEntry};
 pub use weave_macros::{component, island, view};
-pub use weave_reactive::{ReadSignal, Scope, WriteSignal, effect, scope, signal, untrack};
-pub use weave_view::{
-    AttrValue, Element, Event, Head, HeadProps, IntoAttr, IntoView, IslandEntry, Rendered, View,
-    el, render,
+pub use weave_reactive::{
+    ReadSignal, Scope, WriteSignal, effect, on_cleanup, scope, signal, untrack,
 };
+pub use weave_view::{
+    AttrValue, DomElement, Element, Event, Head, HeadProps, IntoAttr, IntoView, IslandEntry,
+    Rendered, View, el, render,
+};
+#[cfg(target_arch = "wasm32")]
+pub use weave_view::{Mounted, mount_islands_with_handles, mount_owned};

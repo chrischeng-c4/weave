@@ -9,6 +9,6 @@ mod runtime;
 mod scope;
 mod signal;
 
-pub use effect::{effect, untrack};
+pub use effect::{effect, on_cleanup, untrack};
 pub use scope::{Scope, scope};
 pub use signal::{ReadSignal, WriteSignal, signal};

@@ -120,9 +120,10 @@ Without `WEAVE_DEV_BUILD` none of this is in the response: a page without an isl
 3. It reads the name and the props, finds the island in `ISLANDS`, and runs the island function.
 4. It replaces the children of the element with new DOM nodes, and attaches the event listeners.
 5. For each reactive text or attribute it creates an effect. A signal write updates only that node.
+6. After the island is in the document, it runs the `on:mount` hooks (`Element::on_mount`) in the scope of the island. A hook gets the DOM node and can register `on_cleanup`. See [ADR 0007](adr/0007-island-mount-hook.md).
 
 ## Thread model
 
 - A page function is `async`, and its view is `Send`. It must not hold a signal.
 - The signal runtime is thread-local. On the server it is used only inside `render`, which is synchronous.
-- In the browser there is one thread, and island scopes live as long as the page.
+- In the browser there is one thread. Island scopes live as long as the page, unless the app keeps a `Mounted` handle (`mount_islands_with_handles`) and calls `unmount`.

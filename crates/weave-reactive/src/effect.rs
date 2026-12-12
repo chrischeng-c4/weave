@@ -16,8 +16,13 @@ pub fn effect(f: impl FnMut() + 'static) {
 }
 
 pub(crate) fn run(id: Id) {
-    let function =
-        runtime::with(|runtime| runtime.effects.get(&id).map(|slot| Rc::clone(&slot.run)));
+    let function = runtime::with(|runtime| {
+        runtime
+            .effects
+            .get(&id)
+            .filter(|slot| !slot.stopped)
+            .map(|slot| Rc::clone(&slot.run))
+    });
     let Some(function) = function else {
         return;
     };
@@ -26,6 +31,13 @@ pub(crate) fn run(id: Id) {
     let Ok(mut function) = function.try_borrow_mut() else {
         return;
     };
+    // The cleanups of the last run come before the next run.
+    let cleanups = runtime::with(|runtime| runtime.take_cleanups(Owner::Effect(id)));
+    untrack(|| {
+        for cleanup in cleanups {
+            cleanup();
+        }
+    });
     let mut garbage = Garbage::default();
     let previous = runtime::with(|runtime| {
         runtime.reset_effect(id, &mut garbage);
@@ -48,4 +60,16 @@ pub fn untrack<R>(f: impl FnOnce() -> R) -> R {
     let result = f();
     runtime::with(|runtime| runtime.observer = previous);
     result
+}
+
+/// Registers `f` to run once when the running scope or effect ends.
+///
+/// A scope ends when it is disposed. An effect ends before it runs again and
+/// when its scope is disposed. Cleanups run synchronously, newest first. The
+/// effects that the owner owns stop before the cleanups run, and signals and
+/// effects are removed after them, so signals can still be read and written. Cleanups of effects inside a scope run with the cleanups of the
+/// scope. Outside any scope or effect, `f` is dropped and never runs.
+pub fn on_cleanup(f: impl FnOnce() + 'static) {
+    let rejected = runtime::with(|runtime| runtime.insert_cleanup(Box::new(f)));
+    drop(rejected);
 }

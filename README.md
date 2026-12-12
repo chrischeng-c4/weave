@@ -427,6 +427,7 @@ The reasons are in [ADR 0003](docs/adr/0003-firebase-crate.md).
 - Streaming SSR
 - Server functions: an island calls a Rust function on the server
 - True hydration. An island builds its DOM nodes again in the browser and replaces the server HTML.
+- Unmount from the generated start function. The islands stay for the life of the page. An app can call `mount_islands_with_handles` and `Mounted::unmount` itself ([ADR 0007](docs/adr/0007-island-mount-hook.md)).
 - Hot module replacement. `weave dev` loads the whole page again, so the state of the islands is lost.
 - Static generation (SSG, ISR)
 - A CSS pipeline. Static files in `public/` are served as they are.

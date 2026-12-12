@@ -72,6 +72,7 @@ Scope:
 - Reactive conditions and keyed lists.
 - State that islands share.
 - Head management: a page sets its own `<title>` and `<meta>`. Done ahead of the version, with the component `Head`.
+- A DOM node hook (`on:mount`), `on_cleanup` and `Mounted::unmount` for islands. Done ahead of the version: see [ADR 0007](adr/0007-island-mount-hook.md).
 
 Done when:
 
