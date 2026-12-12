@@ -2,9 +2,13 @@
 
 use std::sync::Arc;
 
+use surface::CellGridFit;
 use surface_app::{CloseDecision, Queue, Shortcut};
 
 use crate::app::Action;
+
+/// The hook of [`Setup::cell_grid_fit_changed`].
+type CellGridHook = Box<dyn FnMut(&str, CellGridFit) -> bool>;
 use crate::notifier::{self, Notifier};
 use crate::sender::{self, Inbox, Pump, Sender, Wake};
 
@@ -27,6 +31,7 @@ pub(crate) struct Hooks {
     pub(crate) attach_queue: Option<Box<dyn FnOnce(Queue<Action>)>>,
     pub(crate) after_change: Option<Box<dyn FnMut()>>,
     pub(crate) viewport_changed: Option<Box<dyn FnMut(f32, f32) -> bool>>,
+    pub(crate) cell_grid_fit_changed: Option<CellGridHook>,
     pub(crate) close_requested: Option<Box<dyn FnMut() -> CloseDecision>>,
     pub(crate) shortcuts: Option<Box<dyn Fn() -> Vec<Shortcut<Action>>>>,
     pub(crate) wake_on_redraw: bool,
@@ -53,8 +58,8 @@ impl Setup {
     ///
     /// `title` runs after `setup`, before the first view, and after each call of
     /// Surface that can change the state: an action, a `wake`, a viewport
-    /// change and a close request. It must only read. It replaces an earlier
-    /// [`Setup::title`].
+    /// change, a change of a cell grid's fit and a close request. It must only
+    /// read. It replaces an earlier [`Setup::title`].
     ///
     /// The native host of Surface reads the title when it creates the window,
     /// and not again. So the window shows the title that the state gives before
@@ -98,6 +103,34 @@ impl Setup {
     /// when the new view is refused.
     pub fn viewport_changed(&mut self, changed: impl FnMut(f32, f32) -> bool + 'static) {
         self.hooks.viewport_changed = Some(Box::new(changed));
+    }
+
+    /// Gets the columns and rows that fit a character-grid node, after the
+    /// layout. Return true when the view must be built again.
+    ///
+    /// Surface calls it for each node that has a [`surface::CellGrid`], a stable
+    /// ID and a nonzero size. It runs on the UI thread, inside the layout of a
+    /// frame, after the layout and before the paint. The first call for a node
+    /// comes after the first layout of its view, because the first view cannot
+    /// know the size. Surface calls it again only when the fit or the cell size
+    /// changes, and when a grid comes back after it left the view or had no
+    /// size.
+    ///
+    /// Return true to build the view again. Surface then builds it before the
+    /// next frame. Like [`Setup::viewport_changed`], the hook does not run
+    /// [`Setup::after_change`].
+    ///
+    /// Surface stores the fit before it builds the view. So when the new view is
+    /// refused, Surface does not call the hook again for the same fit. The hook
+    /// must store what it needs, as the hook of [`Setup::viewport_changed`] does.
+    ///
+    /// A terminal uses this to resize its screen to the window. Without this
+    /// call, the app never gets the fit.
+    pub fn cell_grid_fit_changed(
+        &mut self,
+        changed: impl FnMut(&str, CellGridFit) -> bool + 'static,
+    ) {
+        self.hooks.cell_grid_fit_changed = Some(Box::new(changed));
     }
 
     /// Answers a request of the user to close the window. Without it, the app

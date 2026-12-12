@@ -4,7 +4,12 @@ use std::cell::{Cell, OnceCell, RefCell};
 use std::rc::Rc;
 use std::thread;
 
-use surface_app::{Application, CloseDecision, Key, KeyPress, Modifiers, Queue, Runtime, Shortcut};
+use surface::{
+    CellGridFit, CellMetrics, Color, ExtendedPaintOp, Length, Node, Role, Style, TextMeasurer,
+};
+use surface_app::{
+    Application, CloseDecision, Key, KeyPress, Modifiers, Queue, Runtime, Shortcut, View,
+};
 use weave_desktop::{Action, Notifier, Sender, WeaveApp, action};
 use weave_reactive::{ReadSignal, on_cleanup, signal};
 
@@ -407,4 +412,150 @@ fn a_refused_view_does_not_report_the_same_size_again() {
     );
 
     assert_eq!(calls.get(), 1);
+}
+
+/// A measurer with the cell of `surface-app`'s own tests: 10 by 25 points.
+struct Metrics;
+
+impl TextMeasurer for Metrics {
+    fn measure(&mut self, text: &str, size: f32, _: Option<f32>) -> (f32, f32) {
+        (text.len() as f32 * size / 2., size * 1.25)
+    }
+}
+
+/// A window with a character grid of `columns` by `rows` that fills it.
+fn terminal(columns: u32, rows: u32) -> View<Action> {
+    let cell = surface::Cell::new('x', Color::rgb(255, 255, 255), Color::rgb(0, 0, 0));
+    let grid = surface::CellGrid::new(columns, rows, vec![cell; (columns * rows) as usize])
+        .unwrap()
+        .font_size(20.)
+        .line_height(25.);
+    let node = Node::new(Role::Group, "Terminal")
+        .id("terminal")
+        .cell_grid(grid)
+        .styled(
+            Style::column()
+                .width(Length::Percent(1.))
+                .height(Length::Percent(1.)),
+        );
+    View::new(Node::new(Role::Window, "Window").styled(Style::column()))
+        .children(vec![View::new(node)])
+}
+
+/// The columns and rows of the grid that the last render painted.
+fn painted_grid(list: &surface::ExtendedDisplayList) -> (u32, u32) {
+    list.ops()
+        .iter()
+        .find_map(|op| match op {
+            ExtendedPaintOp::CellGrid(paint) => Some((paint.grid().columns(), paint.grid().rows())),
+            _ => None,
+        })
+        .expect("the grid is painted")
+}
+
+fn fit(columns: u32, rows: u32) -> CellGridFit {
+    CellGridFit {
+        columns,
+        rows,
+        cell: CellMetrics {
+            width: 10.,
+            height: 25.,
+        },
+    }
+}
+
+#[test]
+fn without_the_cell_grid_hook_the_app_says_no() {
+    let mut app = WeaveApp::new(|| {}, |_| || window([]));
+
+    assert!(!app.cell_grid_fit_changed("terminal", fit(80, 20)));
+}
+
+#[test]
+fn the_first_frame_gives_the_hook_the_id_columns_and_rows() {
+    let calls: Rc<RefCell<Vec<(String, u32, u32)>>> = Rc::default();
+    let seen = Rc::clone(&calls);
+    let app = WeaveApp::new(
+        || {},
+        move |cx| {
+            cx.cell_grid_fit_changed(move |id, fit| {
+                seen.borrow_mut()
+                    .push((id.to_owned(), fit.columns, fit.rows));
+                false
+            });
+            || terminal(1, 1)
+        },
+    );
+    let mut runtime = Runtime::new(app).unwrap();
+    assert!(calls.borrow().is_empty(), "no layout has run yet");
+
+    let first = runtime.render_extended(800., 500., &mut Metrics).unwrap();
+
+    assert_eq!(
+        painted_grid(&first),
+        (1, 1),
+        "the view cannot know the size"
+    );
+    assert_eq!(*calls.borrow(), [("terminal".to_owned(), 80, 20)]);
+}
+
+#[test]
+fn a_changed_size_calls_the_hook_again_and_an_unchanged_one_does_not() {
+    let calls: Rc<RefCell<Vec<(String, u32, u32)>>> = Rc::default();
+    let seen = Rc::clone(&calls);
+    let app = WeaveApp::new(
+        || {},
+        move |cx| {
+            cx.cell_grid_fit_changed(move |id, fit| {
+                seen.borrow_mut()
+                    .push((id.to_owned(), fit.columns, fit.rows));
+                false
+            });
+            || terminal(1, 1)
+        },
+    );
+    let mut runtime = Runtime::new(app).unwrap();
+
+    runtime.render_extended(800., 500., &mut Metrics).unwrap();
+    assert_eq!(calls.borrow().len(), 1);
+    runtime.render_extended(800., 500., &mut Metrics).unwrap();
+    assert_eq!(
+        calls.borrow().len(),
+        1,
+        "the same fit is not reported again"
+    );
+
+    runtime.render_extended(405., 260., &mut Metrics).unwrap();
+    assert_eq!(calls.borrow().len(), 2);
+    assert_eq!(calls.borrow()[1], ("terminal".to_owned(), 40, 10));
+}
+
+#[test]
+fn a_fit_that_writes_a_signal_gives_a_new_view_before_the_next_frame() {
+    let calls = Count::default();
+    let called = calls.clone();
+    let app = WeaveApp::new(
+        || {},
+        move |cx| {
+            let (columns, set_columns) = signal(1u32);
+            cx.cell_grid_fit_changed(move |_, fit| {
+                called.add();
+                set_columns.set(fit.columns);
+                true
+            });
+            move || terminal(columns.get(), 1)
+        },
+    );
+    let mut runtime = Runtime::new(app).unwrap();
+
+    let first = runtime.render_extended(800., 500., &mut Metrics).unwrap();
+    assert_eq!(painted_grid(&first), (1, 1));
+    assert!(
+        runtime.needs_frame(),
+        "the view is built again before the next frame"
+    );
+
+    let second = runtime.render_extended(800., 500., &mut Metrics).unwrap();
+    assert_eq!(painted_grid(&second), (80, 1));
+    assert_eq!(calls.get(), 1, "the fit did not change, so no second call");
 }

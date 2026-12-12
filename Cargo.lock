@@ -2036,7 +2036,7 @@ checksum = "13c2bddecc57b384dee18652358fb23172facb8a2c51ccc10d74c157bdea3292"
 [[package]]
 name = "surface"
 version = "0.1.136"
-source = "git+https://github.com/faberline/surface?rev=be588c6354686c92fc36919a7e0149c893cc635b#be588c6354686c92fc36919a7e0149c893cc635b"
+source = "git+https://github.com/faberline/surface?rev=11579a911f1b6318fb10b932489eaa5de3b076f8#11579a911f1b6318fb10b932489eaa5de3b076f8"
 dependencies = [
  "serde",
  "taffy",
@@ -2046,7 +2046,7 @@ dependencies = [
 [[package]]
 name = "surface-app"
 version = "0.1.136"
-source = "git+https://github.com/faberline/surface?rev=be588c6354686c92fc36919a7e0149c893cc635b#be588c6354686c92fc36919a7e0149c893cc635b"
+source = "git+https://github.com/faberline/surface?rev=11579a911f1b6318fb10b932489eaa5de3b076f8#11579a911f1b6318fb10b932489eaa5de3b076f8"
 dependencies = [
  "serde",
  "serde_json",

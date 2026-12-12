@@ -36,8 +36,9 @@
 //! - [`Setup::after_change`]: code that runs after each action and each wake.
 //! - [`Setup::wake_on_redraw`]: holds each wake until the next frame, for a
 //!   state that changes many times a second.
-//! - [`Setup::viewport_changed`], [`Setup::close_requested`] and
-//!   [`Setup::shortcuts`]: the same hooks of `surface_app::Application`.
+//! - [`Setup::viewport_changed`], [`Setup::cell_grid_fit_changed`],
+//!   [`Setup::close_requested`] and [`Setup::shortcuts`]: the same hooks of
+//!   `surface_app::Application`.
 //!
 //! [`WeaveApp::with_state`] returns a value of `setup` to the caller.
 //!

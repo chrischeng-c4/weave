@@ -1,8 +1,8 @@
 [workspace]
 resolver = "2"
 members = ["crates/*", "examples/firebase", "examples/guide", "examples/hello", "examples/todos"]
-# A native app with its own lock file: the Surface window host pins another
-# wasm-bindgen than weave does. See docs/adr/0008-desktop-bridge.md.
+# A native app with its own lock file. It stays out of this workspace until a
+# separate change moves it back. See docs/adr/0008-desktop-bridge.md.
 exclude = ["examples/desktop"]
 
 [workspace.package]
@@ -31,8 +31,8 @@ cli-std = { git = "https://github.com/faberline/core", tag = "v0.5.0" }
 
 # Surface, for the desktop bridge only. `examples/desktop/Cargo.toml` uses the
 # same revision: change both together.
-surface = { git = "https://github.com/faberline/surface", rev = "be588c6354686c92fc36919a7e0149c893cc635b" }
-surface-app = { git = "https://github.com/faberline/surface", rev = "be588c6354686c92fc36919a7e0149c893cc635b" }
+surface = { git = "https://github.com/faberline/surface", rev = "11579a911f1b6318fb10b932489eaa5de3b076f8" }
+surface-app = { git = "https://github.com/faberline/surface", rev = "11579a911f1b6318fb10b932489eaa5de3b076f8" }
 
 # Server.
 base64 = "0.23"

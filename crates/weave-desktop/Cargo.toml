@@ -9,11 +9,9 @@ repository.workspace = true
 publish = false
 
 [dependencies]
+surface = { workspace = true }
 surface-app = { workspace = true }
 weave-reactive = { workspace = true }
-
-[dev-dependencies]
-surface = { workspace = true }
 
 [lints]
 workspace = true

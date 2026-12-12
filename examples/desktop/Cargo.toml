@@ -1,5 +1,5 @@
-# This app is its own workspace, with its own lock file. The Surface window host
-# pins another wasm-bindgen than weave does, so one workspace cannot hold both.
+# This app is its own workspace, with its own lock file. It stays out of the
+# root workspace until a separate change moves it back.
 # See docs/adr/0008-desktop-bridge.md.
 [workspace]
 
@@ -13,11 +13,11 @@ publish = false
 
 # The Surface revision must be the one in the root `Cargo.toml`.
 [dependencies]
-surface = { git = "https://github.com/faberline/surface", rev = "be588c6354686c92fc36919a7e0149c893cc635b" }
-surface-app = { git = "https://github.com/faberline/surface", rev = "be588c6354686c92fc36919a7e0149c893cc635b" }
-surface-material = { git = "https://github.com/faberline/surface", rev = "be588c6354686c92fc36919a7e0149c893cc635b" }
+surface = { git = "https://github.com/faberline/surface", rev = "11579a911f1b6318fb10b932489eaa5de3b076f8" }
+surface-app = { git = "https://github.com/faberline/surface", rev = "11579a911f1b6318fb10b932489eaa5de3b076f8" }
+surface-material = { git = "https://github.com/faberline/surface", rev = "11579a911f1b6318fb10b932489eaa5de3b076f8" }
 weave-desktop = { path = "../../crates/weave-desktop" }
 weave-reactive = { path = "../../crates/weave-reactive" }
 
 [target.'cfg(target_os = "macos")'.dependencies]
-surface-platform = { git = "https://github.com/faberline/surface", rev = "be588c6354686c92fc36919a7e0149c893cc635b" }
+surface-platform = { git = "https://github.com/faberline/surface", rev = "11579a911f1b6318fb10b932489eaa5de3b076f8" }

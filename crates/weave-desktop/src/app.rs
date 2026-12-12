@@ -5,6 +5,7 @@ use std::collections::VecDeque;
 use std::rc::Rc;
 use std::sync::Arc;
 
+use surface::CellGridFit;
 use surface_app::{Application, CloseDecision, Queue, Shortcut, View};
 use weave_reactive::{Scope, scope};
 
@@ -138,6 +139,15 @@ impl Application for WeaveApp {
             return false;
         };
         let rebuild = changed(width, height);
+        self.refresh_title();
+        rebuild
+    }
+
+    fn cell_grid_fit_changed(&mut self, id: &str, fit: CellGridFit) -> bool {
+        let Some(changed) = &mut self.hooks.cell_grid_fit_changed else {
+            return false;
+        };
+        let rebuild = changed(id, fit);
         self.refresh_title();
         rebuild
     }
