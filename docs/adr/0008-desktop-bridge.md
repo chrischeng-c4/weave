@@ -82,13 +82,14 @@ The old view stays usable only for a caller that drives `Runtime` itself and ign
 1. Surface is a git dependency with one revision. An app must name each Surface crate with the URL `https://github.com/faberline/surface` and the same `rev` as Weave. With another form of the URL or another revision, Cargo builds two copies of Surface, and their types do not match.
 2. At this revision, `surface-platform` requires `wasm-bindgen` `=0.2.130`, the same version as Weave. An earlier revision required `=0.2.129`, and then Cargo could not put both in one dependency graph.
    A later Surface revision can pin another version again. Check this when the revision changes.
-3. `examples/desktop` is still its own workspace with its own `Cargo.lock`. The root workspace excludes it. Moving it back is a separate change.
-   Its `Cargo.toml` repeats the Surface revision. Change both places together.
+3. `examples/desktop` is a member of the root workspace and uses the root `Cargo.lock`. Its Surface crates come from `[workspace.dependencies]`, so the revision is set in the root `Cargo.toml` only.
+   Weave and `surface-platform` both pin `wasm-bindgen` `=0.2.130`, so the example can join the root workspace.
 
 ## Consequences
 
 - A Surface revision whose `surface-platform` pins another `wasm-bindgen` than Weave makes one graph impossible again. Then an app that uses `weave-desktop` with that host cannot also use the web part of Weave.
-- The CI of this repository builds and tests the bridge. It does not build the example or check its dependencies.
+- The CI jobs run on Linux. They build and test the workspace, which includes the example, but the code of the example and `surface-platform` sit behind `cfg(target_os = "macos")`, so CI does not compile them. CI does not check the native window host. A macOS CI job is a separate decision.
+- The advisory check `cargo deny check advisories` ignores `RUSTSEC-2024-0436` (`paste`), `RUSTSEC-2026-0206` (`rustybuzz`) and `RUSTSEC-2026-0192` (`ttf-parser`). All three are unmaintained, with no known vulnerability and no safe upgrade. They come through Surface's native window and drawing crates. Remove each ignore when Surface replaces the crate. See `deny.toml`.
 
 ## Known limits
 

@@ -1,23 +1,22 @@
-# This app is its own workspace, with its own lock file. It stays out of the
-# root workspace until a separate change moves it back.
-# See docs/adr/0008-desktop-bridge.md.
-[workspace]
-
 [package]
 name = "desktop"
 description = "Experimental: a native macOS app with weave state and a Surface UI."
-version = "0.0.0"
-edition = "2024"
-license = "MIT"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
 publish = false
 
-# The Surface revision must be the one in the root `Cargo.toml`.
 [dependencies]
-surface = { git = "https://github.com/faberline/surface", rev = "11579a911f1b6318fb10b932489eaa5de3b076f8" }
-surface-app = { git = "https://github.com/faberline/surface", rev = "11579a911f1b6318fb10b932489eaa5de3b076f8" }
-surface-material = { git = "https://github.com/faberline/surface", rev = "11579a911f1b6318fb10b932489eaa5de3b076f8" }
-weave-desktop = { path = "../../crates/weave-desktop" }
-weave-reactive = { path = "../../crates/weave-reactive" }
+surface = { workspace = true }
+surface-app = { workspace = true }
+surface-material = { workspace = true }
+weave-desktop = { workspace = true }
+weave-reactive = { workspace = true }
 
 [target.'cfg(target_os = "macos")'.dependencies]
-surface-platform = { git = "https://github.com/faberline/surface", rev = "11579a911f1b6318fb10b932489eaa5de3b076f8" }
+surface-platform = { workspace = true }
+
+[lints]
+workspace = true

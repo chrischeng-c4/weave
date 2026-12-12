@@ -19,7 +19,7 @@ An app can also register hooks of the Surface app loop, merged notices from othe
 
 ```bash
 export CARGO_TARGET_DIR=/tmp/cargo-target/weave-main
-cargo run --manifest-path examples/desktop/Cargo.toml
+cargo run -p desktop
 ```
 
 [ADR 0008](docs/adr/0008-desktop-bridge.md) gives the design and the limits.

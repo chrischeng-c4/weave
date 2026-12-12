@@ -1,7 +1,7 @@
 //! A native macOS app: weave signals hold the state, Surface draws the UI.
 //!
-//! Run it from the root of the repository:
-//! `cargo run --manifest-path examples/desktop/Cargo.toml`
+//! It is a member of the root workspace. Run it from the root of the repository:
+//! `cargo run -p desktop`
 
 #[cfg(target_os = "macos")]
 mod ui;

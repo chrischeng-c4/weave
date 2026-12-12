@@ -1,9 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/*", "examples/firebase", "examples/guide", "examples/hello", "examples/todos"]
-# A native app with its own lock file. It stays out of this workspace until a
-# separate change moves it back. See docs/adr/0008-desktop-bridge.md.
-exclude = ["examples/desktop"]
+members = ["crates/*", "examples/desktop", "examples/firebase", "examples/guide", "examples/hello", "examples/todos"]
 
 [workspace.package]
 version = "0.2.0"
@@ -29,10 +26,12 @@ weave-view = { path = "crates/weave-view" }
 build-stamp = { git = "https://github.com/faberline/core", tag = "v0.5.0" }
 cli-std = { git = "https://github.com/faberline/core", tag = "v0.5.0" }
 
-# Surface, for the desktop bridge only. `examples/desktop/Cargo.toml` uses the
-# same revision: change both together.
+# Surface, for the desktop bridge and the desktop example. This is the only
+# place with the Surface revision: change it here.
 surface = { git = "https://github.com/faberline/surface", rev = "11579a911f1b6318fb10b932489eaa5de3b076f8" }
 surface-app = { git = "https://github.com/faberline/surface", rev = "11579a911f1b6318fb10b932489eaa5de3b076f8" }
+surface-material = { git = "https://github.com/faberline/surface", rev = "11579a911f1b6318fb10b932489eaa5de3b076f8" }
+surface-platform = { git = "https://github.com/faberline/surface", rev = "11579a911f1b6318fb10b932489eaa5de3b076f8" }
 
 # Server.
 base64 = "0.23"

@@ -10,8 +10,14 @@ no-default-features = false
 [advisories]
 db-path = "~/.cargo/advisory-db"
 version = 2
-# Ignore specific advisories (none currently)
-ignore = []
+# Ignored advisories. Each one comes only through the desktop example: the
+# native window and drawing crates of Surface. Remove an entry when Surface
+# replaces the crate. See docs/adr/0008-desktop-bridge.md.
+ignore = [
+    { id = "RUSTSEC-2024-0436", reason = "paste is unmaintained. The advisory names no known vulnerability, and no safe upgrade exists. It comes only through surface-platform (metal, wgpu) in the desktop example." },
+    { id = "RUSTSEC-2026-0206", reason = "rustybuzz is unmaintained. The advisory names no known vulnerability, and no safe upgrade exists. It comes only through surface-wgpu (glyphon, cosmic-text) in the desktop example." },
+    { id = "RUSTSEC-2026-0192", reason = "ttf-parser is unmaintained. The advisory names no known vulnerability, and no safe upgrade exists. It comes only through surface-wgpu (glyphon, cosmic-text, ab_glyph) in the desktop example." },
+]
 
 [licenses]
 version = 2

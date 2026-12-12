@@ -140,4 +140,4 @@ A desktop app does not render HTML. It keeps its state in Weave signals and draw
 5. Background work sends data through a `Sender`, or says "something changed" through a `Notifier`. Both wake the host, and the UI thread writes the signals.
 6. `setup` can also register hooks: the message queue, code that runs after each change, a title that follows the state, the viewport, the columns and rows that fit a character grid, the close request, the keyboard shortcuts and `wake_on_redraw`, which holds frequent wakes until the next frame.
 
-`examples/desktop` is one window with these parts. It is still its own workspace with its own lock file, and the root workspace excludes it. Moving it back is a separate change.
+`examples/desktop` is one window with these parts. It is a member of the root workspace and uses the root `Cargo.lock`. Its Surface crates come from `[workspace.dependencies]`, so the Surface revision is set in one place.
