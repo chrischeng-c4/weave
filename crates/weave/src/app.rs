@@ -9,9 +9,13 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use axum::Router;
-use axum::extract::{Query, RawPathParams};
-use axum::http::header::{CONTENT_SECURITY_POLICY, CONTENT_SECURITY_POLICY_REPORT_ONLY, LOCATION};
-use axum::http::{HeaderMap, HeaderName, HeaderValue, Method, StatusCode, Uri};
+use axum::body::to_bytes;
+use axum::extract::{Query, RawPathParams, Request};
+use axum::http::header::{
+    CACHE_CONTROL, CONTENT_SECURITY_POLICY, CONTENT_SECURITY_POLICY_REPORT_ONLY, CONTENT_TYPE,
+    LOCATION, SET_COOKIE,
+};
+use axum::http::{Extensions, HeaderMap, HeaderName, HeaderValue, Method, StatusCode, Uri};
 use axum::middleware::map_response;
 use axum::response::{Html, IntoResponse, Response};
 use axum::routing::get;
@@ -32,14 +36,20 @@ use crate::site::Site;
 type PageFuture = Pin<Box<dyn Future<Output = PageResult> + Send>>;
 type Handler = Arc<dyn Fn(PageRequest) -> PageFuture + Send + Sync>;
 type Layout = fn(View) -> View;
+type Middleware = Box<dyn FnOnce(Router) -> Router + Send + Sync>;
 
 /// How long the page functions of a request may run, at the start.
 const TIMEOUT: Duration = Duration::from_secs(30);
+
+/// How many bytes of a form post the server reads, at the start.
+const BODY_LIMIT: usize = 1024 * 1024;
 
 /// One page. Without `layouts`, the page uses the layout of the app.
 struct Route {
     path: String,
     handler: Handler,
+    /// The function for the form posts of the page: see [`App::action`].
+    action: Option<Handler>,
     layouts: Option<Vec<Layout>>,
 }
 
@@ -61,6 +71,9 @@ pub struct App {
     site: Option<Site>,
     security: Security,
     timeout: Option<Duration>,
+    state: Extensions,
+    middleware: Vec<Middleware>,
+    body_limit: usize,
 }
 
 impl Default for App {
@@ -80,6 +93,8 @@ struct Shared {
     site: Option<Site>,
     security: Arc<Security>,
     timeout: Option<Duration>,
+    state: Arc<Extensions>,
+    body_limit: usize,
 }
 
 fn folder(variable: &str, default: &str) -> PathBuf {
@@ -105,6 +120,9 @@ impl App {
             site: None,
             security: Security::new(),
             timeout: Some(TIMEOUT),
+            state: Extensions::new(),
+            middleware: Vec::new(),
+            body_limit: BODY_LIMIT,
         }
     }
 
@@ -120,6 +138,7 @@ impl App {
         self.routes.push(Route {
             path: path.to_owned(),
             handler: handler(page),
+            action: None,
             layouts: None,
         });
         self
@@ -138,8 +157,62 @@ impl App {
         self.routes.push(Route {
             path: path.to_owned(),
             handler: handler(page),
+            action: None,
             layouts: Some(layouts.to_vec()),
         });
+        self
+    }
+
+    /// Adds the function for the form posts of a page. The generated function
+    /// `app()` calls it for a route file with `pub async fn action`. The
+    /// path is the path of the page: the page and its action share one URL, so
+    /// a form with `method="post"` and no `action` attribute posts to the page
+    /// that shows it. The action uses the layouts of the page.
+    ///
+    /// Before the action runs, the server checks where the post comes from
+    /// (see [`Security::no_origin_check`]), and it reads the body. The body
+    /// must be `application/x-www-form-urlencoded`, and at most
+    /// [`App::body_limit`] bytes. The action reads the fields with
+    /// [`PageRequest::form`].
+    ///
+    /// An action answers like a page, with these differences:
+    ///
+    /// - [`PageResult::Redirect`] is always 303, so the browser loads the next
+    ///   page with GET. [`PageResult::permanent`] does not apply.
+    ///   Redirect after a successful post: a reload of the next page does not
+    ///   post the form again.
+    /// - A view has `cache-control: no-store` unless the action sets another
+    ///   value. To show a form with errors, return the view with
+    ///   `.status(422)`.
+    /// - [`PageResult::NotFound`] shows the 404 page. A static file is not
+    ///   sent for a post.
+    ///
+    /// The time limit of [`App::timeout`] also covers the reading of the body.
+    /// A body that is too slow gives 408.
+    ///
+    /// # Panics
+    ///
+    /// When no page has this path. Call [`App::route`] or [`App::page`] first.
+    #[must_use]
+    pub fn action<H, F, R>(mut self, path: &str, action: H) -> Self
+    where
+        H: Fn(PageRequest) -> F + Send + Sync + 'static,
+        F: Future<Output = R> + Send + 'static,
+        R: Into<PageResult>,
+    {
+        let Some(route) = self.routes.iter_mut().find(|route| route.path == path) else {
+            panic!("weave: App::action: there is no page with the path {path}");
+        };
+        route.action = Some(handler(action));
+        self
+    }
+
+    /// Sets how many bytes of the body of a form post the server reads. It is
+    /// 1 MiB at the start. A larger body gives status 413. The limit does not
+    /// apply to the routes of [`App::merge`].
+    #[must_use]
+    pub fn body_limit(mut self, bytes: usize) -> Self {
+        self.body_limit = bytes;
         self
     }
 
@@ -262,6 +335,45 @@ impl App {
         self
     }
 
+    /// Stores a value that every page function can read with
+    /// [`PageRequest::state`], also the 404 page and the error page. A second
+    /// call with the same type replaces the first value.
+    ///
+    /// The server clones nothing: the value stays in one place, and a page
+    /// reads it by reference. For data that changes, store a type with a lock,
+    /// for example `Arc<Mutex<Vec<String>>>`, or a client of a database.
+    #[must_use]
+    pub fn state<T: Clone + Send + Sync + 'static>(mut self, value: T) -> Self {
+        self.state.insert(value);
+        self
+    }
+
+    /// Wraps the router of the app, for example with a layer of tower. The
+    /// closure gets the router and gives it back:
+    ///
+    /// ```ignore
+    /// app.middleware(|router| router.layer(my_layer))
+    /// ```
+    ///
+    /// The wrapper covers the pages, the form actions, the routes of
+    /// [`App::merge`], the static files, the 404 page and the answer 405. The
+    /// compression, the security headers and `noindex` of the site wrap the
+    /// middleware, so they also change what it answers.
+    ///
+    /// It runs after the routing, so it cannot change the path of a request.
+    /// The time limit of [`App::timeout`] does not apply to it. A value that
+    /// it puts into the extensions of the request is available through
+    /// [`PageRequest::extension`]. Call it again to add a second wrapper: the
+    /// later call is the outer one.
+    #[must_use]
+    pub fn middleware(
+        mut self,
+        wrap: impl FnOnce(Router) -> Router + Send + Sync + 'static,
+    ) -> Self {
+        self.middleware.push(Box::new(wrap));
+        self
+    }
+
     /// Turns on the development mode. Every page gets a small script. The
     /// script loads the page again when the server starts again with another
     /// `build`. `weave dev` sets `WEAVE_DEV_BUILD`, and [`crate::serve`] reads
@@ -294,6 +406,8 @@ impl App {
             site: self.site,
             security: Arc::clone(&security),
             timeout: self.timeout,
+            state: Arc::new(self.state),
+            body_limit: self.body_limit,
         });
         let mut router = Router::new();
         if let Some(build) = self.dev {
@@ -302,36 +416,70 @@ impl App {
         for Route {
             path,
             handler,
+            action,
             layouts,
         } in self.routes
         {
-            let shared = Arc::clone(&shared);
             let layouts: Arc<[Layout]> = layouts
                 .unwrap_or_else(|| self.layout.into_iter().collect())
                 .into();
-            let route = get(
+            let mut route = get({
+                let (handler, layouts, shared) =
+                    (handler, Arc::clone(&layouts), Arc::clone(&shared));
                 move |params: RawPathParams,
                       Query(query): Query<HashMap<String, String>>,
                       uri: Uri,
-                      headers: HeaderMap| {
-                    let request = PageRequest {
-                        path: uri.path().to_owned(),
-                        params: params
-                            .iter()
-                            .map(|(name, value)| (name.to_owned(), value.to_owned()))
-                            .collect(),
+                      headers: HeaderMap,
+                      request: Request| {
+                    let request = page_request(
+                        &uri,
+                        params_of(&params),
                         query,
                         headers,
-                    };
-                    let handler = Arc::clone(&handler);
-                    let layouts = Arc::clone(&layouts);
-                    let shared = Arc::clone(&shared);
+                        &shared,
+                        request.into_parts().0.extensions,
+                        Vec::new(),
+                    );
+                    let (handler, layouts, shared) = (
+                        Arc::clone(&handler),
+                        Arc::clone(&layouts),
+                        Arc::clone(&shared),
+                    );
                     async move {
                         let deadline = deadline(shared.timeout);
-                        respond(&handler, request, &layouts, &shared, deadline).await
+                        respond(&handler, request, &layouts, &shared, deadline, false).await
                     }
-                },
-            );
+                }
+            });
+            if let Some(action) = action {
+                let (layouts, shared) = (Arc::clone(&layouts), Arc::clone(&shared));
+                route = route.post(
+                    move |params: RawPathParams,
+                          Query(query): Query<HashMap<String, String>>,
+                          uri: Uri,
+                          headers: HeaderMap,
+                          request: Request| {
+                        let params = params_of(&params);
+                        let (action, layouts, shared) = (
+                            Arc::clone(&action),
+                            Arc::clone(&layouts),
+                            Arc::clone(&shared),
+                        );
+                        async move {
+                            let deadline = deadline(shared.timeout);
+                            let (extensions, form) =
+                                match accept(&shared, &uri, &headers, request, deadline).await {
+                                    Ok(post) => post,
+                                    Err(refusal) => return *refusal,
+                                };
+                            let request = page_request(
+                                &uri, params, query, headers, &shared, extensions, form,
+                            );
+                            respond(&action, request, &layouts, &shared, deadline, true).await
+                        }
+                    },
+                );
+            }
             router = router.route(&path, route);
         }
         if let Some(extra) = self.extra {
@@ -344,7 +492,8 @@ impl App {
             move |method: Method,
                   Query(query): Query<HashMap<String, String>>,
                   uri: Uri,
-                  headers: HeaderMap| {
+                  headers: HeaderMap,
+                  request: Request| {
                 let shared = Arc::clone(&shared);
                 async move {
                     if (method == Method::GET || method == Method::HEAD)
@@ -353,16 +502,22 @@ impl App {
                     {
                         return file;
                     }
-                    let request = PageRequest {
-                        path: uri.path().to_owned(),
-                        params: HashMap::new(),
+                    let request = page_request(
+                        &uri,
+                        HashMap::new(),
                         query,
                         headers,
-                    };
+                        &shared,
+                        request.into_parts().0.extensions,
+                        Vec::new(),
+                    );
                     not_found(request, &shared, deadline(shared.timeout)).await
                 }
             },
         );
+        for wrap in self.middleware {
+            router = wrap(router);
+        }
         if hidden {
             router = router.layer(map_response(noindex));
         }
@@ -379,6 +534,112 @@ impl App {
             router
         }
     }
+}
+
+/// The request that a page function gets.
+fn page_request(
+    uri: &Uri,
+    params: HashMap<String, String>,
+    query: HashMap<String, String>,
+    headers: HeaderMap,
+    shared: &Shared,
+    extensions: Extensions,
+    form: Vec<(String, String)>,
+) -> PageRequest {
+    PageRequest {
+        path: uri.path().to_owned(),
+        params,
+        query,
+        headers,
+        state: Arc::clone(&shared.state),
+        extensions: Arc::new(extensions),
+        form: Arc::new(form),
+    }
+}
+
+fn params_of(params: &RawPathParams) -> HashMap<String, String> {
+    params
+        .iter()
+        .map(|(name, value)| (name.to_owned(), value.to_owned()))
+        .collect()
+}
+
+/// A plain answer for a post that the server does not pass to the action.
+fn refuse(status: StatusCode, text: &'static str) -> Box<Response> {
+    Box::new((status, text).into_response())
+}
+
+/// Whether the error of the body reader is the size limit. The limit is a
+/// cause of the error, not the error itself.
+fn too_large(error: &axum::Error) -> bool {
+    let mut source: Option<&(dyn std::error::Error + 'static)> = Some(error);
+    while let Some(error) = source {
+        if error.is::<http_body_util::LengthLimitError>() {
+            return true;
+        }
+        source = error.source();
+    }
+    false
+}
+
+/// Whether the `content-type` is a form: the type, without its parameters.
+fn is_form(headers: &HeaderMap) -> bool {
+    headers
+        .get(CONTENT_TYPE)
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| value.split(';').next())
+        .is_some_and(|kind| {
+            kind.trim()
+                .eq_ignore_ascii_case("application/x-www-form-urlencoded")
+        })
+}
+
+/// Checks a form post and reads its body, before the action runs. The error
+/// is the answer to send.
+async fn accept(
+    shared: &Shared,
+    uri: &Uri,
+    headers: &HeaderMap,
+    request: Request,
+    deadline: Option<Instant>,
+) -> Result<(Extensions, Vec<(String, String)>), Box<Response>> {
+    let site = shared.site.as_ref().map(Site::origin);
+    if let Err(reason) = shared.security.check_origin(headers, uri, site) {
+        eprintln!("weave: {}: the post is refused: {reason}", uri.path());
+        return Err(refuse(
+            StatusCode::FORBIDDEN,
+            "403: this post does not come from this site\n",
+        ));
+    }
+    if !is_form(headers) {
+        return Err(refuse(
+            StatusCode::UNSUPPORTED_MEDIA_TYPE,
+            "415: the body must be application/x-www-form-urlencoded\n",
+        ));
+    }
+    let (parts, body) = request.into_parts();
+    let read = to_bytes(body, shared.body_limit);
+    let bytes = match deadline {
+        Some(deadline) => tokio::time::timeout_at(deadline, read).await.map_err(|_| {
+            refuse(
+                StatusCode::REQUEST_TIMEOUT,
+                "408: the body came too slowly\n",
+            )
+        })?,
+        None => read.await,
+    };
+    let bytes = bytes.map_err(|error| {
+        if too_large(&error) {
+            refuse(
+                StatusCode::PAYLOAD_TOO_LARGE,
+                "413: the body is too large\n",
+            )
+        } else {
+            refuse(StatusCode::BAD_REQUEST, "400: the body cannot be read\n")
+        }
+    })?;
+    let form = form_urlencoded::parse(&bytes).into_owned().collect();
+    Ok((parts.extensions, form))
 }
 
 /// For a site that is not indexable: see [`Site::indexable`].
@@ -482,19 +743,30 @@ fn answer(
     with(response, headers)
 }
 
+/// `action` is true for the answer to a form post: see [`App::action`].
 async fn respond(
     handler: &Handler,
     request: PageRequest,
     layouts: &[Layout],
     shared: &Shared,
     deadline: Option<Instant>,
+    action: bool,
 ) -> Response {
     let again = request.clone();
     let (outcome, headers, meta) = run(handler, request, deadline).await.into_parts();
     match outcome {
-        Outcome::View(view) => {
+        Outcome::View(view, status) => {
             let page = html(view, layouts, meta.as_deref(), &again.path, shared);
-            answer(StatusCode::OK, page, &headers, shared)
+            let status = status.unwrap_or(StatusCode::OK);
+            let mut response = answer(status, page, &headers, shared);
+            if action {
+                // The answer to a post is for one user at one time.
+                response
+                    .headers_mut()
+                    .entry(CACHE_CONTROL)
+                    .or_insert(HeaderValue::from_static("no-store"));
+            }
+            response
         }
         Outcome::Redirect {
             target,
@@ -506,7 +778,8 @@ async fn respond(
                 let error = "a redirect cannot also set the `location` header";
                 return failed(again, error, shared, deadline).await;
             }
-            match redirect::response(&target, external, permanent) {
+            // A browser sends the post again after 308, so an action never gives it.
+            match redirect::response(&target, external, permanent && !action) {
                 Ok(response) => with(response, &headers),
                 Err(error) => failed(again, &error, shared, deadline).await,
             }
@@ -515,19 +788,24 @@ async fn respond(
         // matches `/style.css`. When its page has nothing for that name, the
         // static file gets its turn before the 404 page.
         Outcome::NotFound => {
-            match assets::public_file(&shared.public_dir, &again.path, &again.headers).await {
-                Some(file) => file,
-                None => with(not_found(again, shared, deadline).await, &headers),
+            if !action
+                && let Some(file) =
+                    assets::public_file(&shared.public_dir, &again.path, &again.headers).await
+            {
+                return file;
             }
+            with(not_found(again, shared, deadline).await, &headers)
         }
         Outcome::Error(error) => failed(again, &error, shared, deadline).await,
     }
 }
 
 /// Sets the headers of a page on its response. A header of the page replaces
-/// a header of the same name that the response has.
+/// a header of the same name that the response has. The exception is
+/// `set-cookie`: the cookies of the page come after the cookies that the
+/// response has, for example from the 404 page.
 fn with(mut response: Response, headers: &HeaderMap) -> Response {
-    for name in headers.keys() {
+    for name in headers.keys().filter(|name| **name != SET_COOKIE) {
         response.headers_mut().remove(name);
     }
     for (name, value) in headers {
@@ -549,7 +827,7 @@ async fn special(
     let path = request.path.clone();
     let (outcome, headers, meta) = run(handler?, request, deadline).await.into_parts();
     let view = match outcome {
-        Outcome::View(view) => view,
+        Outcome::View(view, _) => view,
         Outcome::Error(error) => {
             eprintln!("weave: {path}: {error}");
             return None;

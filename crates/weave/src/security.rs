@@ -6,7 +6,8 @@ use axum::http::header::{
     CONTENT_SECURITY_POLICY, CONTENT_SECURITY_POLICY_REPORT_ONLY, REFERRER_POLICY,
     STRICT_TRANSPORT_SECURITY, X_CONTENT_TYPE_OPTIONS, X_FRAME_OPTIONS,
 };
-use axum::http::{HeaderMap, HeaderName, HeaderValue};
+use axum::http::header::{HOST, ORIGIN};
+use axum::http::{HeaderMap, HeaderName, HeaderValue, Uri};
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use sha2::{Digest, Sha256};
@@ -35,6 +36,8 @@ pub struct Security {
     frames_restricted: bool,
     hsts: Option<Duration>,
     csp: Option<Csp>,
+    trusted: Vec<String>,
+    origin_check: bool,
 }
 
 impl Default for Security {
@@ -51,6 +54,8 @@ impl Security {
             frames_restricted: true,
             hsts: None,
             csp: None,
+            trusted: Vec::new(),
+            origin_check: true,
         }
     }
 
@@ -62,6 +67,8 @@ impl Security {
             frames_restricted: false,
             hsts: None,
             csp: None,
+            trusted: Vec::new(),
+            origin_check: true,
         }
     }
 
@@ -89,6 +96,116 @@ impl Security {
     pub fn csp(mut self, csp: Csp) -> Self {
         self.csp = Some(csp);
         self
+    }
+
+    /// Trusts a site to send form posts to this app, for example
+    /// `https://www.example.com`. The origin of [`crate::Site`] is trusted
+    /// already. Add the origin that the browser shows when a proxy in front
+    /// of the server changes the `host` header. A value that is not an origin
+    /// is not added; the server writes it to the standard error stream.
+    #[must_use]
+    pub fn trust_origin(mut self, origin: &str) -> Self {
+        match normalize_origin(origin) {
+            Some(origin) => self.trusted.push(origin),
+            None => eprintln!("weave: security: {origin:?} is not an origin, so it is not trusted"),
+        }
+        self
+    }
+
+    /// Turns off the check of the origin of a form post. Turn it off only when
+    /// something else in front of the app does the same check.
+    /// [`Security::none`] does not turn it off.
+    ///
+    /// The check works so. The action of a route file gets it before the
+    /// server reads the body. The routes of [`crate::App::merge`] do not get
+    /// it. The rules, in this order:
+    ///
+    /// 1. The request has `origin`: it must not be `null`. It passes when it
+    ///    is the origin of [`crate::Site`] or one of [`Security::trust_origin`].
+    ///    Otherwise `sec-fetch-site` decides when there is one: `same-origin`
+    ///    passes, and the rest does not. Without `sec-fetch-site`, the host of
+    ///    the origin must be the `host` of the request.
+    /// 2. No `origin`, but `sec-fetch-site`: only `same-origin` and `none`
+    ///    pass.
+    /// 3. Neither header: a client that is not a browser. It passes.
+    /// 4. A header that is not text does not pass.
+    ///
+    /// A refused post gets status 403.
+    #[must_use]
+    pub fn no_origin_check(mut self) -> Self {
+        self.origin_check = false;
+        self
+    }
+
+    /// Checks that a form post comes from this site, so that another site
+    /// cannot make a browser post to it with the cookies of the user. `Err`
+    /// has the reason for the log. The rules are in
+    /// [`Security::no_origin_check`].
+    pub(crate) fn check_origin(
+        &self,
+        headers: &HeaderMap,
+        uri: &Uri,
+        site: Option<&str>,
+    ) -> Result<(), String> {
+        if !self.origin_check {
+            return Ok(());
+        }
+        let fetch = match headers.get("sec-fetch-site") {
+            None => None,
+            Some(value) => Some(
+                value
+                    .to_str()
+                    .map_err(|_| "the header sec-fetch-site is not text".to_owned())?,
+            ),
+        };
+        let Some(origin) = headers.get(ORIGIN) else {
+            return match fetch {
+                None | Some("same-origin" | "none") => Ok(()),
+                Some(other) => Err(format!("sec-fetch-site is {other}")),
+            };
+        };
+        let origin = origin
+            .to_str()
+            .map_err(|_| "the header origin is not text".to_owned())?;
+        let normal = normalize_origin(origin)
+            .ok_or_else(|| format!("the origin {origin:?} is not an origin"))?;
+        let trusted = site.and_then(normalize_origin);
+        if trusted
+            .iter()
+            .chain(&self.trusted)
+            .any(|one| *one == normal)
+        {
+            return Ok(());
+        }
+        match fetch {
+            Some("same-origin") => Ok(()),
+            Some(other) => Err(format!(
+                "the origin {origin} is not trusted, and sec-fetch-site is {other}"
+            )),
+            None => {
+                let host = match headers.get(HOST) {
+                    Some(host) => host
+                        .to_str()
+                        .map_err(|_| "the header host is not text".to_owned())?
+                        .to_ascii_lowercase(),
+                    None => uri
+                        .authority()
+                        .map_or_else(String::new, |a| a.as_str().to_ascii_lowercase()),
+                };
+                let scheme = if normal.starts_with("https://") {
+                    "https"
+                } else {
+                    "http"
+                };
+                let host = strip_default_port(&host, scheme);
+                let same = normal.split_once("://").is_some_and(|(_, own)| own == host);
+                if same {
+                    Ok(())
+                } else {
+                    Err(format!("the origin {origin} is not the host {host}"))
+                }
+            }
+        }
     }
 
     /// The policy header for one document, when the app has a policy.
@@ -308,4 +425,153 @@ fn hashes(texts: &[String]) -> Vec<String> {
         }
     }
     found
+}
+
+/// `scheme://host[:port]` in lower case, without the default port. `None` for
+/// `null` and for text that is not the origin of a website.
+fn normalize_origin(origin: &str) -> Option<String> {
+    let origin = origin
+        .trim()
+        .strip_suffix('/')
+        .unwrap_or_else(|| origin.trim());
+    let lower = origin.to_ascii_lowercase();
+    let (scheme, rest) = lower.split_once("://")?;
+    if !matches!(scheme, "http" | "https") {
+        return None;
+    }
+    let ok = !rest.is_empty()
+        && !rest.starts_with(':')
+        && rest
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || "-._:[]".contains(c));
+    ok.then(|| format!("{scheme}://{}", strip_default_port(rest, scheme)))
+}
+
+/// `example.com:443` is `example.com` for `https`.
+fn strip_default_port<'a>(authority: &'a str, scheme: &str) -> &'a str {
+    let default = if scheme == "https" { ":443" } else { ":80" };
+    authority.strip_suffix(default).unwrap_or(authority)
+}
+
+#[cfg(test)]
+mod tests {
+    use axum::http::{HeaderMap, HeaderName, HeaderValue, Uri};
+
+    use super::{Security, normalize_origin};
+
+    fn check(security: &Security, headers: &[(&str, &[u8])], site: Option<&str>) -> bool {
+        let mut map = HeaderMap::new();
+        for (name, value) in headers {
+            map.append(
+                HeaderName::from_bytes(name.as_bytes()).unwrap(),
+                HeaderValue::from_bytes(value).unwrap(),
+            );
+        }
+        let uri: Uri = "/".parse().unwrap();
+        security.check_origin(&map, &uri, site).is_ok()
+    }
+
+    #[test]
+    fn the_origin_check_follows_its_rules() {
+        let plain = Security::new();
+        let host = ("host", &b"example.com"[..]);
+        // 1: an origin.
+        assert!(check(
+            &plain,
+            &[("origin", b"https://example.com"), host],
+            None
+        ));
+        assert!(check(
+            &plain,
+            &[("origin", b"http://example.com"), host],
+            None
+        ));
+        assert!(!check(
+            &plain,
+            &[("origin", b"https://evil.example"), host],
+            None
+        ));
+        assert!(!check(&plain, &[("origin", b"null"), host], None));
+        assert!(!check(&plain, &[("origin", b"not an origin"), host], None));
+        assert!(!check(&plain, &[("origin", &[0xff, 0xfe]), host], None));
+        // The host with a port is not the host without it.
+        assert!(!check(
+            &plain,
+            &[("origin", b"https://example.com:8443"), host],
+            None
+        ));
+        // `sec-fetch-site` decides when the origin is not trusted.
+        let cross = [
+            ("origin", &b"https://evil.example"[..]),
+            ("sec-fetch-site", b"cross-site"),
+            host,
+        ];
+        assert!(!check(&plain, &cross, None));
+        let same_site = [
+            ("origin", &b"http://localhost:3112"[..]),
+            ("sec-fetch-site", b"same-site"),
+            ("host", b"localhost:3111"),
+        ];
+        assert!(!check(&plain, &same_site, None));
+        let same = [
+            ("origin", &b"https://example.com"[..]),
+            ("sec-fetch-site", b"same-origin"),
+            host,
+        ];
+        assert!(check(&plain, &same, None));
+        // The site and the trusted origins pass, in any case and with the default port.
+        let origin = ("origin", &b"https://Www.Example.com:443"[..]);
+        assert!(!check(&plain, &[origin, host], None));
+        assert!(check(
+            &plain,
+            &[origin, host],
+            Some("https://www.example.com")
+        ));
+        let trusted = Security::new().trust_origin("https://WWW.example.com");
+        assert!(check(&trusted, &[origin, host], None));
+        assert!(!check(
+            &Security::new().trust_origin("null"),
+            &[origin, host],
+            None
+        ));
+        // 2: no origin.
+        assert!(check(&plain, &[("sec-fetch-site", b"same-origin")], None));
+        assert!(check(&plain, &[("sec-fetch-site", b"none")], None));
+        assert!(!check(&plain, &[("sec-fetch-site", b"same-site")], None));
+        assert!(!check(&plain, &[("sec-fetch-site", b"cross-site")], None));
+        assert!(!check(&plain, &[("sec-fetch-site", &[0xff])], None));
+        // 3: a client that is not a browser.
+        assert!(check(&plain, &[], None));
+        // The check is on with `Security::none`, and off with `no_origin_check`.
+        assert!(!check(&Security::none(), &cross, None));
+        assert!(check(&Security::new().no_origin_check(), &cross, None));
+    }
+
+    #[test]
+    fn the_host_can_come_from_the_uri() {
+        let uri: Uri = "https://example.com/".parse().unwrap();
+        let mut headers = HeaderMap::new();
+        headers.insert("origin", HeaderValue::from_static("https://example.com"));
+        assert!(Security::new().check_origin(&headers, &uri, None).is_ok());
+    }
+
+    #[test]
+    fn origins_are_normalized() {
+        assert_eq!(
+            normalize_origin("https://Example.com:443").as_deref(),
+            Some("https://example.com")
+        );
+        assert_eq!(
+            normalize_origin("http://example.com:80/").as_deref(),
+            Some("http://example.com")
+        );
+        assert_eq!(
+            normalize_origin("http://localhost:3000").as_deref(),
+            Some("http://localhost:3000")
+        );
+        assert_eq!(normalize_origin("null"), None);
+        assert_eq!(normalize_origin("https://example.com/path"), None);
+        assert_eq!(normalize_origin("ftp://example.com"), None);
+        assert_eq!(normalize_origin("https://"), None);
+    }
 }

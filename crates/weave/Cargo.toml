@@ -13,7 +13,9 @@ default = []
 ssr = [
     "dep:axum",
     "dep:base64",
+    "dep:form_urlencoded",
     "dep:futures-util",
+    "dep:http-body-util",
     "dep:percent-encoding",
     "dep:sha2",
     "dep:tokio",
@@ -30,7 +32,9 @@ weave-reactive = { workspace = true }
 weave-view = { workspace = true }
 axum = { workspace = true, optional = true }
 base64 = { workspace = true, optional = true }
+form_urlencoded = { workspace = true, optional = true }
 futures-util = { workspace = true, optional = true }
+http-body-util = { workspace = true, optional = true }
 percent-encoding = { workspace = true, optional = true }
 sha2 = { workspace = true, optional = true }
 tokio = { workspace = true, optional = true }
@@ -44,6 +48,7 @@ guide = { path = "../../examples/guide" }
 hello = { path = "../../examples/hello" }
 http-body-util = { workspace = true }
 tokio = { workspace = true }
+todos = { path = "../../examples/todos" }
 tower = { workspace = true }
 trybuild = { workspace = true }
 weave = { path = ".", features = ["ssr"] }

@@ -10,6 +10,8 @@ pub(crate) struct Page {
     pub(crate) module: String,
     pub(crate) file: PathBuf,
     pub(crate) pattern: String,
+    /// The file has a function `action` for the form posts of the page.
+    pub(crate) action: bool,
 }
 
 /// One folder below `src/routes`, or `src/routes` itself.
@@ -98,10 +100,13 @@ fn scan_folder(dir: &Path, parents: &mut Vec<String>) -> Result<Folder, String> 
         let names: Vec<&str> = parents.iter().map(String::as_str).collect();
         let pattern = pattern(&names, &stem).map_err(|error| at(&file, &error))?;
         let module = segment(&stem).map_err(|error| at(&file, &error))?.module();
+        let source = fs::read_to_string(&file).map_err(|error| at(&file, &error.to_string()))?;
+        let action = has_action(&source).map_err(|error| at(&file, &error))?;
         folder.pages.push(Page {
             module,
             file,
             pattern,
+            action,
         });
     }
     for (name, path) in folders {
@@ -163,9 +168,95 @@ pub(crate) fn island_names(source: &str) -> Result<Vec<String>, String> {
     Ok(names)
 }
 
+/// Whether a route file has the function `action` for the form posts of its
+/// page: `pub async fn action` at the top level, or `pub use … action`.
+///
+/// A file that does not parse has none: the compiler then reports the error
+/// of the file, which is a better message than one of this function.
+pub(crate) fn has_action(source: &str) -> Result<bool, String> {
+    let Ok(file) = syn::parse_file(source) else {
+        return Ok(false);
+    };
+    let mut found = false;
+    for item in &file.items {
+        let (attrs, is_action) = match item {
+            syn::Item::Fn(function) => (
+                &function.attrs,
+                matches!(function.vis, syn::Visibility::Public(_))
+                    && function.sig.asyncness.is_some()
+                    && function.sig.ident == "action",
+            ),
+            syn::Item::Use(import) => (
+                &import.attrs,
+                matches!(import.vis, syn::Visibility::Public(_)) && names_action(&import.tree),
+            ),
+            _ => continue,
+        };
+        if !is_action {
+            continue;
+        }
+        if attrs
+            .iter()
+            .any(|attribute| attribute.path().is_ident("cfg"))
+        {
+            return Err(
+                "`action` has `#[cfg]`: the generated code calls it on every build, so remove the `#[cfg]`"
+                    .to_owned(),
+            );
+        }
+        found = true;
+    }
+    Ok(found)
+}
+
+/// Whether a `use` tree brings in the name `action`.
+fn names_action(tree: &syn::UseTree) -> bool {
+    match tree {
+        syn::UseTree::Path(path) => names_action(&path.tree),
+        syn::UseTree::Name(name) => name.ident == "action",
+        syn::UseTree::Rename(rename) => rename.rename == "action",
+        syn::UseTree::Group(group) => group.items.iter().any(names_action),
+        syn::UseTree::Glob(_) => false,
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use super::island_names;
+    use super::{has_action, island_names};
+
+    #[test]
+    fn finds_the_action_function() {
+        let source = "pub async fn page() {}\npub async fn action(request: PageRequest) -> PageResult { todo!() }\n";
+        assert_eq!(has_action(source), Ok(true));
+        assert_eq!(has_action("pub async fn page() {}"), Ok(false));
+    }
+
+    #[test]
+    fn finds_a_reexported_action() {
+        assert_eq!(has_action("pub use shared::action;"), Ok(true));
+        assert_eq!(has_action("pub use shared::{page, action};"), Ok(true));
+        assert_eq!(has_action("pub use shared::save as action;"), Ok(true));
+        assert_eq!(has_action("pub use shared::other;"), Ok(false));
+    }
+
+    #[test]
+    fn rejects_a_cfg_gated_action() {
+        let source = "#[cfg(feature = \"ssr\")]\npub async fn action() {}\n";
+        assert!(has_action(source).is_err());
+        assert!(has_action("#[cfg(test)]\npub use shared::action;").is_err());
+        // A `#[cfg]` on another function is fine.
+        assert_eq!(has_action("#[cfg(test)]\nfn helper() {}"), Ok(false));
+    }
+
+    #[test]
+    fn ignores_a_private_action() {
+        assert_eq!(has_action("async fn action() {}"), Ok(false));
+        assert_eq!(has_action("pub(crate) async fn action() {}"), Ok(false));
+        assert_eq!(has_action("pub fn action() {}"), Ok(false));
+        assert_eq!(has_action("use shared::action;"), Ok(false));
+        // The file does not parse: the compiler reports it.
+        assert_eq!(has_action("pub async fn action("), Ok(false));
+    }
 
     #[test]
     fn finds_island_functions() {

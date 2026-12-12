@@ -72,6 +72,7 @@ jobs:
       - run: cargo check -p guide --lib --target wasm32-unknown-unknown --no-default-features --features hydrate --locked
       - run: cargo run --locked -p weave-cli -- build --manifest-path examples/guide/Cargo.toml
       - run: cargo check -p firebase --lib --target wasm32-unknown-unknown --no-default-features --features hydrate --locked
+      - run: cargo check -p todos --lib --target wasm32-unknown-unknown --no-default-features --features hydrate --locked
       - run: cargo run --locked -p weave-cli -- build --manifest-path examples/firebase/Cargo.toml
 
   gate:

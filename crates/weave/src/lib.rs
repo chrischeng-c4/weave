@@ -12,6 +12,8 @@ mod app_macro;
 #[cfg(feature = "ssr")]
 mod assets;
 #[cfg(feature = "ssr")]
+mod cookie;
+#[cfg(feature = "ssr")]
 mod dev;
 #[cfg(feature = "ssr")]
 mod document;
@@ -36,6 +38,8 @@ mod url;
 
 #[cfg(feature = "ssr")]
 pub use app::App;
+#[cfg(feature = "ssr")]
+pub use cookie::{Cookie, SameSite};
 #[cfg(feature = "ssr")]
 pub use metadata::Metadata;
 #[cfg(feature = "ssr")]

@@ -77,6 +77,11 @@ impl Site {
         })
     }
 
+    /// The origin of the site, without a `/` at the end.
+    pub(crate) fn origin(&self) -> &str {
+        &self.base_url
+    }
+
     /// The name of the site, for `og:site_name`.
     #[must_use]
     pub fn name(mut self, name: impl Into<String>) -> Self {

@@ -7,7 +7,7 @@ Weave renders pages on the server. Only islands run in the browser.
 
 | Crate | Responsibility |
 |---|---|
-| `weave` | The crate an app depends on. It re-exports the other crates and holds the server: `App`, `PageRequest`, `PageResult`, `serve`, the SEO types `Site`, `Metadata`, `Sitemap` and `Robots`, and `Security` and `Csp`. |
+| `weave` | The crate an app depends on. It re-exports the other crates and holds the server: `App`, `PageRequest`, `PageResult`, `serve`, the SEO types `Site`, `Metadata`, `Sitemap` and `Robots`, `Security` and `Csp`, and `Cookie`. |
 | `weave-view` | The `View` tree, HTML escaping and `render`. For `wasm32` it also builds DOM nodes and mounts islands. |
 | `weave-reactive` | Signals, effects and scopes. It has no dependency and runs on one thread. |
 | `weave-macros` | The macros `view!`, `#[component]` and `#[island]`. |
@@ -78,6 +78,15 @@ A path without a page goes this way:
 A file of the browser package and a file of the `public` folder have a weak `etag` from the size and the modification time. When `if-none-match` of the request has the tag, the answer is 304 and the server does not read the content.
 
 The routes of `App::merge` are axum routes of the app. They are beside the pages.
+
+A page that has an `action` also answers POST. The generated `app()` calls `App::action` for each route file with `pub async fn action`, and `weave-build` finds it with `syn`. A POST goes this way:
+
+1. The server checks where the post comes from (`Security::check_origin`). A refused post gets 403.
+2. The `content-type` must be `application/x-www-form-urlencoded`, or the answer is 415.
+3. The server reads the body with the limit of `App::body_limit` and the deadline of the request, and it parses the fields. `PageRequest::form` reads them.
+4. The action runs like a page function and has the same layouts. A redirect is 303. A view has `cache-control: no-store` and may have a status from `PageResult::status`. "Not found" gives the 404 page and never a static file.
+
+State and request extensions are `http::Extensions` in an `Arc`, so a copy of a `PageRequest` does not copy them. `App::middleware` wraps the router after the fallback and before the layers below.
 
 `App::site` can add two more routes. `/sitemap.xml` collects its URLs for each request: the pages without a parameter, then the entries of the app. `/robots.txt` is a text that the server makes one time. Weave takes the public URL of the site only from `Site`, never from the request.
 

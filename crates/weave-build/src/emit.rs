@@ -47,6 +47,13 @@ fn route_calls(out: &mut String, prefix: &str, folder: &Folder, layouts: &[Strin
             page.module,
             layouts.join(", ")
         );
+        if page.action {
+            let _ = writeln!(
+                out,
+                "        .action({:?}, {prefix}::r#{}::action)",
+                page.pattern, page.module
+            );
+        }
     }
     for (name, child) in &folder.folders {
         route_calls(out, &format!("{prefix}::r#{name}"), child, &layouts);

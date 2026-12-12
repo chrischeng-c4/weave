@@ -49,17 +49,19 @@ Notes:
 
 ## v0.3: data and forms
 
+Status: the first half is done: app state, middleware, cookies, form actions and the check of the origin, with the example `todos`. Server functions and the form without a full page load are still to do.
+
 Scope:
 
-- App state that every page function can read, for example a database pool.
+- App state that every page function can read, for example a database pool. Done.
 - Server functions: an island calls a Rust function that runs on the server.
-- Form actions: a form posts to a Rust function. It works without JavaScript.
-- Cookies and response headers from a page. Response headers are done ahead of the version, with `PageResult::header`. A page can send `set-cookie` with it. Functions to read and write cookies are not done.
-- Middleware: a documented interface, in place of the direct use of `App::into_router`.
+- Form actions: a form posts to a Rust function. It works without JavaScript. Done: see [ADR 0006](adr/0006-forms-and-origin-check.md).
+- Cookies and response headers from a page. Response headers are done ahead of the version, with `PageResult::header`. A page can send `set-cookie` with it. `Cookie` and `PageRequest::cookie` read and write them. Done.
+- Middleware: `App::middleware`. Done.
 
 Done when:
 
-- A todo example adds an item with JavaScript off.
+- A todo example adds an item with JavaScript off. Done: `examples/todos`.
 - The same example adds an item without a full page load when JavaScript is on.
 
 ## v0.4: rendering, part one

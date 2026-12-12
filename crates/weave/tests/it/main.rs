@@ -1540,3 +1540,719 @@ async fn a_slow_sitemap_function_is_an_error() {
     assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
     assert_eq!(body, "");
 }
+
+#[derive(Clone)]
+struct Greeting(&'static str);
+
+#[tokio::test]
+async fn state_is_readable_in_pages_and_error_pages() {
+    fn say(request: &PageRequest) -> String {
+        request
+            .state::<Greeting>()
+            .map_or("no state", |greeting| greeting.0)
+            .to_owned()
+    }
+    let app = || {
+        App::new()
+            .state(Greeting("hello state"))
+            .route("/", |request: PageRequest| async move {
+                view! { <p>{say(&request)}</p> }
+            })
+            .route("/boom", |_: PageRequest| async move {
+                PageResult::Error("boom".to_owned())
+            })
+            .not_found(|request: PageRequest| async move {
+                view! { <p>"404: " {say(&request)}</p> }
+            })
+            .error(|request: PageRequest| async move {
+                view! { <p>"500: " {say(&request)}</p> }
+            })
+    };
+    let (status, body) = get_from(app(), "/").await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(body.contains("<p>hello state</p>"), "{body}");
+    let (status, body) = get_from(app(), "/missing").await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert!(body.contains("404: hello state"), "{body}");
+    let (status, body) = get_from(app(), "/boom").await;
+    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
+    assert!(body.contains("500: hello state"), "{body}");
+    // A page that has no state of that type gets `None`.
+    let (_, body) = get_from(
+        App::new().route("/", |request: PageRequest| async move {
+            view! { <p>{say(&request)}</p> }
+        }),
+        "/",
+    )
+    .await;
+    assert!(body.contains("<p>no state</p>"), "{body}");
+}
+
+fn marked(app: App) -> App {
+    use axum::response::Response;
+    app.middleware(|router| {
+        router.layer(axum::middleware::map_response(
+            |mut response: Response| async move {
+                response
+                    .headers_mut()
+                    .insert("x-middleware", "yes".parse().expect("a valid value"));
+                response
+            },
+        ))
+    })
+}
+
+#[tokio::test]
+async fn middleware_covers_pages_files_404_and_405() {
+    let api = axum::Router::new().route("/api", axum::routing::get(|| async { "ok" }));
+    let app = || marked(guide().merge(api.clone()));
+    for path in ["/", "/style.css", "/api", "/missing"] {
+        let (_, headers, _) = send(app(), path).await;
+        assert_eq!(
+            text(&headers, "x-middleware".parse().unwrap()),
+            "yes",
+            "{path}"
+        );
+    }
+    // A POST to a page without an action: the answer 405 has it too.
+    let request = Request::builder()
+        .method("POST")
+        .uri("/")
+        .body(Body::empty())
+        .expect("the request is valid");
+    let response = app()
+        .into_router()
+        .oneshot(request)
+        .await
+        .expect("an answer");
+    assert_eq!(response.status(), StatusCode::METHOD_NOT_ALLOWED);
+    assert_eq!(
+        response.headers().get("x-middleware").map(|v| v.as_bytes()),
+        Some(&b"yes"[..])
+    );
+}
+
+#[derive(Clone)]
+struct Marker(u32);
+
+#[tokio::test]
+async fn middleware_extension_reaches_the_page() {
+    use axum::extract::Request as AxumRequest;
+    use axum::middleware::Next;
+    let app = App::new()
+        .route("/", |request: PageRequest| async move {
+            let number = request.extension::<Marker>().map_or(0, |marker| marker.0);
+            view! { <p>"marker " {number.to_string()}</p> }
+        })
+        .middleware(|router| {
+            router.layer(axum::middleware::from_fn(
+                |mut request: AxumRequest, next: Next| async move {
+                    request.extensions_mut().insert(Marker(7));
+                    next.run(request).await
+                },
+            ))
+        });
+    let (_, body) = get_from(app, "/").await;
+    assert!(body.contains("marker 7"), "{body}");
+}
+
+/// The `set-cookie` headers of a response, as text.
+fn cookies(headers: &HeaderMap) -> Vec<&str> {
+    headers
+        .get_all(SET_COOKIE)
+        .iter()
+        .map(|value| value.to_str().expect("the header is text"))
+        .collect()
+}
+
+#[tokio::test]
+async fn cookie_defaults_and_attributes() {
+    let app = App::new().route("/", |_: PageRequest| async move {
+        PageResult::from(view! { <p>"x"</p> })
+            .cookie(weave::Cookie::new("a", "1"))
+            .cookie(
+                weave::Cookie::new("b", "2")
+                    .max_age(std::time::Duration::from_secs(60))
+                    .path("/x")
+                    .same_site(weave::SameSite::Strict)
+                    .script_readable()
+                    .not_secure(),
+            )
+            .cookie(weave::Cookie::remove("c"))
+    });
+    let (status, headers, _) = send(app, "/").await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        cookies(&headers),
+        [
+            "a=1; Path=/; HttpOnly; Secure; SameSite=Lax",
+            "b=2; Path=/x; Max-Age=60; SameSite=Strict",
+            "c=; Path=/; Max-Age=0; Expires=Thu, 01 Jan 1970 00:00:00 GMT; HttpOnly; Secure; SameSite=Lax",
+        ]
+    );
+}
+
+#[tokio::test]
+async fn cookie_round_trip_with_special_characters() {
+    let value = "x; Path=/evil, y%+ü 世";
+    let app = || {
+        App::new()
+            .route("/set", move |_: PageRequest| async move {
+                PageResult::from(view! { <p>"x"</p> }).cookie(weave::Cookie::new("note", value))
+            })
+            .route("/get", |request: PageRequest| async move {
+                let note = request.cookie("note").unwrap_or_default();
+                view! { <p>{note}</p> }
+            })
+    };
+    let (_, headers, _) = send(app(), "/set").await;
+    let set = cookies(&headers);
+    assert_eq!(set.len(), 1, "{set:?}");
+    // The browser sends back the part before the first `;`.
+    let sent = set[0].split(';').next().expect("a name and a value");
+    assert!(!sent.contains(' '), "{sent}");
+    let (_, _, body) = fetch(app(), "/get", &[("cookie", sent)]).await;
+    let body = String::from_utf8(body).expect("UTF-8");
+    let expected = weave_escape(value);
+    assert!(body.contains(&format!("<p>{expected}</p>")), "{body}");
+}
+
+/// The text as the server writes it into a page.
+fn weave_escape(text: &str) -> String {
+    text.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
+        .replace('\'', "&#39;")
+}
+
+#[tokio::test]
+async fn an_invalid_cookie_is_a_page_error() {
+    for cookie in [
+        weave::Cookie::new("bad name", "x"),
+        weave::Cookie::new("a", "x").path("/a;b"),
+        weave::Cookie::new("a", "x")
+            .same_site(weave::SameSite::None)
+            .not_secure(),
+    ] {
+        let app = App::new().route("/", move |_: PageRequest| {
+            let cookie = cookie.clone();
+            async move { PageResult::from(view! { <p>"x"</p> }).cookie(cookie) }
+        });
+        let (status, headers, _) = send(app, "/").await;
+        assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
+        assert!(cookies(&headers).is_empty());
+    }
+}
+
+#[tokio::test]
+async fn a_page_cookie_survives_the_404_page() {
+    let app = App::new()
+        .route("/", |_: PageRequest| async move {
+            PageResult::NotFound.cookie(weave::Cookie::new("page", "1"))
+        })
+        .not_found(|_: PageRequest| async move {
+            PageResult::from(view! { <p>"gone"</p> }).cookie(weave::Cookie::new("other", "2"))
+        });
+    let (status, headers, _) = send(app, "/").await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    let set = cookies(&headers);
+    assert!(
+        set.iter().any(|cookie| cookie.starts_with("other=2;")),
+        "{set:?}"
+    );
+    assert!(
+        set.iter().any(|cookie| cookie.starts_with("page=1;")),
+        "{set:?}"
+    );
+}
+
+#[tokio::test]
+async fn a_non_ascii_cookie_does_not_hide_the_others() {
+    let app = App::new().route("/", |request: PageRequest| async move {
+        let b = request.cookie("b").unwrap_or_default();
+        view! { <p>"b=" {b}</p> }
+    });
+    let request = Request::builder()
+        .uri("/")
+        .header(
+            "cookie",
+            axum::http::HeaderValue::from_bytes(b"a=\xff\xfe; b=2").expect("a valid value"),
+        )
+        .body(Body::empty())
+        .expect("the request is valid");
+    let response = app.into_router().oneshot(request).await.expect("an answer");
+    let bytes = response
+        .into_body()
+        .collect()
+        .await
+        .expect("a body")
+        .to_bytes();
+    let body = String::from_utf8(bytes.to_vec()).expect("UTF-8");
+    assert!(body.contains("b=2"), "{body}");
+}
+
+// ---- form actions and the cross-origin check ----
+
+const FORM: (&str, &str) = ("content-type", "application/x-www-form-urlencoded");
+
+/// A POST with headers and a body.
+async fn post(
+    app: App,
+    path: &str,
+    headers: &[(&str, &str)],
+    body: &str,
+) -> (StatusCode, HeaderMap, String) {
+    post_body(app, path, headers, Body::from(body.to_owned())).await
+}
+
+async fn post_body(
+    app: App,
+    path: &str,
+    headers: &[(&str, &str)],
+    body: Body,
+) -> (StatusCode, HeaderMap, String) {
+    let mut builder = Request::builder().method("POST").uri(path);
+    for (name, value) in headers {
+        builder = builder.header(*name, *value);
+    }
+    let response = app
+        .into_router()
+        .oneshot(builder.body(body).expect("the request is valid"))
+        .await
+        .expect("the router does not fail");
+    let status = response.status();
+    let headers = response.headers().clone();
+    let bytes = response
+        .into_body()
+        .collect()
+        .await
+        .expect("the body can be read")
+        .to_bytes();
+    (
+        status,
+        headers,
+        String::from_utf8_lossy(&bytes).into_owned(),
+    )
+}
+
+/// A page with an action. A good name goes to `/done`; an empty one shows the
+/// form again with status 422.
+fn form_app() -> App {
+    fn layout(page: View) -> View {
+        view! { <main>{page}</main> }
+    }
+    async fn page(_: PageRequest) -> View {
+        view! { <form method="post"><input name="name"></input></form> }
+    }
+    async fn action(request: PageRequest) -> PageResult {
+        match request.form("name") {
+            Some("missing") => PageResult::NotFound,
+            Some(name) if !name.is_empty() => PageResult::Redirect("/done".to_owned()).permanent(),
+            _ => PageResult::from(view! { <p>"name needed"</p> }).status(422),
+        }
+    }
+    App::new()
+        .page("/", page, &[layout])
+        .action("/", action)
+        .page(
+            "/done",
+            |_: PageRequest| async {
+                view! { <p>"done"</p> }
+            },
+            &[],
+        )
+}
+
+#[tokio::test]
+async fn form_action_redirects_with_303() {
+    let (status, headers, _) = post(form_app(), "/", &[FORM], "name=milk").await;
+    assert_eq!(status, StatusCode::SEE_OTHER);
+    assert_eq!(text(&headers, LOCATION), "/done");
+}
+
+#[tokio::test]
+async fn an_action_redirect_is_never_308() {
+    // `form_app` asks for `.permanent()`: a browser would post again after 308.
+    let (status, _, _) = post(form_app(), "/", &[FORM], "name=milk").await;
+    assert_ne!(status, StatusCode::PERMANENT_REDIRECT);
+    // A GET redirect still honors it.
+    let get = || {
+        App::new().route("/", |_: PageRequest| async {
+            PageResult::Redirect("/x".to_owned()).permanent()
+        })
+    };
+    let (status, _) = get_from(get(), "/").await;
+    assert_eq!(status, StatusCode::PERMANENT_REDIRECT);
+}
+
+#[tokio::test]
+async fn an_action_not_found_does_not_serve_a_static_file() {
+    let dir = std::env::temp_dir().join(format!("weave-action-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("a folder");
+    std::fs::write(dir.join("missing"), "a file").expect("a file");
+    let app = || form_app().public_dir(&dir);
+    // The same path with GET is a file; with POST it is the 404 page.
+    let (status, body) = get_from(app(), "/missing").await;
+    assert_eq!((status, body.as_str()), (StatusCode::OK, "a file"));
+    let (status, _, body) = post(app(), "/", &[FORM], "name=missing").await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert!(!body.contains("a file"), "{body}");
+    std::fs::remove_dir_all(&dir).expect("the folder goes");
+}
+
+#[tokio::test]
+async fn a_view_can_have_a_status() {
+    let (status, headers, body) = post(form_app(), "/", &[FORM], "name=").await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert!(body.contains("name needed"), "{body}");
+    assert_eq!(text(&headers, CACHE_CONTROL), "no-store");
+    // A page view can have one too.
+    let app = App::new().route("/", |_: PageRequest| async {
+        PageResult::from(view! { <p>"gone"</p> }).status(410)
+    });
+    let (status, body) = get_from(app, "/").await;
+    assert_eq!(status, StatusCode::GONE);
+    assert_eq!(body, "<!DOCTYPE html><p>gone</p>");
+}
+
+#[tokio::test]
+async fn a_status_that_makes_no_sense_is_an_error() {
+    for code in [100, 204, 205, 304, 302, 600, 1000] {
+        let app = App::new().route("/", move |_: PageRequest| async move {
+            PageResult::from(view! { <p>"x"</p> }).status(code)
+        });
+        let (status, body) = get_from(app, "/").await;
+        assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR, "{code}");
+        assert!(
+            !body.contains("cannot be used"),
+            "the message stays private: {body}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn wrong_content_type_is_415() {
+    for headers in [
+        vec![("content-type", "application/json")],
+        vec![("content-type", "multipart/form-data; boundary=x")],
+        vec![],
+    ] {
+        let (status, _, _) = post(form_app(), "/", &headers, "name=milk").await;
+        assert_eq!(status, StatusCode::UNSUPPORTED_MEDIA_TYPE, "{headers:?}");
+    }
+}
+
+#[tokio::test]
+async fn content_type_with_charset_is_accepted() {
+    let headers = [(
+        "content-type",
+        "Application/X-WWW-Form-Urlencoded; charset=UTF-8",
+    )];
+    let (status, _, _) = post(form_app(), "/", &headers, "name=milk").await;
+    assert_eq!(status, StatusCode::SEE_OTHER);
+}
+
+#[tokio::test]
+async fn a_large_body_is_413() {
+    let app = || form_app().body_limit(16);
+    let (status, _, _) = post(app(), "/", &[FORM], "name=a-long-long-long-name").await;
+    assert_eq!(status, StatusCode::PAYLOAD_TOO_LARGE);
+    let (status, _, _) = post(app(), "/", &[FORM], "name=milk").await;
+    assert_eq!(status, StatusCode::SEE_OTHER);
+}
+
+#[tokio::test]
+async fn a_slow_body_is_408() {
+    let slow = Body::from_stream(futures_util::stream::pending::<
+        Result<axum::body::Bytes, std::io::Error>,
+    >());
+    let app = form_app().timeout(std::time::Duration::from_millis(50));
+    let (status, _, _) = post_body(app, "/", &[FORM], slow).await;
+    assert_eq!(status, StatusCode::REQUEST_TIMEOUT);
+}
+
+#[tokio::test]
+async fn a_page_without_an_action_answers_405_with_allow() {
+    let (status, headers, _) = post(guide(), "/", &[FORM], "a=b").await;
+    assert_eq!(status, StatusCode::METHOD_NOT_ALLOWED);
+    assert!(text(&headers, axum::http::header::ALLOW).contains("GET"));
+}
+
+#[tokio::test]
+async fn form_gives_the_first_and_all_values() {
+    let app = App::new()
+        .route("/", |_: PageRequest| async {
+            view! { <p></p> }
+        })
+        .action("/", |request: PageRequest| async move {
+            let all = request.form_all("tag").join("|");
+            let first = request.form("tag").unwrap_or("-").to_owned();
+            let none = request.form("none").unwrap_or("-").to_owned();
+            // `+` is a space, and `%C3%A9` is `é`.
+            let word = request.form("word").unwrap_or("-").to_owned();
+            view! { <p>{format!("{first} {all} {none} {word}")}</p> }
+        });
+    let body = "tag=a&tag=b&tag=c&word=a+b%C3%A9";
+    let (status, _, body) = post(app, "/", &[FORM], body).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body, "<!DOCTYPE html><p>a a|b|c - a bé</p>");
+}
+
+#[tokio::test]
+async fn an_action_view_has_layouts_csp_and_no_store() {
+    let app = form_app().security(Security::new().csp(Csp::new().source("script-src", "'self'")));
+    let (status, headers, body) = post(app, "/", &[FORM], "name=").await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert!(body.contains("<main><p>name needed</p></main>"), "{body}");
+    assert!(
+        text(&headers, axum::http::header::CONTENT_SECURITY_POLICY).contains("script-src"),
+        "{headers:?}"
+    );
+    assert_eq!(text(&headers, CACHE_CONTROL), "no-store");
+}
+
+#[tokio::test]
+async fn an_action_can_set_its_own_cache_control() {
+    let app = App::new()
+        .route("/", |_: PageRequest| async {
+            view! { <p></p> }
+        })
+        .action("/", |_: PageRequest| async {
+            PageResult::from(view! { <p>"x"</p> }).header("cache-control", "max-age=5")
+        });
+    let (_, headers, _) = post(app, "/", &[FORM], "").await;
+    assert_eq!(text(&headers, CACHE_CONTROL), "max-age=5");
+}
+
+fn cross() -> App {
+    form_app().site(Site::new("https://example.com").expect("a valid origin"))
+}
+
+#[tokio::test]
+async fn cross_origin_post_is_refused() {
+    for headers in [
+        vec![
+            FORM,
+            ("origin", "https://evil.example"),
+            ("host", "example.com"),
+        ],
+        vec![FORM, ("sec-fetch-site", "cross-site")],
+        vec![FORM, ("sec-fetch-site", "same-site")],
+        vec![
+            FORM,
+            ("origin", "https://evil.example"),
+            ("sec-fetch-site", "cross-site"),
+        ],
+    ] {
+        let (status, _, body) = post(cross(), "/", &headers, "name=milk").await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{headers:?}");
+        assert!(!body.contains("milk"), "{body}");
+    }
+}
+
+#[tokio::test]
+async fn same_origin_post_is_allowed() {
+    for headers in [
+        vec![FORM, ("origin", "https://example.com")],
+        vec![
+            FORM,
+            ("origin", "http://127.0.0.1:3000"),
+            ("host", "127.0.0.1:3000"),
+        ],
+        vec![FORM, ("sec-fetch-site", "same-origin")],
+        vec![FORM, ("sec-fetch-site", "none")],
+        // A client that is not a browser sends neither header.
+        vec![FORM],
+    ] {
+        let (status, _, _) = post(cross(), "/", &headers, "name=milk").await;
+        assert_eq!(status, StatusCode::SEE_OTHER, "{headers:?}");
+    }
+}
+
+#[tokio::test]
+async fn trusted_origins_are_normalized() {
+    let app = || {
+        form_app().security(
+            Security::new()
+                .trust_origin("HTTPS://Shop.Example.com:443")
+                .trust_origin("http://localhost:8080/"),
+        )
+    };
+    for origin in ["https://shop.example.com", "http://localhost:8080"] {
+        let headers = [FORM, ("origin", origin), ("sec-fetch-site", "cross-site")];
+        let (status, _, _) = post(app(), "/", &headers, "name=milk").await;
+        assert_eq!(status, StatusCode::SEE_OTHER, "{origin}");
+    }
+    let headers = [FORM, ("origin", "https://shop.example.com:8443")];
+    let (status, _, _) = post(app(), "/", &headers, "name=milk").await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+}
+
+#[tokio::test]
+async fn null_and_unreadable_origin_is_refused() {
+    let (status, _, _) = post(cross(), "/", &[FORM, ("origin", "null")], "name=milk").await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    let request = Request::builder()
+        .method("POST")
+        .uri("/")
+        .header("content-type", FORM.1)
+        .header(
+            "origin",
+            axum::http::HeaderValue::from_bytes(b"https://\xff").unwrap(),
+        )
+        .body(Body::from("name=milk"))
+        .expect("the request is valid");
+    let response = cross()
+        .into_router()
+        .oneshot(request)
+        .await
+        .expect("an answer");
+    assert_eq!(response.status(), StatusCode::FORBIDDEN);
+    let request = Request::builder()
+        .method("POST")
+        .uri("/")
+        .header("content-type", FORM.1)
+        .header(
+            "sec-fetch-site",
+            axum::http::HeaderValue::from_bytes(b"\xff").unwrap(),
+        )
+        .body(Body::from("name=milk"))
+        .expect("the request is valid");
+    let response = cross()
+        .into_router()
+        .oneshot(request)
+        .await
+        .expect("an answer");
+    assert_eq!(response.status(), StatusCode::FORBIDDEN);
+}
+
+#[tokio::test]
+async fn origin_check_can_be_turned_off() {
+    let app = form_app().security(Security::new().no_origin_check());
+    let headers = [
+        FORM,
+        ("origin", "https://evil.example"),
+        ("sec-fetch-site", "cross-site"),
+    ];
+    let (status, _, _) = post(app, "/", &headers, "name=milk").await;
+    assert_eq!(status, StatusCode::SEE_OTHER);
+}
+
+#[tokio::test]
+async fn origin_check_stays_on_with_security_none() {
+    let app = form_app().security(Security::none());
+    let headers = [
+        FORM,
+        ("origin", "https://evil.example"),
+        ("sec-fetch-site", "cross-site"),
+    ];
+    let (status, _, _) = post(app, "/", &headers, "name=milk").await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+}
+
+#[tokio::test]
+async fn merged_routes_are_not_checked() {
+    let api = axum::Router::new().route("/api", axum::routing::post(|| async { "ok" }));
+    let app = form_app().merge(api);
+    let headers = [
+        ("origin", "https://evil.example"),
+        ("sec-fetch-site", "cross-site"),
+    ];
+    let (status, _, body) = post(app, "/api", &headers, "").await;
+    assert_eq!((status, body.as_str()), (StatusCode::OK, "ok"));
+}
+
+// ---- the example app `todos` ----
+
+#[tokio::test]
+async fn todos_add_an_item_without_javascript() {
+    // One app is one list: the state lives in the app.
+    let router = todos::server::server().into_router();
+    let site = ("origin", "http://127.0.0.1:3000");
+    let host = ("host", "127.0.0.1:3000");
+    let post = |item: &str| {
+        Request::builder()
+            .method("POST")
+            .uri("/")
+            .header(FORM.0, FORM.1)
+            .header(site.0, site.1)
+            .header(host.0, host.1)
+            .body(Body::from(format!("item={item}")))
+            .expect("the request is valid")
+    };
+    async fn read(response: axum::response::Response) -> (StatusCode, HeaderMap, String) {
+        let (parts, body) = response.into_parts();
+        let bytes = body.collect().await.expect("a body").to_bytes();
+        (
+            parts.status,
+            parts.headers,
+            String::from_utf8_lossy(&bytes).into_owned(),
+        )
+    }
+
+    let response = router
+        .clone()
+        .oneshot(post("buy+milk"))
+        .await
+        .expect("an answer");
+    let (status, headers, _) = read(response).await;
+    assert_eq!(status, StatusCode::SEE_OTHER);
+    assert_eq!(text(&headers, LOCATION), "/");
+    let flash = text(&headers, SET_COOKIE)
+        .split(';')
+        .next()
+        .expect("a cookie")
+        .to_owned();
+    assert_eq!(flash, "flash=added");
+
+    // The next page shows the item and the notice, and takes the cookie away.
+    let get = Request::builder()
+        .uri("/")
+        .header("cookie", &flash)
+        .body(Body::empty())
+        .expect("the request is valid");
+    let (status, headers, body) = read(router.clone().oneshot(get).await.expect("an answer")).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(body.contains("<li>buy milk</li>"), "{body}");
+    assert!(body.contains("Added."), "{body}");
+    assert!(!body.contains("<script"), "{body}");
+    assert!(
+        text(&headers, SET_COOKIE).contains("Max-Age=0"),
+        "{headers:?}"
+    );
+
+    // A reload without the cookie has no notice, and the item stays.
+    let get = Request::builder()
+        .uri("/")
+        .body(Body::empty())
+        .expect("a request");
+    let (_, headers, body) = read(router.oneshot(get).await.expect("an answer")).await;
+    assert!(body.contains("<li>buy milk</li>"), "{body}");
+    assert!(!body.contains("Added."), "{body}");
+    assert!(headers.get(SET_COOKIE).is_none());
+}
+
+#[tokio::test]
+async fn todos_refuse_an_empty_item_with_422() {
+    let app = || todos::server::server();
+    for body in ["item=", "item=+++", ""] {
+        let (status, headers, page) = post(app(), "/", &[FORM], body).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body:?}");
+        assert!(page.contains("Type an item first."), "{page}");
+        assert_eq!(text(&headers, CACHE_CONTROL), "no-store");
+        assert!(headers.get(SET_COOKIE).is_none());
+    }
+    // The form keeps what the user typed, and escapes it.
+    let long = "x".repeat(101);
+    let (status, _, page) = post(app(), "/", &[FORM], &format!("item={long}")).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert!(page.contains("The item is too long."), "{page}");
+    let (status, _, page) = post(app(), "/", &[FORM], "item=%3Cb%3E").await;
+    assert_eq!(status, StatusCode::SEE_OTHER, "{page}");
+    // The CSP is on, and it lets only scripts of the site run.
+    let (_, headers, _) = post(app(), "/", &[FORM], "item=").await;
+    let csp = text(&headers, axum::http::header::CONTENT_SECURITY_POLICY);
+    assert!(csp.contains("form-action 'self'"), "{csp}");
+    assert!(csp.contains("script-src 'self';"), "{csp}");
+}

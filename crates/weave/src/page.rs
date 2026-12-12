@@ -3,9 +3,12 @@
 use std::collections::HashMap;
 use std::fmt::Display;
 
-use axum::http::{HeaderMap, HeaderName, HeaderValue};
+use std::sync::Arc;
+
+use axum::http::{Extensions, HeaderMap, HeaderName, HeaderValue, StatusCode};
 use weave_view::{Element, View};
 
+use crate::cookie::{self, Cookie};
 use crate::metadata::Metadata;
 
 /// The request that a page function receives.
@@ -15,6 +18,9 @@ pub struct PageRequest {
     pub(crate) params: HashMap<String, String>,
     pub(crate) query: HashMap<String, String>,
     pub(crate) headers: HeaderMap,
+    pub(crate) state: Arc<Extensions>,
+    pub(crate) extensions: Arc<Extensions>,
+    pub(crate) form: Arc<Vec<(String, String)>>,
 }
 
 impl PageRequest {
@@ -36,6 +42,49 @@ impl PageRequest {
     /// The value of a request header, if it is valid text.
     pub fn header(&self, name: &str) -> Option<&str> {
         self.headers.get(name)?.to_str().ok()
+    }
+
+    /// The value of a field of the form that the browser posted to the
+    /// `action` function. If the name occurs more than once, this is the
+    /// first value; [`PageRequest::form_all`] gives all of them. A page
+    /// function for a GET request has no form fields.
+    pub fn form(&self, name: &str) -> Option<&str> {
+        self.form
+            .iter()
+            .find(|(field, _)| field == name)
+            .map(|(_, value)| value.as_str())
+    }
+
+    /// All values of a field of the form, in the order of the body. A group
+    /// of check boxes with one name has more than one value.
+    pub fn form_all(&self, name: &str) -> Vec<&str> {
+        self.form
+            .iter()
+            .filter(|(field, _)| field == name)
+            .map(|(_, value)| value.as_str())
+            .collect()
+    }
+
+    /// The value of a cookie of the request, decoded from `%XX`. If the request
+    /// has the name more than once, this is the first value. Write a cookie
+    /// with [`PageResult::cookie`].
+    pub fn cookie(&self, name: &str) -> Option<String> {
+        cookie::read(&self.headers, name)
+    }
+
+    /// The value that [`crate::App::state`] stored for the type `T`.
+    ///
+    /// The 404 page and the error page can read it too. For a shared value
+    /// that changes, store a type with its own lock, for example
+    /// `Arc<Mutex<Vec<String>>>`.
+    pub fn state<T: Send + Sync + 'static>(&self) -> Option<&T> {
+        self.state.get::<T>()
+    }
+
+    /// The value of the type `T` that a middleware of [`crate::App::middleware`]
+    /// put into the extensions of the request.
+    pub fn extension<T: Send + Sync + 'static>(&self) -> Option<&T> {
+        self.extensions.get::<T>()
     }
 }
 
@@ -65,11 +114,14 @@ pub enum PageResult {
     Permanent(Box<PageResult>),
     /// A result with page metadata. [`PageResult::meta`] makes it.
     Meta(Box<PageResult>, Box<Metadata>),
+    /// A view with another status. [`PageResult::status`] makes it.
+    Status(Box<PageResult>, StatusCode),
 }
 
 /// A [`PageResult`] without its headers.
 pub(crate) enum Outcome {
-    View(View),
+    /// The view and its status. `None` is 200.
+    View(View, Option<StatusCode>),
     Redirect {
         target: String,
         external: bool,
@@ -112,6 +164,39 @@ impl PageResult {
         }
     }
 
+    /// Gives a view another status than 200, for example 422 for a form that
+    /// has errors: the page of the action shows the form again with the
+    /// messages. It applies to a view of a page or of an action, not to a
+    /// redirect, the 404 page or the error page.
+    ///
+    /// The status is a success status except 204 and 205, or an error status
+    /// of 400 or more. A redirect uses [`PageResult::Redirect`]. A status
+    /// that does not fit makes the result an error.
+    #[must_use]
+    pub fn status(self, code: u16) -> Self {
+        match StatusCode::from_u16(code) {
+            Ok(status)
+                if (status.is_success() && !matches!(code, 204 | 205))
+                    || status.is_client_error()
+                    || status.is_server_error() =>
+            {
+                PageResult::Status(Box::new(self), status)
+            }
+            _ => PageResult::Error(format!("the status {code} cannot be used for a page")),
+        }
+    }
+
+    /// Adds a cookie to the response: see [`Cookie`]. Call it again for another
+    /// cookie. The rules of [`PageResult::header`] apply. A cookie that is not
+    /// valid makes the result an error.
+    #[must_use]
+    pub fn cookie(self, cookie: Cookie) -> Self {
+        match cookie.header() {
+            Ok(value) => self.header("set-cookie", &value),
+            Err(error) => PageResult::Error(error),
+        }
+    }
+
     /// Makes a redirect permanent: the status is 308, not 303. A search engine
     /// then keeps the new URL, and a browser can remember the redirect. It
     /// does nothing for a result that is not a redirect.
@@ -135,6 +220,7 @@ impl PageResult {
         let mut meta = None;
         let mut result = self;
         let mut permanent = false;
+        let mut status = None;
         let redirect = |target, external, permanent| Outcome::Redirect {
             target,
             external,
@@ -142,7 +228,7 @@ impl PageResult {
         };
         loop {
             result = match result {
-                PageResult::View(view) => return (Outcome::View(view), headers, meta),
+                PageResult::View(view) => return (Outcome::View(view, status), headers, meta),
                 PageResult::Redirect(target) => {
                     return (redirect(target, false, permanent), headers, meta);
                 }
@@ -152,6 +238,11 @@ impl PageResult {
                 // The outer one is the later call.
                 PageResult::Meta(inner, metadata) => {
                     meta.get_or_insert(metadata);
+                    *inner
+                }
+                // The outer one is the later call.
+                PageResult::Status(inner, code) => {
+                    status.get_or_insert(code);
                     *inner
                 }
                 PageResult::Permanent(inner) => {

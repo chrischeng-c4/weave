@@ -82,6 +82,23 @@ const TOPICS: &[Topic] = &[
 - The example app is `examples/guide`: see `src/security.rs`.\n",
     ),
     Topic::new(
+        "forms",
+        "form actions, app state, cookies, middleware and the check of the origin",
+        "# Forms and data\n\n\
+- A route file can have `pub async fn action(request: PageRequest) -> impl Into<PageResult>` beside `page`. It answers the POST of a form to the same URL. A page without it answers a POST with 405.\n\
+- `request.form(\"name\")` is the first value of a field. `request.form_all(\"name\")` has all of them.\n\
+- The body must be `application/x-www-form-urlencoded` (else 415). `App::body_limit(bytes)` is 1 MiB at the start (413). A slow body gets 408.\n\
+- A redirect of an action is always 303. Redirect after a successful post. To show a form with errors, return the view with `PageResult::status(422)`.\n\
+- A view of an action has `cache-control: no-store`. `PageResult::NotFound` from an action shows the 404 page, never a file.\n\
+- `app().state(value)` and `request.state::<T>()` share a value, for example `Arc<Mutex<..>>` or a pool. The type is `Clone + Send + Sync + 'static`.\n\
+- `request.cookie(name)` reads a cookie. `PageResult::cookie(Cookie::new(name, value))` sets one: `HttpOnly; Secure; SameSite=Lax; Path=/`. Use `.not_secure()` on plain HTTP. `Cookie::remove(name)` needs the same path.\n\
+- `app().middleware(|router| router.layer(..))` wraps the whole router. A page reads a request extension with `request.extension::<T>()`.\n\
+- A post to an action is refused with 403 when it comes from another site: the headers `Origin` and `Sec-Fetch-Site` decide. `Security::trust_origin(\"https://example.com\")` allows one more origin, and `Security::no_origin_check()` turns the check off. Behind a proxy that changes `Host`, call `trust_origin`.\n\
+- A cookie is not signed. Weave has no session and no CSRF token.\n\
+- An unrelated `pub async fn action` in a route file does not compile: rename it.\n\
+- The example app is `examples/todos`.\n",
+    ),
+    Topic::new(
         "firebase",
         "Google Analytics and Firebase App Check with the crate weave-firebase",
         "# Firebase\n\n\

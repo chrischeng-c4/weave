@@ -25,7 +25,7 @@ Then open `http://127.0.0.1:3000/`.
 - `/blog/abc` shows the path parameter `abc`.
 - `/counter` has one island. The button counts in the browser.
 
-[`examples/guide`](examples/guide) shows the other features: a layout in a folder, a catch-all route, static files, the 404 page and the error page, a redirect, a query parameter, a component, the metadata, sitemap and `robots.txt` of the [SEO](#seo) section, and the content security policy of the [Security](#security) section.
+[`examples/guide`](examples/guide) shows the other features: a layout in a folder, a catch-all route, static files, the 404 page and the error page, a redirect, a query parameter, a component, the metadata, sitemap and `robots.txt` of the [SEO](#seo) section, and the content security policy of the [Security](#security) section. [`examples/todos`](examples/todos) shows a form that works without JavaScript.
 
 `weave dev` builds the app and runs it. It watches `src/`, `public/`, `Cargo.toml` and `build.rs` of the app.
 After a change it builds again, starts the server again, and the browser loads the page again.
@@ -283,6 +283,62 @@ A platform such as Cloud Run has such a proxy.
 
 The reasons are in [ADR 0005](docs/adr/0005-security-headers.md).
 
+## Forms and data
+
+A page can answer a form post, keep state, read and write cookies, and sit behind your own middleware. None of it needs JavaScript.
+
+**A form action.** Put `pub async fn action(request: PageRequest)` beside `page` in a route file. The page and its action share one URL. A form with `method="post"` and no `action` attribute posts to the page that shows it.
+
+```rust
+pub async fn action(request: PageRequest) -> PageResult {
+    let item = request.form("item").unwrap_or_default().trim().to_owned();
+    if item.is_empty() {
+        // Show the form again. The status 422 tells the browser that the post failed.
+        return PageResult::from(form_with_error()).status(422);
+    }
+    save(&request, item);
+    // Redirect after a successful post: a reload does not post again.
+    PageResult::Redirect("/".to_owned())
+}
+```
+
+- `weave build` finds a top-level `pub async fn action` and `pub use … action`. An `action` with `#[cfg]` is an error.
+- `request.form(name)` is the first value of a field. `request.form_all(name)` has all of them.
+- The body must be `application/x-www-form-urlencoded`. Another type gets 415. A body over `App::body_limit` (1 MiB at the start) gets 413. A body that takes longer than `App::timeout` gets 408.
+- A redirect of an action is always 303, so the browser loads the next page with GET. `.permanent()` does not apply.
+- A view of an action has `cache-control: no-store` unless it sets its own value. `PageResult::status(code)` gives a view another status. A code that makes no sense (1xx, 204, 205, 3xx, 600 and more) is an error.
+- `PageResult::NotFound` from an action shows the 404 page. It never sends a static file.
+- A page without an action answers a POST with 405 and the header `allow`.
+- The layouts, the content security policy and the metadata apply to the answer of an action as they do to a page.
+
+**State.** `app().state(value)` stores one value for each type. `request.state::<T>()` reads it in a page, an action, the 404 page and the error page. The type must be `Clone + Send + Sync + 'static`. Use an `Arc` for a database pool or a list.
+
+**Cookies.** `request.cookie(name)` reads a cookie. `PageResult::cookie(Cookie::new(name, value))` sets one. A cookie is `HttpOnly; Secure; SameSite=Lax; Path=/` at the start. Change that with `.path(..)`, `.max_age(..)`, `.same_site(..)`, `.script_readable()` and `.not_secure()`. `Cookie::remove(name)` removes one: give it the same path. A name or a path that cannot be sent makes the page an error. `SameSite=None` needs `Secure`.
+A cookie with `Secure` may not work on a plain HTTP address that is not `localhost`, and Safari may drop it on `localhost` too. Use `.not_secure()` on your own machine only.
+A cookie is not signed or encrypted. Do not trust its value: it comes from the client.
+
+**Middleware.** `app().middleware(|router| router.layer(..))` wraps the whole router with an axum layer. It covers pages, actions, static files, the routes of `App::merge`, the 404 page and the 405 answer. It runs after the router picked the route, so it cannot change the path. A layer can put a value in the request extensions, and a page reads it with `request.extension::<T>()`. The time limit of a page does not include the middleware.
+
+**Cross-origin posts.** The server checks every post to an action:
+
+1. An `Origin` of `null` is refused.
+2. An `Origin` that is the origin of `Site`, or one of `Security::trust_origin(..)`, is allowed.
+3. For another `Origin`, the header `Sec-Fetch-Site` decides: `same-origin` is allowed, the rest is refused. Without that header, the host of `Origin` must be the `Host` of the request.
+4. Without `Origin`, `Sec-Fetch-Site` must be `same-origin` or `none`.
+5. A request with none of the two headers is allowed. It does not come from a browser.
+6. A header that cannot be read is refused.
+
+A refused post gets 403 with no reason. The reason goes to the standard error stream. `Security::no_origin_check()` turns the check off. `Security::none()` does not turn it off. The routes of `App::merge` are not checked.
+Behind a proxy that changes `Host`, call `trust_origin` with the public origin.
+This replaces a CSRF token. The limits are in [ADR 0006](docs/adr/0006-forms-and-origin-check.md).
+
+**Breaking changes.**
+
+- A route file with a `pub async fn action` that is not a form action now fails to compile. Rename the function.
+- `PageRequest` and `PageResult` have new fields and variants. `PageResult` was `#[non_exhaustive]` already.
+
+The example app is [`examples/todos`](examples/todos): a list that works with JavaScript off. Not done: server functions, and a form that does not load the whole page when JavaScript is on.
+
 ## Firebase
 
 The crate `weave-firebase` adds Google Analytics and Firebase App Check to an app. The crate `weave` does not depend on it.
@@ -369,18 +425,19 @@ The reasons are in [ADR 0003](docs/adr/0003-firebase-crate.md).
 ## Not in the MVP
 
 - Streaming SSR
-- Server functions
+- Server functions: an island calls a Rust function on the server
 - True hydration. An island builds its DOM nodes again in the browser and replaces the server HTML.
 - Hot module replacement. `weave dev` loads the whole page again, so the state of the islands is lost.
 - Static generation (SSG, ISR)
 - A CSS pipeline. Static files in `public/` are served as they are.
 - State that islands share
-- Form actions
-- Middleware. Use `App::into_router` and add axum layers yourself.
+- A form that does not load the whole page when JavaScript is on
+- Sessions, signed cookies and CSRF tokens
+- Uploads: `multipart/form-data` and JSON bodies
 - Asset names with a content hash, `cache-control` for static files, and `last-modified`.
 - `weave upgrade` and `weave issue`
 - For SEO: routes for more than one language, a component for JSON-LD, share images that weave makes, one form of a URL (the `/` at the end, upper case), and a command that checks the pages.
-- For security: a nonce, a `Csp` value for one page, a limit for the time that a client takes to send a request, rate limits, and protection against cross-site requests.
+- For security: a nonce, a `Csp` value for one page, a limit for the time that a client takes to send a request, rate limits, and a check for the origin of the routes of `App::merge`.
 - In `weave-firebase`: replay protection for App Check tokens, App Check for pages, Firebase Auth, Firestore and Firebase Hosting.
 
 ## Documents
@@ -392,6 +449,7 @@ The reasons are in [ADR 0003](docs/adr/0003-firebase-crate.md).
 - [ADR 0003: Firebase in its own crate](docs/adr/0003-firebase-crate.md)
 - [ADR 0004: SEO support](docs/adr/0004-seo.md)
 - [ADR 0005: security headers](docs/adr/0005-security-headers.md)
+- [ADR 0006: forms and the check of the origin](docs/adr/0006-forms-and-origin-check.md)
 - [Contributing](CONTRIBUTING.md)
 
 ## License
