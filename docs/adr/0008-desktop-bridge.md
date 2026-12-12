@@ -88,7 +88,7 @@ The old view stays usable only for a caller that drives `Runtime` itself and ign
 ## Consequences
 
 - A Surface revision whose `surface-platform` pins another `wasm-bindgen` than Weave makes one graph impossible again. Then an app that uses `weave-desktop` with that host cannot also use the web part of Weave.
-- The CI jobs run on Linux. They build and test the workspace, which includes the example, but the code of the example and `surface-platform` sit behind `cfg(target_os = "macos")`, so CI does not compile them. CI does not check the native window host. A macOS CI job is a separate decision.
+- The CI jobs run on Linux. They compile and test the UI of the example (`ui.rs`, with a test that builds the first view without a window), so a Surface update that breaks the UI shows up in CI. They do not compile `main` for macOS or `surface-platform`, so CI does not check the native window host. A macOS CI job is a separate decision.
 - The advisory check `cargo deny check advisories` ignores `RUSTSEC-2024-0436` (`paste`), `RUSTSEC-2026-0206` (`rustybuzz`) and `RUSTSEC-2026-0192` (`ttf-parser`). All three are unmaintained, with no known vulnerability and no safe upgrade. They come through Surface's native window and drawing crates. Remove each ignore when Surface replaces the crate. See `deny.toml`.
 
 ## Known limits

@@ -9,6 +9,8 @@ use surface_material::{ButtonKind, Theme, typography};
 use weave_desktop::{Action, WeaveApp, action};
 use weave_reactive::signal;
 
+// Outside macOS, `main` does not call this function. It is still compiled and tested.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 pub fn app(wake: impl Fn() + Send + Sync + 'static) -> WeaveApp {
     WeaveApp::new(wake, |cx| {
         cx.title("Weave desktop");
@@ -93,4 +95,27 @@ fn text(theme: &Theme, id: &str, content: String) -> View<Action> {
                     .foreground(theme.colors.on_surface),
             ),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use surface_app::Runtime;
+
+    // No window: build the first view and read its semantic snapshot.
+    #[test]
+    fn first_view_has_the_counter_the_result_and_both_buttons() {
+        let runtime = Runtime::new(super::app(|| {})).expect("the first view builds");
+        let dom = runtime.snapshot().dom;
+        let node = |id: &str| {
+            dom.nodes
+                .iter()
+                .find(|node| node.stable_id() == Some(id))
+                .unwrap_or_else(|| panic!("no node with the id {id:?}"))
+        };
+
+        assert_eq!(node("count").text_value(), Some("點擊次數：0"));
+        assert_eq!(node("result").text_value(), Some("尚未開始背景工作"));
+        node("add");
+        node("start");
+    }
 }

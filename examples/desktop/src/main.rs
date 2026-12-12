@@ -3,7 +3,6 @@
 //! It is a member of the root workspace. Run it from the root of the repository:
 //! `cargo run -p desktop`
 
-#[cfg(target_os = "macos")]
 mod ui;
 
 #[cfg(target_os = "macos")]
