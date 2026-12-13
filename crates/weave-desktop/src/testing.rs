@@ -57,7 +57,8 @@
 //!   and `Runtime::shortcut` are separate calls here.
 //! - It does not hold a wake for a frame. With
 //!   [`crate::Setup::wake_on_redraw`] the host runs a held wake just before it
-//!   draws; the harness always runs it at once, and then draws. So the app
+//!   draws, or, while the window cannot draw, at most about 60 times a second;
+//!   the harness always runs it at once, and then draws. So the app
 //!   sees the same wake, but input cannot come before a held one.
 //!   `Application::wake_is_urgent` is not read.
 //! - It does not set a clock with `Runtime::set_time`, so it is no test of an

@@ -4,7 +4,7 @@ use std::thread;
 use std::time::Duration;
 
 use surface::{CellGrid, Color, Length, Node, Role, Style};
-use surface_app::View;
+use surface_app::{Event, View};
 use weave_desktop::testing::{Harness, TestWake};
 use weave_desktop::{Action, Notifier, Sender, WeaveApp, action};
 use weave_reactive::signal;
@@ -190,6 +190,36 @@ fn an_app_with_wake_on_redraw_gets_its_wakes() {
     assert!(harness.take_wake(PATIENCE));
 
     assert_eq!(shown(harness.runtime()), "1");
+}
+
+#[test]
+fn a_text_field_gets_its_focus_back_when_the_window_is_active_again() {
+    let mut harness = Harness::open(400.0, 300.0, |wake| {
+        WeaveApp::new(
+            move || wake.wake(),
+            |_| {
+                move || {
+                    window([View::new(Node::new(Role::TextInput, "").id("field"))
+                        .on_input(|_| action(|| {}))])
+                }
+            },
+        )
+    });
+    harness
+        .runtime_mut()
+        .dispatch(Event::FocusNext { reverse: false })
+        .unwrap();
+    assert_eq!(harness.runtime().focused(), Some("field"));
+
+    harness.runtime_mut().window_deactivated().unwrap();
+    assert_eq!(
+        harness.runtime().focused(),
+        None,
+        "the window lost the focus"
+    );
+
+    harness.runtime_mut().window_activated().unwrap();
+    assert_eq!(harness.runtime().focused(), Some("field"));
 }
 
 #[test]

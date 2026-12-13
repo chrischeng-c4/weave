@@ -151,8 +151,10 @@ impl Setup {
     /// frame still uses the layout on screen. Without this call, each wake runs
     /// at once.
     ///
-    /// The host runs a held wake at once while the window cannot draw, for
-    /// example when it is hidden or minimized. A direct call of
+    /// While the window cannot draw, for example when it is hidden or
+    /// minimized, the host runs these held wakes at most about 60 times a
+    /// second. The first wake after a quiet time runs at once, later wakes
+    /// share the next run, and the last wake always runs. A direct call of
     /// `Runtime::wake` is not held: it runs at once. Use it only for wakes that
     /// come from the threads of the app. The default is false.
     pub fn wake_on_redraw(&mut self) {
