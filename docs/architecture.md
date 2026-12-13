@@ -15,8 +15,9 @@ Weave renders pages on the server. Only islands run in the browser.
 | `weave-firebase` | Firebase for an app: the script for Google Analytics and App Check, the check of App Check tokens on axum routes, and the token for islands. An app adds it by itself. |
 | `weave-cli` | The `weave` program: `weave build` and `weave dev`, with the file watch. |
 | `weave-desktop` | Experimental. The bridge from signals to the views of the [Surface](https://github.com/faberline/surface) component library, for a native app. See [Desktop apps](#desktop-apps). |
+| `weave-browser-test` | Only for tests, not published. It serves a router on a local port and drives a headless Chromium through the DevTools protocol. See [Browser tests](#browser-tests). |
 
-Dependencies point one way: `weave` → `weave-view` → `weave-reactive`. `weave-firebase` depends on `weave-view`, and `weave` does not depend on `weave-firebase`. `weave-desktop` depends on `weave-reactive` and `surface-app`. No other crate depends on Surface. `weave-macros` and `weave-build` produce code that names `::weave`.
+Dependencies point one way: `weave` → `weave-view` → `weave-reactive`. `weave-firebase` depends on `weave-view`, and `weave` does not depend on `weave-firebase`. `weave-desktop` depends on `weave-reactive` and `surface-app`. No other crate depends on Surface. `weave-browser-test` depends on no crate of Weave; an app gives it an axum router, and `examples/todos` uses it as a development dependency. `weave-macros` and `weave-build` produce code that names `::weave`.
 
 ## Layout of an app
 
@@ -122,6 +123,17 @@ Without `WEAVE_DEV_BUILD` none of this is in the response: a page without an isl
 4. It replaces the children of the element with new DOM nodes, and attaches the event listeners.
 5. For each reactive text or attribute it creates an effect. A reactive boolean attribute adds or removes the bare attribute. A signal write updates only that node.
 6. After the island is in the document, it runs the `on:mount` hooks (`Element::on_mount`) in the scope of the island. A hook gets the DOM node and can register `on_cleanup`. See [ADR 0007](adr/0007-island-mount-hook.md).
+
+## Browser tests
+
+[ADR 0009](adr/0009-browser-tests.md) gives the design. `weave_browser_test::TestServer` serves the router of an app on a free port. `weave_browser_test::Page` is one tab of its own headless Chromium with a new profile. A test types and clicks as a user does, waits for a condition in the page, and can:
+
+- turn off the scripts of the page;
+- read the requests, the console and the violations of the content security policy;
+- hold, fail or answer the posts (`PostRule`);
+- check that there was no full page load (`mark_window`, `window_is_marked`).
+
+A failed check shows the address and the HTML of the page, the fields, the requests, the console and the violations. The tests of the form of `examples/todos` are in `examples/todos/tests/browser.rs`. [Operations](operations/README.md#browser-tests) says how to run them.
 
 ## Thread model
 

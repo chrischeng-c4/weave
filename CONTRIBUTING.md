@@ -14,9 +14,12 @@ Run these commands before you open a pull request. CI runs the same commands.
 cargo fmt --all -- --check
 cargo clippy --workspace --all-targets --locked -- -D warnings
 cargo test --workspace --locked
+cargo test -p weave-browser-test -p todos --locked -- --include-ignored
 cargo check -p hello --lib --target wasm32-unknown-unknown --no-default-features --features hydrate --locked
 cargo run --locked -p weave-cli -- build --manifest-path examples/hello/Cargo.toml
 ```
+
+The line with `--include-ignored` runs the [browser tests](docs/operations/README.md#browser-tests). It needs Chromium or Google Chrome.
 
 ## Rules
 

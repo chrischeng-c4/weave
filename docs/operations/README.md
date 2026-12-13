@@ -17,6 +17,18 @@ It watches the files of the app. After a change it builds again and starts the s
 
 In production, start the server binary yourself. Set `WEAVE_PKG_DIR` and `WEAVE_PUBLIC_DIR`, and do not set `WEAVE_DEV_BUILD`.
 
+## Browser tests
+
+The tests that drive a browser are ignored by `cargo test`. Run them with a Chromium or a Google Chrome that is installed on the machine:
+
+```bash
+cargo test -p weave-browser-test -p todos --locked -- --include-ignored
+```
+
+The test program looks for `chromium` or `google-chrome` in `PATH`, then for the application on macOS. Set `WEAVE_CHROMIUM` to use another program. Each test starts its own browser with a new, empty profile. It does not use your profile. No browser is downloaded.
+
+CI runs the same command in the job `test: browser`.
+
 ## Environment variables
 
 | Variable | Meaning | Default |
@@ -24,4 +36,5 @@ In production, start the server binary yourself. Set `WEAVE_PKG_DIR` and `WEAVE_
 | `WEAVE_ADDR` | The address the server listens on. | `127.0.0.1:3000` |
 | `WEAVE_PKG_DIR` | The folder with the `.wasm` file and its loader. | `pkg` |
 | `WEAVE_PUBLIC_DIR` | The folder with the static files of the app. | `public` |
+| `WEAVE_CHROMIUM` | Only for the browser tests: the browser program. | an installed Chromium or Google Chrome |
 | `WEAVE_DEV_BUILD` | The build number of `weave dev`. It turns on the reload script. | not set |

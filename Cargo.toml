@@ -15,6 +15,7 @@ mod_module_files = "deny"
 [workspace.dependencies]
 # Internal crates.
 weave = { path = "crates/weave", default-features = false }
+weave-browser-test = { path = "crates/weave-browser-test" }
 weave-build = { path = "crates/weave-build" }
 weave-desktop = { path = "crates/weave-desktop" }
 weave-firebase = { path = "crates/weave-firebase" }
@@ -71,4 +72,5 @@ notify = "9"
 
 # Tests.
 rsa = "0.10"
+tokio-tungstenite = "0.30"
 trybuild = "1"

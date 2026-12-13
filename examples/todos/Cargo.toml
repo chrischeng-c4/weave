@@ -26,6 +26,14 @@ hydrate = ["weave/hydrate"]
 weave = { workspace = true }
 tokio = { workspace = true, optional = true }
 
+[[test]]
+name = "browser"
+required-features = ["ssr"]
+
+[dev-dependencies]
+tokio = { workspace = true }
+weave-browser-test = { workspace = true }
+
 [build-dependencies]
 weave-build = { workspace = true }
 

@@ -24,7 +24,9 @@ Weave is a Cargo workspace: a Rust web framework that renders pages on the serve
   - `cargo fmt --all -- --check`
   - `cargo clippy --workspace --all-targets --locked -- -D warnings`
   - `cargo test --workspace --locked`
+  - `cargo test -p weave-browser-test -p todos --locked -- --include-ignored`. It needs Chromium or Google Chrome. If the machine has none, say so.
   - `cargo check -p hello --lib --target wasm32-unknown-unknown --no-default-features --features hydrate --locked`
+- A test that needs a browser has `#[ignore = "needs Chromium"]`. CI runs it in the job `test: browser`.
 - Code that runs only in the browser is behind `cfg(target_arch = "wasm32")`. The native tests do not run it.
   If you change it, build the example with `weave build` and say whether you checked it in a browser.
 - Do not delete or weaken a test to make it pass.

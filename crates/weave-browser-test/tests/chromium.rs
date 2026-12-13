@@ -1,0 +1,174 @@
+//! The helpers do what they say. A test of an app can trust a result such as
+//! "no violation" only when the helper reports a violation that is there.
+
+use std::time::Duration;
+
+use axum::Router;
+use axum::http::header;
+use axum::response::Html;
+use axum::routing::get;
+use weave_browser_test::{Page, PostRule, TestServer};
+
+const FORM: &str = r#"<!doctype html>
+<form method="post" action="/"><input name="item"><button name="way" value="add">Add</button></form>
+<button id="fetch">Fetch</button><p id="out">none</p>
+<script>
+  console.log("ready", 1);
+  document.getElementById("out").textContent = "script ran";
+  document.getElementById("fetch").onclick = async () => {
+    const out = document.getElementById("out");
+    try {
+      const answer = await fetch("/", { method: "POST", body: "a=1", headers: { "x-test": "yes" } });
+      out.textContent = answer.status + " " + await answer.text();
+    } catch (error) {
+      out.textContent = "no connection";
+    }
+  };
+</script>"#;
+
+const OUT: &str = "document.getElementById('out').textContent";
+
+async fn form() -> (TestServer, Page) {
+    let router = Router::new().route("/", get(async || Html(FORM)).post(async || Html("posted")));
+    let server = TestServer::start(router).await;
+    let page = Page::open().await;
+    page.goto(&server.url("/")).await;
+    (server, page)
+}
+
+#[tokio::test]
+#[ignore = "needs Chromium"]
+async fn a_held_post_waits_for_the_release() {
+    let (_server, page) = form().await;
+    page.on_post(PostRule::Hold);
+    page.click("#fetch").await;
+    page.click("#fetch").await;
+    page.wait_for_posts(2).await;
+    page.expect("no answer yet", &format!("{OUT} === 'script ran'"))
+        .await;
+
+    page.release_posts();
+    page.wait_for("the answer", &format!("{OUT} === '200 posted'"))
+        .await;
+
+    let posts = page.posts();
+    page.ensure(posts.len() == 2, "two posts").await;
+    page.ensure(
+        matches!(&*posts[0].kind, "XHR" | "Fetch"),
+        "a post of a script",
+    )
+    .await;
+    page.ensure(posts[0].body.as_deref() == Some("a=1"), "the body")
+        .await;
+    page.ensure(posts[0].header("X-Test") == Some("yes"), "the header")
+        .await;
+}
+
+#[tokio::test]
+#[ignore = "needs Chromium"]
+async fn a_post_can_fail_or_get_another_answer() {
+    let (_server, page) = form().await;
+    page.on_post(PostRule::Fail);
+    page.click("#fetch").await;
+    page.wait_for("the failure", &format!("{OUT} === 'no connection'"))
+        .await;
+
+    page.on_post(PostRule::Answer {
+        status: 503,
+        body: "busy".to_owned(),
+    });
+    page.click("#fetch").await;
+    page.wait_for("the other answer", &format!("{OUT} === '503 busy'"))
+        .await;
+}
+
+#[tokio::test]
+#[ignore = "needs Chromium"]
+async fn a_form_post_has_the_typed_text_and_the_button() {
+    let (_server, page) = form().await;
+    page.type_into("input", "old").await;
+    page.type_into("input", "new text").await;
+    page.mark_window().await;
+    page.ensure(page.window_is_marked().await, "the mark").await;
+    page.click("button[name=way]").await;
+    page.wait_for("the answer", "document.body.textContent === 'posted'")
+        .await;
+
+    page.ensure(!page.window_is_marked().await, "a full page load")
+        .await;
+    page.ensure(
+        page.posts()[0].body.as_deref() == Some("item=new+text&way=add"),
+        "the fields of the form",
+    )
+    .await;
+    page.ensure(
+        page.posts()[0].kind == "Document",
+        "a post that loads a page",
+    )
+    .await;
+}
+
+#[tokio::test]
+#[ignore = "needs Chromium"]
+async fn the_console_and_the_scripts_are_seen() {
+    let (_server, page) = form().await;
+    page.expect("the script", &format!("{OUT} === 'script ran'"))
+        .await;
+    page.ensure(
+        page.console().contains(&"log: ready 1".to_owned()),
+        "the message of the script",
+    )
+    .await;
+}
+
+#[tokio::test]
+#[ignore = "needs Chromium"]
+async fn javascript_can_be_turned_off() {
+    let (server, page) = form().await;
+    page.disable_javascript().await;
+    page.goto(&server.url("/")).await;
+    page.expect("no script", &format!("{OUT} === 'none'")).await;
+}
+
+#[tokio::test]
+#[ignore = "needs Chromium"]
+async fn a_violation_of_the_policy_is_reported() {
+    let router = Router::new().route(
+        "/",
+        get(async || {
+            (
+                [(header::CONTENT_SECURITY_POLICY, "default-src 'none'")],
+                Html(
+                    "<!doctype html><style>p { color: red }</style>\
+                     <script>document.title = 'ran'</script>",
+                ),
+            )
+        }),
+    );
+    let server = TestServer::start(router).await;
+    // With scripts off, the style is still blocked.
+    for (javascript, directive) in [(true, "script-src"), (false, "style-src")] {
+        let page = Page::open().await;
+        if !javascript {
+            page.disable_javascript().await;
+        }
+        page.goto(&server.url("/")).await;
+        page.wait_for_violation().await;
+
+        let violations = page.violations();
+        page.ensure(
+            violations.iter().any(|v| v.starts_with(directive)),
+            directive,
+        )
+        .await;
+    }
+}
+
+#[tokio::test]
+#[ignore = "needs Chromium"]
+#[should_panic(expected = "script ran")]
+async fn a_failed_wait_shows_the_page() {
+    let (_server, mut page) = form().await;
+    page.timeout = Duration::from_millis(100);
+    page.wait_for("something that never happens", "false").await;
+}

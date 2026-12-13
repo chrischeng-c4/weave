@@ -1,0 +1,359 @@
+//! One tab of a headless Chromium.
+//!
+//! Every wait is for a condition. A failure says what the page showed.
+
+use std::time::Duration;
+
+use serde_json::{Value, json};
+use tokio::time::Instant;
+
+use crate::chromium::Chromium;
+use crate::devtools::{DevTools, PostRule, Request};
+
+/// The name of the value that shows whether the page was loaded again.
+const MARK: &str = "window.__weaveMark";
+
+/// How often a wait looks again.
+const AGAIN: Duration = Duration::from_millis(10);
+
+/// A tab in a browser of its own. Dropping it stops the browser.
+///
+/// Selectors are CSS selectors. Conditions are JavaScript expressions. They
+/// work also after [`Page::disable_javascript`], which stops only the scripts
+/// of the page.
+pub struct Page {
+    devtools: DevTools,
+    session: String,
+    /// How long a wait can take.
+    pub timeout: Duration,
+    _browser: Chromium,
+}
+
+/// A JavaScript string literal.
+fn literal(text: &str) -> String {
+    Value::from(text).to_string()
+}
+
+impl Page {
+    /// Starts a browser with an empty tab.
+    ///
+    /// # Panics
+    ///
+    /// When there is no Chromium, or it cannot start. Every other method
+    /// panics when the browser does not do what the method says.
+    pub async fn open() -> Self {
+        let (browser, address) = Chromium::launch().await;
+        let devtools = DevTools::connect(&address).await;
+        // The tab that the browser starts with. A second tab can count as
+        // hidden, and Chromium then draws it only one time each second.
+        let targets = devtools
+            .call(None, "Target.getTargets", json!({}))
+            .await
+            .unwrap_or_else(|problem| panic!("{problem}"));
+        let target = targets["targetInfos"]
+            .as_array()
+            .and_then(|targets| targets.iter().find(|target| target["type"] == "page"))
+            .expect("the first tab of the browser");
+        let attached = devtools
+            .call(
+                None,
+                "Target.attachToTarget",
+                json!({ "targetId": target["targetId"], "flatten": true }),
+            )
+            .await
+            .unwrap_or_else(|problem| panic!("{problem}"));
+        let page = Self {
+            devtools,
+            session: attached["sessionId"]
+                .as_str()
+                .expect("a session id")
+                .to_owned(),
+            timeout: Duration::from_secs(10),
+            _browser: browser,
+        };
+        for domain in [
+            "Page.enable",
+            "Runtime.enable",
+            "Log.enable",
+            "Network.enable",
+            "Audits.enable",
+            // Every request pauses, and the socket task decides about it.
+            "Fetch.enable",
+        ] {
+            page.command(domain, json!({})).await;
+        }
+        page
+    }
+
+    async fn command(&self, method: &'static str, params: Value) -> Value {
+        match self
+            .devtools
+            .call(Some(&self.session), method, params)
+            .await
+        {
+            Ok(result) => result,
+            Err(problem) => panic!("{problem}\n{}", self.describe().await),
+        }
+    }
+
+    async fn try_eval(&self, expression: &str) -> Result<Value, String> {
+        let mut result = self
+            .devtools
+            .call(
+                Some(&self.session),
+                "Runtime.evaluate",
+                json!({ "expression": expression, "returnByValue": true, "awaitPromise": true }),
+            )
+            .await?;
+        match result.get("exceptionDetails") {
+            Some(details) => Err(details["exception"]["description"]
+                .as_str()
+                .unwrap_or("an exception")
+                .to_owned()),
+            None => Ok(result["result"]["value"].take()),
+        }
+    }
+
+    /// The value of a JavaScript expression.
+    pub async fn eval(&self, expression: &str) -> Value {
+        match self.try_eval(expression).await {
+            Ok(value) => value,
+            Err(problem) => panic!("`{expression}`: {problem}\n{}", self.describe().await),
+        }
+    }
+
+    /// Stops the scripts of the page, for the pages that load after this.
+    pub async fn disable_javascript(&self) {
+        self.command(
+            "Emulation.setScriptExecutionDisabled",
+            json!({ "value": true }),
+        )
+        .await;
+    }
+
+    /// Opens a URL and waits until the page is loaded.
+    pub async fn goto(&self, url: &str) {
+        self.load("Page.navigate", json!({ "url": url })).await;
+    }
+
+    /// Loads the page again and waits until it is loaded.
+    pub async fn reload(&self) {
+        self.load("Page.reload", json!({})).await;
+    }
+
+    async fn load(&self, method: &'static str, params: Value) {
+        self.mark_window().await;
+        let result = self.command(method, params).await;
+        if let Some(problem) = result["errorText"].as_str() {
+            panic!("{method}: {problem}\n{}", self.describe().await);
+        }
+        self.wait_for(
+            "the new page to load",
+            &format!("!{MARK} && document.readyState === 'complete'"),
+        )
+        .await;
+    }
+
+    /// Sets a value on `window`. A full page load removes it.
+    pub async fn mark_window(&self) {
+        self.eval(&format!("{MARK} = true")).await;
+    }
+
+    /// Whether the value of [`Page::mark_window`] is still there, which means
+    /// that there was no full page load. Wait for the result of an action
+    /// before you ask.
+    ///
+    /// The value stays while a new page is on its way. To rule out a load
+    /// that has started, check also that [`Page::requests`] has no new
+    /// request of the kind `Document`.
+    pub async fn window_is_marked(&self) -> bool {
+        self.eval(&format!("{MARK} === true")).await == true
+    }
+
+    /// Clicks the middle of an element with the mouse, when the page is loaded
+    /// and drawn.
+    pub async fn click(&self, selector: &str) {
+        // A new page has its elements before the browser draws it, and a
+        // mouse event in that time can be lost.
+        self.wait_for(
+            "a drawn page",
+            "document.readyState === 'complete' && performance.getEntriesByType('paint').length > 0",
+        )
+        .await;
+        let point = self
+            .eval(&format!(
+                "(() => {{ const e = document.querySelector({}); if (!e) return null; \
+                 e.scrollIntoView({{ block: 'center' }}); const r = e.getBoundingClientRect(); \
+                 return [r.x + r.width / 2, r.y + r.height / 2]; }})()",
+                literal(selector)
+            ))
+            .await;
+        if point.is_null() {
+            panic!(
+                "no element `{selector}` to click\n{}",
+                self.describe().await
+            );
+        }
+        for kind in ["mousePressed", "mouseReleased"] {
+            self.command(
+                "Input.dispatchMouseEvent",
+                json!({
+                    "type": kind,
+                    "x": point[0],
+                    "y": point[1],
+                    "button": "left",
+                    "clickCount": 1,
+                }),
+            )
+            .await;
+        }
+    }
+
+    /// Clicks a text field and types in it. The text replaces the old one.
+    pub async fn type_into(&self, selector: &str, text: &str) {
+        self.click(selector).await;
+        self.eval(&format!(
+            "document.querySelector({}).select()",
+            literal(selector)
+        ))
+        .await;
+        self.command("Input.insertText", json!({ "text": text }))
+            .await;
+    }
+
+    /// Waits until the condition is true. `what` names it in the failure.
+    pub async fn wait_for(&self, what: &str, condition: &str) {
+        let end = Instant::now() + self.timeout;
+        loop {
+            // An error is normal while one page replaces another.
+            let last = match self.try_eval(&format!("Boolean({condition})")).await {
+                Ok(value) if value == true => return,
+                Ok(_) => String::new(),
+                Err(problem) => problem,
+            };
+            if Instant::now() > end {
+                panic!(
+                    "waited for {what}: `{condition}` {last}\n{}",
+                    self.describe().await
+                );
+            }
+            tokio::time::sleep(AGAIN).await;
+        }
+    }
+
+    /// The condition must be true now.
+    pub async fn expect(&self, what: &str, condition: &str) {
+        let holds = self.eval(&format!("Boolean({condition})")).await == true;
+        if !holds {
+            panic!("expected {what}: `{condition}`\n{}", self.describe().await);
+        }
+    }
+
+    /// Like `assert!`, for a value that the test has in Rust.
+    pub async fn ensure(&self, holds: bool, what: &str) {
+        if !holds {
+            panic!("expected {what}\n{}", self.describe().await);
+        }
+    }
+
+    /// Every request that the page sent, in order. It includes the requests
+    /// that were held or failed.
+    pub fn requests(&self) -> Vec<Request> {
+        self.devtools.record().requests.clone()
+    }
+
+    /// The posts of [`Page::requests`].
+    pub fn posts(&self) -> Vec<Request> {
+        let mut requests = self.requests();
+        requests.retain(|request| request.method == "POST");
+        requests
+    }
+
+    /// Waits until the page sent at least `count` posts. It does not show that
+    /// no other post follows.
+    pub async fn wait_for_posts(&self, count: usize) {
+        let end = Instant::now() + self.timeout;
+        while self.posts().len() < count {
+            if Instant::now() > end {
+                panic!("waited for {count} posts\n{}", self.describe().await);
+            }
+            tokio::time::sleep(AGAIN).await;
+        }
+    }
+
+    /// Sets what happens to the posts from now on.
+    pub fn on_post(&self, rule: PostRule) {
+        self.devtools.record().rule = rule;
+    }
+
+    /// Sends the held posts to the server. New posts are not held.
+    pub fn release_posts(&self) {
+        let held = {
+            let mut record = self.devtools.record();
+            record.rule = PostRule::Send;
+            std::mem::take(&mut record.held)
+        };
+        for id in held {
+            self.devtools.send(
+                Some(&self.session),
+                "Fetch.continueRequest",
+                json!({ "requestId": id }),
+                None,
+            );
+        }
+    }
+
+    /// The console messages, the errors of scripts and the errors of the
+    /// browser.
+    pub fn console(&self) -> Vec<String> {
+        self.devtools.record().console.clone()
+    }
+
+    /// The violations of the content security policy.
+    pub fn violations(&self) -> Vec<String> {
+        self.devtools.record().violations.clone()
+    }
+
+    /// Waits until the browser reported a violation.
+    pub async fn wait_for_violation(&self) {
+        let end = Instant::now() + self.timeout;
+        while self.violations().is_empty() {
+            if Instant::now() > end {
+                panic!("waited for a violation\n{}", self.describe().await);
+            }
+            tokio::time::sleep(AGAIN).await;
+        }
+    }
+
+    /// The HTTP status of the last page that the browser loaded. The answer to
+    /// a `fetch` of a script does not change it.
+    pub fn status(&self) -> Option<u16> {
+        self.devtools.record().document_status
+    }
+
+    /// What the page shows and what the browser reported, for a failure.
+    pub async fn describe(&self) -> String {
+        let html = self
+            .try_eval(
+                "location.href + '\\n' + document.documentElement.outerHTML.slice(0, 4000) + \
+                 '\\nfields: ' + JSON.stringify([...document.querySelectorAll('input')]\
+                 .map(e => [e.name, e.value]))",
+            )
+            .await
+            .map_or_else(
+                |problem| format!("(the page cannot be read: {problem})"),
+                |value| value.as_str().unwrap_or_default().to_owned(),
+            );
+        let record = self.devtools.record();
+        let requests: Vec<String> = record
+            .requests
+            .iter()
+            .map(|request| format!("{} {}", request.method, request.url))
+            .collect();
+        format!(
+            "the page: {html}\nstatus: {:?}\nrequests: {requests:?}\nconsole: {:?}\n\
+             violations: {:?}",
+            record.document_status, record.console, record.violations
+        )
+    }
+}
