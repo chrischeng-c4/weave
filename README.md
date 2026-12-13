@@ -15,6 +15,8 @@ The [roadmap](docs/roadmap.md) gives the versions from the MVP to 1.0.
 
 An app can also register hooks of the Surface app loop, merged notices from other threads, and a title that follows the state. An app names each Surface crate with the git URL `https://github.com/faberline/surface` and the same `rev` as Weave. With another URL or revision, Cargo builds two copies of Surface, and the types do not match.
 
+A test runs an app with its background threads and no window through `weave_desktop::testing::Harness`.
+
 [`examples/desktop`](examples/desktop) opens one window. It runs on macOS only:
 
 ```bash

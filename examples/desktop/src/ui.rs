@@ -99,7 +99,52 @@ fn text(theme: &Theme, id: &str, content: String) -> View<Action> {
 
 #[cfg(test)]
 mod tests {
-    use surface_app::Runtime;
+    use std::time::Duration;
+
+    use surface_app::{Key, KeyPress, Modifiers, Runtime};
+    use weave_desktop::testing::Harness;
+
+    /// Longer than the background work, with room for a slow machine.
+    const PATIENCE: Duration = Duration::from_secs(60);
+
+    fn open() -> Harness {
+        Harness::open(480., 320., |wake| super::app(move || wake.wake()))
+    }
+
+    fn text(harness: &Harness, id: &str) -> String {
+        let dom = harness.runtime().dom();
+        let node = dom
+            .by_id(id)
+            .unwrap_or_else(|| panic!("no node with the id {id:?}"));
+        dom.get(node)
+            .expect("the node is in the DOM")
+            .text_value()
+            .expect("the node has a text")
+            .to_owned()
+    }
+
+    #[test]
+    fn the_window_does_not_close_while_the_background_work_runs() {
+        let mut harness = open();
+        harness.runtime_mut().activate("start").unwrap();
+        assert!(!harness.runtime_mut().request_close().unwrap());
+
+        harness.wait("result", PATIENCE, |harness| {
+            text(harness, "result").ends_with("50000005000000")
+        });
+
+        assert!(harness.runtime_mut().request_close().unwrap());
+    }
+
+    #[test]
+    fn the_a_key_counts_a_click() {
+        let mut harness = open();
+        let press = KeyPress::new(Key::Character("a".into()), Modifiers::default());
+
+        assert!(harness.runtime_mut().shortcut(&press).unwrap());
+
+        assert_eq!(text(&harness, "count"), "點擊次數：1");
+    }
 
     // No window: build the first view and read its semantic snapshot.
     #[test]

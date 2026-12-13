@@ -1,0 +1,305 @@
+//! The harness of `weave_desktop::testing`.
+
+use std::thread;
+use std::time::Duration;
+
+use surface::{CellGrid, Color, Length, Node, Role, Style};
+use surface_app::View;
+use weave_desktop::testing::{Harness, TestWake};
+use weave_desktop::{Action, Notifier, Sender, WeaveApp, action};
+use weave_reactive::signal;
+
+use crate::{Count, button, label, shown, window};
+
+/// Long enough for a slow machine. A test that passes does not wait this long.
+const PATIENCE: Duration = Duration::from_secs(30);
+
+/// Short, so that a quiet harness costs little.
+const QUIET: Duration = Duration::from_millis(50);
+
+/// An app that shows the sum of what is sent to it, and counts its changes.
+fn sums(wake: TestWake, sender: &mut Option<Sender<u32>>, changes: &Count) -> WeaveApp {
+    let changed = changes.clone();
+    WeaveApp::new(
+        move || wake.wake(),
+        |cx| {
+            let (total, set_total) = signal(0);
+            *sender = Some(cx.sender(move |value: u32| set_total.update(|n| *n += value)));
+            cx.after_change(move || changed.add());
+            move || window([label(total.get().to_string())])
+        },
+    )
+}
+
+#[test]
+fn a_value_sent_from_a_thread_arrives() {
+    let mut sender = None;
+    let changes = Count::default();
+    let mut harness = Harness::open(400.0, 300.0, |wake| sums(wake, &mut sender, &changes));
+    let sender = sender.expect("setup ran");
+
+    let thread = thread::spawn(move || sender.send(7));
+    harness.wait("the value", PATIENCE, |harness| {
+        shown(harness.runtime()) == "7"
+    });
+
+    assert!(thread.join().unwrap());
+}
+
+#[test]
+fn many_wakes_before_one_take_change_once() {
+    let mut sender = None;
+    let changes = Count::default();
+    let mut harness = Harness::open(400.0, 300.0, |wake| sums(wake, &mut sender, &changes));
+    let sender = sender.expect("setup ran");
+
+    thread::spawn(move || (1..=3).for_each(|value| assert!(sender.send(value))))
+        .join()
+        .unwrap();
+    assert!(harness.take_wake(PATIENCE));
+
+    assert_eq!(shown(harness.runtime()), "6");
+    assert_eq!(changes.get(), 1);
+    harness.assert_quiet(QUIET, "the three wakes were taken as one");
+}
+
+#[test]
+fn a_condition_that_holds_returns_without_a_wake() {
+    let changes = Count::default();
+    let mut harness = Harness::open(400.0, 300.0, |wake| sums(wake, &mut None, &changes));
+
+    harness.wait("the first view", Duration::ZERO, |harness| {
+        shown(harness.runtime()) == "0"
+    });
+
+    assert_eq!(changes.get(), 0);
+}
+
+#[test]
+#[should_panic(expected = "no answer in 50ms; the texts in the view:\nTest\n0")]
+fn a_timeout_panics_with_the_description_and_the_texts() {
+    let mut harness = Harness::open(400.0, 300.0, |wake| {
+        sums(wake, &mut None, &Count::default())
+    });
+
+    harness.wait("answer", QUIET, |_| false);
+}
+
+#[test]
+#[should_panic(expected = "no end in 50ms")]
+fn wakes_that_do_not_stop_still_time_out() {
+    let mut harness = Harness::open(400.0, 300.0, |wake| {
+        let again = wake.clone();
+        WeaveApp::new(
+            move || wake.wake(),
+            |cx| {
+                cx.after_change(move || again.wake());
+                again_now(cx);
+                || window([])
+            },
+        )
+    });
+
+    harness.wait("end", QUIET, |_| false);
+}
+
+/// Asks for the first wake of an app.
+fn again_now(cx: &mut weave_desktop::Setup) {
+    let notifier = cx.notifier(|| {});
+    assert!(notifier.notify());
+}
+
+#[test]
+#[should_panic(expected = "the wakes did not stop")]
+fn settle_has_an_upper_limit() {
+    let mut harness = Harness::open(400.0, 300.0, |wake| {
+        let again = wake.clone();
+        WeaveApp::new(
+            move || wake.wake(),
+            |cx| {
+                cx.after_change(move || again.wake());
+                again_now(cx);
+                || window([])
+            },
+        )
+    });
+
+    harness.settle(QUIET, QUIET);
+}
+
+#[test]
+fn settle_takes_every_wake_and_then_it_is_quiet() {
+    let changes = Count::default();
+    let changed = changes.clone();
+    let mut harness = Harness::open(400.0, 300.0, |wake| {
+        let again = wake.clone();
+        WeaveApp::new(
+            move || wake.wake(),
+            |cx| {
+                // Each change asks for one more wake, so the next one comes
+                // only after the one before it was taken.
+                cx.after_change(move || {
+                    changed.add();
+                    if changed.get() < 3 {
+                        again.wake();
+                    }
+                });
+                again_now(cx);
+                || window([])
+            },
+        )
+    });
+
+    harness.settle(QUIET, PATIENCE);
+
+    assert_eq!(changes.get(), 3);
+    harness.assert_quiet(QUIET, "settle took every wake");
+}
+
+#[test]
+#[should_panic(expected = "a wake came: nothing was sent")]
+fn the_quiet_assertion_sees_a_wake() {
+    let mut sender = None;
+    let mut harness = Harness::open(400.0, 300.0, |wake| {
+        sums(wake, &mut sender, &Count::default())
+    });
+    assert!(sender.expect("setup ran").send(1));
+
+    harness.assert_quiet(PATIENCE, "nothing was sent");
+}
+
+#[test]
+fn an_app_with_wake_on_redraw_gets_its_wakes() {
+    let mut notifier: Option<Notifier> = None;
+    let mut harness = Harness::open(400.0, 300.0, |wake| {
+        WeaveApp::new(
+            move || wake.wake(),
+            |cx| {
+                let (runs, set_runs) = signal(0);
+                notifier = Some(cx.notifier(move || set_runs.update(|n| *n += 1)));
+                cx.wake_on_redraw();
+                move || window([label(runs.get().to_string())])
+            },
+        )
+    });
+    let notifier = notifier.expect("setup ran");
+
+    thread::spawn(move || (0..3).for_each(|_| assert!(notifier.notify())))
+        .join()
+        .unwrap();
+    assert!(harness.take_wake(PATIENCE));
+
+    assert_eq!(shown(harness.runtime()), "1");
+}
+
+#[test]
+fn an_action_goes_through_the_runtime() {
+    let mut harness = Harness::open(400.0, 300.0, |wake| {
+        WeaveApp::new(
+            move || wake.wake(),
+            |_| {
+                let (count, set_count) = signal(0);
+                move || {
+                    window([
+                        label(count.get().to_string()),
+                        button("add", action(move || set_count.update(|n| *n += 1))),
+                    ])
+                }
+            },
+        )
+    });
+
+    harness.runtime_mut().activate("add").unwrap();
+
+    assert_eq!(shown(harness.runtime()), "1");
+}
+
+/// A grid that fills the window, and says its size.
+fn grid(columns: u32, rows: u32) -> View<Action> {
+    let cell = surface::Cell::new('x', Color::rgb(255, 255, 255), Color::rgb(0, 0, 0));
+    let grid = CellGrid::new(columns, rows, vec![cell; (columns * rows) as usize])
+        .unwrap()
+        .font_size(10.0)
+        .line_height(16.0);
+    let node = Node::new(Role::Group, "Terminal")
+        .id("terminal")
+        .cell_grid(grid)
+        .styled(
+            Style::column()
+                .width(Length::Percent(1.0))
+                .height(Length::Percent(1.0)),
+        );
+    window([label(format!("{columns} by {rows}")), View::new(node)])
+}
+
+/// An app whose grid appears when `shown` is set, and then takes its fit.
+fn late_grid(wake: TestWake, notifier: &mut Option<Notifier>) -> WeaveApp {
+    WeaveApp::new(
+        move || wake.wake(),
+        |cx| {
+            let (shown, set_shown) = signal(false);
+            let (size, set_size) = signal((1, 1));
+            *notifier = Some(cx.notifier(move || set_shown.set(true)));
+            cx.cell_grid_fit_changed(move |_, fit| {
+                set_size.set((fit.columns, fit.rows));
+                true
+            });
+            move || {
+                if shown.get() {
+                    let (columns, rows) = size.get();
+                    grid(columns, rows)
+                } else {
+                    window([button("show", action(move || set_shown.set(true)))])
+                }
+            }
+        },
+    )
+}
+
+#[test]
+fn a_wake_that_shows_a_grid_draws_until_it_fits() {
+    let mut notifier = None;
+    let mut harness = Harness::open(400.0, 320.0, |wake| late_grid(wake, &mut notifier));
+    assert!(notifier.expect("setup ran").notify());
+
+    assert!(harness.take_wake(PATIENCE));
+
+    assert_ne!(shown(harness.runtime()), "1 by 1");
+    assert!(!harness.runtime().needs_frame());
+}
+
+#[test]
+fn draw_after_an_action_draws_until_the_grid_fits() {
+    let mut harness = Harness::open(400.0, 320.0, |wake| late_grid(wake, &mut None));
+    harness.runtime_mut().activate("show").unwrap();
+    assert_eq!(shown(harness.runtime()), "1 by 1", "no frame has run");
+
+    harness.draw();
+
+    assert_ne!(shown(harness.runtime()), "1 by 1");
+    assert!(!harness.runtime().needs_frame());
+}
+
+#[test]
+fn open_settles_what_the_size_and_the_grid_fit_rebuild() {
+    let harness = Harness::open(400.0, 320.0, |wake| {
+        WeaveApp::new(
+            move || wake.wake(),
+            |cx| {
+                let (size, set_size) = signal((1, 1));
+                cx.cell_grid_fit_changed(move |_, fit| {
+                    set_size.set((fit.columns, fit.rows));
+                    true
+                });
+                move || {
+                    let (columns, rows) = size.get();
+                    grid(columns, rows)
+                }
+            },
+        )
+    });
+
+    assert_ne!(shown(harness.runtime()), "1 by 1");
+    assert!(!harness.runtime().needs_frame());
+    assert!(!harness.frame().ops().is_empty());
+}

@@ -77,6 +77,13 @@ The later `weave-surface` crate, for a canvas island in a web page, is a differe
 The native host does not continue after a refused view. When the view is refused after an action, a `wake`, an input or a viewport change, it prints the error and ends the app.
 The old view stays usable only for a caller that drives `Runtime` itself and ignores the `Err`.
 
+### Tests of an app
+
+1. A value from a thread arrives only after the host takes a wake, and a test has no host. `weave_desktop::testing::Harness` is that part of a host: a wake handle that merges wakes as `WakeHandle` does, and a `Runtime<WeaveApp>` with no window. The module adds no dependency and no Cargo feature.
+2. A wait has a timeout in real time and blocks on the wake channel.
+3. Surface owns the general test driver: selectors, input, waits in virtual time and evidence (faberline/surface#159). The harness adds none of these. A test uses the methods of the runtime.
+4. The harness does not copy all of the host. It does not route a key in the order of the host, hold a wake for a frame, read `wake_is_urgent`, set a clock or close a window.
+
 ### Surface and the workspace
 
 1. Surface is a git dependency with one revision. An app must name each Surface crate with the URL `https://github.com/faberline/surface` and the same `rev` as Weave. With another form of the URL or another revision, Cargo builds two copies of Surface, and their types do not match.
@@ -88,7 +95,7 @@ The old view stays usable only for a caller that drives `Runtime` itself and ign
 ## Consequences
 
 - A Surface revision whose `surface-platform` pins another `wasm-bindgen` than Weave makes one graph impossible again. Then an app that uses `weave-desktop` with that host cannot also use the web part of Weave.
-- The CI jobs run on Linux. They compile and test the UI of the example (`ui.rs`, with a test that builds the first view without a window), so a Surface update that breaks the UI shows up in CI. They do not compile `main` for macOS or `surface-platform`, so CI does not check the native window host. A macOS CI job is a separate decision.
+- The CI jobs run on Linux. They compile and test the UI of the example (`ui.rs`, with tests that run it without a window), so a Surface update that breaks the UI shows up in CI. They do not compile `main` for macOS or `surface-platform`, so CI does not check the native window host. A macOS CI job is a separate decision.
 - The advisory check `cargo deny check advisories` ignores `RUSTSEC-2024-0436` (`paste`), `RUSTSEC-2026-0206` (`rustybuzz`) and `RUSTSEC-2026-0192` (`ttf-parser`). All three are unmaintained, with no known vulnerability and no safe upgrade. They come through Surface's native window and drawing crates. Remove each ignore when Surface replaces the crate. See `deny.toml`.
 
 ## Known limits

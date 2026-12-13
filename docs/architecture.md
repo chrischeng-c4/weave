@@ -139,5 +139,6 @@ A desktop app does not render HTML. It keeps its state in Weave signals and draw
 4. The view function builds the whole view each time, in a new scope.
 5. Background work sends data through a `Sender`, or says "something changed" through a `Notifier`. Both wake the host, and the UI thread writes the signals.
 6. `setup` can also register hooks: the message queue, code that runs after each change, a title that follows the state, the viewport, the columns and rows that fit a character grid, the close request, the keyboard shortcuts and `wake_on_redraw`, which holds frequent wakes until the next frame.
+7. A test has no host. `weave_desktop::testing::Harness` runs the app in a `surface_app::Runtime` with no window: it gives the app a wake handle, takes the wakes of the background threads and draws with a fixed text cell. It does not route keys or hold a wake for a frame.
 
 `examples/desktop` is one window with these parts. It is a member of the root workspace and uses the root `Cargo.lock`. Its Surface crates come from `[workspace.dependencies]`, so the Surface revision is set in one place.

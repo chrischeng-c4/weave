@@ -1,0 +1,311 @@
+//! A [`WeaveApp`] in a test: mounted with no window, with its wakes.
+//!
+//! Data from a thread arrives through a [`crate::Sender`] or a
+//! [`crate::Notifier`], and both call the wake function of the host. A test has
+//! no host. A [`Harness`] stands in for it: it holds the
+//! `surface_app::Runtime`, gives the app a [`TestWake`], and runs the app when
+//! the wake comes.
+//!
+//! ```
+//! use std::thread;
+//! use std::time::Duration;
+//!
+//! use surface::{Node, Role};
+//! use surface_app::View;
+//! use weave_desktop::testing::Harness;
+//! use weave_desktop::{Action, WeaveApp};
+//! use weave_reactive::signal;
+//!
+//! let mut harness = Harness::open(800.0, 600.0, |wake| {
+//!     WeaveApp::new(
+//!         move || wake.wake(),
+//!         |cx| {
+//!             let (found, set_found) = signal(0);
+//!             let sender = cx.sender(move |value: u32| set_found.set(value));
+//!             thread::spawn(move || sender.send(7));
+//!             move || {
+//!                 let label = format!("found {}", found.get());
+//!                 View::<Action>::new(Node::new(Role::Text, label).id("found"))
+//!             }
+//!         },
+//!     )
+//! });
+//!
+//! harness.wait("the result", Duration::from_secs(10), |harness| {
+//!     let dom = harness.runtime().dom();
+//!     let id = dom.by_id("found").expect("the view has the text");
+//!     dom.get(id).expect("it is in the DOM").name() == "found 7"
+//! });
+//! ```
+//!
+//! Keys, actions and input are the methods of the runtime itself, through
+//! [`Harness::runtime_mut`]. Call [`Harness::draw`] after them when the test
+//! needs a new frame.
+//!
+//! # What the harness does as the host does
+//!
+//! - Many calls of [`TestWake::wake`] before the harness takes the wake give one
+//!   `Runtime::wake`.
+//! - The mark of a pending wake is cleared before the app runs, so a wake that
+//!   comes during the run is taken the next time.
+//! - [`Harness::open`], [`Harness::take_wake`] and [`Harness::draw`] draw frames
+//!   while the runtime asks for one, at most 8 frames at a time.
+//!
+//! # What it does not do
+//!
+//! - It does not route a key press in the order of the host. `Runtime::key`
+//!   and `Runtime::shortcut` are separate calls here.
+//! - It does not hold a wake for a frame. With
+//!   [`crate::Setup::wake_on_redraw`] the host runs a held wake just before it
+//!   draws; the harness always runs it at once, and then draws. So the app
+//!   sees the same wake, but input cannot come before a held one.
+//!   `Application::wake_is_urgent` is not read.
+//! - It does not set a clock with `Runtime::set_time`, so it is no test of an
+//!   animation.
+//! - It does not close: read `Runtime::take_close` after an action that closes
+//!   the window.
+//! - It draws nothing on a screen, and its text is a fixed 8 by 16 cell.
+//! - Time is real. A timeout that is short can fail on a slow machine.
+
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{self, Receiver};
+use std::time::{Duration, Instant};
+
+use surface::{ExtendedDisplayList, TextMeasurer};
+use surface_app::Runtime;
+
+use crate::app::WeaveApp;
+
+/// The most frames that one draw makes. A runtime that still asks for a
+/// frame after them has an animation that does not end.
+const MOST_FRAMES: usize = 8;
+
+/// Stands in for the `WakeHandle` of the native host. Give it to
+/// [`WeaveApp::new`] as `move || wake.wake()`.
+#[derive(Clone)]
+pub struct TestWake(Arc<Inner>);
+
+struct Inner {
+    pending: AtomicBool,
+    notify: mpsc::Sender<()>,
+}
+
+impl TestWake {
+    fn new() -> (Self, Receiver<()>) {
+        let (notify, wakes) = mpsc::channel();
+        let inner = Inner {
+            pending: AtomicBool::new(false),
+            notify,
+        };
+        (Self(Arc::new(inner)), wakes)
+    }
+
+    /// Asks the harness for one `Runtime::wake`, from any thread.
+    pub fn wake(&self) {
+        if !self.0.pending.swap(true, Ordering::AcqRel) {
+            // The harness can be gone. A late wake is then ignored.
+            let _ = self.0.notify.send(());
+        }
+    }
+
+    fn acknowledge(&self) {
+        // A swap, so that the app sees what a thread wrote before a `wake`
+        // that found the mark already set.
+        self.0.pending.swap(false, Ordering::AcqRel);
+    }
+}
+
+// `surface::testing::FixedMetrics` (faberline/surface#159) should replace this
+// when the pinned Surface revision has it.
+struct Cell8x16;
+
+impl TextMeasurer for Cell8x16 {
+    fn measure(&mut self, text: &str, _: f32, _: Option<f32>) -> (f32, f32) {
+        (text.chars().count() as f32 * 8.0, 16.0)
+    }
+}
+
+/// A [`WeaveApp`] in a `surface_app::Runtime`, with its wakes. It needs no
+/// window.
+pub struct Harness {
+    runtime: Runtime<WeaveApp>,
+    /// Keeps the channel of `wakes` open, also when the app drops its own.
+    wake: TestWake,
+    wakes: Receiver<()>,
+    size: (f32, f32),
+    frame: ExtendedDisplayList,
+}
+
+impl Harness {
+    /// Makes the app and draws it in a window of `width` by `height`.
+    ///
+    /// It draws as [`Harness::draw`] does, so what
+    /// [`crate::Setup::viewport_changed`] and
+    /// [`crate::Setup::cell_grid_fit_changed`] rebuild is in the view.
+    /// A wake that `app` asked for is not taken yet.
+    ///
+    /// # Panics
+    ///
+    /// When the size is not positive, or when the view or a frame of it is
+    /// refused.
+    #[track_caller]
+    pub fn open(width: f32, height: f32, app: impl FnOnce(TestWake) -> WeaveApp) -> Self {
+        assert!(
+            width.is_finite() && height.is_finite() && width > 0.0 && height > 0.0,
+            "the size {width} by {height} is not a window"
+        );
+        let (wake, wakes) = TestWake::new();
+        let mut runtime = match Runtime::new(app(wake.clone())) {
+            Ok(runtime) => runtime,
+            Err(error) => panic!("the first view is refused: {error}"),
+        };
+        let frame = match runtime.render_extended(width, height, &mut Cell8x16) {
+            Ok(frame) => frame,
+            Err(error) => panic!("the first frame is refused: {error}"),
+        };
+        let mut harness = Self {
+            runtime,
+            wake,
+            wakes,
+            size: (width, height),
+            frame,
+        };
+        harness.draw_the_rest();
+        harness
+    }
+
+    /// The runtime, for reads such as `dom` and `input_snapshot`.
+    pub fn runtime(&self) -> &Runtime<WeaveApp> {
+        &self.runtime
+    }
+
+    /// The runtime, for `key`, `shortcut`, `dispatch`, `activate` and the rest.
+    pub fn runtime_mut(&mut self) -> &mut Runtime<WeaveApp> {
+        &mut self.runtime
+    }
+
+    /// Draws a frame, and more while the runtime asks for one, as the host
+    /// does. It keeps the last one. It stops after 8 frames, so an animation
+    /// that does not end does not hold the test.
+    ///
+    /// # Panics
+    ///
+    /// When a frame is refused.
+    #[track_caller]
+    pub fn draw(&mut self) {
+        self.draw_one();
+        self.draw_the_rest();
+    }
+
+    /// The last frame that was drawn.
+    pub fn frame(&self) -> &ExtendedDisplayList {
+        &self.frame
+    }
+
+    #[track_caller]
+    fn draw_one(&mut self) {
+        let (width, height) = self.size;
+        self.frame = match self.runtime.render_extended(width, height, &mut Cell8x16) {
+            Ok(frame) => frame,
+            Err(error) => panic!("the frame is refused: {error}"),
+        };
+    }
+
+    #[track_caller]
+    fn draw_the_rest(&mut self) {
+        for _ in 1..MOST_FRAMES {
+            if !self.runtime.needs_frame() {
+                return;
+            }
+            self.draw_one();
+        }
+    }
+
+    /// Waits up to `timeout` for a wake. When one comes, runs
+    /// `Runtime::wake` once for all the wakes so far, draws, and returns true.
+    /// Returns false when none comes.
+    ///
+    /// # Panics
+    ///
+    /// When the view or a frame of it is refused.
+    #[track_caller]
+    pub fn take_wake(&mut self, timeout: Duration) -> bool {
+        if self.wakes.recv_timeout(timeout).is_err() {
+            return false;
+        }
+        self.wake.acknowledge();
+        if let Err(error) = self.runtime.wake() {
+            panic!("the view after a wake is refused: {error}");
+        }
+        self.draw();
+        true
+    }
+
+    /// Takes wakes until `done` holds. It asks `done` first, and then after
+    /// each wake, so `done` can hold with no wake at all.
+    ///
+    /// `what` says what the test waits for, in the message of the panic.
+    ///
+    /// # Panics
+    ///
+    /// When `done` does not hold in `timeout`. The message has `what` and the
+    /// texts in the view.
+    #[track_caller]
+    pub fn wait(&mut self, what: &str, timeout: Duration, mut done: impl FnMut(&Self) -> bool) {
+        let deadline = Instant::now() + timeout;
+        while !done(self) {
+            let left = deadline.saturating_duration_since(Instant::now());
+            // Wakes that never stop must not hold the test after the deadline.
+            if left.is_zero() || !self.take_wake(left) {
+                panic!(
+                    "no {what} in {timeout:?}; the texts in the view:\n{}",
+                    self.texts()
+                );
+            }
+        }
+    }
+
+    /// Takes wakes until none has come for `quiet`.
+    ///
+    /// # Panics
+    ///
+    /// When wakes still come after `limit`.
+    #[track_caller]
+    pub fn settle(&mut self, quiet: Duration, limit: Duration) {
+        let deadline = Instant::now() + limit;
+        while self.take_wake(quiet) {
+            assert!(
+                Instant::now() < deadline,
+                "the wakes did not stop in {limit:?}"
+            );
+        }
+    }
+
+    /// Asserts that no wake comes for `span`.
+    ///
+    /// # Panics
+    ///
+    /// When a wake comes. `why` says why none was expected.
+    #[track_caller]
+    pub fn assert_quiet(&mut self, span: Duration, why: &str) {
+        assert!(!self.take_wake(span), "a wake came: {why}");
+    }
+
+    fn texts(&self) -> String {
+        let nodes = self.runtime.snapshot().dom.nodes;
+        let mut texts = String::new();
+        for node in &nodes {
+            let name = node.name();
+            if !name.is_empty() {
+                texts.push_str(name);
+                texts.push('\n');
+            }
+            if let Some(value) = node.text_value().filter(|value| *value != name) {
+                texts.push_str(value);
+                texts.push('\n');
+            }
+        }
+        texts
+    }
+}

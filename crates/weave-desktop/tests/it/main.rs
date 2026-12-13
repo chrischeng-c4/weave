@@ -3,6 +3,7 @@
 mod hooks;
 mod notify;
 mod state;
+mod testing;
 mod title;
 
 use std::cell::{Cell, RefCell};

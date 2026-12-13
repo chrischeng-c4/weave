@@ -42,6 +42,10 @@
 //!
 //! [`WeaveApp::with_state`] returns a value of `setup` to the caller.
 //!
+//! # Tests
+//!
+//! [`testing::Harness`] runs an app with its wakes and no window.
+//!
 //! # Threads
 //!
 //! Signals belong to the UI thread. A signal handle is `Send`, so the compiler
@@ -64,6 +68,7 @@ mod app;
 mod notifier;
 mod sender;
 mod setup;
+pub mod testing;
 
 pub use app::{Action, WeaveApp, action};
 pub use notifier::Notifier;
