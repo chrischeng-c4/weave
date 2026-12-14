@@ -3,7 +3,7 @@
 use std::sync::Arc;
 
 use surface::CellGridFit;
-use surface_app::{Appearance, CloseDecision, DisplayContrast, Queue, Shortcut};
+use surface_app::{Appearance, CloseDecision, DisplayContrast, NodeGeometry, Queue, Shortcut};
 
 use crate::app::Action;
 use crate::latest::{self, LatestSender};
@@ -12,6 +12,16 @@ use crate::sender::{self, Inbox, Pump, Sender, Wake};
 
 /// The hook of [`Setup::cell_grid_fit_changed`].
 type CellGridHook = Box<dyn FnMut(&str, CellGridFit) -> bool>;
+
+/// The callback of [`Setup::node_geometry_changed`].
+type NodeGeometryCallback = Box<dyn FnMut(&str, NodeGeometry) -> bool>;
+
+/// The watched IDs, last-reported geometry, and callback of
+/// [`Setup::node_geometry_changed`].
+pub(crate) struct NodeGeometryHook {
+    pub(crate) watched: Vec<(String, Option<NodeGeometry>)>,
+    pub(crate) changed: NodeGeometryCallback,
+}
 
 /// What the setup function of [`crate::WeaveApp::new`] can ask for.
 ///
@@ -33,6 +43,7 @@ pub(crate) struct Hooks {
     pub(crate) after_change: Option<Box<dyn FnMut()>>,
     pub(crate) viewport_changed: Option<Box<dyn FnMut(f32, f32) -> bool>>,
     pub(crate) cell_grid_fit_changed: Option<CellGridHook>,
+    pub(crate) node_geometry_changed: Option<NodeGeometryHook>,
     pub(crate) close_requested: Option<Box<dyn FnMut() -> CloseDecision>>,
     pub(crate) shortcuts: Option<Box<dyn Fn() -> Vec<Shortcut<Action>>>>,
     pub(crate) appearance_changed: Option<Box<dyn FnMut(Appearance) -> bool>>,
@@ -63,9 +74,10 @@ impl Setup {
     ///
     /// `title` runs after `setup`, before the first view, and after each call of
     /// Surface that can change the state: an action, a `wake`, a viewport
-    /// change, a change of a cell grid's fit, an appearance or contrast change,
-    /// a transient cancel, and a close request. It must only read. It replaces
-    /// an earlier [`Setup::title`].
+    /// change, a change of a cell grid's fit, a change of a watched node's
+    /// geometry, an appearance or contrast change, a transient cancel, and a
+    /// close request. It must only read. It replaces an earlier
+    /// [`Setup::title`].
     ///
     /// The native host of Surface reads the title when it creates the window,
     /// and not again. So the window shows the title that the state gives before
@@ -137,6 +149,44 @@ impl Setup {
         changed: impl FnMut(&str, CellGridFit) -> bool + 'static,
     ) {
         self.hooks.cell_grid_fit_changed = Some(Box::new(changed));
+    }
+
+    /// Gets the laid-out [`surface_app::NodeGeometry`] of each named node when
+    /// it changes after layout, scroll control, and text editing geometry
+    /// settle. Return true when the view must be built again.
+    ///
+    /// Runs on the UI thread inside the layout pass of a frame, before paint,
+    /// backed by `surface_app::Application::layout_changed`. The first call for
+    /// a node comes after the first layout that contains it. Later calls come
+    /// only when its geometry changes (bounds, clip, viewport, scroll offset,
+    /// scrollable content size, or editor caret), or when a node comes back
+    /// after leaving the view.
+    ///
+    /// A watched ID that is absent from the view causes no call and no error.
+    /// Duplicate IDs in `ids` are ignored while preserving order. The bridge
+    /// stores the latest reported geometry before calling `changed`, so a
+    /// rebuild that produces the same geometry does not call the hook again or
+    /// schedule endless frames. Like [`Setup::cell_grid_fit_changed`], this
+    /// hook does not run [`Setup::after_change`].
+    ///
+    /// Without this registration, the bridge does no layout lookups and
+    /// requests no extra frames.
+    pub fn node_geometry_changed(
+        &mut self,
+        ids: impl IntoIterator<Item = impl Into<String>>,
+        changed: impl FnMut(&str, NodeGeometry) -> bool + 'static,
+    ) {
+        let mut watched: Vec<(String, Option<NodeGeometry>)> = Vec::new();
+        for id in ids {
+            let id = id.into();
+            if !watched.iter().any(|(existing, _)| existing == &id) {
+                watched.push((id, None));
+            }
+        }
+        self.hooks.node_geometry_changed = Some(NodeGeometryHook {
+            watched,
+            changed: Box::new(changed),
+        });
     }
 
     /// Answers a request of the user to close the window. Without it, the app

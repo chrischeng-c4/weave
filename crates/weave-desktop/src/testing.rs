@@ -143,8 +143,9 @@ impl Harness {
     /// Makes the app and draws it in a window of `width` by `height`.
     ///
     /// It draws as [`Harness::draw`] does, so what
-    /// [`crate::Setup::viewport_changed`] and
-    /// [`crate::Setup::cell_grid_fit_changed`] rebuild is in the view.
+    /// [`crate::Setup::viewport_changed`],
+    /// [`crate::Setup::cell_grid_fit_changed`] and
+    /// [`crate::Setup::node_geometry_changed`] rebuild is in the view.
     /// A wake that `app` asked for is not taken yet.
     ///
     /// # Panics
@@ -219,6 +220,26 @@ impl Harness {
     pub fn draw(&mut self) {
         self.draw_one();
         self.draw_the_rest();
+    }
+
+    /// Changes the window size to `width` by `height`, reports it through
+    /// `Runtime::set_viewport`, and draws frames until settled.
+    ///
+    /// # Panics
+    ///
+    /// When the size is not positive, or when the view or a frame after the
+    /// resize is refused.
+    #[track_caller]
+    pub fn resize(&mut self, width: f32, height: f32) {
+        assert!(
+            width.is_finite() && height.is_finite() && width > 0.0 && height > 0.0,
+            "the size {width} by {height} is not a window"
+        );
+        self.size = (width, height);
+        if let Err(error) = self.runtime.set_viewport(width, height) {
+            panic!("the view after a resize is refused: {error}");
+        }
+        self.draw();
     }
 
     /// The last frame that was drawn.

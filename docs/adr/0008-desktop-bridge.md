@@ -37,18 +37,19 @@ The later `weave-surface` crate, for a canvas island in a web page, is a differe
 ### The hooks
 
 1. An app registers its hooks on `Setup`. Each one is optional. Without it the bridge does what `surface_app::Application` does by default.
-2. The bridge forwards `attach_queue`, `viewport_changed`, `cell_grid_fit_changed`, `close_requested`, `shortcuts` and `wake_on_redraw`. The hooks are dropped with the app, after the receivers and before the signals.
+2. The bridge forwards `attach_queue`, `viewport_changed`, `cell_grid_fit_changed`, `layout_changed` (as `node_geometry_changed`), `close_requested`, `shortcuts` and `wake_on_redraw`. The hooks are dropped with the app, after the receivers and before the signals.
 3. `attach_queue` runs in `Runtime::new`, after `setup` and before the first view. The queue is not `Send`. The bridge keeps no copy of it.
 4. `after_change` runs after each `update` and each `wake`, before Surface builds the view. In one flush with several actions it runs after each action, and one view follows. It does not run for `viewport_changed` or `close_requested`. An action that it posts runs in the same flush, so a post on each run never ends.
 5. `viewport_changed` returns whether to build again. Surface does not call it again for the same size, also when the new view is refused. The hook must store its state.
 6. `cell_grid_fit_changed` gets the stable ID, the columns and the rows of each character-grid node after the layout. The node needs a `surface::CellGrid`, a stable ID and a nonzero size. Surface calls it on the UI thread, inside the layout of a frame, before the paint. The first call comes after the first layout of the view, because the first view cannot know the size. It is called again only when the fit or the cell size changes, and when a grid comes back after it left the view or had no size. Surface stores the fit before it builds the view, so a refused view does not cause a call for the same fit. The hook must store its state if it needs it. `true` builds the view again before the next frame. The hook does not run `after_change`.
-7. `shortcuts` is a function of the current state. The macOS host can read the table two times for one key, so the function has no side effects and makes no signals.
-8. `Setup::wake_on_redraw` is a flag, not a function. With it, the host holds each wake until the next frame is drawn. Wakes that arrive before that frame run once, just before it. While the window cannot draw, for example when it is hidden or minimized, the host limits the held wakes to about 60 runs a second. The first wake after a quiet time runs at once, later wakes share the next run, and the last wake always runs. A direct `Runtime::wake` is not held. The flag does not change the notices and the values: `Sender` and `Notifier` deliver them on the next wake as before.
+7. `node_geometry_changed` watches a fixed list of stable node IDs and gets each node's [`surface_app::NodeGeometry`] (bounds, clip, viewport, scroll offset, scrollable content size, and editor caret) when it changes. It backs directly onto Surface's post-layout `Application::layout_changed` rather than `animation_frame`: layout, scroll control, and text editing geometry have already settled in the same frame, and an app without the hook does zero DOM lookups and requests zero extra frames. The bridge tracks the last reported `Option<NodeGeometry>` per watched ID (deduplicating IDs in registration order), stores the new geometry before calling the hook so a rebuild with unchanged geometry never causes endless frames, and clears the stored entry when a node leaves the view so returning invokes the hook again. An absent node causes no call and no error. Returning `true` builds the view again before the next frame; like `cell_grid_fit_changed`, it runs inside a reactive batch, refreshes `title_from` only when a watched node changed, and does not run `after_change`.
+8. `shortcuts` is a function of the current state. The macOS host can read the table two times for one key, so the function has no side effects and makes no signals.
+9. `Setup::wake_on_redraw` is a flag, not a function. With it, the host holds each wake until the next frame is drawn. Wakes that arrive before that frame run once, just before it. While the window cannot draw, for example when it is hidden or minimized, the host limits the held wakes to about 60 runs a second. The first wake after a quiet time runs at once, later wakes share the next run, and the last wake always runs. A direct `Runtime::wake` is not held. The flag does not change the notices and the values: `Sender` and `Notifier` deliver them on the next wake as before.
    The wake that a held frame runs is the same wake as without the flag. The view is built as before, once for each flush. `wake_is_urgent` is not exposed.
 
 ### The title
 
-1. `Application::title` returns a reference, so the bridge holds the current text. `Setup::title_from` gives the function that makes it. The bridge runs it after `setup`, in `attach_queue`, and after each `update`, `wake`, `viewport_changed` and `close_requested`.
+1. `Application::title` returns a reference, so the bridge holds the current text. `Setup::title_from` gives the function that makes it. The bridge runs it after `setup`, in `attach_queue`, and after each `update`, `wake`, `viewport_changed`, `cell_grid_fit_changed`, `node_geometry_changed` (when a watched node changed), and `close_requested`.
 2. At the pinned revision, `surface-platform` reads the title when it creates the window, after `Runtime::new`. It never sets the title of a window again. So the window shows the title of that moment. A later title is what `Application::title` returns, and a devtools snapshot shows it. To change the title of an open window needs a change in Surface.
 
 ### State out of `setup`
@@ -64,7 +65,7 @@ The later `weave-surface` crate, for a canvas island in a web page, is a differe
 3. There can be more builds than events:
    - one input event can send several messages, and each one is a flush;
    - a build can send a cancel message, for example for a drag whose node is gone, and then it builds again;
-   - a build can happen with no message, for example after a `wake`, or when `viewport_changed` or `cell_grid_fit_changed` asks for one. The appearance hooks of Surface can ask for one too. `WeaveApp` does not override them.
+   - a build can happen with no message, for example after a `wake`, or when `viewport_changed`, `cell_grid_fit_changed`, or `node_geometry_changed` asks for one. The appearance hooks of Surface can ask for one too. `WeaveApp` does not override them.
 4. So the view function must have no side effects, and it must not depend on how often it runs.
 5. The view function builds the whole view each time.
 6. Each build runs in its own scope. What the view function makes goes away with that scope.
@@ -129,6 +130,7 @@ The first consumer is a sidebar with a folder list, a filter, a sort order and t
 | The size of the window, the close request and the keyboard shortcuts | Can | `Setup::viewport_changed`, `Setup::close_requested` and `Setup::shortcuts`. |
 | Many wakes a second, for example a terminal screen with streamed output | Can | `Setup::wake_on_redraw`. The wakes run once before each frame. |
 | The columns and rows that fit a character grid, for example to resize a terminal screen | Can | `Setup::cell_grid_fit_changed`. The call comes after the layout. `true` builds the view again before the next frame. |
+| Laid-out node bounds, scroll offset, content size, and editor caret, for example overflow indicators on a tab strip | Can | `Setup::node_geometry_changed`. Backed by `Application::layout_changed` after layout and scroll settle; `true` builds the view again before the next frame with zero overhead when unused. |
 | A window title that follows the state | Partly | `Setup::title_from`. The native host shows only the first title. |
 
 An app does not need its own `Application` for these.

@@ -5,7 +5,9 @@ use std::rc::{Rc, Weak};
 use std::sync::Arc;
 
 use surface::CellGridFit;
-use surface_app::{Appearance, Application, CloseDecision, DisplayContrast, Queue, Shortcut, View};
+use surface_app::{
+    Appearance, Application, CloseDecision, DisplayContrast, LayoutReport, Queue, Shortcut, View,
+};
 use weave_reactive::{Scope, batch, scope};
 
 use crate::sender::Pump;
@@ -169,6 +171,36 @@ impl Application for WeaveApp {
         };
         let rebuild = batch(|| changed(id, fit));
         self.refresh_title();
+        rebuild
+    }
+
+    fn layout_changed(&mut self, layout: LayoutReport<'_>) -> bool {
+        let Some(hook) = &mut self.hooks.node_geometry_changed else {
+            return false;
+        };
+        let mut called = false;
+        let mut rebuild = false;
+        batch(|| {
+            for (id, last) in &mut hook.watched {
+                match layout.node(id) {
+                    Some(geometry) => {
+                        if *last != Some(geometry) {
+                            *last = Some(geometry);
+                            called = true;
+                            if (hook.changed)(id, geometry) {
+                                rebuild = true;
+                            }
+                        }
+                    }
+                    None => {
+                        *last = None;
+                    }
+                }
+            }
+        });
+        if called {
+            self.refresh_title();
+        }
         rebuild
     }
 

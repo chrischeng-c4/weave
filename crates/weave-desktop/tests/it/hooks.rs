@@ -338,6 +338,11 @@ fn the_hooks_are_dropped_with_the_app_while_the_signals_live() {
                 let _ = &held;
                 false
             });
+            let held = guard();
+            cx.node_geometry_changed(["box"], move |_, _| {
+                let _ = &held;
+                false
+            });
             drop(token);
             || window([])
         },
@@ -348,7 +353,7 @@ fn the_hooks_are_dropped_with_the_app_while_the_signals_live() {
     drop(runtime);
 
     assert_eq!(Rc::strong_count(&held), 1);
-    assert_eq!(read.get(), 12);
+    assert_eq!(read.get(), 13);
     assert_eq!(cleaned.get(), 1);
 }
 

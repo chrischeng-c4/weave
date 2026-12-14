@@ -2,6 +2,7 @@
 
 mod hooks;
 mod latest;
+mod node_geometry;
 mod notify;
 mod state;
 mod testing;

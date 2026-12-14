@@ -37,10 +37,10 @@
 //! - [`Setup::wake_on_redraw`]: holds each wake until the next frame, for a
 //!   state that changes many times a second.
 //! - [`Setup::viewport_changed`], [`Setup::cell_grid_fit_changed`],
-//!   [`Setup::close_requested`], [`Setup::shortcuts`],
-//!   [`Setup::on_appearance_changed`], [`Setup::on_display_contrast_changed`],
-//!   [`Setup::text_scale_from`] and [`Setup::on_cancel_transient`]: the same
-//!   hooks of `surface_app::Application`.
+//!   [`Setup::node_geometry_changed`], [`Setup::close_requested`],
+//!   [`Setup::shortcuts`], [`Setup::on_appearance_changed`],
+//!   [`Setup::on_display_contrast_changed`], [`Setup::text_scale_from`] and
+//!   [`Setup::on_cancel_transient`]: hooks of `surface_app::Application`.
 //!
 //! [`WeaveApp::with_state`] returns a value of `setup` to the caller.
 //!
