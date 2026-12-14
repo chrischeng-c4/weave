@@ -24,8 +24,7 @@ fn run() -> Result<(), String> {
     let root = PathBuf::from(variable("CARGO_MANIFEST_DIR")?);
     let out = PathBuf::from(variable("OUT_DIR")?).join("weave_app.rs");
     let package = variable("CARGO_PKG_NAME")?.replace('-', "_");
-    println!("cargo:rerun-if-changed=src/routes");
-    println!("cargo:rerun-if-changed=src/islands");
+    println!("cargo:rerun-if-changed=src");
     let code = generate_to_string(&root, &package)?;
     fs::write(&out, code).map_err(|error| format!("{}: {error}", out.display()))
 }
@@ -40,5 +39,6 @@ fn run() -> Result<(), String> {
 pub fn generate_to_string(root: &Path, package: &str) -> Result<String, String> {
     let routes = scan::routes(&root.join("src/routes"))?;
     let islands = scan::islands(&root.join("src/islands"))?;
-    Ok(emit::app(package, &routes, &islands))
+    let server = scan::server_fns(&root.join("src"), &routes, &islands)?;
+    Ok(emit::app(package, &routes, &islands, &server))
 }

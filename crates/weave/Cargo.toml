@@ -27,6 +27,7 @@ hydrate = []
 
 [dependencies]
 serde = { workspace = true }
+serde_json = { workspace = true }
 weave-macros = { workspace = true }
 weave-reactive = { workspace = true }
 weave-view = { workspace = true }
@@ -42,6 +43,17 @@ tower-http = { workspace = true, optional = true }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 wasm-bindgen = { workspace = true }
+wasm-bindgen-futures = { workspace = true }
+web-sys = { workspace = true, features = [
+    "Document",
+    "Element",
+    "Headers",
+    "Request",
+    "RequestCredentials",
+    "RequestInit",
+    "Response",
+    "Window",
+] }
 
 [dev-dependencies]
 guide = { path = "../../examples/guide" }

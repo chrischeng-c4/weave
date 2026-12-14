@@ -106,7 +106,7 @@ impl Metadata {
     }
 
     /// The elements for the `<head>` of the page at `path`.
-    pub(crate) fn head(&self, site: Option<&Site>, path: &str) -> Vec<View> {
+    pub(crate) fn head(&self, site: Option<&Site>, base_path: &str, path: &str) -> Vec<View> {
         let template = self
             .title_template
             .as_deref()
@@ -117,7 +117,7 @@ impl Metadata {
         );
         let complete = |value: &str| {
             let complete = if url::is_path(value) {
-                site.map(|site| site.url(value))
+                site.map(|site| site.url_with_base(base_path, value))
             } else {
                 url::is_web(value).then(|| url::encode(value))
             };

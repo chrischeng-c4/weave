@@ -12,15 +12,21 @@ mod app_macro;
 #[cfg(feature = "ssr")]
 mod assets;
 #[cfg(feature = "ssr")]
+mod base_path;
+#[cfg(feature = "ssr")]
 mod cookie;
 #[cfg(feature = "ssr")]
 mod dev;
 #[cfg(feature = "ssr")]
 mod document;
 #[cfg(feature = "ssr")]
+mod forms;
+#[cfg(feature = "ssr")]
 mod metadata;
 #[cfg(feature = "ssr")]
 mod page;
+#[cfg(not(feature = "ssr"))]
+mod page_stub;
 #[cfg(feature = "ssr")]
 mod redirect;
 #[cfg(feature = "ssr")]
@@ -29,6 +35,7 @@ mod robots;
 mod security;
 #[cfg(feature = "ssr")]
 mod serve;
+mod server_fn;
 #[cfg(feature = "ssr")]
 mod site;
 #[cfg(feature = "ssr")]
@@ -44,23 +51,30 @@ pub use cookie::{Cookie, SameSite};
 pub use metadata::Metadata;
 #[cfg(feature = "ssr")]
 pub use page::{PageRequest, PageResult};
+#[cfg(not(feature = "ssr"))]
+pub use page_stub::PageRequest;
 #[cfg(feature = "ssr")]
 pub use robots::Robots;
 #[cfg(feature = "ssr")]
 pub use security::{Csp, Security};
 #[cfg(feature = "ssr")]
 pub use serve::serve;
+pub use server_fn::ServerFnError;
+#[cfg(feature = "ssr")]
+pub use server_fn::ServerFnRoute;
 #[cfg(feature = "ssr")]
 pub use site::{Site, SiteError};
 #[cfg(feature = "ssr")]
 pub use sitemap::{Sitemap, SitemapEntry};
-pub use weave_macros::{component, island, view};
+pub use weave_macros::{component, island, server, view};
 pub use weave_reactive::{
-    ReadSignal, Scope, WriteSignal, effect, on_cleanup, scope, signal, untrack,
+    ReadSignal, Scope, WriteSignal, batch, effect, memo, on_cleanup, reset_shared_signals, scope,
+    shared_signal, signal, untrack, with_shared_scope,
 };
 pub use weave_view::{
-    AttrValue, DomElement, Element, Event, Head, HeadProps, IntoAttr, IntoView, IslandEntry,
-    Rendered, View, el, render,
+    AttrValue, Condition, DomElement, Element, Event, For, ForChildren, ForEach, ForKey, ForProps,
+    ForView, Head, HeadProps, IntoAttr, IntoView, IslandEntry, Rendered, Show, ShowFallback,
+    ShowProps, ShowView, View, el, render, show,
 };
 #[cfg(target_arch = "wasm32")]
 pub use weave_view::{Mounted, mount_islands_with_handles, mount_owned};

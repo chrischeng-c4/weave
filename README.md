@@ -6,7 +6,7 @@ The server is a Rust program built on axum. There is no Node.js.
 
 ## Status
 
-This is version 0.2. The API can change.
+This is version 0.4 in progress. The API can change.
 The [roadmap](docs/roadmap.md) gives the versions from the MVP to 1.0.
 
 ## Desktop (experimental)
@@ -42,7 +42,7 @@ Then open `http://127.0.0.1:3000/`.
 - `/blog/abc` shows the path parameter `abc`.
 - `/counter` has one island. The button counts in the browser.
 
-[`examples/guide`](examples/guide) shows the other features: a layout in a folder, a catch-all route, static files, the 404 page and the error page, a redirect, a query parameter, a component, the metadata, sitemap and `robots.txt` of the [SEO](#seo) section, and the content security policy of the [Security](#security) section. [`examples/todos`](examples/todos) shows a form that works without JavaScript.
+[`examples/guide`](examples/guide) shows the other features: a layout in a folder, a catch-all route, static files, the 404 page and the error page, a redirect, a query parameter, a component, the metadata, sitemap and `robots.txt` of the [SEO](#seo) section, and the content security policy of the [Security](#security) section. [`examples/todos`](examples/todos) shows a form that works without JavaScript, enhances without a full reload when JavaScript is on, and exposes `#[server]` functions. [`examples/surface-showcase`](examples/surface-showcase) shows `weave-surface` with Material 3 HTML components, Light-DOM Web Components, `base_path`, `#[server]`, true hydration, `<Show>`, `<For>` and `shared_signal`.
 
 `weave dev` builds the app and runs it. It watches `src/`, `public/`, `Cargo.toml` and `build.rs` of the app.
 After a change it builds again, starts the server again, and the browser loads the page again.
@@ -120,6 +120,7 @@ Rules of `view!`:
 - A `bool` attribute is present or absent: `disabled=true` writes `disabled`, `disabled=false` writes nothing. A signal or a closure of `bool` does the same and follows the signal, on the server and in the browser: `disabled=busy`, `hidden=move || !open.get()`.
 - The attributes `aria-*`, `data-*`, `contenteditable`, `draggable` and `spellcheck` take the text instead: a `bool` gives `"true"` or `"false"`, also for a signal. A bare `<div data-x>` is `data-x="true"`.
 - `<svg>` and `<math>` in an island get their own namespace, and `<foreignObject>` goes back to HTML. `Event::target_value` reads `<input>`, `<textarea>` and `<select>`. The server keeps a line break at the start of the text of `<textarea>` and `<pre>`.
+- Reactive control flow and shared island state: `<Show when=... fallback=...>` toggles branches reactively, `<For each=... key=... children=.../>` reconciles keyed lists in place, and `shared_signal(key, init)` shares reactive state across islands on the same page. Islands perform true hydration in place on the server-rendered DOM nodes.
 
 Rules of the routes:
 
@@ -132,6 +133,7 @@ Rules of the routes:
 - A static file and a file of the browser package have an `etag`. The tag comes from the size and the modification time of the file. A request with that tag in `if-none-match` gets the status 304 without a body.
 - The server compresses a response with Brotli or gzip when the request accepts it, and sends `vary: accept-encoding`. It does not compress an image, except SVG. Turn it off with `App::compression(false)`, for example when a proxy in front of the server compresses.
 - Add your own axum routes with `App::merge(router)`. The compression applies to them. It does not apply to a route that you add after `App::into_router`.
+- Serve an app behind a subpath reverse proxy with `App::base_path("/prefix")` (routes stay at `/` while asset URLs, redirects, `<meta name="weave-base-path">`, `#[server]` calls and `request.href(...)` include the prefix), or use `App::base_path_nested("/prefix")` to nest the axum router under `/prefix` directly for local testing.
 
 The head of the document:
 
@@ -357,7 +359,16 @@ This replaces a CSRF token. The limits are in [ADR 0006](docs/adr/0006-forms-and
 - A route file with a `pub async fn action` that is not a form action now fails to compile. Rename the function.
 - `PageRequest` and `PageResult` have new fields and variants. `PageResult` was `#[non_exhaustive]` already.
 
-The example app is [`examples/todos`](examples/todos): a list that works with JavaScript off. Not done: server functions, and a form that does not load the whole page when JavaScript is on.
+The example app is [`examples/todos`](examples/todos): a list that works with JavaScript off, updates without a full page load when JavaScript is on (`App::enhance_forms`, opt out per form with `data-weave-reload` or per app with `App::enhance_forms(false)`), and defines `#[server]` functions called from islands over `POST /_weave/fn/<name>` with JSON and origin checks.
+
+## Material 3 HTML (`weave-surface`)
+
+The crate `weave-surface` bridges Surface's `surface-material-html` and `surface-material-tokens` into Weave views. The crate `weave` does not depend on it.
+The example is [`examples/surface-showcase`](examples/surface-showcase) (`/feedback` zero-JS acceptance page and `/console` full 11-family interactive console).
+
+- `WeaveHost` implements `surface_material_html::Host` with `Slot = View` and `Handler = WeaveHandler`. `to_view` and the component wrappers (`button`, `text_field`, `card`, `checkbox`, `switch`, `radio_group`, `select`, `dialog`, `menu`, `tabs`, `table`, `top_app_bar`, `nav_rail`, `nav_drawer`, `app_scaffold`, `chip`, `badge`, `snackbar`, `banner`) render into `view!` without double escaping.
+- With the `ssr` feature, `app().merge(weave_surface::assets_router())` serves the hashed CSS (`/_surface/surface-material.<hash>.css`) and Light-DOM Custom Elements JS (`/_surface/surface-elements.<hash>.js`) with immutable cache headers.
+- `<SurfaceStyles base_path=.../>`, `<SurfaceScripts base_path=.../>`, `css_href`, `elements_js_href`, and `theme_style(seed)` wire assets and seed themes into `<Head>` while respecting `App::base_path` and Weave's default `Csp::new()`. Non-`ssr` browser builds omit the axum router and static CSS/JS strings.
 
 ## Firebase
 
@@ -445,17 +456,13 @@ The reasons are in [ADR 0003](docs/adr/0003-firebase-crate.md).
 ## Not in the MVP
 
 - Streaming SSR
-- Server functions: an island calls a Rust function on the server
-- True hydration. An island builds its DOM nodes again in the browser and replaces the server HTML.
 - Unmount from the generated start function. The islands stay for the life of the page. An app can call `mount_islands_with_handles` and `Mounted::unmount` itself ([ADR 0007](docs/adr/0007-island-mount-hook.md)).
 - Hot module replacement. `weave dev` loads the whole page again, so the state of the islands is lost.
 - Static generation (SSG, ISR)
 - A CSS pipeline. Static files in `public/` are served as they are.
-- State that islands share
-- A form that does not load the whole page when JavaScript is on
 - Sessions, signed cookies and CSRF tokens
-- Uploads: `multipart/form-data` and JSON bodies
-- Asset names with a content hash, `cache-control` for static files, and `last-modified`.
+- Uploads: `multipart/form-data` and JSON bodies for form actions
+- Asset names with a content hash, `cache-control` for static files, and `last-modified` (Surface assets served by `weave-surface::assets_router` carry content hashes and immutable cache headers).
 - `weave upgrade` and `weave issue`
 - For SEO: routes for more than one language, a component for JSON-LD, share images that weave makes, one form of a URL (the `/` at the end, upper case), and a command that checks the pages.
 - For security: a nonce, a `Csp` value for one page, a limit for the time that a client takes to send a request, rate limits, and a check for the origin of the routes of `App::merge`.
@@ -471,6 +478,10 @@ The reasons are in [ADR 0003](docs/adr/0003-firebase-crate.md).
 - [ADR 0004: SEO support](docs/adr/0004-seo.md)
 - [ADR 0005: security headers](docs/adr/0005-security-headers.md)
 - [ADR 0006: forms and the check of the origin](docs/adr/0006-forms-and-origin-check.md)
+- [ADR 0010: subpath hosting with `base_path`](docs/adr/0010-base-path.md)
+- [ADR 0011: server functions and progressive form enhancement](docs/adr/0011-server-functions-and-progressive-forms.md)
+- [ADR 0012: true hydration, reactive control flow, and shared island state](docs/adr/0012-true-hydration-and-v04-reactivity.md)
+- [ADR 0013: Material 3 HTML bridge (`weave-surface`)](docs/adr/0013-weave-surface-bridge.md)
 - [Contributing](CONTRIBUTING.md)
 
 ## License

@@ -20,11 +20,18 @@ pub fn scope<R>(f: impl FnOnce() -> R) -> (R, Scope) {
         );
         (id, previous)
     });
+    struct ScopeGuard(Option<Id>, Option<Owner>);
+    impl Drop for ScopeGuard {
+        fn drop(&mut self) {
+            runtime::with(|runtime| {
+                runtime.observer = self.0;
+                runtime.owner = self.1;
+            });
+        }
+    }
+    let _guard = ScopeGuard(previous.0, previous.1);
     let result = f();
-    runtime::with(|runtime| {
-        runtime.observer = previous.0;
-        runtime.owner = previous.1;
-    });
+    drop(_guard);
     (result, Scope { id })
 }
 
@@ -47,6 +54,29 @@ impl Scope {
         });
         let mut garbage = Garbage::default();
         runtime::with(|runtime| runtime.remove_scope(self.id, &mut garbage));
+    }
+
+    /// Runs `f` with this scope as the current owner and no active observer.
+    ///
+    /// Signals, effects and cleanups made inside `f` belong to this scope.
+    pub fn with<R>(&self, f: impl FnOnce() -> R) -> R {
+        let previous = runtime::with(|runtime| {
+            (
+                runtime.observer.take(),
+                runtime.owner.replace(Owner::Scope(self.id)),
+            )
+        });
+        struct Guard(Option<Id>, Option<Owner>);
+        impl Drop for Guard {
+            fn drop(&mut self) {
+                runtime::with(|runtime| {
+                    runtime.observer = self.0;
+                    runtime.owner = self.1;
+                });
+            }
+        }
+        let _guard = Guard(previous.0, previous.1);
+        f()
     }
 
     /// Keeps the scope for the life of the thread. Use it for an island in the browser.

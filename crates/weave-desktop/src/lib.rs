@@ -37,8 +37,10 @@
 //! - [`Setup::wake_on_redraw`]: holds each wake until the next frame, for a
 //!   state that changes many times a second.
 //! - [`Setup::viewport_changed`], [`Setup::cell_grid_fit_changed`],
-//!   [`Setup::close_requested`] and [`Setup::shortcuts`]: the same hooks of
-//!   `surface_app::Application`.
+//!   [`Setup::close_requested`], [`Setup::shortcuts`],
+//!   [`Setup::on_appearance_changed`], [`Setup::on_display_contrast_changed`],
+//!   [`Setup::text_scale_from`] and [`Setup::on_cancel_transient`]: the same
+//!   hooks of `surface_app::Application`.
 //!
 //! [`WeaveApp::with_state`] returns a value of `setup` to the caller.
 //!
@@ -48,11 +50,11 @@
 //!
 //! # Threads
 //!
-//! Signals belong to the UI thread. A signal handle is `Send`, so the compiler
-//! lets a thread take one, but a read or write there panics or reaches another
-//! signal. A thread returns data through a [`Sender`], and the function given to
-//! [`Setup::sender`] writes the signals on the UI thread. A thread that only
-//! says "something changed" uses a [`Notifier`], which merges its notices.
+//! Signals belong to the UI thread and their handles are neither `Send` nor
+//! `Sync`. A thread returns data through a [`Sender`], keeps only the newest
+//! value with a [`LatestSender`], or merges notices with a [`Notifier`]. The
+//! receiver registered on [`Setup`] writes the signals on the UI thread inside
+//! a reactive batch.
 //!
 //! # The Surface source
 //!
@@ -65,12 +67,14 @@
 //! [Surface]: https://github.com/faberline/surface
 
 mod app;
+mod latest;
 mod notifier;
 mod sender;
 mod setup;
 pub mod testing;
 
 pub use app::{Action, WeaveApp, action};
+pub use latest::LatestSender;
 pub use notifier::Notifier;
 pub use sender::{Inbox, Sender};
 pub use setup::Setup;

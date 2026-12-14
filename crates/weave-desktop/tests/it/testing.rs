@@ -4,7 +4,7 @@ use std::thread;
 use std::time::Duration;
 
 use surface::{CellGrid, Color, Length, Node, Role, Style};
-use surface_app::{Event, View};
+use surface_app::{Event, Key, KeyOutcome, KeyStroke, Modifiers, Shortcut, View};
 use weave_desktop::testing::{Harness, TestWake};
 use weave_desktop::{Action, Notifier, Sender, WeaveApp, action};
 use weave_reactive::signal;
@@ -332,4 +332,73 @@ fn open_settles_what_the_size_and_the_grid_fit_rebuild() {
     assert_ne!(shown(harness.runtime()), "1 by 1");
     assert!(!harness.runtime().needs_frame());
     assert!(!harness.frame().ops().is_empty());
+}
+
+#[test]
+fn key_stroke_routes_key_handler_shortcuts_ascii_fallback_and_default_action() {
+    let mut harness = Harness::open(400.0, 300.0, |wake| {
+        WeaveApp::new(
+            move || wake.wake(),
+            |cx| {
+                let (status, set_status) = signal("idle");
+                cx.shortcuts(move || {
+                    vec![Shortcut::new(
+                        Key::Character("k".into()),
+                        Modifiers {
+                            control: true,
+                            ..Modifiers::default()
+                        },
+                        action(move || set_status.set("shortcut")),
+                    )]
+                });
+                move || {
+                    window([
+                        label(status.get().to_owned()),
+                        View::new(Node::new(Role::Button, "Focus").id("target")).on_key(
+                            move |press| {
+                                if press.key == Key::Character("j".into()) {
+                                    Some(action(move || set_status.set("key-handler")))
+                                } else {
+                                    None
+                                }
+                            },
+                        ),
+                    ])
+                }
+            },
+        )
+    });
+
+    harness
+        .runtime_mut()
+        .dispatch(Event::FocusNext { reverse: false })
+        .unwrap();
+    assert_eq!(harness.runtime().focused(), Some("target"));
+
+    // 1. Focused node key handler consumes the stroke.
+    let outcome = harness.key_stroke(
+        &KeyStroke::new(Some(Key::Character("j".into())), Modifiers::default()),
+        None,
+    );
+    assert!(matches!(outcome, KeyOutcome::Consumed));
+    assert_eq!(shown(harness.runtime()), "key-handler");
+
+    // 2. Non-ASCII Control chord uses the `ascii` fallback to match the shortcut.
+    let ctrl = Modifiers {
+        control: true,
+        ..Modifiers::default()
+    };
+    let outcome = harness.key_stroke(
+        &KeyStroke::new(Some(Key::Character("ㄎ".into())), ctrl),
+        Some("k"),
+    );
+    assert!(matches!(outcome, KeyOutcome::Consumed));
+    assert_eq!(shown(harness.runtime()), "shortcut");
+
+    // 3. Unhandled key returns the default dispatchable event.
+    let outcome = harness.key_stroke(
+        &KeyStroke::new(Some(Key::Enter), Modifiers::default()),
+        None,
+    );
+    assert!(matches!(outcome, KeyOutcome::Dispatch(Event::Activate)));
 }

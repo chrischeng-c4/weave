@@ -8,6 +8,7 @@ use std::sync::Arc;
 use axum::http::{Extensions, HeaderMap, HeaderName, HeaderValue, StatusCode};
 use weave_view::{Element, View};
 
+use crate::base_path;
 use crate::cookie::{self, Cookie};
 use crate::metadata::Metadata;
 
@@ -15,6 +16,7 @@ use crate::metadata::Metadata;
 #[derive(Clone)]
 pub struct PageRequest {
     pub(crate) path: String,
+    pub(crate) base_path: String,
     pub(crate) params: HashMap<String, String>,
     pub(crate) query: HashMap<String, String>,
     pub(crate) headers: HeaderMap,
@@ -27,6 +29,23 @@ impl PageRequest {
     /// The path of the URL, for example `/blog/first`.
     pub fn path(&self) -> &str {
         &self.path
+    }
+
+    /// The configured external base path prefix, either `""` or `"/prefix"`
+    /// without a trailing slash.
+    pub fn base_path(&self) -> &str {
+        &self.base_path
+    }
+
+    /// Prefixes an app-relative path (starting with `/`) with [`PageRequest::base_path`].
+    ///
+    /// External URLs (such as `https://...`), protocol-relative URLs (`//...`),
+    /// and relative fragments (`#...`) are returned unchanged.
+    ///
+    /// Note that [`PageResult::Redirect`] prepends the base path automatically;
+    /// use `href` for HTML links, assets, and `<form action=...>`.
+    pub fn href(&self, path: &str) -> String {
+        base_path::join(&self.base_path, path)
     }
 
     /// The value of a path parameter. For the route file `blog/[slug].rs`, the name is `slug`.

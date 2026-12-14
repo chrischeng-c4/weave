@@ -5,19 +5,45 @@ use std::cell::RefCell;
 use std::marker::PhantomData;
 use std::rc::Rc;
 
-use crate::effect;
-use crate::runtime::{self, Id};
+use crate::batch;
+use crate::runtime::{self, Id, Owner};
 
 /// The read half of a signal. It is a `Copy` handle, so a closure can capture it by value.
+///
+/// Signal handles belong to the thread-local runtime and are neither `Send` nor `Sync`:
+///
+/// ```compile_fail,E0277
+/// fn assert_send<T: Send>() {}
+/// assert_send::<weave_reactive::ReadSignal<i32>>();
+/// ```
+///
+/// ```compile_fail,E0277
+/// fn assert_sync<T: Sync>() {}
+/// assert_sync::<weave_reactive::ReadSignal<i32>>();
+/// ```
 pub struct ReadSignal<T> {
     id: Id,
     ty: PhantomData<fn() -> T>,
+    not_send_sync: PhantomData<*const ()>,
 }
 
 /// The write half of a signal.
+///
+/// Signal handles belong to the thread-local runtime and are neither `Send` nor `Sync`:
+///
+/// ```compile_fail,E0277
+/// fn assert_send<T: Send>() {}
+/// assert_send::<weave_reactive::WriteSignal<i32>>();
+/// ```
+///
+/// ```compile_fail,E0277
+/// fn assert_sync<T: Sync>() {}
+/// assert_sync::<weave_reactive::WriteSignal<i32>>();
+/// ```
 pub struct WriteSignal<T> {
     id: Id,
     ty: PhantomData<fn() -> T>,
+    not_send_sync: PhantomData<*const ()>,
 }
 
 impl<T> Clone for ReadSignal<T> {
@@ -38,8 +64,31 @@ impl<T> Copy for WriteSignal<T> {}
 pub fn signal<T: 'static>(value: T) -> (ReadSignal<T>, WriteSignal<T>) {
     let value: Rc<RefCell<dyn Any>> = Rc::new(RefCell::new(value));
     let id = runtime::with(|runtime| runtime.insert_signal(value));
-    let ty = PhantomData;
-    (ReadSignal { id, ty }, WriteSignal { id, ty })
+    pair(id)
+}
+
+pub(crate) fn signal_in_owner<T: 'static>(
+    value: T,
+    owner: Option<Owner>,
+) -> (ReadSignal<T>, WriteSignal<T>) {
+    let value: Rc<RefCell<dyn Any>> = Rc::new(RefCell::new(value));
+    let id = runtime::with(|runtime| runtime.insert_signal_in(value, owner));
+    pair(id)
+}
+
+pub(crate) fn pair<T>(id: Id) -> (ReadSignal<T>, WriteSignal<T>) {
+    (
+        ReadSignal {
+            id,
+            ty: PhantomData,
+            not_send_sync: PhantomData,
+        },
+        WriteSignal {
+            id,
+            ty: PhantomData,
+            not_send_sync: PhantomData,
+        },
+    )
 }
 
 fn value_of(id: Id, track: bool) -> Rc<RefCell<dyn Any>> {
@@ -107,15 +156,7 @@ impl<T: 'static> WriteSignal<T> {
                 .downcast_mut::<T>()
                 .expect("a signal keeps the type it was made with"));
         }
-        let subscribers = runtime::with(|runtime| {
-            runtime
-                .signals
-                .get(&self.id)
-                .map(|slot| slot.subscribers.clone())
-                .unwrap_or_default()
-        });
-        for subscriber in subscribers {
-            effect::run(subscriber);
-        }
+        runtime::with(|runtime| runtime.enqueue_subscribers(self.id));
+        batch::flush();
     }
 }

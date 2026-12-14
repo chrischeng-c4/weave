@@ -1,6 +1,7 @@
 //! The bridge in a `surface_app::Runtime`, which needs no window.
 
 mod hooks;
+mod latest;
 mod notify;
 mod state;
 mod testing;
@@ -110,7 +111,11 @@ fn several_writes_in_one_action_rebuild_once() {
     runtime.activate("both").unwrap();
 
     assert_eq!(builds.get(), 2, "one rebuild for three writes");
-    assert_eq!(effects.get(), 4, "effects run at each write");
+    assert_eq!(
+        effects.get(),
+        2,
+        "writes in one action are batched into one effect run"
+    );
     assert_eq!(shown(&runtime), "2 3");
 }
 
@@ -322,4 +327,91 @@ fn many_values_of_one_task_give_one_rebuild_per_wake() {
 
     assert_eq!(shown(&runtime), "6");
     assert_eq!(builds.get(), 2);
+}
+
+#[test]
+fn many_values_in_one_wake_run_effects_once() {
+    let effects = Count::default();
+    let ran = effects.clone();
+    let (app, sender) = WeaveApp::with_state(
+        || {},
+        move |cx| {
+            let (total, set_total) = signal(0u32);
+            effect(move || {
+                total.get();
+                ran.add();
+            });
+            let sender = cx.sender(move |value: u32| set_total.update(|t| *t += value));
+            (sender, move || window([label(total.get().to_string())]))
+        },
+    );
+    let mut runtime = Runtime::new(app).unwrap();
+    assert_eq!(effects.get(), 1);
+
+    thread::spawn(move || (1..=5).for_each(|v| assert!(sender.send(v))))
+        .join()
+        .unwrap();
+    runtime.wake().unwrap();
+
+    assert_eq!(shown(&runtime), "15");
+    assert_eq!(
+        effects.get(),
+        2,
+        "draining five messages in one wake runs effects once"
+    );
+}
+
+#[test]
+fn consecutive_refused_views_keep_the_active_scope_alive() {
+    let cleaned = Count::default();
+    let cleaned_in_view = cleaned.clone();
+    let local_clicks = Count::default();
+    let clicked = local_clicks.clone();
+    let app = WeaveApp::new(
+        || {},
+        move |_| {
+            let (broken, set_broken) = signal(false);
+            move || {
+                let (local, set_local) = signal(0u32);
+                let cleaned = cleaned_in_view.clone();
+                on_cleanup(move || cleaned.add());
+                let clicked = clicked.clone();
+                let mut children = vec![
+                    button("break", action(move || set_broken.set(true))),
+                    button("fix", action(move || set_broken.set(false))),
+                    button(
+                        "local",
+                        action(move || {
+                            set_local.set(local.get_untracked() + 1);
+                            clicked.add();
+                        }),
+                    ),
+                ];
+                if broken.get() {
+                    children.push(button("break", action(|| {})));
+                }
+                window(children)
+            }
+        },
+    );
+    let mut runtime = Runtime::new(app).unwrap();
+    // First refused view.
+    assert!(runtime.activate("break").is_err(), "duplicate ID");
+
+    // Four more consecutive refused views triggered from the still-installed
+    // initial view's action using a signal created in that initial view's scope.
+    for expected in 1..=4 {
+        assert!(runtime.activate("local").is_err());
+        assert_eq!(local_clicks.get(), expected);
+    }
+    // Refused candidates before the latest one were disposed; the active scope stayed alive.
+    assert_eq!(cleaned.get(), 4);
+
+    // Recovering installs a new valid view and cleans up the last refused scope.
+    runtime.activate("fix").unwrap();
+    assert_eq!(cleaned.get(), 5);
+
+    // One more accepted rebuild disposes the original installed view's scope.
+    runtime.activate("local").unwrap();
+    assert_eq!(cleaned.get(), 6);
 }

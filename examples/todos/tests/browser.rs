@@ -39,15 +39,13 @@ async fn expect_added(page: &Page) {
     .await;
 }
 
-/// The page shows the error, and it came with the status 422.
+/// The page shows the error and the list stays empty.
 async fn expect_refused(page: &Page, problem: &str) {
     page.wait_for(
         "the error text",
         &format!("document.querySelector('.problem')?.textContent === '{problem}'"),
     )
     .await;
-    page.ensure(page.status() == Some(422), "the status 422")
-        .await;
     page.expect("an empty list", "!document.querySelector('li')")
         .await;
 }
@@ -72,16 +70,23 @@ async fn an_added_item_shows_with_the_notice_one_time() {
 #[ignore = "needs Chromium"]
 async fn an_item_of_only_spaces_is_refused() {
     let (_server, page) = todos().await;
+    page.mark_window().await;
     add(&page, "   ").await;
     expect_refused(&page, "Type an item first.").await;
     page.expect("an empty field", &format!("{TYPED} === ''"))
         .await;
+    page.ensure(
+        page.window_is_marked().await,
+        "422 validation updates in place without reloading",
+    )
+    .await;
 }
 
 #[tokio::test]
 #[ignore = "needs Chromium"]
 async fn a_refused_item_stays_in_the_field() {
     let (_server, page) = todos().await;
+    page.mark_window().await;
     // The browser stops at `maxlength`, so the test removes it to reach the
     // check of the server.
     page.eval("document.querySelector('input[name=item]').removeAttribute('maxlength')")
@@ -91,6 +96,11 @@ async fn a_refused_item_stays_in_the_field() {
     expect_refused(&page, "The item is too long.").await;
     page.expect("the typed text", &format!("{TYPED} === '{long}'"))
         .await;
+    page.ensure(
+        page.window_is_marked().await,
+        "422 validation updates in place without reloading",
+    )
+    .await;
 }
 
 #[tokio::test]
@@ -99,8 +109,26 @@ async fn the_form_works_without_javascript() {
     let (server, page) = start().await;
     page.disable_javascript().await;
     page.goto(&server.url("/")).await;
+    page.mark_window().await;
     add(&page, "Milk").await;
     expect_added(&page).await;
+    page.ensure(
+        !page.window_is_marked().await,
+        "a full page load when JavaScript is off",
+    )
+    .await;
+}
+
+#[tokio::test]
+#[ignore = "needs Chromium"]
+async fn a_refused_item_has_status_422_without_javascript() {
+    let (server, page) = start().await;
+    page.disable_javascript().await;
+    page.goto(&server.url("/")).await;
+    add(&page, "   ").await;
+    expect_refused(&page, "Type an item first.").await;
+    page.ensure(page.status() == Some(422), "the status 422")
+        .await;
 }
 
 #[tokio::test]
@@ -126,11 +154,29 @@ async fn the_policy_blocks_nothing_of_the_page() {
 
 #[tokio::test]
 #[ignore = "needs Chromium"]
-async fn a_post_is_a_full_page_load() {
+async fn a_post_updates_the_page_without_a_full_reload() {
     let (_server, page) = todos().await;
+    let initial_documents = page
+        .requests()
+        .into_iter()
+        .filter(|request| request.kind == "Document")
+        .count();
     page.mark_window().await;
     add(&page, "Milk").await;
     expect_added(&page).await;
-    page.ensure(!page.window_is_marked().await, "a new page")
-        .await;
+    page.ensure(
+        page.window_is_marked().await,
+        "window stays marked (no full page load)",
+    )
+    .await;
+    let final_documents = page
+        .requests()
+        .into_iter()
+        .filter(|request| request.kind == "Document")
+        .count();
+    page.ensure(
+        final_documents == initial_documents,
+        "no new Document navigation request",
+    )
+    .await;
 }

@@ -53,14 +53,15 @@
 //!
 //! # What it does not do
 //!
-//! - It does not route a key press in the order of the host. `Runtime::key`
-//!   and `Runtime::shortcut` are separate calls here.
 //! - It does not hold a wake for a frame. With
 //!   [`crate::Setup::wake_on_redraw`] the host runs a held wake just before it
 //!   draws, or, while the window cannot draw, at most about 60 times a second;
 //!   the harness always runs it at once, and then draws. So the app
 //!   sees the same wake, but input cannot come before a held one.
 //!   `Application::wake_is_urgent` is not read.
+//! - [`Harness::key_stroke`] routes a key press in the order of the host,
+//!   returning the [`surface_app::KeyOutcome`] for the caller to dispatch or
+//!   handle clipboard actions.
 //! - It does not set a clock with `Runtime::set_time`, so it is no test of an
 //!   animation.
 //! - It does not close: read `Runtime::take_close` after an action that closes
@@ -74,7 +75,7 @@ use std::sync::mpsc::{self, Receiver};
 use std::time::{Duration, Instant};
 
 use surface::{ExtendedDisplayList, TextMeasurer};
-use surface_app::Runtime;
+use surface_app::{Key, KeyOutcome, KeyStroke, Runtime};
 
 use crate::app::WeaveApp;
 
@@ -184,6 +185,27 @@ impl Harness {
     /// The runtime, for `key`, `shortcut`, `dispatch`, `activate` and the rest.
     pub fn runtime_mut(&mut self) -> &mut Runtime<WeaveApp> {
         &mut self.runtime
+    }
+
+    /// Routes one key press in the order of the native host, wrapping
+    /// `Runtime::key_stroke`.
+    ///
+    /// Pass `ascii` when testing a Control, Command, or Option-as-Meta chord
+    /// whose logical key is non-ASCII or unidentified, supplying the
+    /// corresponding character on an ASCII-capable layout.
+    ///
+    /// # Panics
+    ///
+    /// When the view after handling the key press is refused.
+    #[track_caller]
+    pub fn key_stroke(&mut self, stroke: &KeyStroke, ascii: Option<&str>) -> KeyOutcome {
+        match self
+            .runtime
+            .key_stroke(stroke, || ascii.map(|text| Key::Character(text.to_owned())))
+        {
+            Ok(outcome) => outcome,
+            Err(error) => panic!("the view after a key stroke is refused: {error}"),
+        }
     }
 
     /// Draws a frame, and more while the runtime asks for one, as the host

@@ -2,6 +2,7 @@
 
 use std::borrow::Cow;
 
+use crate::control::{ForView, ShowView};
 use crate::event::Event;
 use crate::into_view::{IntoAttr, IntoView};
 use crate::island::Island;
@@ -38,6 +39,10 @@ pub enum View {
     Island(Island),
     /// Nodes for the `<head>` of the document. [`crate::Head`] makes it.
     Head(Vec<View>),
+    /// Reactive conditional rendering. [`crate::Show`] makes it.
+    Show(ShowView),
+    /// Keyed reactive list rendering. [`crate::For`] makes it.
+    For(ForView),
 }
 
 /// The value of an attribute.

@@ -51,6 +51,18 @@ fn take(view: &mut View, found: &mut Vec<View>) {
                 take(child, found);
             }
         }
+        #[cfg(not(target_arch = "wasm32"))]
+        View::Show(show) => {
+            take(&mut show.body, found);
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        View::For(list) => {
+            for (_, child) in &mut list.items {
+                take(child, found);
+            }
+        }
+        #[cfg(target_arch = "wasm32")]
+        View::Show(_) | View::For(_) => {}
         View::Empty | View::Text(_) | View::Dynamic(_) | View::Island(_) => {}
     }
 }

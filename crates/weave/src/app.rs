@@ -18,19 +18,21 @@ use axum::http::header::{
 use axum::http::{Extensions, HeaderMap, HeaderName, HeaderValue, Method, StatusCode, Uri};
 use axum::middleware::map_response;
 use axum::response::{Html, IntoResponse, Response};
-use axum::routing::get;
+use axum::routing::{get, post};
 use futures_util::FutureExt;
 use tokio::time::Instant;
 use tower_http::compression::CompressionLayer;
-use weave_view::View;
+use weave_view::{View, el};
 
 use crate::assets;
+use crate::base_path;
 use crate::dev;
 use crate::document::{self, Document};
 use crate::metadata::Metadata;
 use crate::page::{Outcome, PageRequest, PageResult};
 use crate::redirect;
 use crate::security::Security;
+use crate::server_fn::{ServerFnError, ServerFnHandler, ServerFnRoute};
 use crate::site::Site;
 
 type PageFuture = Pin<Box<dyn Future<Output = PageResult> + Send>>;
@@ -59,12 +61,16 @@ struct Route {
 /// HTTP service with [`App::into_router`] or run it with [`crate::serve`].
 pub struct App {
     routes: Vec<Route>,
+    server_fns: Vec<ServerFnRoute>,
     layout: Option<Layout>,
     not_found: Option<Handler>,
     error: Option<Handler>,
     package: Option<String>,
     package_dir: PathBuf,
     public_dir: PathBuf,
+    base_path: String,
+    nest_base_path: bool,
+    enhance_forms: bool,
     dev: Option<String>,
     extra: Option<Router>,
     compression: bool,
@@ -89,6 +95,8 @@ struct Shared {
     error: Option<Handler>,
     package: Option<String>,
     public_dir: PathBuf,
+    base_path: String,
+    enhance_forms: bool,
     dev: Option<String>,
     site: Option<Site>,
     security: Arc<Security>,
@@ -108,12 +116,16 @@ impl App {
     pub fn new() -> Self {
         Self {
             routes: Vec::new(),
+            server_fns: Vec::new(),
             layout: None,
             not_found: None,
             error: None,
             package: None,
             package_dir: folder("WEAVE_PKG_DIR", "pkg"),
             public_dir: folder("WEAVE_PUBLIC_DIR", "public"),
+            base_path: String::new(),
+            nest_base_path: false,
+            enhance_forms: true,
             dev: None,
             extra: None,
             compression: true,
@@ -374,6 +386,55 @@ impl App {
         self
     }
 
+    /// Sets the external URL prefix for an app behind a reverse proxy that
+    /// strips the prefix before forwarding (for example GKE `HTTPRoute` with
+    /// `ReplacePrefixMatch: /`).
+    ///
+    /// Normalizes `prefix` to `""` or `"/prefix"` without a trailing slash.
+    /// Server routes remain mounted at `/`, while emitted browser asset paths,
+    /// dev reload event stream URLs, server function URLs (via
+    /// `<meta name="weave-base-path">`), [`PageRequest::href`], and
+    /// [`PageResult::Redirect`] all include the prefix.
+    #[must_use]
+    pub fn base_path(mut self, prefix: &str) -> Self {
+        self.base_path = base_path::normalize(prefix);
+        self.nest_base_path = false;
+        self
+    }
+
+    /// Sets the URL prefix like [`App::base_path`] AND nests the axum router
+    /// under that prefix so the app serves routes directly at `prefix/...`
+    /// without a reverse proxy (useful for local testing).
+    #[must_use]
+    pub fn base_path_nested(mut self, prefix: &str) -> Self {
+        self.base_path = base_path::normalize(prefix);
+        self.nest_base_path = true;
+        self
+    }
+
+    /// Registers a `#[server]` function route on the app.
+    ///
+    /// The generated `app()` function registers discovered `#[server]`
+    /// functions automatically so they run inside [`App::middleware`] and
+    /// [`Security`] layers.
+    #[must_use]
+    pub fn server_fn(mut self, route: ServerFnRoute) -> Self {
+        self.server_fns.push(route);
+        self
+    }
+
+    /// Turns progressive enhancement for `<form method="post">` elements on or
+    /// off. It is on by default: when a page contains a standard POST form,
+    /// weave emits a small inline script (automatically hashed in CSP) that
+    /// submits the form via `fetch` without a full page reload when JavaScript
+    /// is enabled, while standard HTML submission continues to work with
+    /// JavaScript disabled.
+    #[must_use]
+    pub fn enhance_forms(mut self, on: bool) -> Self {
+        self.enhance_forms = on;
+        self
+    }
+
     /// Turns on the development mode. Every page gets a small script. The
     /// script loads the page again when the server starts again with another
     /// `build`. `weave dev` sets `WEAVE_DEV_BUILD`, and [`crate::serve`] reads
@@ -393,7 +454,7 @@ impl App {
         let files = self.site.as_ref().map(|site| {
             let pages = self.routes.iter().map(|route| &route.path);
             let pages = pages.filter(|path| !path.contains('{')).cloned().collect();
-            site.router(pages, self.timeout)
+            site.router(pages, self.timeout, &self.base_path)
         });
         let security = Arc::new(self.security);
         let shared = Arc::new(Shared {
@@ -402,6 +463,8 @@ impl App {
             error: self.error,
             package: self.package,
             public_dir: self.public_dir,
+            base_path: self.base_path.clone(),
+            enhance_forms: self.enhance_forms,
             dev: self.dev.clone(),
             site: self.site,
             security: Arc::clone(&security),
@@ -412,6 +475,24 @@ impl App {
         let mut router = Router::new();
         if let Some(build) = self.dev {
             router = router.route(dev::EVENTS, get(move || async move { dev::events(&build) }));
+        }
+        for ServerFnRoute { path, handler } in self.server_fns {
+            let shared = Arc::clone(&shared);
+            router = router.route(
+                path,
+                post(
+                    move |Query(query): Query<HashMap<String, String>>,
+                          uri: Uri,
+                          headers: HeaderMap,
+                          request: Request| {
+                        let (handler, shared) = (Arc::clone(&handler), Arc::clone(&shared));
+                        async move {
+                            respond_server_fn(&handler, &shared, &uri, query, headers, request)
+                                .await
+                        }
+                    },
+                ),
+            );
         }
         for Route {
             path,
@@ -518,6 +599,9 @@ impl App {
         for wrap in self.middleware {
             router = wrap(router);
         }
+        if self.nest_base_path && !self.base_path.is_empty() {
+            router = Router::new().nest_service(&self.base_path, router);
+        }
         if hidden {
             router = router.layer(map_response(noindex));
         }
@@ -548,6 +632,7 @@ fn page_request(
 ) -> PageRequest {
     PageRequest {
         path: uri.path().to_owned(),
+        base_path: shared.base_path.clone(),
         params,
         query,
         headers,
@@ -592,6 +677,119 @@ fn is_form(headers: &HeaderMap) -> bool {
             kind.trim()
                 .eq_ignore_ascii_case("application/x-www-form-urlencoded")
         })
+}
+
+/// Whether the `content-type` is JSON: the type, without its parameters.
+fn is_json(headers: &HeaderMap) -> bool {
+    headers
+        .get(CONTENT_TYPE)
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| value.split(';').next())
+        .is_some_and(|kind| kind.trim().eq_ignore_ascii_case("application/json"))
+}
+
+fn json_error(error: ServerFnError) -> Response {
+    let status = StatusCode::from_u16(error.status()).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
+    let body = serde_json::to_vec(&error)
+        .unwrap_or_else(|_| b"{\"status\":500,\"message\":\"internal server error\"}".to_vec());
+    (
+        status,
+        [
+            (CONTENT_TYPE, HeaderValue::from_static("application/json")),
+            (CACHE_CONTROL, HeaderValue::from_static("no-store")),
+        ],
+        body,
+    )
+        .into_response()
+}
+
+/// Handles a `POST /_weave/fn/<name>` server function invocation.
+async fn respond_server_fn(
+    handler: &ServerFnHandler,
+    shared: &Shared,
+    uri: &Uri,
+    query: HashMap<String, String>,
+    headers: HeaderMap,
+    request: Request,
+) -> Response {
+    let deadline = deadline(shared.timeout);
+    let site = shared.site.as_ref().map(Site::origin);
+    if let Err(reason) = shared.security.check_origin(&headers, uri, site) {
+        eprintln!(
+            "weave: {}: the server function call is refused: {reason}",
+            uri.path()
+        );
+        return json_error(ServerFnError::forbidden(
+            "this request does not come from this site",
+        ));
+    }
+    if !is_json(&headers) {
+        return json_error(ServerFnError::with_status(
+            415,
+            "the body must be application/json",
+        ));
+    }
+    let (parts, body) = request.into_parts();
+    let read = to_bytes(body, shared.body_limit);
+    let bytes = match deadline {
+        Some(deadline) => match tokio::time::timeout_at(deadline, read).await {
+            Ok(result) => result,
+            Err(_) => {
+                return json_error(ServerFnError::with_status(408, "the body came too slowly"));
+            }
+        },
+        None => read.await,
+    };
+    let bytes = match bytes {
+        Ok(bytes) => bytes,
+        Err(error) => {
+            return if too_large(&error) {
+                json_error(ServerFnError::with_status(413, "the body is too large"))
+            } else {
+                json_error(ServerFnError::bad_request("the body cannot be read"))
+            };
+        }
+    };
+    let page_req = page_request(
+        uri,
+        HashMap::new(),
+        query,
+        headers,
+        shared,
+        parts.extensions,
+        Vec::new(),
+    );
+    let fut =
+        AssertUnwindSafe(async move { handler(page_req, bytes.to_vec()).await }).catch_unwind();
+    let done = match deadline {
+        Some(deadline) => tokio::time::timeout_at(deadline, fut).await,
+        None => Ok(fut.await),
+    };
+    match done {
+        Ok(Ok(Ok(payload))) => (
+            StatusCode::OK,
+            [
+                (CONTENT_TYPE, HeaderValue::from_static("application/json")),
+                (CACHE_CONTROL, HeaderValue::from_static("no-store")),
+            ],
+            payload,
+        )
+            .into_response(),
+        Ok(Ok(Err(error))) => json_error(error),
+        Ok(Err(_)) => {
+            eprintln!("weave: {}: the server function panicked", uri.path());
+            json_error(ServerFnError::new("internal server error"))
+        }
+        Err(_) => {
+            eprintln!(
+                "weave: {}: the server function did not finish in time",
+                uri.path()
+            );
+            json_error(ServerFnError::new(
+                "the server function did not finish in time",
+            ))
+        }
+    }
 }
 
 /// Checks a form post and reads its body, before the action runs. The error
@@ -710,15 +908,29 @@ fn html(
         steps.push(weave_view::take_head(&mut view));
     }
     let mut head: Vec<View> = steps.into_iter().rev().flatten().collect();
+    if !shared.base_path.is_empty() {
+        head.push(
+            el("meta")
+                .attr("name", "weave-base-path")
+                .attr("content", shared.base_path.clone())
+                .into(),
+        );
+    }
     if let Some(meta) = meta {
-        head.extend(meta.head(shared.site.as_ref(), path));
+        head.extend(meta.head(shared.site.as_ref(), &shared.base_path, path));
     }
     head.extend(page);
     let rendered = weave_view::render_with_head(view, head);
     if meta.is_some() && !rendered.html.contains("</head>") {
         eprintln!("weave: {path}: the document has no <head>, so the metadata is not written");
     }
-    document::page(rendered, shared.package.as_deref(), shared.dev.as_deref())
+    document::page(
+        rendered,
+        shared.package.as_deref(),
+        shared.dev.as_deref(),
+        &shared.base_path,
+        shared.enhance_forms,
+    )
 }
 
 /// The response for a document: its content security policy, then the headers
@@ -779,7 +991,7 @@ async fn respond(
                 return failed(again, error, shared, deadline).await;
             }
             // A browser sends the post again after 308, so an action never gives it.
-            match redirect::response(&target, external, permanent && !action) {
+            match redirect::response(&target, external, permanent && !action, &shared.base_path) {
                 Ok(response) => with(response, &headers),
                 Err(error) => failed(again, &error, shared, deadline).await,
             }
@@ -845,7 +1057,11 @@ async fn not_found(request: PageRequest, shared: &Shared, deadline: Option<Insta
     match special(page, request, status, shared, deadline).await {
         Some(page) => page,
         None => {
-            let page = document::plain(document::NOT_FOUND, shared.dev.as_deref());
+            let page = document::plain(
+                document::NOT_FOUND,
+                shared.dev.as_deref(),
+                &shared.base_path,
+            );
             answer(status, page, &HeaderMap::new(), shared)
         }
     }
@@ -865,7 +1081,7 @@ async fn failed(
     match special(page, request, status, shared, deadline).await {
         Some(page) => page,
         None => {
-            let page = document::plain(document::ERROR, shared.dev.as_deref());
+            let page = document::plain(document::ERROR, shared.dev.as_deref(), &shared.base_path);
             answer(status, page, &HeaderMap::new(), shared)
         }
     }

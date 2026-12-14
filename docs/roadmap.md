@@ -49,35 +49,38 @@ Notes:
 
 ## v0.3: data and forms
 
-Status: the first half is done: app state, middleware, cookies, form actions and the check of the origin, with the example `todos`. Server functions and the form without a full page load are still to do.
+Status: done (`App::state`, `App::middleware`, `Cookie`, form actions, origin checks, `#[server]` functions, progressive form enhancement, and `App::base_path` / `App::base_path_nested`).
 
 Scope:
 
 - App state that every page function can read, for example a database pool. Done.
-- Server functions: an island calls a Rust function that runs on the server.
-- Form actions: a form posts to a Rust function. It works without JavaScript. Done: see [ADR 0006](adr/0006-forms-and-origin-check.md).
-- Cookies and response headers from a page. Response headers are done ahead of the version, with `PageResult::header`. A page can send `set-cookie` with it. `Cookie` and `PageRequest::cookie` read and write them. Done.
+- Server functions: `#[server]` lets an island call a Rust function on the server over `POST {base_path}/_weave/fn/<name>` with JSON and origin checks. Done.
+- Form actions: a form posts to a Rust function. It works without JavaScript and enhances in place without a full reload when JavaScript is on (`App::enhance_forms`). Done: see [ADR 0006](adr/0006-forms-and-origin-check.md).
+- Cookies and response headers from a page. Done.
 - Middleware: `App::middleware`. Done.
+- Subpath deployment: `App::base_path` and `App::base_path_nested` with `PageRequest::base_path` and `PageRequest::href`. Done.
 
 Done when:
 
 - A todo example adds an item with JavaScript off. Done: `examples/todos`.
-- The same example adds an item without a full page load when JavaScript is on.
+- The same example adds an item without a full page load when JavaScript is on. Done: verified in headless Chromium in `examples/todos/tests/browser.rs`.
 
 ## v0.4: rendering, part one
 
+Status: done (`weave-reactive` `shared_signal`, `weave-view` `<Show>`, `<For>`, and cursor-based true hydration in `dom.rs`).
+
 Scope:
 
-- True hydration: an island keeps the DOM nodes that the server sent.
-- Reactive conditions and keyed lists.
-- State that islands share.
+- True hydration: an island keeps the DOM nodes that the server sent and attaches listeners and reactive anchors in place. Done.
+- Reactive conditions (`<Show>`, `show`) and keyed lists (`<For>`). Done.
+- State that islands share (`shared_signal`). Done.
 - Head management: a page sets its own `<title>` and `<meta>`. Done ahead of the version, with the component `Head`.
 - A DOM node hook (`on:mount`), `on_cleanup` and `Mounted::unmount` for islands. Done ahead of the version: see [ADR 0007](adr/0007-island-mount-hook.md).
 
 Done when:
 
-- After hydration, the DOM nodes of an island are the same nodes that the server sent. A test proves it.
-- An input keeps its focus and its text through hydration.
+- After hydration, the DOM nodes of an island are the same nodes that the server sent. A test proves it. Done.
+- An input keeps its focus and its text through hydration. Done.
 
 ## v0.5: rendering, part two
 
@@ -173,6 +176,7 @@ An integration is a crate of its own. The crate `weave` does not depend on it, a
 | Crate | State |
 |---|---|
 | `weave-firebase` | Done: the script for Google Analytics and App Check, the check of App Check tokens on axum routes, and the token for islands. Not done: replay protection, App Check for pages, Firebase Auth, Firestore and Firebase Hosting. The path with a real Firebase project has no automatic test. |
+| `weave-surface` | Done: `WeaveHost`, `to_view`, wrappers for all 11 Material 3 HTML component families, `base_path`-aware `<SurfaceStyles>`/`<SurfaceScripts>`/`theme_style`, and `ssr` `assets_router()` serving hashed CSS and Light-DOM Custom Elements JS under `/_surface/`. Demonstrated in `examples/surface-showcase` (`/feedback` acceptance page and `/console`). |
 
 ## From the "Not in the MVP" list
 
@@ -181,15 +185,15 @@ The list is in the [README](../README.md). This table gives the version of each 
 | Item | Version |
 |---|---|
 | Streaming SSR | v0.5 |
-| Server functions | v0.3 |
-| True hydration | v0.4 |
+| Server functions | Done in v0.3 |
+| True hydration | Done in v0.4 |
 | Hot reload and file watch | Done in v0.2: file watch and a full reload. Hot module replacement is after 1.0. |
 | Nested layouts | Done in v0.2 |
 | Catch-all routes | Done in v0.2 |
 | Static generation (SSG, ISR) | v0.6 for SSG. ISR is after 1.0. |
 | A CSS pipeline | v0.5 |
 | Static files of the app | Done in v0.2 |
-| State that islands share | v0.4 |
-| Form actions | v0.3 |
-| Middleware | v0.3 |
+| State that islands share | Done in v0.4 |
+| Form actions | Done in v0.3 (with progressive enhancement) |
+| Middleware | Done in v0.3 |
 | `weave upgrade` and `weave issue` | v1.0 |

@@ -39,14 +39,16 @@ impl<T: Send> Sender<T> {
     }
 }
 
-/// Delivers what is queued. It runs on the UI thread at each `wake`.
-pub(crate) type Pump = Box<dyn FnMut()>;
+/// Delivers what is queued. Runs on the UI thread at each `wake` and returns
+/// `true` if at least one value or notice was delivered.
+pub(crate) type Pump = Box<dyn FnMut() -> bool>;
 
 type Connect<T> = Box<dyn FnOnce(Box<dyn FnMut(T)>) -> Pump>;
 
-/// The UI side of a [`Sender`] or a [`crate::Notifier`] that has no receiver
-/// yet. Give it to [`crate::Setup::receive`]. When it is dropped, the sending
-/// side has nowhere to send.
+/// The UI side of a [`Sender`], a [`crate::LatestSender`] or a
+/// [`crate::Notifier`] that has no receiver yet. Give it to
+/// [`crate::Setup::receive`]. When it is dropped, the sending side has nowhere
+/// to send.
 #[must_use = "give it to `Setup::receive`, or nothing is delivered"]
 pub struct Inbox<T>(Connect<T>);
 
@@ -74,7 +76,11 @@ pub(crate) fn channel<T: Send + 'static>(wake: Wake) -> (Sender<T>, Inbox<T>) {
             // cannot hold the UI thread here: its later values come with the
             // next wake.
             let ready = std::mem::take(&mut *lock(&queue));
+            if ready.is_empty() {
+                return false;
+            }
             ready.into_iter().for_each(&mut receive);
+            true
         })
     });
     (sender, inbox)

@@ -4,14 +4,21 @@ use axum::http::header::LOCATION;
 use axum::http::{HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 
+use crate::base_path;
 use crate::url;
 
 /// The response for a redirect of a page. The error is a message for the log.
 ///
 /// A redirect of this site takes only a path. The target often holds text of
 /// the request, so a complete URL would let a link on this site send the
-/// reader to another site.
-pub(crate) fn response(target: &str, external: bool, permanent: bool) -> Result<Response, String> {
+/// reader to another site. When `base_path` is non-empty, site-internal
+/// redirects are prefixed with it.
+pub(crate) fn response(
+    target: &str,
+    external: bool,
+    permanent: bool,
+    prefix: &str,
+) -> Result<Response, String> {
     let (allowed, rule) = if external {
         (url::is_web(target), "an http or https URL")
     } else {
@@ -20,8 +27,13 @@ pub(crate) fn response(target: &str, external: bool, permanent: bool) -> Result<
             "a path on this site. For another site, use `PageResult::ExternalRedirect`",
         )
     };
+    let resolved = if external {
+        target.to_owned()
+    } else {
+        base_path::join(prefix, target)
+    };
     let location = allowed
-        .then(|| HeaderValue::try_from(url::encode(target)).ok())
+        .then(|| HeaderValue::try_from(url::encode(&resolved)).ok())
         .flatten()
         .ok_or_else(|| format!("the redirect target {target:?} is not {rule}"))?;
     let status = if permanent {

@@ -1,14 +1,22 @@
-//! Signals, effects and scopes.
+//! Signals, effects, memos, batching and scopes.
 //!
 //! The runtime is thread-local. A signal is a small `Copy` handle to a value in
-//! that runtime. An effect is a function that runs again when a signal it read
-//! changes. A scope owns the signals and effects made inside it.
+//! that runtime (neither `Send` nor `Sync`). An effect is a function that runs
+//! again when a signal it read changes. A memo is a derived signal that only
+//! notifies readers when its value changes. A scope owns the signals, memos and
+//! effects made inside it.
 
+mod batch;
 mod effect;
+mod memo;
 mod runtime;
 mod scope;
+mod shared;
 mod signal;
 
+pub use batch::batch;
 pub use effect::{effect, on_cleanup, untrack};
+pub use memo::memo;
 pub use scope::{Scope, scope};
+pub use shared::{reset_shared_signals, shared_signal, with_shared_scope};
 pub use signal::{ReadSignal, WriteSignal, signal};

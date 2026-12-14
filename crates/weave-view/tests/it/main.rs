@@ -1,8 +1,12 @@
 //! Tests of the server renderer.
 
+use std::cell::Cell;
+use std::rc::Rc;
+
 use serde::{Deserialize, Serialize};
 use weave_view::{
-    Head, HeadProps, IntoView, View, el, island, island_from_json, render, render_with_head,
+    For, ForProps, Head, HeadProps, IntoView, Show, ShowProps, View, el, island, island_from_json,
+    render, render_with_head, show,
 };
 
 fn html(view: impl IntoView) -> String {
@@ -301,5 +305,233 @@ fn a_leading_crlf_or_cr_in_textarea_is_kept() {
         html(view),
         "<div><textarea>\n\r\nline</textarea><textarea>\n\rline</textarea>\
          <pre>\n\r\nline</pre></div>"
+    );
+}
+
+#[test]
+fn view_remains_send_on_server() {
+    fn assert_send<T: Send>() {}
+    assert_send::<View>();
+}
+
+#[test]
+fn show_renders_then_or_fallback_with_comment_markers() {
+    let (open, set_open) = weave_reactive::signal(true);
+    let fallback_runs = Rc::new(Cell::new(0_u32));
+    let fb_seen = Rc::clone(&fallback_runs);
+
+    // Mimics `view!` macro expansion (`Into::into(...)` for props, `View::Fragment` for children).
+    let view_true = Show(ShowProps {
+        when: ::core::convert::Into::into(move || open.get()),
+        fallback: ::core::convert::Into::into(move || {
+            fb_seen.set(fb_seen.get() + 1);
+            el("p").child("off")
+        }),
+        children: View::Fragment(vec![el("p").child("on").into_view()]),
+    });
+    assert_eq!(html(view_true), "<!--weave:s--><p>on</p><!--/weave:s-->");
+    assert_eq!(
+        fallback_runs.get(),
+        0,
+        "fallback factory is not called when `when` is true"
+    );
+
+    set_open.set(false);
+    let fb_seen = Rc::clone(&fallback_runs);
+    let view_false = Show(ShowProps {
+        when: ::core::convert::Into::into(open),
+        fallback: ::core::convert::Into::into(move || {
+            fb_seen.set(fb_seen.get() + 1);
+            el("p").child("off")
+        }),
+        children: View::Fragment(vec![el("p").child("on").into_view()]),
+    });
+    assert_eq!(html(view_false), "<!--weave:s--><p>off</p><!--/weave:s-->");
+    assert_eq!(fallback_runs.get(), 1);
+
+    // Empty `()` fallback.
+    let view_empty = Show(ShowProps {
+        when: ::core::convert::Into::into(false),
+        fallback: ::core::convert::Into::into(()),
+        children: el("p").child("hidden").into_view(),
+    });
+    assert_eq!(html(view_empty), "<!--weave:s--><!--/weave:s-->");
+}
+
+#[test]
+fn show_helper_only_evaluates_active_branch() {
+    let then_runs = Rc::new(Cell::new(0_u32));
+    let fall_runs = Rc::new(Cell::new(0_u32));
+
+    let t = Rc::clone(&then_runs);
+    let f = Rc::clone(&fall_runs);
+    let view = show(
+        false,
+        move || {
+            t.set(t.get() + 1);
+            el("b").child("yes")
+        },
+        move || {
+            f.set(f.get() + 1);
+            el("i").child("no")
+        },
+    );
+    assert_eq!(html(view), "<!--weave:s--><i>no</i><!--/weave:s-->");
+    assert_eq!(then_runs.get(), 0);
+    assert_eq!(fall_runs.get(), 1);
+}
+
+#[test]
+fn nested_show_emits_balanced_comment_markers() {
+    let view = Show(ShowProps {
+        when: true.into(),
+        fallback: ().into(),
+        children: Show(ShowProps {
+            when: false.into(),
+            fallback: el("span").child("inner-fallback").into(),
+            children: el("span").child("inner-then").into_view(),
+        }),
+    });
+    assert_eq!(
+        html(view),
+        "<!--weave:s--><!--weave:s--><span>inner-fallback</span><!--/weave:s--><!--/weave:s-->"
+    );
+}
+
+#[test]
+fn for_renders_keyed_items_with_comment_markers() {
+    #[derive(Clone)]
+    struct Item {
+        id: u32,
+        name: &'static str,
+    }
+    let (items, set_items) =
+        weave_reactive::signal(vec![Item { id: 1, name: "a" }, Item { id: 2, name: "b" }]);
+
+    // Mimics `view!` macro expansion (`Into::into(...)` for each prop).
+    let view = el("ul").child(For(ForProps {
+        each: ::core::convert::Into::into(move || items.get()),
+        key: ::core::convert::Into::into(|item: &Item| item.id),
+        children: ::core::convert::Into::into(|item: Item| el("li").child(item.name)),
+    }));
+    assert_eq!(
+        html(view),
+        "<ul><!--weave:f--><!--weave:k:1--><li>a</li><!--/weave:k-->\
+         <!--weave:k:2--><li>b</li><!--/weave:k--><!--/weave:f--></ul>"
+    );
+
+    // Direct `ReadSignal<Vec<T>>` and empty list.
+    set_items.set(Vec::new());
+    let empty_view = el("ul").child(For(ForProps {
+        each: ::core::convert::Into::into(items),
+        key: ::core::convert::Into::into(|item: &Item| item.id),
+        children: ::core::convert::Into::into(|item: Item| el("li").child(item.name)),
+    }));
+    assert_eq!(html(empty_view), "<ul><!--weave:f--><!--/weave:f--></ul>");
+}
+
+#[test]
+fn for_escapes_comment_breaking_characters_in_keys() {
+    let view = For(ForProps {
+        each: (|| vec!["a--b-->c", "a%2Db", "a-b"]).into(),
+        key: (|s: &&'static str| *s).into(),
+        children: (|s: &'static str| el("span").child(s)).into(),
+    });
+    let out = html(view);
+    assert_eq!(
+        out,
+        "<!--weave:f-->\
+         <!--weave:k:a%2D%2Db%2D%2D%3Ec--><span>a--b--&gt;c</span><!--/weave:k-->\
+         <!--weave:k:a%252Db--><span>a%2Db</span><!--/weave:k-->\
+         <!--weave:k:a%2Db--><span>a-b</span><!--/weave:k-->\
+         <!--/weave:f-->"
+    );
+}
+
+#[test]
+fn island_emits_text_boundary_markers_only_between_adjacent_text_nodes() {
+    #[derive(Serialize, Deserialize)]
+    struct CounterProps {
+        initial: i32,
+    }
+    fn counter_island(props: CounterProps) -> View {
+        let (count, _) = weave_reactive::signal(props.initial);
+        let (empty, _) = weave_reactive::signal(String::new());
+        el("div")
+            .child(el("button").child("Count: ").child(count))
+            .child(el("p").child(empty).child("after"))
+            .child(el("textarea").child("a").child("b"))
+            .into_view()
+    }
+    let rendered = render(island(
+        "Counter",
+        CounterProps { initial: 5 },
+        counter_island,
+    ));
+    assert_eq!(rendered.islands, 1);
+    assert_eq!(
+        rendered.html,
+        "<weave-island style=\"display:contents\" data-name=\"Counter\" data-props=\"{&quot;initial&quot;:5}\">\
+         <div><button>Count: <!--weave:t-->5</button><p><!--weave:t-->after</p><textarea>ab</textarea></div>\
+         </weave-island>"
+    );
+}
+
+#[test]
+fn islands_in_same_render_share_shared_signal_and_separate_renders_are_isolated() {
+    #[derive(Serialize, Deserialize)]
+    struct EmptyProps {}
+
+    fn writer_island(_: EmptyProps) -> View {
+        let (msg, set_msg) = weave_reactive::shared_signal("banner", || String::from("initial"));
+        set_msg.set(String::from("updated-by-a"));
+        el("p").child(msg).into_view()
+    }
+
+    fn reader_island(_: EmptyProps) -> View {
+        let (msg, _) = weave_reactive::shared_signal("banner", || String::from("initial"));
+        el("span").child(msg).into_view()
+    }
+
+    // Request 1: Writer then Reader on the same page share state.
+    let page1 = el("div")
+        .child(island("Writer", EmptyProps {}, writer_island))
+        .child(island("Reader", EmptyProps {}, reader_island));
+    let out1 = render(page1.into_view());
+    assert_eq!(out1.islands, 2);
+    assert!(out1.html.contains("<p>updated-by-a</p>"), "{}", out1.html);
+    assert!(
+        out1.html.contains("<span>updated-by-a</span>"),
+        "{}",
+        out1.html
+    );
+
+    // Request 2: Reader alone starts fresh (no cross-request leak).
+    let page2 = el("div").child(island("Reader", EmptyProps {}, reader_island));
+    let out2 = render(page2.into_view());
+    assert_eq!(out2.islands, 1);
+    assert!(out2.html.contains("<span>initial</span>"), "{}", out2.html);
+}
+
+#[test]
+fn nested_island_renders_inline_without_nested_weave_island_wrapper() {
+    #[derive(Serialize, Deserialize)]
+    struct EmptyProps {}
+
+    fn inner(_: EmptyProps) -> View {
+        el("em").child("inner").into_view()
+    }
+    fn outer(_: EmptyProps) -> View {
+        el("div")
+            .child(island("Inner", EmptyProps {}, inner))
+            .into_view()
+    }
+
+    let rendered = render(island("Outer", EmptyProps {}, outer));
+    assert_eq!(rendered.islands, 1);
+    assert_eq!(
+        rendered.html,
+        "<weave-island style=\"display:contents\" data-name=\"Outer\" data-props=\"{}\">\
+         <div><em>inner</em></div></weave-island>"
     );
 }

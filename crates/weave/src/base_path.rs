@@ -1,0 +1,66 @@
+//! Prefix path normalization and joining for apps served under a subpath.
+
+/// Normalizes a configured base path to either `""` or `"/prefix"` (no trailing slash).
+///
+/// # Panics
+///
+/// Panics if `raw` contains characters that cannot safely appear in an HTML
+/// attribute, JavaScript string literal, or HTTP `Location` path.
+pub(crate) fn normalize(raw: &str) -> String {
+    let trimmed = raw.trim().trim_matches('/');
+    if trimmed.is_empty() {
+        return String::new();
+    }
+    assert!(
+        !trimmed.contains(|c: char| {
+            c.is_ascii_control() || matches!(c, '\\' | '"' | '\'' | '<' | '>' | '?' | '#' | ' ')
+        }),
+        "weave: invalid base_path {raw:?}"
+    );
+    let segments: Vec<&str> = trimmed.split('/').filter(|s| !s.is_empty()).collect();
+    if segments.is_empty() {
+        String::new()
+    } else {
+        format!("/{}", segments.join("/"))
+    }
+}
+
+/// Prepends a normalized `base_path` (`""` or `"/prefix"`) to an app-relative path.
+///
+/// Paths that do not start with a single `/` (such as `https://...`, `//host/...`,
+/// `#anchor`, or `?query`) are returned unchanged.
+pub(crate) fn join(base_path: &str, path: &str) -> String {
+    if base_path.is_empty() || !path.starts_with('/') || path.starts_with("//") {
+        return path.to_owned();
+    }
+    format!("{base_path}{path}")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{join, normalize};
+
+    #[test]
+    fn normalizes_prefixes() {
+        assert_eq!(normalize(""), "");
+        assert_eq!(normalize("/"), "");
+        assert_eq!(normalize("///"), "");
+        assert_eq!(normalize("app"), "/app");
+        assert_eq!(normalize("/app"), "/app");
+        assert_eq!(normalize("/app/"), "/app");
+        assert_eq!(normalize("/a/b/"), "/a/b");
+        assert_eq!(normalize("  /spec-platform/  "), "/spec-platform");
+    }
+
+    #[test]
+    fn joins_paths() {
+        assert_eq!(join("", "/"), "/");
+        assert_eq!(join("", "/tasks"), "/tasks");
+        assert_eq!(join("/app", "/"), "/app/");
+        assert_eq!(join("/app", "/tasks"), "/app/tasks");
+        assert_eq!(join("/app", "/tasks?a=1#b"), "/app/tasks?a=1#b");
+        assert_eq!(join("/app", "https://example.com"), "https://example.com");
+        assert_eq!(join("/app", "//other.example/x"), "//other.example/x");
+        assert_eq!(join("/app", "#section"), "#section");
+    }
+}

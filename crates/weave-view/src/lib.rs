@@ -3,6 +3,7 @@
 //! A page or a component returns a [`View`]. On the server [`render`] writes
 //! it as HTML. In the browser `mount_islands` builds DOM nodes from it.
 
+mod control;
 #[cfg(target_arch = "wasm32")]
 mod dom;
 mod escape;
@@ -13,6 +14,10 @@ mod island;
 mod render;
 mod view;
 
+pub use control::{
+    Condition, For, ForChildren, ForEach, ForKey, ForProps, ForView, Show, ShowFallback, ShowProps,
+    ShowView, show,
+};
 #[cfg(target_arch = "wasm32")]
 pub use dom::{Mounted, mount, mount_islands, mount_islands_with_handles, mount_owned};
 pub use event::Event;

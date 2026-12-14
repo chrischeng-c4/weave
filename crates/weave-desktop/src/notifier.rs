@@ -45,6 +45,9 @@ pub(crate) fn channel(wake: Wake) -> (Notifier, Inbox<()>) {
             // during the run sets it again, for the next wake.
             if pending.swap(false, Ordering::AcqRel) {
                 receive(());
+                true
+            } else {
+                false
             }
         })
     });

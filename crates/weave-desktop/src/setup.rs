@@ -3,14 +3,15 @@
 use std::sync::Arc;
 
 use surface::CellGridFit;
-use surface_app::{CloseDecision, Queue, Shortcut};
+use surface_app::{Appearance, CloseDecision, DisplayContrast, Queue, Shortcut};
 
 use crate::app::Action;
+use crate::latest::{self, LatestSender};
+use crate::notifier::{self, Notifier};
+use crate::sender::{self, Inbox, Pump, Sender, Wake};
 
 /// The hook of [`Setup::cell_grid_fit_changed`].
 type CellGridHook = Box<dyn FnMut(&str, CellGridFit) -> bool>;
-use crate::notifier::{self, Notifier};
-use crate::sender::{self, Inbox, Pump, Sender, Wake};
 
 /// What the setup function of [`crate::WeaveApp::new`] can ask for.
 ///
@@ -34,6 +35,10 @@ pub(crate) struct Hooks {
     pub(crate) cell_grid_fit_changed: Option<CellGridHook>,
     pub(crate) close_requested: Option<Box<dyn FnMut() -> CloseDecision>>,
     pub(crate) shortcuts: Option<Box<dyn Fn() -> Vec<Shortcut<Action>>>>,
+    pub(crate) appearance_changed: Option<Box<dyn FnMut(Appearance) -> bool>>,
+    pub(crate) display_contrast_changed: Option<Box<dyn FnMut(DisplayContrast) -> bool>>,
+    pub(crate) text_scale_from: Option<Box<dyn Fn() -> f32>>,
+    pub(crate) cancel_transient: Option<Box<dyn FnMut() -> bool>>,
     pub(crate) wake_on_redraw: bool,
 }
 
@@ -58,8 +63,9 @@ impl Setup {
     ///
     /// `title` runs after `setup`, before the first view, and after each call of
     /// Surface that can change the state: an action, a `wake`, a viewport
-    /// change, a change of a cell grid's fit and a close request. It must only
-    /// read. It replaces an earlier [`Setup::title`].
+    /// change, a change of a cell grid's fit, an appearance or contrast change,
+    /// a transient cancel, and a close request. It must only read. It replaces
+    /// an earlier [`Setup::title`].
     ///
     /// The native host of Surface reads the title when it creates the window,
     /// and not again. So the window shows the title that the state gives before
@@ -142,6 +148,33 @@ impl Setup {
         self.hooks.close_requested = Some(Box::new(decide));
     }
 
+    /// Receives the window's light or dark appearance. Return true when the
+    /// view must be built again.
+    pub fn on_appearance_changed(&mut self, changed: impl FnMut(Appearance) -> bool + 'static) {
+        self.hooks.appearance_changed = Some(Box::new(changed));
+    }
+
+    /// Receives a host display-contrast preference. Return true when the view
+    /// must be built again.
+    pub fn on_display_contrast_changed(
+        &mut self,
+        changed: impl FnMut(DisplayContrast) -> bool + 'static,
+    ) {
+        self.hooks.display_contrast_changed = Some(Box::new(changed));
+    }
+
+    /// Supplies the text scale applied during layout, for example from a
+    /// signal. Without it, the text scale is `1.0`.
+    pub fn text_scale_from(&mut self, scale: impl Fn() -> f32 + 'static) {
+        self.hooks.text_scale_from = Some(Box::new(scale));
+    }
+
+    /// Handles Escape for transient application UI outside modal scopes.
+    /// Return true when the view must be built again.
+    pub fn on_cancel_transient(&mut self, cancel: impl FnMut() -> bool + 'static) {
+        self.hooks.cancel_transient = Some(Box::new(cancel));
+    }
+
     /// Holds each `wake` until the next frame is drawn, so a frequent wake
     /// does not run and rebuild the view more often than the window draws.
     ///
@@ -183,6 +216,22 @@ impl Setup {
         sender
     }
 
+    /// Makes a single-slot conflating channel from any thread to the UI thread.
+    ///
+    /// Calling [`LatestSender::send`] overwrites any unread value and wakes the
+    /// UI once. `handler` runs on the UI thread with the most recently sent
+    /// value.
+    ///
+    /// This is [`Setup::latest_channel`] and [`Setup::receive`] in one step.
+    pub fn latest<T: Send + 'static>(
+        &mut self,
+        handler: impl FnMut(T) + 'static,
+    ) -> LatestSender<T> {
+        let (sender, inbox) = self.latest_channel();
+        self.receive(inbox, handler);
+        sender
+    }
+
     /// Makes a way to say "something changed" from any thread.
     ///
     /// `receive` runs on the UI thread, one time for all the notices that came
@@ -205,14 +254,20 @@ impl Setup {
         sender::channel(Arc::clone(&self.wake))
     }
 
+    /// Makes a [`LatestSender`] whose receiver comes later, as
+    /// [`Setup::channel`] does for a [`Sender`].
+    pub fn latest_channel<T: Send + 'static>(&mut self) -> (LatestSender<T>, Inbox<T>) {
+        latest::channel(Arc::clone(&self.wake))
+    }
+
     /// Makes a [`Notifier`] whose receiver comes later, as [`Setup::channel`]
     /// does for a [`Sender`].
     pub fn merged_channel(&mut self) -> (Notifier, Inbox<()>) {
         notifier::channel(Arc::clone(&self.wake))
     }
 
-    /// Gives the receiver of a [`Setup::channel`] or a
-    /// [`Setup::merged_channel`].
+    /// Gives the receiver of a [`Setup::channel`], [`Setup::latest_channel`] or
+    /// a [`Setup::merged_channel`].
     ///
     /// Receivers run at each `wake` in the order of these calls.
     pub fn receive<T>(&mut self, inbox: Inbox<T>, receive: impl FnMut(T) + 'static) {

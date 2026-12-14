@@ -116,7 +116,10 @@ async fn island_page_has_marker_and_script() {
         body.contains("data-props=\"{&quot;initial&quot;:3}\""),
         "{body}"
     );
-    assert!(body.contains("Count: 3"), "{body}");
+    assert!(
+        body.contains("Count: 3") || body.contains("Count: <!--weave:t-->3"),
+        "{body}"
+    );
     assert!(
         body.contains(
             "<script type=\"module\">import init from \"/_weave/hello.js\";init({module_or_path:\"/_weave/hello_bg.wasm\"});</script></body>"
@@ -2216,7 +2219,7 @@ async fn todos_add_an_item_without_javascript() {
     assert_eq!(status, StatusCode::OK);
     assert!(body.contains("<li>buy milk</li>"), "{body}");
     assert!(body.contains("Added."), "{body}");
-    assert!(!body.contains("<script"), "{body}");
+    assert!(body.contains("window.__weaveForms"), "{body}");
     assert!(
         text(&headers, SET_COOKIE).contains("Max-Age=0"),
         "{headers:?}"
@@ -2250,9 +2253,366 @@ async fn todos_refuse_an_empty_item_with_422() {
     assert!(page.contains("The item is too long."), "{page}");
     let (status, _, page) = post(app(), "/", &[FORM], "item=%3Cb%3E").await;
     assert_eq!(status, StatusCode::SEE_OTHER, "{page}");
-    // The CSP is on, and it lets only scripts of the site run.
+    // The CSP is on, hashes weave's enhancement script, and does not allow unsafe-inline in script-src.
     let (_, headers, _) = post(app(), "/", &[FORM], "item=").await;
     let csp = text(&headers, axum::http::header::CONTENT_SECURITY_POLICY);
     assert!(csp.contains("form-action 'self'"), "{csp}");
-    assert!(csp.contains("script-src 'self';"), "{csp}");
+    assert!(csp.contains("script-src 'self' 'sha256-"), "{csp}");
+    let script_src = csp
+        .split(';')
+        .map(str::trim)
+        .find(|d| d.starts_with("script-src "))
+        .expect("script-src directive");
+    assert!(!script_src.contains("'unsafe-inline'"), "{script_src}");
+}
+
+// ---- base_path and base_path_nested ----
+
+#[tokio::test]
+async fn base_path_prefixes_assets_dev_meta_redirects_and_href() {
+    let app = || {
+        hello::app()
+            .base_path("/spec-platform/")
+            .dev("build1")
+            .security(Security::new().csp(Csp::new()))
+            .route("/links", |req: PageRequest| async move {
+                let bp = req.base_path().to_owned();
+                let root = req.href("/");
+                let item = req.href("/tasks/1?tab=2");
+                let ext = req.href("https://example.com/a");
+                view! {
+                    <html>
+                        <head><title>"Links"</title></head>
+                        <body>
+                            <p id="bp">{bp}</p>
+                            <a id="root" href=root>"Root"</a>
+                            <a id="item" href=item>"Item"</a>
+                            <a id="ext" href=ext>"Ext"</a>
+                        </body>
+                    </html>
+                }
+            })
+            .route("/go", |_: PageRequest| async {
+                PageResult::Redirect("/done".to_owned())
+            })
+            .route("/go-root", |_: PageRequest| async {
+                PageResult::Redirect("/".to_owned())
+            })
+            .route("/go-ext", |_: PageRequest| async {
+                PageResult::ExternalRedirect("https://example.com/out".to_owned())
+            })
+    };
+
+    // Server routes stay at `/`, while emitted asset/dev/meta URLs carry `/spec-platform`.
+    let (status, headers, body) = send(app(), "/counter").await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(
+        body.contains("<meta name=\"weave-base-path\" content=\"/spec-platform\">"),
+        "{body}"
+    );
+    assert!(
+        body.contains(
+            "import init from \"/spec-platform/_weave/hello.js\";init({module_or_path:\"/spec-platform/_weave/hello_bg.wasm\"});"
+        ),
+        "{body}"
+    );
+    assert!(
+        body.contains("new EventSource(\"/spec-platform/_weave/dev/events\")"),
+        "{body}"
+    );
+    let csp = text(&headers, axum::http::header::CONTENT_SECURITY_POLICY);
+    assert!(csp.contains("script-src 'self' 'sha256-"), "{csp}");
+    assert!(csp.contains("'wasm-unsafe-eval'"), "{csp}");
+
+    // `PageRequest::base_path` and `PageRequest::href`.
+    let (status, _, body) = send(app(), "/links").await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(body.contains("<p id=\"bp\">/spec-platform</p>"), "{body}");
+    assert!(body.contains("href=\"/spec-platform/\""), "{body}");
+    assert!(
+        body.contains("href=\"/spec-platform/tasks/1?tab=2\""),
+        "{body}"
+    );
+    assert!(body.contains("href=\"https://example.com/a\""), "{body}");
+
+    // Site-internal redirects prepend base_path; external redirects do not.
+    let (status, headers, _) = send(app(), "/go").await;
+    assert_eq!(status, StatusCode::SEE_OTHER);
+    assert_eq!(text(&headers, LOCATION), "/spec-platform/done");
+
+    let (status, headers, _) = send(app(), "/go-root").await;
+    assert_eq!(status, StatusCode::SEE_OTHER);
+    assert_eq!(text(&headers, LOCATION), "/spec-platform/");
+
+    let (status, headers, _) = send(app(), "/go-ext").await;
+    assert_eq!(status, StatusCode::SEE_OTHER);
+    assert_eq!(text(&headers, LOCATION), "https://example.com/out");
+}
+
+#[tokio::test]
+async fn base_path_nested_serves_routes_actions_and_assets_under_prefix() {
+    let app = || {
+        todos::server::server()
+            .base_path_nested("/todos-app/")
+            .dev("dev1")
+    };
+
+    // Unprefixed root is 404 (still gets security headers).
+    let (status, headers, _) = send(app(), "/").await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert_eq!(
+        text(&headers, axum::http::header::X_CONTENT_TYPE_OPTIONS),
+        "nosniff"
+    );
+
+    // Prefixed root (both with and without trailing slash) serves the page and emits `<meta name="weave-base-path">`.
+    for path in ["/todos-app", "/todos-app/"] {
+        let (status, _, body) = send(app(), path).await;
+        assert_eq!(status, StatusCode::OK, "{path}");
+        assert!(
+            body.contains("<meta name=\"weave-base-path\" content=\"/todos-app\">"),
+            "{body}"
+        );
+        assert!(body.contains("<h1>Todos</h1>"), "{body}");
+    }
+
+    // Static file works under the nested prefix.
+    let (status, _, css) = send(app(), "/todos-app/style.css").await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(!css.is_empty());
+
+    // Action POST under the nested prefix enforces origin check and redirects with prefix.
+    let (status, headers, _) = post(
+        app(),
+        "/todos-app/",
+        &[
+            FORM,
+            ("origin", "http://127.0.0.1:3000"),
+            ("host", "127.0.0.1:3000"),
+        ],
+        "item=Bread",
+    )
+    .await;
+    assert_eq!(status, StatusCode::SEE_OTHER);
+    assert_eq!(text(&headers, LOCATION), "/todos-app/");
+
+    // Cross-origin POST is still refused under nested base_path.
+    let (status, _, _) = post(
+        app(),
+        "/todos-app/",
+        &[
+            FORM,
+            ("origin", "https://evil.example"),
+            ("sec-fetch-site", "cross-site"),
+        ],
+        "item=Bad",
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+
+    // Server function also works under the nested prefix.
+    let (status, _, body) = post(
+        app(),
+        "/todos-app/_weave/fn/list_todos",
+        &[("content-type", "application/json")],
+        "{}",
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body, "[]");
+}
+
+// ---- #[server] server functions ----
+
+const JSON: (&str, &str) = ("content-type", "application/json");
+
+#[derive(Clone)]
+struct UserId(String);
+
+#[weave::server]
+async fn echo_with_req(
+    req: PageRequest,
+    prefix: String,
+    count: u32,
+) -> Result<String, weave::ServerFnError> {
+    let state = req
+        .state::<String>()
+        .cloned()
+        .unwrap_or_else(|| "none".to_owned());
+    let ext = req
+        .extension::<UserId>()
+        .map(|u| u.0.clone())
+        .unwrap_or_else(|| "anon".to_owned());
+    let cookie = req
+        .cookie("session")
+        .unwrap_or_else(|| "no-cookie".to_owned());
+    let base = req.base_path().to_owned();
+    Ok(format!("{prefix}:{count}:{state}:{ext}:{cookie}:{base}"))
+}
+
+#[weave::server(path = "/_weave/fn/custom_add")]
+async fn custom_add(a: i32, b: i32) -> Result<i32, weave::ServerFnError> {
+    if a < 0 || b < 0 {
+        return Err(weave::ServerFnError::unprocessable(
+            "operands must be non-negative",
+        ));
+    }
+    Ok(a + b)
+}
+
+#[tokio::test]
+async fn server_fn_receives_state_extension_cookie_and_base_path() {
+    let app = App::new()
+        .base_path("/app")
+        .state("db-ok".to_owned())
+        .server_fn(__weave_server_fn_echo_with_req())
+        .middleware(|router| {
+            router.layer(axum::middleware::from_fn(
+                |mut req: axum::extract::Request, next: axum::middleware::Next| async move {
+                    req.extensions_mut().insert(UserId("alice".to_owned()));
+                    next.run(req).await
+                },
+            ))
+        });
+
+    let (status, headers, body) = post(
+        app,
+        "/_weave/fn/echo_with_req",
+        &[
+            JSON,
+            ("cookie", "session=tok123"),
+            ("origin", "http://localhost:3000"),
+            ("host", "localhost:3000"),
+        ],
+        r#"{"prefix":"hi","count":3}"#,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(text(&headers, CONTENT_TYPE), "application/json");
+    assert_eq!(text(&headers, CACHE_CONTROL), "no-store");
+    assert_eq!(
+        text(&headers, axum::http::header::X_CONTENT_TYPE_OPTIONS),
+        "nosniff"
+    );
+    assert_eq!(body, "\"hi:3:db-ok:alice:tok123:/app\"");
+}
+
+#[tokio::test]
+async fn server_fn_enforces_origin_content_type_body_limit_and_errors() {
+    let app = || {
+        App::new()
+            .body_limit(64)
+            .server_fn(__weave_server_fn_custom_add())
+    };
+
+    // Success
+    let (status, _, body) = post(app(), "/_weave/fn/custom_add", &[JSON], r#"{"a":2,"b":5}"#).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body, "7");
+
+    // Domain error with custom status
+    let (status, _, body) =
+        post(app(), "/_weave/fn/custom_add", &[JSON], r#"{"a":-1,"b":5}"#).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    let err: weave::ServerFnError = serde_json::from_str(&body).expect("json error");
+    assert_eq!(err.status(), 422);
+    assert_eq!(err.message(), "operands must be non-negative");
+
+    // Cross-origin refused with 403
+    let (status, _, _) = post(
+        app(),
+        "/_weave/fn/custom_add",
+        &[
+            JSON,
+            ("origin", "https://evil.example"),
+            ("sec-fetch-site", "cross-site"),
+        ],
+        r#"{"a":1,"b":2}"#,
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+
+    // Wrong content-type -> 415
+    let (status, _, _) = post(app(), "/_weave/fn/custom_add", &[FORM], "a=1&b=2").await;
+    assert_eq!(status, StatusCode::UNSUPPORTED_MEDIA_TYPE);
+
+    // Invalid JSON -> 400
+    let (status, _, _) = post(app(), "/_weave/fn/custom_add", &[JSON], r#"{"a":"nope"}"#).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+
+    // Oversized body -> 413
+    let big = format!(r#"{{"a":1,"b":2,"pad":"{}"}}"#, "x".repeat(100));
+    let (status, _, _) = post(app(), "/_weave/fn/custom_add", &[JSON], &big).await;
+    assert_eq!(status, StatusCode::PAYLOAD_TOO_LARGE);
+}
+
+#[tokio::test]
+async fn todos_auto_registers_discovered_server_fns() {
+    let router = todos::server::server().into_router();
+    let req = |path: &str, body: &str| {
+        Request::builder()
+            .method("POST")
+            .uri(path)
+            .header("content-type", "application/json")
+            .header("origin", "http://127.0.0.1:3000")
+            .header("host", "127.0.0.1:3000")
+            .body(Body::from(body.to_owned()))
+            .expect("valid request")
+    };
+
+    let response = router
+        .clone()
+        .oneshot(req("/_weave/fn/add_todo", r#"{"item":"Eggs"}"#))
+        .await
+        .expect("response");
+    assert_eq!(response.status(), StatusCode::OK);
+    let bytes = response.into_body().collect().await.unwrap().to_bytes();
+    assert_eq!(String::from_utf8_lossy(&bytes), r#"["Eggs"]"#);
+
+    let response = router
+        .oneshot(req("/_weave/fn/list_todos", "{}"))
+        .await
+        .expect("response");
+    assert_eq!(response.status(), StatusCode::OK);
+    let bytes = response.into_body().collect().await.unwrap().to_bytes();
+    assert_eq!(String::from_utf8_lossy(&bytes), r#"["Eggs"]"#);
+}
+
+// ---- progressive form enhancement ----
+
+#[tokio::test]
+async fn enhance_forms_only_injects_script_for_standard_post_forms() {
+    let app = App::new()
+        .route("/post", |_: PageRequest| async {
+            view! { <html><head></head><body><main><form method="post"><button>"Go"</button></form></main></body></html> }
+        })
+        .route("/get", |_: PageRequest| async {
+            view! { <html><head></head><body><main><form method="get"><button>"Go"</button></form></main></body></html> }
+        })
+        .route("/opt-out", |_: PageRequest| async {
+            view! { <html><head></head><body><main><form method="post" data-weave-reload="true"><button>"Go"</button></form></main></body></html> }
+        });
+
+    let (_, body) = get_from(app, "/post").await;
+    assert!(body.contains("window.__weaveForms"), "{body}");
+
+    let app_get = App::new().route("/get", |_: PageRequest| async {
+        view! { <html><head></head><body><main><form method="get"><button>"Go"</button></form></main></body></html> }
+    });
+    let (_, body) = get_from(app_get, "/get").await;
+    assert!(!body.contains("<script"), "{body}");
+
+    let app_opt_out = App::new().route("/opt-out", |_: PageRequest| async {
+        view! { <html><head></head><body><main><form method="post" data-weave-reload="true"><button>"Go"</button></form></main></body></html> }
+    });
+    let (_, body) = get_from(app_opt_out, "/opt-out").await;
+    assert!(!body.contains("<script"), "{body}");
+
+    let app_disabled = App::new()
+        .enhance_forms(false)
+        .route("/post", |_: PageRequest| async {
+            view! { <html><head></head><body><main><form method="post"><button>"Go"</button></form></main></body></html> }
+        });
+    let (_, body) = get_from(app_disabled, "/post").await;
+    assert!(!body.contains("<script"), "{body}");
 }

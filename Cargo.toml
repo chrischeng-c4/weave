@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/*", "examples/desktop", "examples/firebase", "examples/guide", "examples/hello", "examples/todos"]
+members = ["crates/*", "examples/desktop", "examples/firebase", "examples/guide", "examples/hello", "examples/surface-showcase", "examples/todos"]
 
 [workspace.package]
 version = "0.2.0"
@@ -21,18 +21,21 @@ weave-desktop = { path = "crates/weave-desktop" }
 weave-firebase = { path = "crates/weave-firebase" }
 weave-macros = { path = "crates/weave-macros" }
 weave-reactive = { path = "crates/weave-reactive" }
+weave-surface = { path = "crates/weave-surface", default-features = false }
 weave-view = { path = "crates/weave-view" }
 
 # Shared Faberline crates (standard S4): one tag, declared once.
 build-stamp = { git = "https://github.com/faberline/core", tag = "v0.5.0" }
 cli-std = { git = "https://github.com/faberline/core", tag = "v0.5.0" }
 
-# Surface, for the desktop bridge and the desktop example. This is the only
+# Surface, for the desktop and HTML bridges and examples. This is the only
 # place with the Surface revision: change it here.
-surface = { git = "https://github.com/faberline/surface", rev = "a34c5ca7d7be3576bfa43f552c81978bea9609bd" }
-surface-app = { git = "https://github.com/faberline/surface", rev = "a34c5ca7d7be3576bfa43f552c81978bea9609bd" }
-surface-material = { git = "https://github.com/faberline/surface", rev = "a34c5ca7d7be3576bfa43f552c81978bea9609bd" }
-surface-platform = { git = "https://github.com/faberline/surface", rev = "a34c5ca7d7be3576bfa43f552c81978bea9609bd" }
+surface = { git = "https://github.com/faberline/surface", rev = "b27ad324f08694375d9ea6bbb197107dd31e04e4" }
+surface-app = { git = "https://github.com/faberline/surface", rev = "b27ad324f08694375d9ea6bbb197107dd31e04e4" }
+surface-material = { git = "https://github.com/faberline/surface", rev = "b27ad324f08694375d9ea6bbb197107dd31e04e4" }
+surface-material-html = { git = "https://github.com/faberline/surface", rev = "b27ad324f08694375d9ea6bbb197107dd31e04e4" }
+surface-material-tokens = { git = "https://github.com/faberline/surface", rev = "b27ad324f08694375d9ea6bbb197107dd31e04e4" }
+surface-platform = { git = "https://github.com/faberline/surface", rev = "b27ad324f08694375d9ea6bbb197107dd31e04e4" }
 
 # Server.
 base64 = "0.23"
@@ -51,6 +54,7 @@ tower-http = { version = "0.7", default-features = false, features = ["compressi
 # Data.
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+unicode-segmentation = "1.13"
 
 # Macros and code generation.
 proc-macro2 = "1"

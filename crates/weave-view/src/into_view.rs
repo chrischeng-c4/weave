@@ -125,13 +125,36 @@ impl IntoView for bool {
 }
 
 // A signal is reactive text: `{count}` shows the value and follows it.
+// On the server (`not(wasm32)`), views are rendered once synchronously, so
+// signals and closures are evaluated eagerly into static `Send` text/flag
+// values rather than boxing thread-local `!Send` signal handles into `View`.
 
+#[cfg(not(target_arch = "wasm32"))]
+impl<T: Display + 'static> IntoView for ReadSignal<T> {
+    fn into_view(self) -> View {
+        View::Text(Cow::Owned(self.with(ToString::to_string)))
+    }
+}
+
+#[cfg(target_arch = "wasm32")]
 impl<T: Display + 'static> IntoView for ReadSignal<T> {
     fn into_view(self) -> View {
         View::Dynamic(Box::new(move || self.with(ToString::to_string)))
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
+impl<T: Display + 'static> IntoAttr for ReadSignal<T> {
+    fn into_attr(self) -> AttrValue {
+        if is_bool::<T>() {
+            AttrValue::Flag(self.with(as_bool))
+        } else {
+            AttrValue::Text(Cow::Owned(self.with(ToString::to_string)))
+        }
+    }
+}
+
+#[cfg(target_arch = "wasm32")]
 impl<T: Display + 'static> IntoAttr for ReadSignal<T> {
     fn into_attr(self) -> AttrValue {
         if is_bool::<T>() {
@@ -158,11 +181,12 @@ fn as_bool<T: 'static>(value: &T) -> bool {
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-fn reactive_attr<T: Display + 'static>(f: impl Fn() -> T + Send + 'static) -> AttrValue {
+fn reactive_attr<T: Display + 'static>(f: impl Fn() -> T + 'static) -> AttrValue {
+    let value = f();
     if is_bool::<T>() {
-        AttrValue::DynamicFlag(Box::new(move || as_bool(&f())))
+        AttrValue::Flag(as_bool(&value))
     } else {
-        AttrValue::Dynamic(Box::new(move || f().to_string()))
+        AttrValue::Text(Cow::Owned(value.to_string()))
     }
 }
 
@@ -176,16 +200,17 @@ fn reactive_attr<T: Display + 'static>(f: impl Fn() -> T + 'static) -> AttrValue
 }
 
 // A closure is reactive text: `{move || count.get() * 2}`.
-// On the server the closure must be `Send`, because the page is built in an `async fn`.
+// On the server it is evaluated once into `View::Text`, keeping `View: Send`
+// even when the closure captures thread-local `!Send` signals.
 
 #[cfg(not(target_arch = "wasm32"))]
 impl<F, T> IntoView for F
 where
-    F: Fn() -> T + Send + 'static,
+    F: Fn() -> T + 'static,
     T: Display,
 {
     fn into_view(self) -> View {
-        View::Dynamic(Box::new(move || self().to_string()))
+        View::Text(Cow::Owned(self().to_string()))
     }
 }
 
@@ -200,18 +225,6 @@ where
     }
 }
 
-#[cfg(not(target_arch = "wasm32"))]
-impl<F, T> IntoAttr for F
-where
-    F: Fn() -> T + Send + 'static,
-    T: Display + 'static,
-{
-    fn into_attr(self) -> AttrValue {
-        reactive_attr(self)
-    }
-}
-
-#[cfg(target_arch = "wasm32")]
 impl<F, T> IntoAttr for F
 where
     F: Fn() -> T + 'static,

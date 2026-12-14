@@ -714,7 +714,7 @@ dependencies = [
 [[package]]
 name = "cosmic-text"
 version = "0.12.1"
-source = "git+https://github.com/faberline/surface?rev=a34c5ca7d7be3576bfa43f552c81978bea9609bd#a34c5ca7d7be3576bfa43f552c81978bea9609bd"
+source = "git+https://github.com/faberline/surface?rev=b27ad324f08694375d9ea6bbb197107dd31e04e4#b27ad324f08694375d9ea6bbb197107dd31e04e4"
 dependencies = [
  "bitflags 2.13.2",
  "fontdb",
@@ -1307,9 +1307,9 @@ dependencies = [
 [[package]]
 name = "glyphon"
 version = "0.8.0"
-source = "git+https://github.com/faberline/surface?rev=a34c5ca7d7be3576bfa43f552c81978bea9609bd#a34c5ca7d7be3576bfa43f552c81978bea9609bd"
+source = "git+https://github.com/faberline/surface?rev=b27ad324f08694375d9ea6bbb197107dd31e04e4#b27ad324f08694375d9ea6bbb197107dd31e04e4"
 dependencies = [
- "cosmic-text 0.12.1 (git+https://github.com/faberline/surface?rev=a34c5ca7d7be3576bfa43f552c81978bea9609bd)",
+ "cosmic-text 0.12.1 (git+https://github.com/faberline/surface?rev=b27ad324f08694375d9ea6bbb197107dd31e04e4)",
  "etagere",
  "glyphon 0.8.0 (registry+https://github.com/rust-lang/crates.io-index)",
  "lru",
@@ -1421,8 +1421,11 @@ checksum = "2304e00983f87ffb38b55b444b5e3b60a884b5d30c0fca7d82fe33449bbe55ea"
 name = "hello"
 version = "0.2.0"
 dependencies = [
+ "axum",
  "tokio",
+ "wasm-bindgen-cli-support",
  "weave",
+ "weave-browser-test",
  "weave-build",
 ]
 
@@ -3500,7 +3503,7 @@ checksum = "13c2bddecc57b384dee18652358fb23172facb8a2c51ccc10d74c157bdea3292"
 [[package]]
 name = "surface"
 version = "0.1.136"
-source = "git+https://github.com/faberline/surface?rev=a34c5ca7d7be3576bfa43f552c81978bea9609bd#a34c5ca7d7be3576bfa43f552c81978bea9609bd"
+source = "git+https://github.com/faberline/surface?rev=b27ad324f08694375d9ea6bbb197107dd31e04e4#b27ad324f08694375d9ea6bbb197107dd31e04e4"
 dependencies = [
  "serde",
  "taffy",
@@ -3510,7 +3513,7 @@ dependencies = [
 [[package]]
 name = "surface-app"
 version = "0.1.136"
-source = "git+https://github.com/faberline/surface?rev=a34c5ca7d7be3576bfa43f552c81978bea9609bd#a34c5ca7d7be3576bfa43f552c81978bea9609bd"
+source = "git+https://github.com/faberline/surface?rev=b27ad324f08694375d9ea6bbb197107dd31e04e4#b27ad324f08694375d9ea6bbb197107dd31e04e4"
 dependencies = [
  "serde",
  "serde_json",
@@ -3522,7 +3525,7 @@ dependencies = [
 [[package]]
 name = "surface-material"
 version = "0.1.136"
-source = "git+https://github.com/faberline/surface?rev=a34c5ca7d7be3576bfa43f552c81978bea9609bd#a34c5ca7d7be3576bfa43f552c81978bea9609bd"
+source = "git+https://github.com/faberline/surface?rev=b27ad324f08694375d9ea6bbb197107dd31e04e4#b27ad324f08694375d9ea6bbb197107dd31e04e4"
 dependencies = [
  "material-colors",
  "surface",
@@ -3531,9 +3534,26 @@ dependencies = [
 ]
 
 [[package]]
+name = "surface-material-html"
+version = "0.1.136"
+source = "git+https://github.com/faberline/surface?rev=b27ad324f08694375d9ea6bbb197107dd31e04e4#b27ad324f08694375d9ea6bbb197107dd31e04e4"
+dependencies = [
+ "surface-material-tokens",
+ "unicode-segmentation",
+]
+
+[[package]]
+name = "surface-material-tokens"
+version = "0.1.136"
+source = "git+https://github.com/faberline/surface?rev=b27ad324f08694375d9ea6bbb197107dd31e04e4#b27ad324f08694375d9ea6bbb197107dd31e04e4"
+dependencies = [
+ "material-colors",
+]
+
+[[package]]
 name = "surface-platform"
 version = "0.1.136"
-source = "git+https://github.com/faberline/surface?rev=a34c5ca7d7be3576bfa43f552c81978bea9609bd#a34c5ca7d7be3576bfa43f552c81978bea9609bd"
+source = "git+https://github.com/faberline/surface?rev=b27ad324f08694375d9ea6bbb197107dd31e04e4#b27ad324f08694375d9ea6bbb197107dd31e04e4"
 dependencies = [
  "arboard",
  "block2 0.6.2",
@@ -3554,12 +3574,31 @@ dependencies = [
 ]
 
 [[package]]
+name = "surface-showcase"
+version = "0.2.0"
+dependencies = [
+ "axum",
+ "http-body-util",
+ "serde",
+ "serde_json",
+ "tokio",
+ "tower",
+ "unicode-segmentation",
+ "wasm-bindgen-cli-support",
+ "wasm-bindgen-futures",
+ "weave",
+ "weave-browser-test",
+ "weave-build",
+ "weave-surface",
+]
+
+[[package]]
 name = "surface-wgpu"
 version = "0.1.136"
-source = "git+https://github.com/faberline/surface?rev=a34c5ca7d7be3576bfa43f552c81978bea9609bd#a34c5ca7d7be3576bfa43f552c81978bea9609bd"
+source = "git+https://github.com/faberline/surface?rev=b27ad324f08694375d9ea6bbb197107dd31e04e4#b27ad324f08694375d9ea6bbb197107dd31e04e4"
 dependencies = [
  "bytemuck",
- "glyphon 0.8.0 (git+https://github.com/faberline/surface?rev=a34c5ca7d7be3576bfa43f552c81978bea9609bd)",
+ "glyphon 0.8.0 (git+https://github.com/faberline/surface?rev=b27ad324f08694375d9ea6bbb197107dd31e04e4)",
  "surface",
  "thiserror 2.0.21",
  "unicode-segmentation",
@@ -4403,6 +4442,7 @@ dependencies = [
  "http-body-util",
  "percent-encoding",
  "serde",
+ "serde_json",
  "sha2 0.11.3",
  "todos",
  "tokio",
@@ -4410,10 +4450,12 @@ dependencies = [
  "tower-http 0.7.1",
  "trybuild",
  "wasm-bindgen",
+ "wasm-bindgen-futures",
  "weave",
  "weave-macros",
  "weave-reactive",
  "weave-view",
+ "web-sys",
 ]
 
 [[package]]
@@ -4492,6 +4534,22 @@ dependencies = [
 [[package]]
 name = "weave-reactive"
 version = "0.2.0"
+
+[[package]]
+name = "weave-surface"
+version = "0.2.0"
+dependencies = [
+ "axum",
+ "http-body-util",
+ "surface-material-html",
+ "surface-material-tokens",
+ "tokio",
+ "tower",
+ "weave",
+ "weave-reactive",
+ "weave-surface",
+ "weave-view",
+]
 
 [[package]]
 name = "weave-view"

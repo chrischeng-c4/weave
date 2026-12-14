@@ -2,6 +2,7 @@
 //! write names `::weave`.
 
 mod component;
+mod server;
 mod view;
 
 use proc_macro::TokenStream;
@@ -46,6 +47,19 @@ pub fn component(_args: TokenStream, input: TokenStream) -> TokenStream {
 #[proc_macro_attribute]
 pub fn island(_args: TokenStream, input: TokenStream) -> TokenStream {
     component::expand(input.into(), component::Kind::Island)
+        .unwrap_or_else(syn::Error::into_compile_error)
+        .into()
+}
+
+/// Exposes an `async fn` as an HTTP POST server function (`/_weave/fn/<name>`
+/// by default, or `#[server(path = "...")]`).
+///
+/// Under `ssr`, the function body runs on the server and a [`weave::ServerFnRoute`]
+/// descriptor is generated. Under `hydrate` (`wasm32`), the function expands to a
+/// `fetch` call that sends JSON arguments with `credentials: "same-origin"`.
+#[proc_macro_attribute]
+pub fn server(args: TokenStream, input: TokenStream) -> TokenStream {
+    server::expand(args.into(), input.into())
         .unwrap_or_else(syn::Error::into_compile_error)
         .into()
 }

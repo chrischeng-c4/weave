@@ -1,0 +1,440 @@
+//! End-to-end Chromium tests for Weave v0.4:
+//! 1. True hydration (`===` DOM identity, preserved focus and typed text).
+//! 2. `<Show>` / `show(...)` branch toggling with scope & listener disposal.
+//! 3. Keyed `<For>` add, reorder, and remove preserving untouched DOM nodes (`===`).
+//! 4. Cross-island `shared_signal` reactivity across two `<weave-island>`s.
+//!
+//! Run with:
+//! `CARGO_TARGET_DIR=/tmp/cargo-target/weave/v04 cargo test -p hello --test v04_browser -- --include-ignored`
+
+use std::path::PathBuf;
+use std::process::Command;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, OnceLock};
+
+use axum::extract::Request;
+use axum::http::StatusCode;
+use axum::middleware::{self, Next};
+use axum::response::{IntoResponse, Response};
+use tokio::sync::Notify;
+use wasm_bindgen_cli_support::Bindgen;
+use weave_browser_test::{Page, TestServer};
+
+/// Builds `hello` for `wasm32-unknown-unknown` and generates its `wasm-bindgen`
+/// JS/WASM bundle once per test binary run.
+fn hello_pkg_dir() -> PathBuf {
+    static PKG: OnceLock<PathBuf> = OnceLock::new();
+    PKG.get_or_init(|| {
+        let manifest_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+        let workspace_root = manifest_dir
+            .parent()
+            .and_then(|p| p.parent())
+            .expect("workspace root");
+        let target_dir = std::env::var_os("CARGO_TARGET_DIR")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| PathBuf::from("/tmp/cargo-target/weave/v04"));
+
+        let cargo = std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
+        let status = Command::new(cargo)
+            .current_dir(workspace_root)
+            .args([
+                "build",
+                "-p",
+                "hello",
+                "--lib",
+                "--target",
+                "wasm32-unknown-unknown",
+                "--no-default-features",
+                "--features",
+                "hydrate",
+                "--target-dir",
+            ])
+            .arg(&target_dir)
+            .status()
+            .expect("spawn cargo build for hello wasm");
+        assert!(status.success(), "cargo build for hello wasm failed");
+
+        let wasm = target_dir
+            .join("wasm32-unknown-unknown")
+            .join("debug")
+            .join("hello.wasm");
+        assert!(
+            wasm.is_file(),
+            "expected wasm artifact at {}",
+            wasm.display()
+        );
+
+        let pkg_dir = target_dir.join("weave").join("hello").join("pkg");
+        std::fs::create_dir_all(&pkg_dir).expect("create hello pkg dir");
+        Bindgen::new()
+            .input_path(&wasm)
+            .web(true)
+            .expect("select wasm-bindgen web target")
+            .out_name("hello")
+            .typescript(false)
+            .generate(&pkg_dir)
+            .expect("wasm-bindgen generate hello pkg");
+        pkg_dir
+    })
+    .clone()
+}
+
+struct WasmGate {
+    released: AtomicBool,
+    notify: Notify,
+}
+
+impl WasmGate {
+    fn new(initially_released: bool) -> Arc<Self> {
+        Arc::new(Self {
+            released: AtomicBool::new(initially_released),
+            notify: Notify::new(),
+        })
+    }
+
+    fn release(&self) {
+        self.released.store(true, Ordering::Release);
+        self.notify.notify_waiters();
+    }
+
+    async fn wait(&self) {
+        while !self.released.load(Ordering::Acquire) {
+            let notified = self.notify.notified();
+            if self.released.load(Ordering::Acquire) {
+                return;
+            }
+            notified.await;
+        }
+    }
+}
+
+async fn start_v04(hold_wasm: bool) -> (TestServer, Page, Arc<WasmGate>) {
+    let pkg_dir = hello_pkg_dir();
+    let gate = WasmGate::new(!hold_wasm);
+    let gate_mw = Arc::clone(&gate);
+    let router = hello::app()
+        .package_dir(&pkg_dir)
+        .into_router()
+        .layer(middleware::from_fn(move |req: Request, next: Next| {
+            let gate = Arc::clone(&gate_mw);
+            async move {
+                if req.uri().path() == "/favicon.ico" {
+                    return StatusCode::NO_CONTENT.into_response();
+                }
+                if req.uri().path().ends_with(".wasm") {
+                    gate.wait().await;
+                }
+                let response: Response = next.run(req).await;
+                response
+            }
+        }));
+    let server = TestServer::start(router).await;
+    let page = Page::open().await;
+    page.goto(&server.url("/v04")).await;
+    (server, page, gate)
+}
+
+async fn wait_hydrated(page: &Page) {
+    page.wait_for(
+        "HydrateLab hydrated",
+        "document.getElementById('hydrate-root')?.dataset.hydrated === 'true'",
+    )
+    .await;
+}
+
+#[tokio::test]
+#[ignore = "needs Chromium"]
+async fn true_hydration_preserves_input_identity_focus_and_typed_text() {
+    let (_server, page, gate) = start_v04(true).await;
+
+    // Confirm WASM has not hydrated yet and stash references to the exact SSR DOM nodes.
+    page.expect(
+        "not hydrated before wasm is released",
+        "document.getElementById('hydrate-root')?.dataset.hydrated === undefined",
+    )
+    .await;
+    page.eval(
+        "window.__preRoot = document.getElementById('hydrate-root'); \
+         window.__preInput = document.getElementById('hydrate-input'); \
+         window.__preBump = document.getElementById('hydrate-bump');",
+    )
+    .await;
+
+    // Focus the server-rendered <input> and type BEFORE hydration runs.
+    page.type_into("#hydrate-input", "typed-before-wasm").await;
+    page.expect(
+        "input focused before hydration",
+        "document.activeElement === window.__preInput",
+    )
+    .await;
+    page.expect(
+        "input has typed text before hydration",
+        "window.__preInput.value === 'typed-before-wasm'",
+    )
+    .await;
+
+    // Release the WASM bundle so hydration runs now.
+    gate.release();
+    wait_hydrated(&page).await;
+
+    // Exact DOM identity (`===`), focus, and typed value must all survive hydration.
+    page.expect(
+        "root section is the exact same DOM node",
+        "document.getElementById('hydrate-root') === window.__preRoot",
+    )
+    .await;
+    page.expect(
+        "input is the exact same DOM node",
+        "document.getElementById('hydrate-input') === window.__preInput",
+    )
+    .await;
+    page.expect(
+        "button is the exact same DOM node",
+        "document.getElementById('hydrate-bump') === window.__preBump",
+    )
+    .await;
+    page.expect(
+        "input kept focus across hydration",
+        "document.activeElement === window.__preInput",
+    )
+    .await;
+    page.expect(
+        "input kept typed text across hydration",
+        "window.__preInput.value === 'typed-before-wasm'",
+    )
+    .await;
+
+    // Confirm event listeners & adjacent-text reactive effects attached in place are live.
+    page.type_into("#hydrate-input", "live-after-wasm").await;
+    page.wait_for(
+        "reactive echo updated by hydrated input listener",
+        "document.getElementById('hydrate-echo')?.textContent === 'live-after-wasm'",
+    )
+    .await;
+
+    page.click("#hydrate-bump").await;
+    page.wait_for(
+        "adjacent reactive text node updated in place",
+        "document.getElementById('hydrate-bump')?.textContent === 'Count: 1'",
+    )
+    .await;
+    page.ensure(page.console().is_empty(), "no browser console errors")
+        .await;
+}
+
+#[tokio::test]
+#[ignore = "needs Chromium"]
+async fn show_toggles_branches_and_disposes_old_scope_and_listeners() {
+    let (_server, page, gate) = start_v04(true).await;
+
+    // Stash SSR nodes inside the initial Show branches before hydration.
+    page.eval(
+        "window.__preShowThen = document.getElementById('show-then'); \
+         window.__preCompThen = document.getElementById('comp-then');",
+    )
+    .await;
+
+    gate.release();
+    wait_hydrated(&page).await;
+
+    // Initial Show branches hydrated in place.
+    page.expect(
+        "show() initial branch preserved in place",
+        "document.getElementById('show-then') === window.__preShowThen",
+    )
+    .await;
+    page.expect(
+        "<Show> initial branch preserved in place",
+        "document.getElementById('comp-then') === window.__preCompThen",
+    )
+    .await;
+
+    // Trigger click listener inside the initial branch.
+    page.click("#show-action").await;
+    page.wait_for(
+        "click count increments to 1",
+        "document.getElementById('show-clicks')?.textContent === '1'",
+    )
+    .await;
+
+    // Keep a reference to the button that is about to be hidden/disposed.
+    page.eval("window.__detachedAction = document.getElementById('show-action');")
+        .await;
+
+    // Toggle to fallback branch.
+    page.click("#show-toggle").await;
+    page.wait_for(
+        "fallback branch rendered",
+        "document.getElementById('show-fallback')?.textContent === 'Fallback' \
+         && document.getElementById('show-then') === null \
+         && document.getElementById('comp-fallback')?.textContent === 'off' \
+         && document.getElementById('comp-then') === null",
+    )
+    .await;
+    page.expect(
+        "old branch scope cleanup ran once",
+        "document.getElementById('show-cleanups')?.textContent === '1'",
+    )
+    .await;
+
+    // Firing click on the detached button must NOT invoke the disposed listener.
+    page.eval("window.__detachedAction.click();").await;
+    page.expect(
+        "disposed listener did not fire on detached button",
+        "document.getElementById('show-clicks')?.textContent === '1'",
+    )
+    .await;
+
+    // Toggle back to the `then` branch: fallback scope disposes, new button works once per click.
+    page.click("#show-toggle").await;
+    page.wait_for(
+        "then branch restored",
+        "document.getElementById('show-then') !== null \
+         && document.getElementById('show-fallback') === null \
+         && document.getElementById('comp-then')?.textContent === 'on' \
+         && document.getElementById('comp-fallback') === null",
+    )
+    .await;
+    page.expect(
+        "fallback branch scope cleanup ran",
+        "document.getElementById('show-cleanups')?.textContent === '2'",
+    )
+    .await;
+
+    page.click("#show-action").await;
+    page.wait_for(
+        "new branch button increments count cleanly by 1",
+        "document.getElementById('show-clicks')?.textContent === '2'",
+    )
+    .await;
+    page.ensure(page.console().is_empty(), "no browser console errors")
+        .await;
+}
+
+#[tokio::test]
+#[ignore = "needs Chromium"]
+async fn for_keyed_list_adds_reorders_and_removes_preserving_dom_identity() {
+    let (_server, page, gate) = start_v04(true).await;
+
+    // Stash exact SSR <li> nodes before hydration.
+    page.eval(
+        "window.__li1 = document.querySelector('#for-list li[data-id=\"1\"]'); \
+         window.__li2 = document.querySelector('#for-list li[data-id=\"2\"]'); \
+         window.__li3 = document.querySelector('#for-list li[data-id=\"3\"]');",
+    )
+    .await;
+
+    gate.release();
+    wait_hydrated(&page).await;
+
+    // All SSR <li> nodes must be preserved in place through hydration.
+    page.expect(
+        "keyed items hydrated in place",
+        "document.querySelector('#for-list li[data-id=\"1\"]') === window.__li1 \
+         && document.querySelector('#for-list li[data-id=\"2\"]') === window.__li2 \
+         && document.querySelector('#for-list li[data-id=\"3\"]') === window.__li3",
+    )
+    .await;
+
+    // Add item 4 ("Delta"): existing 1, 2, 3 must keep exact identity.
+    page.click("#for-add").await;
+    page.wait_for(
+        "Delta appended",
+        "[...document.querySelectorAll('#for-list li')].map(e => e.textContent).join(',') === 'Alpha,Beta,Gamma,Delta'",
+    )
+    .await;
+    page.eval("window.__li4 = document.querySelector('#for-list li[data-id=\"4\"]');")
+        .await;
+    page.expect(
+        "existing nodes kept identity on add",
+        "document.querySelector('#for-list li[data-id=\"1\"]') === window.__li1 \
+         && document.querySelector('#for-list li[data-id=\"2\"]') === window.__li2 \
+         && document.querySelector('#for-list li[data-id=\"3\"]') === window.__li3",
+    )
+    .await;
+
+    // Reverse list: order becomes Delta,Gamma,Beta,Alpha and ALL 4 nodes keep exact identity.
+    page.click("#for-reverse").await;
+    page.wait_for(
+        "list reversed",
+        "[...document.querySelectorAll('#for-list li')].map(e => e.textContent).join(',') === 'Delta,Gamma,Beta,Alpha'",
+    )
+    .await;
+    page.expect(
+        "all 4 nodes kept exact identity across reorder",
+        "document.querySelector('#for-list li[data-id=\"1\"]') === window.__li1 \
+         && document.querySelector('#for-list li[data-id=\"2\"]') === window.__li2 \
+         && document.querySelector('#for-list li[data-id=\"3\"]') === window.__li3 \
+         && document.querySelector('#for-list li[data-id=\"4\"]') === window.__li4",
+    )
+    .await;
+    page.expect(
+        "no cleanups ran during add/reorder",
+        "document.getElementById('for-cleanups')?.textContent === '0'",
+    )
+    .await;
+
+    // Remove item 2 ("Beta"): 4, 3, 1 keep exact identity and item 2's cleanup runs.
+    page.click("#for-remove").await;
+    page.wait_for(
+        "Beta removed",
+        "[...document.querySelectorAll('#for-list li')].map(e => e.textContent).join(',') === 'Delta,Gamma,Alpha'",
+    )
+    .await;
+    page.expect(
+        "remaining nodes kept exact identity after remove",
+        "document.querySelector('#for-list li[data-id=\"4\"]') === window.__li4 \
+         && document.querySelector('#for-list li[data-id=\"3\"]') === window.__li3 \
+         && document.querySelector('#for-list li[data-id=\"1\"]') === window.__li1 \
+         && document.querySelector('#for-list li[data-id=\"2\"]') === null",
+    )
+    .await;
+    page.expect(
+        "removed item's scope cleanup ran once",
+        "document.getElementById('for-cleanups')?.textContent === '1'",
+    )
+    .await;
+    page.ensure(page.console().is_empty(), "no browser console errors")
+        .await;
+}
+
+#[tokio::test]
+#[ignore = "needs Chromium"]
+async fn shared_signal_syncs_two_separate_islands_in_the_browser() {
+    let (_server, page, _gate) = start_v04(false).await;
+    wait_hydrated(&page).await;
+
+    // Verify they really are two separate `<weave-island>` elements.
+    page.expect(
+        "two distinct weave-island elements exist",
+        "document.querySelector('weave-island[data-name=\"SharedSender\"]') !== null \
+         && document.querySelector('weave-island[data-name=\"SharedReceiver\"]') !== null \
+         && document.querySelector('weave-island[data-name=\"SharedSender\"]') !== document.querySelector('weave-island[data-name=\"SharedReceiver\"]')",
+    )
+    .await;
+    page.expect(
+        "both islands start at 0",
+        "document.getElementById('sender-val')?.textContent === '0' \
+         && document.getElementById('receiver-val')?.textContent === '0'",
+    )
+    .await;
+
+    // Click button inside SharedSender twice; SharedReceiver must update live.
+    page.click("#shared-inc").await;
+    page.wait_for(
+        "both islands synced to 1",
+        "document.getElementById('sender-val')?.textContent === '1' \
+         && document.getElementById('receiver-val')?.textContent === '1'",
+    )
+    .await;
+
+    page.click("#shared-inc").await;
+    page.wait_for(
+        "both islands synced to 2",
+        "document.getElementById('sender-val')?.textContent === '2' \
+         && document.getElementById('receiver-val')?.textContent === '2'",
+    )
+    .await;
+    page.ensure(page.console().is_empty(), "no browser console errors")
+        .await;
+}

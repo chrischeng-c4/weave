@@ -45,20 +45,25 @@ pub fn render(mut view: View) -> Rendered {
 /// element. A later item of `head` wins over an earlier item of the same kind.
 /// A [`crate::Head`] that is still in `view` is not written.
 pub fn render_with_head(view: View, head: Vec<View>) -> Rendered {
-    let mut items = Vec::new();
-    head::flatten(head, &mut items);
-    let mut state = State {
-        html_attrs: Some(head::html_attrs(&mut items)),
-        head: Some(items),
-        rendered: Rendered {
-            html: String::new(),
-            islands: 0,
-            scripts: Vec::new(),
-            styles: Vec::new(),
-        },
-    };
-    write(view, &mut state, Text::Escaped);
-    state.rendered
+    weave_reactive::with_shared_scope(|| {
+        let mut items = Vec::new();
+        head::flatten(head, &mut items);
+        let mut state = State {
+            html_attrs: Some(head::html_attrs(&mut items)),
+            head: Some(items),
+            in_island: false,
+            prev_was_text: false,
+            allow_markers: true,
+            rendered: Rendered {
+                html: String::new(),
+                islands: 0,
+                scripts: Vec::new(),
+                styles: Vec::new(),
+            },
+        };
+        write(view, &mut state, Text::Escaped);
+        state.rendered
+    })
 }
 
 /// What the renderer holds while it writes.
@@ -68,6 +73,13 @@ struct State {
     html_attrs: Option<Vec<(Cow<'static, str>, AttrValue)>>,
     /// The items for the first `<head>` element. `None` after it.
     head: Option<Vec<View>>,
+    /// True while writing inside a `<weave-island>`.
+    in_island: bool,
+    /// True when the immediately preceding sibling node emitted text.
+    prev_was_text: bool,
+    /// False inside raw/RCDATA elements (`textarea`, `title`, `script`, `style`)
+    /// where HTML comments are parsed as literal text.
+    allow_markers: bool,
 }
 
 /// How the renderer writes the text of an element.
@@ -81,29 +93,113 @@ enum Text {
 }
 
 fn write(view: View, state: &mut State, text: Text) {
-    let out = &mut state.rendered;
     match view {
         View::Empty | View::Head(_) => {}
-        View::Text(content) => write_text(&content, out, text),
-        View::Dynamic(content) => write_text(&content(), out, text),
-        View::Element(element) => write_element(element, state),
+        View::Text(content) => {
+            if state.in_island && state.allow_markers && state.prev_was_text {
+                state.rendered.html.push_str("<!--weave:t-->");
+            }
+            write_text(&content, &mut state.rendered, text);
+            state.prev_was_text = true;
+        }
+        View::Dynamic(content) => {
+            if state.in_island && state.allow_markers && state.prev_was_text {
+                state.rendered.html.push_str("<!--weave:t-->");
+            }
+            write_text(&content(), &mut state.rendered, text);
+            state.prev_was_text = true;
+        }
+        View::Element(element) => {
+            state.prev_was_text = false;
+            write_element(element, state);
+            state.prev_was_text = false;
+        }
         View::Fragment(children) => {
             for child in children {
                 write(child, state, text);
             }
         }
         View::Island(island) => {
-            out.islands += 1;
-            out.html
-                .push_str("<weave-island style=\"display:contents\" data-name=\"");
-            escape::attr(island.name, &mut out.html);
-            out.html.push_str("\" data-props=\"");
-            escape::attr(&island.props, &mut out.html);
-            out.html.push_str("\">");
-            let (body, scope) = weave_reactive::scope(island.body);
-            write(body, state, Text::Escaped);
-            scope.dispose();
-            state.rendered.html.push_str("</weave-island>");
+            if state.in_island {
+                // An island inside an island renders inline without a nested
+                // `<weave-island>` wrapper, matching browser behaviour.
+                let (body, scope) = weave_reactive::scope(island.body);
+                write(body, state, text);
+                scope.dispose();
+            } else {
+                state.prev_was_text = false;
+                let out = &mut state.rendered;
+                out.islands += 1;
+                out.html
+                    .push_str("<weave-island style=\"display:contents\" data-name=\"");
+                escape::attr(island.name, &mut out.html);
+                out.html.push_str("\" data-props=\"");
+                escape::attr(&island.props, &mut out.html);
+                out.html.push_str("\">");
+                state.in_island = true;
+                state.prev_was_text = false;
+                let (body, scope) = weave_reactive::scope(island.body);
+                write(body, state, Text::Escaped);
+                scope.dispose();
+                state.in_island = false;
+                state.prev_was_text = false;
+                state.rendered.html.push_str("</weave-island>");
+            }
+        }
+        View::Show(show) => {
+            state.prev_was_text = false;
+            if state.allow_markers {
+                state.rendered.html.push_str("<!--weave:s-->");
+            }
+            #[cfg(not(target_arch = "wasm32"))]
+            let branch = *show.body;
+            #[cfg(target_arch = "wasm32")]
+            let branch = {
+                let chosen = if (show.when)() {
+                    show.then
+                } else {
+                    show.fallback
+                };
+                match chosen {
+                    crate::control::ShowBranch::Factory(build) => build(),
+                    crate::control::ShowBranch::Static(view) => *view,
+                }
+            };
+            state.prev_was_text = false;
+            write(branch, state, text);
+            if state.allow_markers {
+                state.rendered.html.push_str("<!--/weave:s-->");
+            }
+            state.prev_was_text = false;
+        }
+        View::For(list) => {
+            state.prev_was_text = false;
+            if state.allow_markers {
+                state.rendered.html.push_str("<!--weave:f-->");
+            }
+            #[cfg(not(target_arch = "wasm32"))]
+            let items = list.items;
+            #[cfg(target_arch = "wasm32")]
+            let items: Vec<(String, View)> = (list.each)()
+                .into_iter()
+                .map(|item| (item.key, (item.render)()))
+                .collect();
+            for (key, item_view) in items {
+                if state.allow_markers {
+                    state.rendered.html.push_str("<!--weave:k:");
+                    escape::comment_key(&key, &mut state.rendered.html);
+                    state.rendered.html.push_str("-->");
+                }
+                state.prev_was_text = false;
+                write(item_view, state, text);
+                if state.allow_markers {
+                    state.rendered.html.push_str("<!--/weave:k-->");
+                }
+            }
+            if state.allow_markers {
+                state.rendered.html.push_str("<!--/weave:f-->");
+            }
+            state.prev_was_text = false;
         }
     }
 }
@@ -205,10 +301,17 @@ fn write_element(mut element: Element, state: &mut State) {
         "style" => Text::Raw,
         _ => Text::Escaped,
     };
+    let prev_allow = state.allow_markers;
+    if is_raw_or_rcdata(&tag) {
+        state.allow_markers = false;
+    }
+    state.prev_was_text = false;
     let start = state.rendered.html.len();
     for child in element.children {
         write(child, state, text);
     }
+    state.allow_markers = prev_allow;
+    state.prev_was_text = false;
     let out = &mut state.rendered;
     // The parser turns CRLF and CR into LF, then drops one LF right after
     // these start tags. So a text that starts with a line break of any kind
@@ -231,4 +334,13 @@ fn write_element(mut element: Element, state: &mut State) {
     state.rendered.html.push_str("</");
     state.rendered.html.push_str(&tag);
     state.rendered.html.push('>');
+}
+
+/// Elements whose content is raw text or RCDATA: HTML comments inside them are
+/// parsed as literal characters rather than comment nodes.
+fn is_raw_or_rcdata(tag: &str) -> bool {
+    tag.eq_ignore_ascii_case("textarea")
+        || tag.eq_ignore_ascii_case("title")
+        || tag.eq_ignore_ascii_case("script")
+        || tag.eq_ignore_ascii_case("style")
 }

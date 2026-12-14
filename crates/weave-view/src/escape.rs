@@ -36,3 +36,27 @@ pub(crate) fn is_name(name: &str) -> bool {
             .chars()
             .all(|character| character.is_ascii_alphanumeric() || "-_:.@".contains(character))
 }
+
+/// Appends `key` escaped so it cannot close or corrupt an HTML comment marker.
+///
+/// Encodes `%`, `-`, `<` and `>`, which is injective so distinct keys always
+/// produce distinct comment markers.
+pub(crate) fn comment_key(key: &str, out: &mut String) {
+    for character in key.chars() {
+        match character {
+            '%' => out.push_str("%25"),
+            '-' => out.push_str("%2D"),
+            '<' => out.push_str("%3C"),
+            '>' => out.push_str("%3E"),
+            other => out.push(other),
+        }
+    }
+}
+
+/// Returns `key` escaped for an HTML comment marker.
+#[cfg(target_arch = "wasm32")]
+pub(crate) fn escape_comment_key(key: &str) -> String {
+    let mut out = String::with_capacity(key.len());
+    comment_key(key, &mut out);
+    out
+}

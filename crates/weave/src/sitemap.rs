@@ -162,6 +162,7 @@ impl Sitemap {
         pages: &[String],
         page: Option<&str>,
         limit: Option<Duration>,
+        prefix: &str,
     ) -> Response {
         let collected = match limit {
             Some(limit) => tokio::time::timeout(limit, self.collect(pages))
@@ -176,7 +177,9 @@ impl Sitemap {
                 return StatusCode::INTERNAL_SERVER_ERROR.into_response();
             }
         };
-        let blocks = entries.iter().filter_map(|entry| block(site, entry));
+        let blocks = entries
+            .iter()
+            .filter_map(|entry| block(site, prefix, entry));
         let mut files = split(blocks, MAX_URLS, MAX_BYTES);
         let body = match page {
             Some(page) => {
@@ -187,7 +190,7 @@ impl Sitemap {
                 }
             }
             None if files.len() == 1 => files.swap_remove(0),
-            None => index(site, files.len()),
+            None => index(site, prefix, files.len()),
         };
         ([(CONTENT_TYPE, "application/xml; charset=utf-8")], body).into_response()
     }
@@ -203,8 +206,8 @@ fn escape(text: &str) -> String {
 
 /// The `<url>` element of one entry. An entry that cannot be in a sitemap is
 /// reported and left out.
-fn block(site: &Site, entry: &SitemapEntry) -> Option<String> {
-    let location = url::is_path(&entry.path).then(|| site.url(&entry.path));
+fn block(site: &Site, prefix: &str, entry: &SitemapEntry) -> Option<String> {
+    let location = url::is_path(&entry.path).then(|| site.url_with_base(prefix, &entry.path));
     let Some(location) = location.filter(|location| location.len() < MAX_URL) else {
         eprintln!(
             "weave: /sitemap.xml: {:?} is not written. It must be a path of this site, \
@@ -219,7 +222,7 @@ fn block(site: &Site, entry: &SitemapEntry) -> Option<String> {
     }
     for (language, target) in &entry.alternates {
         let target = if url::is_path(target) {
-            site.url(target)
+            site.url_with_base(prefix, target)
         } else if url::is_web(target) {
             url::encode(target)
         } else {
@@ -260,11 +263,11 @@ fn split(blocks: impl Iterator<Item = String>, max_urls: usize, max_bytes: usize
 }
 
 /// The index of a sitemap with `files` pages.
-fn index(site: &Site, files: usize) -> String {
+fn index(site: &Site, prefix: &str, files: usize) -> String {
     let mut body =
         format!("{XML}<sitemapindex xmlns=\"http://www.sitemaps.org/schemas/sitemap/0.9\">\n");
     for page in 1..=files {
-        let location = site.url(&format!("/sitemap.xml?page={page}"));
+        let location = site.url_with_base(prefix, &format!("/sitemap.xml?page={page}"));
         let _ = writeln!(body, "<sitemap><loc>{}</loc></sitemap>", escape(&location));
     }
     body.push_str("</sitemapindex>\n");

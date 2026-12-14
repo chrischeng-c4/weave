@@ -26,6 +26,16 @@ hydrate = ["weave/hydrate"]
 weave = { workspace = true }
 tokio = { workspace = true, optional = true }
 
+[[test]]
+name = "v04_browser"
+required-features = ["ssr"]
+
+[dev-dependencies]
+axum = { workspace = true }
+tokio = { workspace = true }
+wasm-bindgen-cli-support = { workspace = true }
+weave-browser-test = { workspace = true }
+
 [build-dependencies]
 weave-build = { workspace = true }
 

@@ -1,13 +1,12 @@
 //! The `surface_app::Application` that runs a weave view function.
 
 use std::cell::RefCell;
-use std::collections::VecDeque;
-use std::rc::Rc;
+use std::rc::{Rc, Weak};
 use std::sync::Arc;
 
 use surface::CellGridFit;
-use surface_app::{Application, CloseDecision, Queue, Shortcut, View};
-use weave_reactive::{Scope, scope};
+use surface_app::{Appearance, Application, CloseDecision, DisplayContrast, Queue, Shortcut, View};
+use weave_reactive::{Scope, batch, scope};
 
 use crate::sender::Pump;
 use crate::setup::{Hooks, Setup};
@@ -20,18 +19,32 @@ pub fn action(f: impl Fn() + 'static) -> Action {
     Rc::new(f)
 }
 
+/// A scope created during one call to `Application::view`, paired with a weak
+/// witness whose strong handle lives inside the returned `View`.
+///
+/// While `surface-app` holds the installed `View`, `live.strong_count() > 0`.
+/// When `surface-app` refuses a candidate view or replaces an older view, its
+/// witness drops immediately (`live.strong_count() == 0`).
+struct ViewScope {
+    scope: Scope,
+    live: Weak<()>,
+}
+
 /// A Surface application whose state is weave signals.
 ///
 /// Surface builds the view once for each flush: it runs the queued actions, then
-/// builds. So the writes of one action give one view. It can build more often:
+/// builds. Signal writes inside each action and each `wake` are batched so
+/// effects and memos run once per action or wake. It can build more often:
 /// one input event can send several actions, a build can send a cancel action,
 /// and a wake builds even when nothing was sent. The view function must have no
 /// side effects and must not depend on how often it runs.
 ///
 /// The app owns the signals, effects and cleanups of the setup function. It
-/// disposes them when it is dropped. What one run of the view function makes
-/// lives until two later runs, so prefer to make signals in the setup function:
-/// a signal made in the view function starts again at each rebuild.
+/// disposes them when it is dropped. Each run of the view function gets its own
+/// scope; the active installed view's scope stays alive even across consecutive
+/// refused views, while replaced or refused candidate scopes are disposed on
+/// the next build. Prefer to make signals in the setup function: a signal made
+/// in the view function starts again at each rebuild.
 ///
 /// A signal made inside an [`Action`], a receiver or a hook of [`Setup`] has no
 /// owner and lives as long as the thread. Do not make signals there.
@@ -42,11 +55,11 @@ pub struct WeaveApp {
     pumps: Vec<Pump>,
     hooks: Hooks,
     root: Option<Scope>,
-    /// The scopes of the last two runs of the view function, the newest last.
-    /// Surface keeps the old view, and its actions, when it rejects a new one.
-    /// `cancel_pointer` can also take an action of the current view, build again,
-    /// and only then run it. So one scope is not enough.
-    views: RefCell<VecDeque<Scope>>,
+    /// Live view scopes: the currently installed view stays alive regardless of
+    /// how many consecutive candidate views `surface-app` refuses, and the
+    /// just-replaced view stays alive through one more build so `cancel_pointer`
+    /// can still run an action taken from it before rebuilding.
+    views: RefCell<Vec<ViewScope>>,
 }
 
 impl WeaveApp {
@@ -101,7 +114,7 @@ impl WeaveApp {
     /// What follows an action and a wake, before Surface builds the view.
     fn changed(&mut self) {
         if let Some(after) = &mut self.hooks.after_change {
-            after();
+            batch(after);
         }
         self.refresh_title();
     }
@@ -115,30 +128,37 @@ impl Application for WeaveApp {
     }
 
     fn update(&mut self, action: Action) {
-        action();
+        batch(|| action());
         self.changed();
     }
 
     fn attach_queue(&mut self, queue: Queue<Action>) {
         if let Some(attach) = self.hooks.attach_queue.take() {
-            attach(queue);
+            batch(|| attach(queue));
         }
         // The caller can write the state between `new` and `Runtime::new`.
         self.refresh_title();
     }
 
     fn wake(&mut self) {
-        for pump in &mut self.pumps {
-            pump();
+        let mut delivered = false;
+        batch(|| {
+            for pump in &mut self.pumps {
+                if pump() {
+                    delivered = true;
+                }
+            }
+        });
+        if delivered || self.hooks.after_change.is_some() {
+            self.changed();
         }
-        self.changed();
     }
 
     fn viewport_changed(&mut self, width: f32, height: f32) -> bool {
         let Some(changed) = &mut self.hooks.viewport_changed else {
             return false;
         };
-        let rebuild = changed(width, height);
+        let rebuild = batch(|| changed(width, height));
         self.refresh_title();
         rebuild
     }
@@ -147,7 +167,7 @@ impl Application for WeaveApp {
         let Some(changed) = &mut self.hooks.cell_grid_fit_changed else {
             return false;
         };
-        let rebuild = changed(id, fit);
+        let rebuild = batch(|| changed(id, fit));
         self.refresh_title();
         rebuild
     }
@@ -156,9 +176,43 @@ impl Application for WeaveApp {
         let Some(decide) = &mut self.hooks.close_requested else {
             return CloseDecision::Allow;
         };
-        let decision = decide();
+        let decision = batch(decide);
         self.refresh_title();
         decision
+    }
+
+    fn appearance_changed(&mut self, appearance: Appearance) -> bool {
+        let Some(changed) = &mut self.hooks.appearance_changed else {
+            return false;
+        };
+        let rebuild = batch(|| changed(appearance));
+        self.refresh_title();
+        rebuild
+    }
+
+    fn display_contrast_changed(&mut self, contrast: DisplayContrast) -> bool {
+        let Some(changed) = &mut self.hooks.display_contrast_changed else {
+            return false;
+        };
+        let rebuild = batch(|| changed(contrast));
+        self.refresh_title();
+        rebuild
+    }
+
+    fn text_scale(&self) -> f32 {
+        self.hooks
+            .text_scale_from
+            .as_ref()
+            .map_or(1.0, |scale| scale())
+    }
+
+    fn cancel_transient(&mut self) -> bool {
+        let Some(cancel) = &mut self.hooks.cancel_transient else {
+            return false;
+        };
+        let rebuild = batch(cancel);
+        self.refresh_title();
+        rebuild
     }
 
     fn wake_on_redraw(&self) -> bool {
@@ -173,16 +227,42 @@ impl Application for WeaveApp {
     }
 
     fn view(&self) -> View<Action> {
-        // A cleanup is user code: dispose outside the borrow.
-        let oldest = {
+        // Dispose any scope whose view is no longer held by `surface-app`
+        // (refused candidates or previously replaced views). Cleanups are user
+        // code, so collect them first and dispose outside the RefCell borrow.
+        // The currently installed view still holds its token until `install_view`
+        // replaces it after this call returns, so it stays alive even across
+        // consecutive refused views and through `cancel_pointer`.
+        let dead: Vec<Scope> = {
             let mut views = self.views.borrow_mut();
-            (views.len() > 1).then(|| views.pop_front()).flatten()
+            let mut dead = Vec::new();
+            let mut index = 0;
+            while index < views.len() {
+                if views[index].live.strong_count() == 0 {
+                    dead.push(views.remove(index).scope);
+                } else {
+                    index += 1;
+                }
+            }
+            dead
         };
-        if let Some(oldest) = oldest {
-            oldest.dispose();
+        for scope in dead {
+            scope.dispose();
         }
+        let token = Rc::new(());
+        let live = Rc::downgrade(&token);
         let (view, owner) = scope(|| (self.view)());
-        self.views.borrow_mut().push_back(owner);
+        // Attach the liveness witness to the root view. For a non-modal root
+        // node, `surface-app` never invokes this callback during paint, yet
+        // drops the closure as soon as the candidate view is refused or
+        // replaced by a newer installed view.
+        let view = view.paint_modal_panel_transform(move || {
+            let _ = &token;
+            None
+        });
+        self.views
+            .borrow_mut()
+            .push(ViewScope { scope: owner, live });
         view
     }
 }
@@ -194,8 +274,8 @@ impl Drop for WeaveApp {
         // scopes go before the root, because they may use its signals.
         self.pumps.clear();
         self.hooks = Hooks::default();
-        while let Some(owner) = self.views.get_mut().pop_back() {
-            owner.dispose();
+        while let Some(view) = self.views.get_mut().pop() {
+            view.scope.dispose();
         }
         if let Some(root) = self.root.take() {
             root.dispose();

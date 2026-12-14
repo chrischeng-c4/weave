@@ -1,0 +1,31 @@
+[package]
+name = "weave-surface"
+description = "Bridge between Surface Material 3 HTML components and weave views."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+
+[features]
+default = []
+# Server-side asset routes for Surface CSS and Light-DOM custom elements JS.
+ssr = ["dep:axum"]
+
+[dependencies]
+axum = { workspace = true, optional = true }
+surface-material-html = { workspace = true }
+surface-material-tokens = { workspace = true }
+weave-reactive = { workspace = true }
+weave-view = { workspace = true }
+
+[dev-dependencies]
+axum = { workspace = true }
+http-body-util = { workspace = true }
+tokio = { workspace = true }
+tower = { workspace = true }
+weave = { workspace = true, features = ["ssr"] }
+weave-surface = { path = ".", features = ["ssr"] }
+
+[lints]
+workspace = true

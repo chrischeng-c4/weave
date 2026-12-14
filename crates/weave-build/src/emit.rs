@@ -3,7 +3,7 @@
 use std::fmt::Write as _;
 use std::path::Path;
 
-use crate::scan::{Folder, IslandFile};
+use crate::scan::{Folder, IslandFile, ServerScan};
 
 fn module(out: &mut String, indent: usize, name: &str, file: &Path) {
     let pad = "    ".repeat(indent);
@@ -60,7 +60,12 @@ fn route_calls(out: &mut String, prefix: &str, folder: &Folder, layouts: &[Strin
     }
 }
 
-pub(crate) fn app(package: &str, routes: &Folder, islands: &[IslandFile]) -> String {
+pub(crate) fn app(
+    package: &str,
+    routes: &Folder,
+    islands: &[IslandFile],
+    server: &ServerScan,
+) -> String {
     let mut out = String::from("// Written by weave-build. Do not edit.\n\n");
 
     out.push_str("/// The pages of the app: one module for each file below `src/routes`.\n");
@@ -74,6 +79,17 @@ pub(crate) fn app(package: &str, routes: &Folder, islands: &[IslandFile]) -> Str
         module(&mut out, 1, &file.module, &file.file);
     }
     out.push_str("}\n\n");
+
+    if !server.server_modules.is_empty() {
+        out.push_str(
+            "/// The server function modules of the app: one module for each file below `src/server`.\n",
+        );
+        out.push_str("#[allow(missing_docs)]\npub mod server {\n");
+        for file in &server.server_modules {
+            module(&mut out, 1, &file.module, &file.file);
+        }
+        out.push_str("}\n\n");
+    }
 
     out.push_str("/// The table that the browser uses to find an island by its name.\n");
     out.push_str("pub static ISLANDS: &[::weave::IslandEntry] = &[\n");
@@ -104,6 +120,9 @@ pub(crate) fn app(package: &str, routes: &Folder, islands: &[IslandFile]) -> Str
         out.push_str("        .error(routes::r#_error::page)\n");
     }
     route_calls(&mut out, "routes", routes, &[]);
+    for function in &server.functions {
+        let _ = writeln!(out, "        .server_fn({}())", function.descriptor_path);
+    }
     out.push_str("}\n\n");
 
     out.push_str(

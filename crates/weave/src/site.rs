@@ -10,6 +10,7 @@ use axum::extract::Query;
 use axum::http::header::CONTENT_TYPE;
 use axum::routing::get;
 
+use crate::base_path;
 use crate::robots::Robots;
 use crate::sitemap::Sitemap;
 use crate::url;
@@ -126,24 +127,33 @@ impl Site {
 
     /// The routes of the files above. `pages` are the paths of the app that
     /// have no parameter. `limit` is the time limit of the app.
-    pub(crate) fn router(&self, pages: Vec<String>, limit: Option<Duration>) -> Router {
+    pub(crate) fn router(
+        &self,
+        pages: Vec<String>,
+        limit: Option<Duration>,
+        prefix: &str,
+    ) -> Router {
         let mut router = Router::new();
         if let Some(sitemap) = self.sitemap.clone() {
             let site = Arc::new(self.clone());
             let sitemap = Arc::new(sitemap);
             let pages: Arc<[String]> = pages.into();
+            let prefix: Arc<str> = prefix.into();
             let answer = move |Query(query): Query<HashMap<String, String>>| {
                 let (site, sitemap) = (Arc::clone(&site), Arc::clone(&sitemap));
-                let pages = Arc::clone(&pages);
+                let (pages, prefix) = (Arc::clone(&pages), Arc::clone(&prefix));
                 async move {
                     let page = query.get("page").map(String::as_str);
-                    sitemap.respond(&site, &pages, page, limit).await
+                    sitemap.respond(&site, &pages, page, limit, &prefix).await
                 }
             };
             router = router.route("/sitemap.xml", get(answer));
         }
         if let Some(robots) = &self.robots {
-            let sitemap = self.sitemap.as_ref().map(|_| self.url("/sitemap.xml"));
+            let sitemap = self
+                .sitemap
+                .as_ref()
+                .map(|_| self.url_with_base(prefix, "/sitemap.xml"));
             let text: Arc<str> = robots.text(sitemap.as_deref()).into();
             let answer = move || {
                 let text = Arc::clone(&text);
@@ -157,8 +167,12 @@ impl Site {
         router
     }
 
-    /// The complete URL of a path of this site.
-    pub(crate) fn url(&self, path: &str) -> String {
-        format!("{}{}", self.base_url, url::encode(path))
+    /// The complete URL of a path of this site, including `prefix` when set.
+    pub(crate) fn url_with_base(&self, prefix: &str, path: &str) -> String {
+        format!(
+            "{}{}",
+            self.base_url,
+            url::encode(&base_path::join(prefix, path))
+        )
     }
 }

@@ -1,9 +1,13 @@
 //! Integration tests of the signal runtime.
 
 use std::cell::Cell;
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::rc::Rc;
 
-use weave_reactive::{effect, scope, signal, untrack};
+use weave_reactive::{
+    batch, effect, memo, on_cleanup, reset_shared_signals, scope, shared_signal, signal, untrack,
+    with_shared_scope,
+};
 
 fn counter() -> (Rc<Cell<u32>>, Rc<Cell<u32>>) {
     let count = Rc::new(Cell::new(0));
@@ -339,5 +343,377 @@ fn a_cleanup_that_writes_an_outer_signal_runs_the_outer_effects() {
     });
     inner.dispose();
     assert_eq!(*log.borrow(), ["outer 0", "outer 5"]);
+    outer.dispose();
+}
+
+#[test]
+fn batch_defers_and_deduplicates_effects() {
+    let (runs, seen) = counter();
+    let ((), owner) = scope(|| {
+        let (first, set_first) = signal(0);
+        let (second, set_second) = signal(0);
+        effect(move || {
+            let _ = first.get() + second.get();
+            seen.set(seen.get() + 1);
+        });
+        assert_eq!(runs.get(), 1);
+
+        let result = batch(|| {
+            set_first.set(1);
+            set_first.set(2);
+            set_second.set(3);
+            assert_eq!(runs.get(), 1, "effects must not run before batch exits");
+            42
+        });
+
+        assert_eq!(result, 42);
+        assert_eq!(runs.get(), 2, "effect runs once for all batched writes");
+    });
+    owner.dispose();
+}
+
+#[test]
+fn nested_batch_flushes_only_when_outermost_exits() {
+    let (runs, seen) = counter();
+    let ((), owner) = scope(|| {
+        let (a, set_a) = signal(0);
+        let (b, set_b) = signal(0);
+        effect(move || {
+            let _ = a.get() + b.get();
+            seen.set(seen.get() + 1);
+        });
+        assert_eq!(runs.get(), 1);
+
+        batch(|| {
+            set_a.set(1);
+            let inner = batch(|| {
+                set_b.set(2);
+                set_a.set(3);
+                "inner"
+            });
+            assert_eq!(inner, "inner");
+            assert_eq!(runs.get(), 1, "inner batch exit must not flush");
+            set_b.set(4);
+        });
+
+        assert_eq!(runs.get(), 2);
+        assert_eq!((a.get(), b.get()), (3, 4));
+    });
+    owner.dispose();
+}
+
+#[test]
+fn batch_recovers_depth_on_panic() {
+    let (runs, seen) = counter();
+    let ((), owner) = scope(|| {
+        let (value, set_value) = signal(0);
+        effect(move || {
+            value.get();
+            seen.set(seen.get() + 1);
+        });
+        assert_eq!(runs.get(), 1);
+
+        let panicked = catch_unwind(AssertUnwindSafe(|| {
+            batch(|| {
+                set_value.set(1);
+                panic!("boom inside batch");
+            });
+        }));
+        assert!(panicked.is_err());
+        assert_eq!(runs.get(), 1, "unwinding batch does not run effects");
+
+        // Batch depth must be back to 0 so subsequent writes fire immediately.
+        set_value.set(2);
+        assert_eq!(runs.get(), 2);
+
+        // Inner panic caught by outer batch still allows outer batch to flush.
+        batch(|| {
+            set_value.set(3);
+            let inner = catch_unwind(AssertUnwindSafe(|| {
+                batch(|| {
+                    set_value.set(4);
+                    panic!("inner boom");
+                });
+            }));
+            assert!(inner.is_err());
+            assert_eq!(runs.get(), 2, "outer batch is still active");
+        });
+        assert_eq!(runs.get(), 3);
+        assert_eq!(value.get(), 4);
+    });
+    owner.dispose();
+}
+
+#[test]
+fn batch_and_memo_prevent_diamond_glitches() {
+    let seen = log();
+    let ((), owner) = scope(|| {
+        let (base, set_base) = signal(1);
+        let (extra, set_extra) = signal(0);
+        let doubled = memo(move || base.get() * 2);
+        let combined = memo(move || doubled.get() + extra.get());
+        let observed = Rc::clone(&seen);
+        effect(move || {
+            observed.borrow_mut().push(format!(
+                "{}/{}/{}",
+                base.get(),
+                doubled.get(),
+                combined.get()
+            ));
+        });
+        assert_eq!(*seen.borrow(), ["1/2/2"]);
+
+        // Single-source diamond without explicit batch.
+        set_base.set(2);
+        assert_eq!(*seen.borrow(), ["1/2/2", "2/4/4"]);
+
+        // Multi-source diamond inside batch.
+        batch(|| {
+            set_base.set(10);
+            set_extra.set(5);
+        });
+        assert_eq!(*seen.borrow(), ["1/2/2", "2/4/4", "10/20/25"]);
+    });
+    owner.dispose();
+}
+
+#[test]
+fn memo_deduplicates_unchanged_values() {
+    let (memo_runs, memo_seen) = counter();
+    let (effect_runs, effect_seen) = counter();
+    let ((), owner) = scope(|| {
+        let (number, set_number) = signal(2);
+        let is_even = memo(move || {
+            memo_seen.set(memo_seen.get() + 1);
+            number.get() % 2 == 0
+        });
+        let label = memo(move || if is_even.get() { "even" } else { "odd" });
+        effect(move || {
+            label.get();
+            effect_seen.set(effect_seen.get() + 1);
+        });
+        assert!(is_even.get());
+        assert_eq!(label.get(), "even");
+        assert_eq!((memo_runs.get(), effect_runs.get()), (1, 1));
+
+        // Same parity: `is_even` recomputes, value unchanged -> downstream skipped.
+        set_number.set(4);
+        assert!(is_even.get());
+        assert_eq!((memo_runs.get(), effect_runs.get()), (2, 1));
+
+        // Different parity: `is_even` changes -> `label` and `effect` update once.
+        set_number.set(5);
+        assert!(!is_even.get());
+        assert_eq!(label.get(), "odd");
+        assert_eq!((memo_runs.get(), effect_runs.get()), (3, 2));
+    });
+    owner.dispose();
+}
+
+#[test]
+fn memo_tracks_dynamic_dependencies_and_disposes_with_scope() {
+    let (computes, compute_seen) = counter();
+    let (outer_a, set_a) = signal(1);
+    let (outer_b, set_b) = signal(10);
+    let (use_a, set_use_a) = signal(true);
+    let (derived, inner) = scope(|| {
+        memo(move || {
+            compute_seen.set(compute_seen.get() + 1);
+            if use_a.get() {
+                outer_a.get()
+            } else {
+                outer_b.get()
+            }
+        })
+    });
+    assert_eq!(derived.get(), 1);
+    assert_eq!(computes.get(), 1);
+
+    set_b.set(20);
+    assert_eq!(computes.get(), 1, "unused branch is not tracked");
+
+    set_use_a.set(false);
+    assert_eq!(derived.get(), 20);
+    assert_eq!(computes.get(), 2);
+
+    set_a.set(2);
+    assert_eq!(computes.get(), 2, "old branch was unsubscribed");
+
+    inner.dispose();
+    set_b.set(30);
+    assert_eq!(computes.get(), 2, "disposed scope stopped the memo");
+}
+
+#[test]
+fn shared_signal_returns_same_signal_for_same_key_and_type() {
+    with_shared_scope(|| {
+        let (inits, init_seen) = counter();
+        let (a_read, a_write) = shared_signal("shared-counter", || {
+            init_seen.set(init_seen.get() + 1);
+            10_i32
+        });
+        let init_seen_2 = Rc::clone(&inits);
+        let (b_read, b_write) = shared_signal("shared-counter", || {
+            init_seen_2.set(init_seen_2.get() + 1);
+            999_i32
+        });
+        assert_eq!(inits.get(), 1, "init runs only once per key+type");
+        assert_eq!(a_read.get(), 10);
+        assert_eq!(b_read.get(), 10);
+
+        a_write.set(42);
+        assert_eq!(b_read.get(), 42);
+        b_write.update(|n| *n += 8);
+        assert_eq!(a_read.get(), 50);
+    });
+}
+
+#[test]
+fn shared_signal_distinguishes_same_key_with_different_types() {
+    with_shared_scope(|| {
+        let (num, set_num) = shared_signal("same-key", || 7_i32);
+        let (text, set_text) = shared_signal("same-key", || String::from("hello"));
+        assert_eq!(num.get(), 7);
+        assert_eq!(text.get(), "hello");
+
+        set_num.set(11);
+        set_text.set(String::from("world"));
+        assert_eq!(num.get(), 11);
+        assert_eq!(text.get(), "world");
+    });
+}
+
+#[test]
+fn shared_signal_survives_individual_scope_disposal_and_notifies_other_scopes() {
+    with_shared_scope(|| {
+        let (runs, seen) = counter();
+        let ((), island_a) = scope(|| {
+            let (cart, set_cart) = shared_signal("cart-count", || 1_u32);
+            set_cart.set(2);
+            assert_eq!(cart.get(), 2);
+        });
+        // Disposing island A must not invalidate the shared signal for island B.
+        island_a.dispose();
+
+        let (writer, island_b) = scope(|| {
+            let (cart, set_cart) = shared_signal("cart-count", || 0_u32);
+            assert_eq!(cart.get(), 2);
+            effect(move || {
+                let _ = cart.get();
+                seen.set(seen.get() + 1);
+            });
+            set_cart
+        });
+        assert_eq!(runs.get(), 1);
+
+        let ((), island_c) = scope(|| {
+            let (_, set_cart) = shared_signal("cart-count", || 0_u32);
+            set_cart.set(5);
+        });
+        assert_eq!(runs.get(), 2, "island B reacted to island C's write");
+
+        island_b.dispose();
+        writer.set(6);
+        assert_eq!(runs.get(), 2, "disposed island B no longer reacts");
+        island_c.dispose();
+    });
+}
+
+#[test]
+fn with_shared_scope_isolates_nested_scopes_and_recovers_on_panic() {
+    with_shared_scope(|| {
+        let (outer, set_outer) = shared_signal("theme", || String::from("dark"));
+        assert_eq!(outer.get(), "dark");
+
+        with_shared_scope(|| {
+            let (inner, set_inner) = shared_signal("theme", || String::from("light"));
+            assert_eq!(inner.get(), "light");
+            set_inner.set(String::from("high-contrast"));
+            assert_eq!(inner.get(), "high-contrast");
+        });
+
+        assert_eq!(outer.get(), "dark", "outer shared signal was restored");
+        set_outer.set(String::from("midnight"));
+
+        let panicked = catch_unwind(AssertUnwindSafe(|| {
+            with_shared_scope(|| {
+                let (_, set_inner) = shared_signal("theme", || String::from("panic-theme"));
+                set_inner.set(String::from("mutated"));
+                panic!("boom");
+            });
+        }));
+        assert!(panicked.is_err());
+
+        assert_eq!(
+            outer.get(),
+            "midnight",
+            "outer shared signal survives inner panic"
+        );
+        with_shared_scope(|| {
+            let (fresh, _) = shared_signal("theme", || String::from("fresh"));
+            assert_eq!(fresh.get(), "fresh");
+        });
+    });
+}
+
+#[test]
+fn reset_shared_signals_clears_current_registry() {
+    with_shared_scope(|| {
+        let (read, write) = shared_signal("reset-key", || 1_i32);
+        write.set(99);
+        assert_eq!(read.get(), 99);
+
+        reset_shared_signals();
+
+        let (fresh, _) = shared_signal("reset-key", || 2_i32);
+        assert_eq!(fresh.get(), 2);
+    });
+}
+
+#[test]
+fn shared_signal_init_is_untracked() {
+    with_shared_scope(|| {
+        let (runs, seen) = counter();
+        let ((), owner) = scope(|| {
+            let (dep, set_dep) = signal(10_i32);
+            effect(move || {
+                let (shared, _) = shared_signal("untracked-init", || dep.get());
+                let _ = shared.get();
+                seen.set(seen.get() + 1);
+            });
+            assert_eq!(runs.get(), 1);
+            set_dep.set(20);
+            assert_eq!(runs.get(), 1, "init did not subscribe enclosing effect");
+        });
+        owner.dispose();
+    });
+}
+
+#[test]
+fn scope_with_attaches_effects_and_cleanups_to_that_scope() {
+    let (runs, seen) = counter();
+    let (cleaned, cleaned_seen) = counter();
+    let ((read, write), outer) = scope(|| signal(0_i32));
+    let ((), owner) = scope(|| {});
+
+    owner.with(|| {
+        effect(move || {
+            let _ = read.get();
+            seen.set(seen.get() + 1);
+        });
+        on_cleanup(move || {
+            cleaned_seen.set(cleaned_seen.get() + 1);
+        });
+    });
+
+    assert_eq!(runs.get(), 1);
+    write.set(1);
+    assert_eq!(runs.get(), 2);
+    assert_eq!(cleaned.get(), 0);
+
+    owner.dispose();
+    assert_eq!(cleaned.get(), 1);
+    write.set(2);
+    assert_eq!(runs.get(), 2, "effect stopped when scope was disposed");
     outer.dispose();
 }

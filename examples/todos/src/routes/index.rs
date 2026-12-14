@@ -1,7 +1,9 @@
 //! `/`: the list, and the form that adds an item.
 //!
 //! `page` answers GET. `action` answers the POST of the form to the same URL.
-//! There is no script: the browser posts the form, and the server answers.
+//! Without JavaScript, the browser posts the form directly. With JavaScript
+//! enabled, weave progressively enhances the form so it submits via `fetch`
+//! without a full page reload.
 
 use weave::{Cookie, PageRequest, PageResult, View, view};
 

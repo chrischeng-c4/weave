@@ -8,7 +8,8 @@ use surface::{
     CellGridFit, CellMetrics, Color, ExtendedPaintOp, Length, Node, Role, Style, TextMeasurer,
 };
 use surface_app::{
-    Application, CloseDecision, Key, KeyPress, Modifiers, Queue, Runtime, Shortcut, View,
+    Appearance, Application, CloseDecision, DisplayContrast, Event, Key, KeyPress, Modifiers,
+    Queue, Runtime, Shortcut, View,
 };
 use weave_desktop::{Action, Notifier, Sender, WeaveApp, action};
 use weave_reactive::{ReadSignal, on_cleanup, signal};
@@ -313,6 +314,30 @@ fn the_hooks_are_dropped_with_the_app_while_the_signals_live() {
             cx.notifier(move || {
                 let _ = &held;
             });
+            let held = guard();
+            cx.latest(move |_: u32| {
+                let _ = &held;
+            });
+            let held = guard();
+            cx.on_appearance_changed(move |_| {
+                let _ = &held;
+                false
+            });
+            let held = guard();
+            cx.on_display_contrast_changed(move |_| {
+                let _ = &held;
+                false
+            });
+            let held = guard();
+            cx.text_scale_from(move || {
+                let _ = &held;
+                1.0
+            });
+            let held = guard();
+            cx.on_cancel_transient(move || {
+                let _ = &held;
+                false
+            });
             drop(token);
             || window([])
         },
@@ -323,7 +348,7 @@ fn the_hooks_are_dropped_with_the_app_while_the_signals_live() {
     drop(runtime);
 
     assert_eq!(Rc::strong_count(&held), 1);
-    assert_eq!(read.get(), 7);
+    assert_eq!(read.get(), 12);
     assert_eq!(cleaned.get(), 1);
 }
 
@@ -558,4 +583,149 @@ fn a_fit_that_writes_a_signal_gives_a_new_view_before_the_next_frame() {
     let second = runtime.render_extended(800., 500., &mut Metrics).unwrap();
     assert_eq!(painted_grid(&second), (80, 1));
     assert_eq!(calls.get(), 1, "the fit did not change, so no second call");
+}
+
+#[test]
+fn appearance_changed_hook_forwards_and_rebuilds_when_requested() {
+    let builds = Count::default();
+    let built = builds.clone();
+    let app = WeaveApp::new(
+        || {},
+        move |cx| {
+            let (theme, set_theme) = signal("unset");
+            cx.title_from(move || theme.get().to_owned());
+            cx.on_appearance_changed(move |appearance| match appearance {
+                Appearance::Dark => {
+                    set_theme.set("dark");
+                    true
+                }
+                Appearance::Light => {
+                    set_theme.set("light");
+                    false
+                }
+                _ => false,
+            });
+            move || {
+                built.add();
+                window([label(theme.get().to_owned())])
+            }
+        },
+    );
+    let mut runtime = Runtime::new(app).unwrap();
+    assert_eq!((builds.get(), shown(&runtime)), (1, "unset"));
+
+    assert!(!runtime.appearance_changed(Appearance::Light).unwrap());
+    assert_eq!(
+        builds.get(),
+        1,
+        "hook returned false so view did not rebuild"
+    );
+    assert_eq!(runtime.app().title(), "light");
+
+    assert!(runtime.appearance_changed(Appearance::Dark).unwrap());
+    assert_eq!(builds.get(), 2);
+    assert_eq!(shown(&runtime), "dark");
+    assert_eq!(runtime.app().title(), "dark");
+}
+
+#[test]
+fn display_contrast_changed_hook_forwards_and_rebuilds() {
+    let app = WeaveApp::new(
+        || {},
+        |cx| {
+            let (contrast, set_contrast) = signal(DisplayContrast::Normal);
+            cx.title_from(move || format!("{:?}", contrast.get()));
+            cx.on_display_contrast_changed(move |next| {
+                set_contrast.set(next);
+                true
+            });
+            move || window([label(format!("{:?}", contrast.get()))])
+        },
+    );
+    let mut runtime = Runtime::new(app).unwrap();
+    assert_eq!(shown(&runtime), "Normal");
+
+    assert!(
+        runtime
+            .set_display_contrast(DisplayContrast::Increased)
+            .unwrap()
+    );
+    assert_eq!(shown(&runtime), "Increased");
+    assert_eq!(runtime.app().title(), "Increased");
+}
+
+#[test]
+fn text_scale_from_hook_tracks_signal() {
+    let default_app = WeaveApp::new(|| {}, |_| || window([]));
+    assert_eq!(default_app.text_scale(), 1.0);
+
+    let app = WeaveApp::new(
+        || {},
+        |cx| {
+            let (scale, set_scale) = signal(1.25f32);
+            cx.text_scale_from(move || scale.get());
+            move || window([button("zoom", action(move || set_scale.set(1.5)))])
+        },
+    );
+    let mut runtime = Runtime::new(app).unwrap();
+    assert_eq!(runtime.app().text_scale(), 1.25);
+
+    runtime.activate("zoom").unwrap();
+    assert_eq!(runtime.app().text_scale(), 1.5);
+}
+
+#[test]
+fn cancel_transient_hook_handles_escape_outside_modal() {
+    let app = WeaveApp::new(
+        || {},
+        |cx| {
+            let (open, set_open) = signal(true);
+            cx.title_from(move || if open.get() { "open" } else { "closed" }.to_owned());
+            cx.on_cancel_transient(move || {
+                if open.get_untracked() {
+                    set_open.set(false);
+                    true
+                } else {
+                    false
+                }
+            });
+            move || window([label(if open.get() { "open" } else { "closed" }.to_owned())])
+        },
+    );
+    let mut runtime = Runtime::new(app).unwrap();
+    assert_eq!(shown(&runtime), "open");
+
+    runtime.dispatch(Event::Cancel).unwrap();
+    assert_eq!(shown(&runtime), "closed");
+    assert_eq!(runtime.app().title(), "closed");
+}
+
+#[test]
+fn no_op_wake_skips_title_refresh_when_nothing_was_delivered() {
+    let title_calls = Count::default();
+    let called = title_calls.clone();
+    let (app, sender) = WeaveApp::with_state(
+        || {},
+        move |cx| {
+            let (value, set_value) = signal(0u32);
+            let sender = cx.sender(move |v: u32| set_value.set(v));
+            cx.title_from(move || {
+                called.add();
+                value.get().to_string()
+            });
+            (sender, move || window([label(value.get().to_string())]))
+        },
+    );
+    let mut runtime = Runtime::new(app).unwrap();
+    let after_init = title_calls.get();
+
+    // Bare wake with no pending messages and no `after_change` hook skips title refresh.
+    runtime.wake().unwrap();
+    assert_eq!(title_calls.get(), after_init);
+
+    // Sending a value refreshes the title on wake.
+    assert!(sender.send(9));
+    runtime.wake().unwrap();
+    assert_eq!(title_calls.get(), after_init + 1);
+    assert_eq!(runtime.app().title(), "9");
 }

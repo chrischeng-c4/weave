@@ -33,6 +33,28 @@ pub(crate) struct IslandFile {
     pub(crate) islands: Vec<String>,
 }
 
+/// One auto-discovered file below `src/server`.
+pub(crate) struct ServerFile {
+    pub(crate) module: String,
+    pub(crate) file: PathBuf,
+}
+
+/// One discovered `#[server]` function and its descriptor path from the crate root.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) struct ServerFn {
+    pub(crate) descriptor_path: String,
+}
+
+/// All `#[server]` functions discovered across the crate.
+#[derive(Default)]
+pub(crate) struct ServerScan {
+    /// Files below `src/server/` to mount as `pub mod server { ... }` when
+    /// `src/lib.rs` does not already declare `mod server`.
+    pub(crate) server_modules: Vec<ServerFile>,
+    /// Fully qualified paths to generated `__weave_server_fn_<name>` helpers.
+    pub(crate) functions: Vec<ServerFn>,
+}
+
 type Named = Vec<(String, PathBuf)>;
 
 /// The `.rs` files and the folders of one folder, in the order of their names.
@@ -220,6 +242,220 @@ fn names_action(tree: &syn::UseTree) -> bool {
     }
 }
 
+/// Discovers `#[server]` functions across `src/routes`, `src/islands`,
+/// `src/server/` (auto-mounted if not already declared in `src/lib.rs`), and
+/// modules declared in `src/lib.rs`.
+pub(crate) fn server_fns(
+    src: &Path,
+    routes: &Folder,
+    islands: &[IslandFile],
+) -> Result<ServerScan, String> {
+    let mut scan = ServerScan::default();
+    collect_route_server_fns("routes", routes, &mut scan.functions)?;
+    for island in islands {
+        let source = fs::read_to_string(&island.file)
+            .map_err(|error| at(&island.file, &error.to_string()))?;
+        let prefix = format!("islands::r#{}", island.module);
+        collect_file_server_fns(&source, &prefix, &mut scan.functions);
+    }
+
+    let mut lib_declares_server = false;
+    let lib_file = src.join("lib.rs");
+    if lib_file.is_file() {
+        let source =
+            fs::read_to_string(&lib_file).map_err(|error| at(&lib_file, &error.to_string()))?;
+        if let Ok(parsed) = syn::parse_file(&source) {
+            lib_declares_server = parsed
+                .items
+                .iter()
+                .any(|item| matches!(item, syn::Item::Mod(module) if module.ident == "server"));
+            collect_items_and_submodules(&parsed.items, src, "crate", true, &mut scan.functions)?;
+        }
+    }
+
+    let server_dir = src.join("server");
+    if !lib_declares_server && !src.join("server.rs").is_file() && server_dir.is_dir() {
+        let (files, _) = entries(&server_dir)?;
+        for (stem, file) in files {
+            if !is_identifier(&stem) {
+                return Err(at(
+                    &file,
+                    "the name of a server module file must be a Rust identifier",
+                ));
+            }
+            let source =
+                fs::read_to_string(&file).map_err(|error| at(&file, &error.to_string()))?;
+            let prefix = format!("server::r#{stem}");
+            collect_file_server_fns(&source, &prefix, &mut scan.functions);
+            scan.server_modules.push(ServerFile { module: stem, file });
+        }
+    }
+
+    scan.functions.sort();
+    scan.functions.dedup();
+    Ok(scan)
+}
+
+fn collect_route_server_fns(
+    prefix: &str,
+    folder: &Folder,
+    out: &mut Vec<ServerFn>,
+) -> Result<(), String> {
+    for page in &folder.pages {
+        let source =
+            fs::read_to_string(&page.file).map_err(|error| at(&page.file, &error.to_string()))?;
+        let module_prefix = format!("{prefix}::r#{}", page.module);
+        collect_file_server_fns(&source, &module_prefix, out);
+    }
+    for (name, child) in &folder.folders {
+        collect_route_server_fns(&format!("{prefix}::r#{name}"), child, out)?;
+    }
+    Ok(())
+}
+
+fn collect_file_server_fns(source: &str, prefix: &str, out: &mut Vec<ServerFn>) {
+    let Ok(parsed) = syn::parse_file(source) else {
+        return;
+    };
+    collect_inline_server_fns(&parsed.items, prefix, out);
+}
+
+fn collect_inline_server_fns(items: &[syn::Item], prefix: &str, out: &mut Vec<ServerFn>) {
+    for item in items {
+        match item {
+            syn::Item::Fn(function) if !is_non_ssr_cfg(&function.attrs) => {
+                if has_server_attr(&function.attrs) {
+                    out.push(ServerFn {
+                        descriptor_path: format!(
+                            "{prefix}::__weave_server_fn_{}",
+                            function.sig.ident
+                        ),
+                    });
+                }
+            }
+            syn::Item::Mod(module) if !is_non_ssr_cfg(&module.attrs) => {
+                if let Some((_, inline)) = &module.content {
+                    let next = format!("{prefix}::r#{}", module.ident);
+                    collect_inline_server_fns(inline, &next, out);
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+fn collect_items_and_submodules(
+    items: &[syn::Item],
+    base_dir: &Path,
+    prefix: &str,
+    is_crate_root: bool,
+    out: &mut Vec<ServerFn>,
+) -> Result<(), String> {
+    for item in items {
+        match item {
+            syn::Item::Fn(function) if !is_non_ssr_cfg(&function.attrs) => {
+                if has_server_attr(&function.attrs) {
+                    out.push(ServerFn {
+                        descriptor_path: format!(
+                            "{prefix}::__weave_server_fn_{}",
+                            function.sig.ident
+                        ),
+                    });
+                }
+            }
+            syn::Item::Mod(module) if !is_non_ssr_cfg(&module.attrs) => {
+                let name = module.ident.to_string();
+                if is_crate_root && matches!(name.as_str(), "routes" | "islands") {
+                    continue;
+                }
+                let next_prefix = format!("{prefix}::r#{name}");
+                if let Some((_, inline)) = &module.content {
+                    collect_items_and_submodules(
+                        inline,
+                        &base_dir.join(&name),
+                        &next_prefix,
+                        false,
+                        out,
+                    )?;
+                } else if let Some((file, child_dir)) =
+                    resolve_mod_file(base_dir, &name, &module.attrs)
+                {
+                    let source =
+                        fs::read_to_string(&file).map_err(|error| at(&file, &error.to_string()))?;
+                    if let Ok(parsed) = syn::parse_file(&source) {
+                        collect_items_and_submodules(
+                            &parsed.items,
+                            &child_dir,
+                            &next_prefix,
+                            false,
+                            out,
+                        )?;
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    Ok(())
+}
+
+fn resolve_mod_file(
+    base_dir: &Path,
+    name: &str,
+    attrs: &[syn::Attribute],
+) -> Option<(PathBuf, PathBuf)> {
+    for attr in attrs {
+        if attr.path().is_ident("path")
+            && let syn::Meta::NameValue(nv) = &attr.meta
+            && let syn::Expr::Lit(syn::ExprLit {
+                lit: syn::Lit::Str(lit),
+                ..
+            }) = &nv.value
+        {
+            let file = base_dir.join(lit.value());
+            if file.is_file() {
+                let dir = file.parent().unwrap_or(base_dir).to_path_buf();
+                return Some((file, dir));
+            }
+        }
+    }
+    let flat = base_dir.join(format!("{name}.rs"));
+    if flat.is_file() {
+        return Some((flat, base_dir.join(name)));
+    }
+    let nested = base_dir.join(name).join("mod.rs");
+    if nested.is_file() {
+        return Some((nested, base_dir.join(name)));
+    }
+    None
+}
+
+fn has_server_attr(attrs: &[syn::Attribute]) -> bool {
+    attrs.iter().any(|attr| {
+        attr.path()
+            .segments
+            .last()
+            .is_some_and(|last| last.ident == "server")
+    })
+}
+
+fn is_non_ssr_cfg(attrs: &[syn::Attribute]) -> bool {
+    attrs.iter().any(|attr| {
+        if !attr.path().is_ident("cfg") {
+            return false;
+        }
+        let text = attr
+            .meta
+            .require_list()
+            .map(|list| list.tokens.to_string())
+            .unwrap_or_default();
+        text.contains("test")
+            || text.contains("wasm32")
+            || text.contains("not (feature = \"ssr\")")
+            || text.contains("not(feature = \"ssr\")")
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::{has_action, island_names};
@@ -270,5 +506,55 @@ mod tests {
     #[test]
     fn a_syntax_error_is_reported() {
         assert!(island_names("fn (").is_err());
+    }
+
+    #[test]
+    fn discovers_server_fns_across_src() {
+        let dir =
+            std::env::temp_dir().join(format!("weave-build-server-scan-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("src/routes")).unwrap();
+        std::fs::create_dir_all(dir.join("src/server")).unwrap();
+        std::fs::write(
+            dir.join("src/lib.rs"),
+            "pub mod api;\n#[server]\npub async fn root_fn() -> Result<(), ServerFnError> { Ok(()) }\n",
+        )
+        .unwrap();
+        std::fs::write(
+            dir.join("src/api.rs"),
+            "#[weave::server(path = \"/api/ping\")]\npub async fn ping() -> Result<(), ServerFnError> { Ok(()) }\n",
+        )
+        .unwrap();
+        std::fs::write(
+            dir.join("src/server/todos.rs"),
+            "#[server]\npub async fn add() -> Result<(), ServerFnError> { Ok(()) }\n",
+        )
+        .unwrap();
+        std::fs::write(
+            dir.join("src/routes/index.rs"),
+            "pub async fn page() {}\n#[server]\npub async fn on_route() -> Result<(), ServerFnError> { Ok(()) }\n",
+        )
+        .unwrap();
+
+        let routes = super::routes(&dir.join("src/routes")).unwrap();
+        let islands = super::islands(&dir.join("src/islands")).unwrap();
+        let scan = super::server_fns(&dir.join("src"), &routes, &islands).unwrap();
+        assert_eq!(scan.server_modules.len(), 1);
+        assert_eq!(scan.server_modules[0].module, "todos");
+        let paths: Vec<&str> = scan
+            .functions
+            .iter()
+            .map(|f| f.descriptor_path.as_str())
+            .collect();
+        assert_eq!(
+            paths,
+            vec![
+                "crate::__weave_server_fn_root_fn",
+                "crate::r#api::__weave_server_fn_ping",
+                "routes::r#index::__weave_server_fn_on_route",
+                "server::r#todos::__weave_server_fn_add",
+            ]
+        );
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -1,0 +1,52 @@
+[package]
+name = "surface-showcase"
+description = "Material 3 HTML showcase and acceptance page for weave-surface."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+publish = false
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[[bin]]
+name = "surface-showcase"
+required-features = ["ssr"]
+
+[features]
+default = ["ssr"]
+# The server build.
+ssr = ["weave/ssr", "weave-surface/ssr", "dep:tokio"]
+# The browser build: `--no-default-features --features hydrate --lib`, target wasm32.
+hydrate = ["weave/hydrate"]
+
+[dependencies]
+serde = { workspace = true }
+tokio = { workspace = true, optional = true }
+unicode-segmentation = { workspace = true }
+weave = { workspace = true }
+weave-surface = { workspace = true }
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+wasm-bindgen-futures = { workspace = true }
+
+[[test]]
+name = "browser"
+required-features = ["ssr"]
+
+[dev-dependencies]
+axum = { workspace = true }
+http-body-util = { workspace = true }
+serde_json = { workspace = true }
+tokio = { workspace = true }
+tower = { workspace = true }
+wasm-bindgen-cli-support = { workspace = true }
+weave-browser-test = { workspace = true }
+
+[build-dependencies]
+weave-build = { workspace = true }
+
+[lints]
+workspace = true

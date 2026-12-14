@@ -3,6 +3,7 @@
 use weave_view::Rendered;
 
 use crate::dev;
+use crate::forms;
 
 pub(crate) const NOT_FOUND: &str = "<!DOCTYPE html><html><head><meta charset=\"utf-8\"><title>Not found</title></head><body><h1>404 Not found</h1></body></html>";
 
@@ -21,11 +22,19 @@ pub(crate) struct Document {
 
 /// Adds the doctype. Adds the loader script only when the page has an island
 /// and the app has a browser package, so a page without an island has no
-/// script. In the development mode, every page also gets the reload script.
-pub(crate) fn page(rendered: Rendered, package: Option<&str>, dev: Option<&str>) -> Document {
+/// script. When `enhance_forms` is enabled and the document has a standard
+/// POST form, adds the progressive form enhancement script. In the development
+/// mode, every page also gets the reload script.
+pub(crate) fn page(
+    rendered: Rendered,
+    package: Option<&str>,
+    dev: Option<&str>,
+    base_path: &str,
+    enhance_forms: bool,
+) -> Document {
     let loader = match package {
         Some(package) if rendered.islands > 0 && is_package_name(package) => Some(format!(
-            "import init from \"/_weave/{package}.js\";init({{module_or_path:\"/_weave/{package}_bg.wasm\"}});"
+            "import init from \"{base_path}/_weave/{package}.js\";init({{module_or_path:\"{base_path}/_weave/{package}_bg.wasm\"}});"
         )),
         _ => None,
     };
@@ -36,7 +45,13 @@ pub(crate) fn page(rendered: Rendered, package: Option<&str>, dev: Option<&str>)
         .collect();
     let mut scripts = rendered.scripts;
     scripts.extend(loader);
-    if let Some(code) = dev.map(dev::script) {
+    if enhance_forms && forms::has_post_form(&rendered.html) {
+        tags.push_str("<script>");
+        tags.push_str(forms::SCRIPT);
+        tags.push_str("</script>");
+        scripts.push(forms::SCRIPT.to_owned());
+    }
+    if let Some(code) = dev.map(|build| dev::script(build, base_path)) {
         tags.push_str(&format!("<script>{code}</script>"));
         scripts.push(code);
     }
@@ -52,8 +67,8 @@ pub(crate) fn page(rendered: Rendered, package: Option<&str>, dev: Option<&str>)
 }
 
 /// A built-in page, with the reload script in the development mode.
-pub(crate) fn plain(document: &str, dev: Option<&str>) -> Document {
-    let code = dev.map(dev::script);
+pub(crate) fn plain(document: &str, dev: Option<&str>, base_path: &str) -> Document {
+    let code = dev.map(|build| dev::script(build, base_path));
     let tag = code
         .as_ref()
         .map(|code| format!("<script>{code}</script>"))

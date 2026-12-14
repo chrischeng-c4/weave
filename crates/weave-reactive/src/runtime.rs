@@ -6,10 +6,26 @@
 
 use std::any::Any;
 use std::cell::RefCell;
-use std::collections::HashMap;
+use std::cmp::Reverse;
+use std::collections::{BinaryHeap, HashMap, HashSet};
 use std::rc::Rc;
 
 pub(crate) type Id = u64;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum EffectKind {
+    Memo,
+    Effect,
+}
+
+impl EffectKind {
+    fn priority(self) -> u8 {
+        match self {
+            Self::Memo => 0,
+            Self::Effect => 1,
+        }
+    }
+}
 
 pub(crate) struct SignalSlot {
     pub(crate) value: Rc<RefCell<dyn Any>>,
@@ -22,6 +38,9 @@ pub(crate) struct EffectSlot {
     pub(crate) owned: Owned,
     /// The effect is about to be removed: it must not run again.
     pub(crate) stopped: bool,
+    /// The effect is currently executing.
+    pub(crate) running: bool,
+    pub(crate) kind: EffectKind,
 }
 
 /// The signals and effects that one scope or one effect made.
@@ -58,6 +77,14 @@ pub(crate) struct Runtime {
     pub(crate) observer: Option<Id>,
     /// The scope or effect that owns what is made now.
     pub(crate) owner: Option<Owner>,
+    /// Number of active nested `batch` calls on this thread.
+    pub(crate) batch_depth: usize,
+    /// True while draining pending effects.
+    pub(crate) flushing: bool,
+    /// Deferred effects ordered by `(kind.priority(), id)` so memos settle
+    /// before regular effects and earlier nodes settle before later ones.
+    pending_heap: BinaryHeap<Reverse<(u8, Id)>>,
+    pending_set: HashSet<Id>,
 }
 
 thread_local! {
@@ -75,26 +102,38 @@ impl Runtime {
     }
 
     fn owned_mut(&mut self) -> Option<&mut Owned> {
-        match self.owner? {
+        self.owned_mut_of(self.owner)
+    }
+
+    fn owned_mut_of(&mut self, owner: Option<Owner>) -> Option<&mut Owned> {
+        match owner? {
             Owner::Scope(id) => self.scopes.get_mut(&id),
             Owner::Effect(id) => self.effects.get_mut(&id).map(|slot| &mut slot.owned),
         }
     }
 
     pub(crate) fn insert_signal(&mut self, value: Rc<RefCell<dyn Any>>) -> Id {
+        self.insert_signal_in(value, self.owner)
+    }
+
+    pub(crate) fn insert_signal_in(
+        &mut self,
+        value: Rc<RefCell<dyn Any>>,
+        owner: Option<Owner>,
+    ) -> Id {
         let id = self.new_id();
         let slot = SignalSlot {
             value,
             subscribers: Vec::new(),
         };
         self.signals.insert(id, slot);
-        if let Some(owned) = self.owned_mut() {
+        if let Some(owned) = self.owned_mut_of(owner) {
             owned.signals.push(id);
         }
         id
     }
 
-    pub(crate) fn insert_effect(&mut self, run: Rc<RefCell<dyn FnMut()>>) -> Id {
+    pub(crate) fn insert_effect(&mut self, run: Rc<RefCell<dyn FnMut()>>, kind: EffectKind) -> Id {
         let id = self.new_id();
         if let Some(owned) = self.owned_mut() {
             owned.effects.push(id);
@@ -104,6 +143,8 @@ impl Runtime {
             sources: Vec::new(),
             owned: Owned::default(),
             stopped: false,
+            running: false,
+            kind,
         };
         self.effects.insert(id, slot);
         id
@@ -119,6 +160,42 @@ impl Runtime {
             }
             None => Some(cleanup),
         }
+    }
+
+    /// Queues all live, non-running subscribers of `signal_id` for execution.
+    pub(crate) fn enqueue_subscribers(&mut self, signal_id: Id) {
+        let Some(subscribers) = self
+            .signals
+            .get(&signal_id)
+            .map(|slot| slot.subscribers.clone())
+        else {
+            return;
+        };
+        for id in subscribers {
+            let Some(slot) = self.effects.get(&id) else {
+                continue;
+            };
+            if slot.stopped || slot.running {
+                continue;
+            }
+            if self.pending_set.insert(id) {
+                self.pending_heap.push(Reverse((slot.kind.priority(), id)));
+            }
+        }
+    }
+
+    pub(crate) fn pop_pending(&mut self) -> Option<Id> {
+        while let Some(Reverse((_, id))) = self.pending_heap.pop() {
+            if self.pending_set.remove(&id) {
+                return Some(id);
+            }
+        }
+        None
+    }
+
+    pub(crate) fn clear_pending(&mut self) {
+        self.pending_heap.clear();
+        self.pending_set.clear();
     }
 
     /// Stops every effect that an owner owns, nested ones too: they leave the
@@ -220,6 +297,22 @@ impl Runtime {
     pub(crate) fn remove_scope(&mut self, id: Id, garbage: &mut Garbage) {
         if let Some(owned) = self.scopes.remove(&id) {
             self.remove_owned(owned, garbage);
+        }
+    }
+
+    pub(crate) fn has_signal(&self, id: Id) -> bool {
+        self.signals.contains_key(&id)
+    }
+
+    pub(crate) fn remove_signals(
+        &mut self,
+        ids: impl IntoIterator<Item = Id>,
+        garbage: &mut Garbage,
+    ) {
+        for id in ids {
+            if let Some(slot) = self.signals.remove(&id) {
+                garbage.signals.push(slot);
+            }
         }
     }
 

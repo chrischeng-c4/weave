@@ -16,6 +16,7 @@ weave-reactive = { workspace = true }
 wasm-bindgen = { workspace = true }
 web-sys = { workspace = true, features = [
   "CharacterData",
+  "Comment",
   "Document",
   "Element",
   "Event",

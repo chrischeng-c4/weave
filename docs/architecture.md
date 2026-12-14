@@ -7,17 +7,18 @@ Weave renders pages on the server. Only islands run in the browser.
 
 | Crate | Responsibility |
 |---|---|
-| `weave` | The crate an app depends on. It re-exports the other crates and holds the server: `App`, `PageRequest`, `PageResult`, `serve`, the SEO types `Site`, `Metadata`, `Sitemap` and `Robots`, `Security` and `Csp`, and `Cookie`. |
-| `weave-view` | The `View` tree, HTML escaping and `render`. For `wasm32` it also builds DOM nodes and mounts islands. |
-| `weave-reactive` | Signals, effects and scopes. It has no dependency and runs on one thread. |
-| `weave-macros` | The macros `view!`, `#[component]` and `#[island]`. |
-| `weave-build` | The library for an app's `build.rs`. It reads `src/routes` and `src/islands` and writes `weave_app.rs`. |
+| `weave` | The crate an app depends on. It re-exports the other crates and holds the server: `App` (including `base_path`, `base_path_nested`, `server_fn`, `enhance_forms`), `PageRequest`, `PageResult`, `ServerFnError`, `ServerFnRoute`, `serve`, the SEO types `Site`, `Metadata`, `Sitemap` and `Robots`, `Security` and `Csp`, and `Cookie`. |
+| `weave-view` | The `View` tree (including `Show` and `For`), HTML escaping and `render`. For `wasm32` it performs true hydration on server-rendered DOM nodes and mounts islands. |
+| `weave-reactive` | Signals, effects, scopes and cross-island `shared_signal`. It has no dependency and runs on one thread. |
+| `weave-macros` | The macros `view!`, `#[component]`, `#[island]` and `#[server]`. |
+| `weave-build` | The library for an app's `build.rs`. It reads `src/routes`, `src/islands`, `src/server` and `#[server]` items and writes `weave_app.rs`. |
 | `weave-firebase` | Firebase for an app: the script for Google Analytics and App Check, the check of App Check tokens on axum routes, and the token for islands. An app adds it by itself. |
+| `weave-surface` | Material 3 HTML bridge to Surface (`surface-material-html` and `surface-material-tokens`): `WeaveHost`, `to_view`, component wrappers, `base_path`-aware `<SurfaceStyles>`/`<SurfaceScripts>`/`theme_style`, and the `ssr` `assets_router()` serving hashed CSS and Light-DOM Custom Elements JS under `/_surface/`. See [ADR 0013](adr/0013-weave-surface-bridge.md). |
 | `weave-cli` | The `weave` program: `weave build` and `weave dev`, with the file watch. |
 | `weave-desktop` | Experimental. The bridge from signals to the views of the [Surface](https://github.com/faberline/surface) component library, for a native app. See [Desktop apps](#desktop-apps). |
 | `weave-browser-test` | Only for tests, not published. It serves a router on a local port and drives a headless Chromium through the DevTools protocol. See [Browser tests](#browser-tests). |
 
-Dependencies point one way: `weave` → `weave-view` → `weave-reactive`. `weave-firebase` depends on `weave-view`, and `weave` does not depend on `weave-firebase`. `weave-desktop` depends on `weave-reactive` and `surface-app`. No other crate depends on Surface. `weave-browser-test` depends on no crate of Weave; an app gives it an axum router, and `examples/todos` uses it as a development dependency. `weave-macros` and `weave-build` produce code that names `::weave`.
+Dependencies point one way: `weave` → `weave-view` → `weave-reactive`. `weave-firebase` depends on `weave-view`, and `weave` does not depend on `weave-firebase`. `weave-surface` depends on `weave-view`, `weave-reactive`, `surface-material-tokens` and `surface-material-html` (plus optional `axum` behind `ssr`), and `weave` does not depend on `weave-surface`. `weave-desktop` depends on `weave-reactive` and `surface-app`. No other crate depends on Surface. `weave-browser-test` depends on no crate of Weave; an app gives it an axum router, and `examples/todos` and `examples/surface-showcase` use it as a development dependency. `weave-macros` and `weave-build` produce code that names `::weave`.
 
 ## Layout of an app
 
@@ -38,7 +39,7 @@ my-app/
   public/style.css                                                               → /style.css
 ```
 
-The examples are `examples/hello` (the smallest app) and `examples/guide` (layouts in folders, a catch-all route, static files, the special pages and a component). The integration tests of `weave` send requests to both. `examples/firebase` uses `weave-firebase`: the script in the root layout, one protected route and one island that calls it.
+The examples are `examples/hello` (the smallest app), `examples/guide` (layouts in folders, a catch-all route, static files, the special pages and a component), `examples/todos` (progressive forms and `#[server]` functions), `examples/firebase` (`weave-firebase`), and `examples/surface-showcase` (`weave-surface` with `/feedback` zero-JS acceptance page and `/console` full 11-family Light-DOM + islands showcase). The integration tests of `weave` send requests to `hello`, `guide`, and `todos`.
 
 ## Build time
 
@@ -46,8 +47,9 @@ The examples are `examples/hello` (the smallest app) and `examples/guide` (layou
 2. It writes `$OUT_DIR/weave_app.rs` with these items:
    - `mod routes`, only for feature `ssr`, with one module for each route file;
    - `mod islands`, with one module for each island file;
+   - `mod server`, when `src/server/` exists, with modules holding `#[server]` functions;
    - `ISLANDS`, the table from island name to the function that builds it from JSON;
-   - `fn app()`, only for feature `ssr`. It registers the root layout, the 404 page, the error page and each route.
+   - `fn app()`, only for feature `ssr`. It registers the root layout, the 404 page, the error page, each route (with its `action` when present), and every discovered `#[server]` function via `App::server_fn`.
      Each route gets the list of its layouts, from the root folder to its own folder;
    - the `wasm32` start function, which mounts the islands.
 3. `weave::app!()` includes that file at the crate root.
@@ -68,8 +70,9 @@ The examples are `examples/hello` (the smallest app) and `examples/guide` (layou
 5. `weave_view::render_with_head` walks the tree and writes HTML. Text and attribute values are escaped. At the `<head>` element it adds the `Head` items. The last item of a kind replaces the earlier ones, so the page wins over the metadata and the layouts. A document without `<head>` cannot hold the metadata, and the server says so on the standard error stream.
 6. At an island node the renderer opens a scope, runs the island function, writes
    `<weave-island data-name="…" data-props="…">` around its HTML, and disposes the scope.
-7. If the page has an island, the server adds one `<script type="module">` before `</body>`. If not, the page has no script.
+7. If the page has an island, the server adds one `<script type="module">` before `</body>`. When `App::enhance_forms(true)` (the default) and the page contains a standard `<form method="post">` without `data-weave-reload`, the server adds a small inline form-enhancement script and hashes it in the CSP ([ADR 0011](adr/0011-server-functions-and-progressive-forms.md)). When `App::enhance_forms(false)` and there are no islands, the page has no script.
 8. With a content security policy, the server adds the header with the hash of each inline script and `<style>` of the document. `Rendered` gives the text of the ones that the view wrote.
+9. When `App::base_path` or `App::base_path_nested` is set, the server prefixes emitted `/_weave/` asset URLs, dev event URLs, `PageResult::Redirect` targets, `Site` URLs, and injects `<meta name="weave-base-path">` so `#[server]` calls from islands target `{base_path}/_weave/fn/<name>` ([ADR 0010](adr/0010-base-path.md), [ADR 0011](adr/0011-server-functions-and-progressive-forms.md)). With `base_path_nested`, the server also nests the router under the prefix.
 
 A path without a page goes this way:
 
@@ -117,11 +120,11 @@ Without `WEAVE_DEV_BUILD` none of this is in the response: a page without an isl
 
 ## In the browser
 
-1. The script loads `/_weave/<app>.js`, which loads the `.wasm` file.
+1. The script loads `{base_path}/_weave/<app>.js`, which loads the `.wasm` file.
 2. The start function finds each `weave-island` element.
 3. It reads the name and the props, finds the island in `ISLANDS`, and runs the island function.
-4. It replaces the children of the element with new DOM nodes, and attaches the event listeners.
-5. For each reactive text or attribute it creates an effect. A reactive boolean attribute adds or removes the bare attribute. A signal write updates only that node.
+4. It hydrates the server-rendered DOM nodes in place using comment anchors (`<!--weave:s-->` for `Show`, `<!--weave:f-->` / `<!--weave:k:...-->` for `For`, and `<!--weave:t-->` between adjacent text nodes), attaching event listeners and falling back to fresh DOM creation only on mismatch ([ADR 0012](adr/0012-true-hydration-and-v04-reactivity.md)).
+5. For each reactive text or attribute it creates an effect. A reactive boolean attribute adds or removes the bare attribute. A signal write updates only that node. Signals created with `shared_signal` persist across islands on the same page ([ADR 0012](adr/0012-true-hydration-and-v04-reactivity.md)).
 6. After the island is in the document, it runs the `on:mount` hooks (`Element::on_mount`) in the scope of the island. A hook gets the DOM node and can register `on_cleanup`. See [ADR 0007](adr/0007-island-mount-hook.md).
 
 ## Browser tests
