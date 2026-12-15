@@ -403,3 +403,60 @@ pub fn For<T: 'static>(props: ForProps<T>) -> View {
         })
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use weave_reactive::signal;
+
+    use super::{Condition, For, ForEach, ForProps, Show, ShowFallback, ShowProps, show};
+    use crate::into_view::IntoView;
+    use crate::render::render;
+    use crate::view::el;
+
+    #[test]
+    fn condition_and_show_fallback_conversions_and_show_helper() {
+        let (flag, _) = signal(true);
+        let cond = Condition::from(flag);
+        assert!(cond.value);
+
+        let v_show_true = show(true, || "yes", || "no");
+        assert!(render(v_show_true).html.contains("yes"));
+
+        let v_show_false = show(false, || "yes", ShowFallback::from("fallback-str"));
+        assert!(render(v_show_false).html.contains("fallback-str"));
+
+        let v_owned = Show(ShowProps {
+            when: Condition::from(false),
+            fallback: ShowFallback::from(String::from("fallback-owned")),
+            children: "hidden".into_view(),
+        });
+        assert!(render(v_owned).html.contains("fallback-owned"));
+
+        let v_elem = Show(ShowProps {
+            when: Condition::from(false),
+            fallback: ShowFallback::from(el("em").child("elem")),
+            children: "hidden".into_view(),
+        });
+        assert!(render(v_elem).html.contains("<em>elem</em>"));
+
+        let v_unit = Show(ShowProps {
+            when: Condition::from(false),
+            fallback: ShowFallback::from(()),
+            children: "hidden".into_view(),
+        });
+        assert!(!render(v_unit).html.contains("hidden"));
+    }
+
+    #[test]
+    fn for_each_accepts_read_signal_of_vec() {
+        let (items, _) = signal(vec!["a", "b"]);
+        let list = For(ForProps {
+            each: ForEach::from(items),
+            key: (|item: &&'static str| (*item).to_owned()).into(),
+            children: (|item: &'static str| el("li").child(item)).into(),
+        });
+        let html = render(list).html;
+        assert!(html.contains("<li>a</li>"));
+        assert!(html.contains("<li>b</li>"));
+    }
+}

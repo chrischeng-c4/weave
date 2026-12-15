@@ -124,6 +124,53 @@ impl IntoView for bool {
     }
 }
 
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod tests {
+    use std::borrow::Cow;
+
+    use weave_reactive::signal;
+
+    use super::{IntoAttr as _, IntoView as _};
+    use crate::view::{AttrValue, View, el};
+
+    #[test]
+    fn converts_primitives_collections_cow_and_signals() {
+        assert!(matches!(().into_view(), View::Empty));
+        assert!(matches!(el("div").into_view(), View::Element(_)));
+        assert!(matches!(Cow::Borrowed("hi").into_view(), View::Text(_)));
+        assert!(matches!(
+            true.into_view(),
+            View::Text(Cow::Borrowed("true"))
+        ));
+        assert!(matches!(
+            false.into_view(),
+            View::Text(Cow::Borrowed("false"))
+        ));
+        assert!(matches!(vec!["a", "b"].into_view(), View::Fragment(_)));
+        assert!(matches!(Some("x").into_view(), View::Text(_)));
+        assert!(matches!(None::<&str>.into_view(), View::Empty));
+
+        assert!(matches!(
+            AttrValue::Flag(true).into_attr(),
+            AttrValue::Flag(true)
+        ));
+        assert!(matches!(
+            Cow::Borrowed("cls").into_attr(),
+            AttrValue::Text(_)
+        ));
+        assert!(matches!(42_i32.into_view(), View::Text(_)));
+        assert!(matches!(42_u64.into_attr(), AttrValue::Text(_)));
+        assert!(matches!(1.5_f64.into_view(), View::Text(_)));
+        assert!(matches!('z'.into_attr(), AttrValue::Text(_)));
+
+        let (read, _) = signal(7_u32);
+        assert!(matches!(read.into_view(), View::Text(_)));
+        assert!(matches!(read.into_attr(), AttrValue::Text(_)));
+        let (flag, _) = signal(true);
+        assert!(matches!(flag.into_attr(), AttrValue::Flag(true)));
+    }
+}
+
 // A signal is reactive text: `{count}` shows the value and follows it.
 // On the server (`not(wasm32)`), views are rendered once synchronously, so
 // signals and closures are evaluated eagerly into static `Send` text/flag

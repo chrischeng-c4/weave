@@ -238,4 +238,17 @@ mod tests {
         let apps = [here.to_str().expect("a UTF-8 path")];
         assert_eq!(find(None, None, &apps), Ok(here.clone()));
     }
+
+    #[tokio::test]
+    #[should_panic(expected = "stopped at start")]
+    async fn address_panics_when_browser_exits_without_devtools_url() {
+        let mut child = Command::new("/bin/sh")
+            .args(["-c", "echo 'crash log' >&2; exit 1"])
+            .stderr(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        let stderr = child.stderr.take().unwrap();
+        let _ = child.wait();
+        let _ = super::address(std::path::Path::new("fake-chrome"), stderr).await;
+    }
 }

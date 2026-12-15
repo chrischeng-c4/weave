@@ -98,6 +98,27 @@ impl From<&str> for ServerFnError {
     }
 }
 
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn server_fn_error_constructors_display_and_conversions() {
+        assert_eq!(ServerFnError::new("err").status(), 500);
+        assert_eq!(ServerFnError::bad_request("bad").status(), 400);
+        assert_eq!(ServerFnError::unauthorized("unauth").status(), 401);
+        assert_eq!(ServerFnError::forbidden("forbid").status(), 403);
+        assert_eq!(ServerFnError::not_found("gone").status(), 404);
+        assert_eq!(ServerFnError::unprocessable("nope").status(), 422);
+        let from_str: ServerFnError = "oops".into();
+        assert_eq!(from_str.status(), 500);
+        assert_eq!(from_str.message(), "oops");
+        assert_eq!(from_str.to_string(), "oops");
+        let from_string: ServerFnError = String::from("boom").into();
+        assert_eq!(from_string.message(), "boom");
+    }
+}
+
 #[cfg(feature = "ssr")]
 pub(crate) type ServerFnFuture =
     Pin<Box<dyn Future<Output = Result<Vec<u8>, ServerFnError>> + Send>>;

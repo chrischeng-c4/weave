@@ -166,4 +166,46 @@ mod tests {
             PathBuf::from(format!("/out/debug/my-app{}", std::env::consts::EXE_SUFFIX))
         );
     }
+
+    #[test]
+    fn load_and_read_metadata_handle_valid_manifest_and_errors() {
+        let manifest = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("Cargo.toml");
+        let args = crate::cli::BuildArgs {
+            manifest_path: manifest,
+            release: true,
+            locked: true,
+        };
+        let project = Project::load(&args).unwrap();
+        assert_eq!(project.name, "weave-cli");
+        assert_eq!(project.package(), "weave_cli");
+        assert!(project.wasm_file().to_string_lossy().contains("release"));
+        assert!(project.public_dir().ends_with("public"));
+
+        let missing = crate::cli::BuildArgs {
+            manifest_path: PathBuf::from("/no/such/weave/Cargo.toml"),
+            release: false,
+            locked: false,
+        };
+        assert!(Project::load(&missing).is_err());
+
+        assert!(read_metadata(&json!({}), Path::new("/a")).is_err());
+        assert!(read_metadata(&json!({ "target_directory": "/out" }), Path::new("/a")).is_err());
+        assert!(
+            read_metadata(
+                &json!({ "target_directory": "/out", "packages": [] }),
+                Path::new("/a")
+            )
+            .is_err()
+        );
+        assert!(
+            read_metadata(
+                &json!({
+                    "target_directory": "/out",
+                    "packages": [{ "manifest_path": "/a" }]
+                }),
+                Path::new("/a")
+            )
+            .is_err()
+        );
+    }
 }

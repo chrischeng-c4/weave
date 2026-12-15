@@ -175,3 +175,43 @@ impl AppCheck {
         Ok(AppCheckClaims { app_id })
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::{AppCheck, AppCheckError};
+
+    #[test]
+    fn display_messages_are_non_empty_for_all_variants() {
+        let all = [
+            AppCheckError::ProjectNumber,
+            AppCheckError::KeySet,
+            AppCheckError::Malformed,
+            AppCheckError::Algorithm,
+            AppCheckError::Type,
+            AppCheckError::UnknownKey,
+            AppCheckError::Signature,
+            AppCheckError::Expired,
+            AppCheckError::Issuer,
+            AppCheckError::Audience,
+            AppCheckError::AppNotAllowed,
+            AppCheckError::Claims,
+        ];
+        for err in all {
+            assert!(!err.to_string().is_empty(), "{err:?}");
+        }
+    }
+
+    #[test]
+    fn constructors_validate_project_number_and_key_set() {
+        assert!(AppCheck::new("123456789").is_ok());
+        assert_eq!(AppCheck::new("").err(), Some(AppCheckError::ProjectNumber));
+        assert_eq!(
+            AppCheck::new("123abc").err(),
+            Some(AppCheckError::ProjectNumber)
+        );
+        assert_eq!(
+            AppCheck::with_keys("123456789", "not-json").err(),
+            Some(AppCheckError::KeySet)
+        );
+    }
+}

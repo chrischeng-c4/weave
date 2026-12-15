@@ -177,3 +177,34 @@ fn component(element: &NodeElement<rstml::Infallible>, path: &ExprPath) -> Resul
     }
     Ok(quote!(#path(#props_path { #(#fields),* })))
 }
+
+#[cfg(test)]
+mod tests {
+    use quote::quote;
+
+    use super::{error, expand};
+
+    #[test]
+    fn expands_empty_fragments_comments_events_components_and_errors() {
+        assert!(expand(quote!()).unwrap().to_string().contains("Empty"));
+        let out = expand(quote!(
+            <!-- hi -->
+            <><div disabled on:mount={f} on:click={g}>{x} {let y = 1; y}</div><Card flag a="1">"one""two"</Card></>
+        ))
+        .unwrap()
+        .to_string();
+        assert!(out.contains("on_mount"));
+        assert!(out.contains("CardProps"));
+
+        for (tokens, needle) in [
+            (quote!(<!DOCTYPE html><div></div>), "doctype"),
+            (quote!(<div {attr}></div>), "fixed name"),
+            (quote!(<div on:click></div>), "needs a handler"),
+            (quote!(<Card data-x="1" />), "not the name of an argument"),
+        ] {
+            let err = expand(tokens).unwrap_err();
+            assert!(err.to_string().contains(needle), "got {err}");
+            assert!(error(err).to_string().contains("compile_error"));
+        }
+    }
+}

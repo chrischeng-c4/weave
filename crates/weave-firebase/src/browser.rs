@@ -97,6 +97,35 @@ where
     drop(future);
 }
 
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod tests {
+    use super::{Reply, TokenError, app_check_token, get_with_app_check, spawn_local};
+
+    #[tokio::test]
+    async fn server_stubs_and_error_display_behave_consistently() {
+        assert_eq!(
+            TokenError::NotReady.to_string(),
+            "Firebase is not ready on this page"
+        );
+        assert_eq!(
+            TokenError::Refused("denied".into()).to_string(),
+            "Firebase gave no token: denied"
+        );
+        assert_eq!(
+            TokenError::Request("timeout".into()).to_string(),
+            "the request failed: timeout"
+        );
+        assert_eq!(app_check_token().await, Err(TokenError::NotReady));
+        assert_eq!(get_with_app_check("/api").await, Err(TokenError::NotReady));
+        let reply = Reply {
+            status: 200,
+            body: "ok".into(),
+        };
+        assert_eq!(reply.status, 200);
+        spawn_local(async {});
+    }
+}
+
 #[cfg(target_arch = "wasm32")]
 mod js {
     use js_sys::{Function, Object, Promise, Reflect};

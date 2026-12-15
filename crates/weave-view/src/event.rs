@@ -55,3 +55,15 @@ impl Event {
         None
     }
 }
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod tests {
+    use super::Event;
+
+    #[test]
+    fn server_event_methods_are_noops() {
+        let ev = Event { _server: () };
+        ev.prevent_default();
+        assert_eq!(ev.target_value(), None);
+    }
+}

@@ -81,3 +81,18 @@ where
 pub fn on_event(handler: impl FnMut(WeaveEvent) + 'static) -> WeaveHandler {
     WeaveHandler::new(handler)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::{WeaveHandler, on_event};
+
+    #[test]
+    fn handler_constructors_debug_and_from_work_on_server() {
+        let h1 = WeaveHandler::noop();
+        let h2: WeaveHandler = (|_| {}).into();
+        let h3 = on_event(|_| {});
+        assert!(format!("{h1:?}").contains("WeaveHandler"));
+        assert!(format!("{h2:?}").contains("WeaveHandler"));
+        assert!(format!("{h3:?}").contains("WeaveHandler"));
+    }
+}

@@ -231,4 +231,109 @@ mod tests {
         let changed = paths(&["/app/src/routes/.index.rs.swp", "/app/src/lib.rs~"]);
         assert_eq!(action(public, &changed), None);
     }
+
+    #[test]
+    fn targets_includes_existing_app_entries_and_extra_paths() {
+        let base = std::env::temp_dir().join(format!("weave-watch-targets-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(base.join("src")).unwrap();
+        std::fs::create_dir_all(base.join("public")).unwrap();
+        let extra_file = base.join("extra.txt");
+        std::fs::write(&extra_file, "ok").unwrap();
+        let manifest = base.join("Cargo.toml");
+        std::fs::write(&manifest, "[package]\nname = \"demo\"\n").unwrap();
+
+        let project = super::Project {
+            manifest_path: manifest,
+            name: "demo".into(),
+            target_dir: base.join("target"),
+            release: false,
+            locked: false,
+        };
+        let list = super::targets(&project, std::slice::from_ref(&extra_file)).unwrap();
+        assert!(list.iter().any(|p| p.ends_with("src")));
+        assert!(list.iter().any(|p| p.ends_with("public")));
+        assert!(list.iter().any(|p| p.ends_with("Cargo.toml")));
+        assert!(list.iter().any(|p| p.ends_with("extra.txt")));
+
+        let err = super::targets(&project, &[base.join("missing.txt")]).unwrap_err();
+        assert!(err.to_string().contains("cannot watch"));
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn changes_debounces_events_ignores_access_and_reports_disconnect() {
+        use std::sync::mpsc;
+
+        let (tx, rx) = mpsc::channel();
+        // Timeout when quiet.
+        assert_eq!(super::changes(&rx).unwrap(), None);
+
+        // Access event is ignored, modify event is collected, notify error is logged.
+        let mut access =
+            notify::Event::new(notify::EventKind::Access(notify::event::AccessKind::Read));
+        access.paths.push(PathBuf::from("/app/src/read.rs"));
+        tx.send(Ok(access)).unwrap();
+        tx.send(Err(notify::Error::generic("transient"))).unwrap();
+        let mut modify = notify::Event::new(notify::EventKind::Modify(
+            notify::event::ModifyKind::Data(notify::event::DataChange::Content),
+        ));
+        modify.paths.push(PathBuf::from("/app/src/lib.rs"));
+        tx.send(Ok(modify)).unwrap();
+
+        let batch = super::changes(&rx).unwrap().unwrap();
+        assert_eq!(batch, vec![PathBuf::from("/app/src/lib.rs")]);
+
+        drop(tx);
+        let err = super::changes(&rx).unwrap_err();
+        assert!(err.to_string().contains("file watch stopped"));
+    }
+
+    #[test]
+    fn server_starts_detects_exit_and_stops_cleanly() {
+        use std::os::unix::fs::PermissionsExt as _;
+
+        let base = std::env::temp_dir().join(format!("weave-watch-srv-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let bin_dir = base.join("target/debug");
+        std::fs::create_dir_all(&bin_dir).unwrap();
+        let bin = bin_dir.join("demo");
+        std::fs::write(&bin, "#!/bin/sh\nexit 0\n").unwrap();
+        std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+        let project = super::Project {
+            manifest_path: base.join("Cargo.toml"),
+            name: "demo".into(),
+            target_dir: base.join("target"),
+            release: false,
+            locked: false,
+        };
+        let mut server = super::Server {
+            project: &project,
+            child: None,
+            build: 0,
+        };
+        server.start().unwrap();
+        assert_eq!(server.build, 1);
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
+        let mut exited = None;
+        while std::time::Instant::now() < deadline {
+            if let Some(status) = server.stopped() {
+                exited = Some(status);
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        assert!(exited.is_some(), "child script should have exited");
+
+        // Restarting a long-lived child and dropping kills it cleanly.
+        std::fs::write(&bin, "#!/bin/sh\nsleep 30\n").unwrap();
+        server.start().unwrap();
+        assert_eq!(server.build, 2);
+        assert!(server.stopped().is_none());
+        server.stop();
+        assert!(server.child.is_none());
+
+        let _ = std::fs::remove_dir_all(&base);
+    }
 }

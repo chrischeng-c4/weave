@@ -29,3 +29,33 @@ pub async fn serve(mut app: App) -> io::Result<()> {
     eprintln!("weave: listening on http://{address}");
     axum::serve(listener, app.into_router()).await
 }
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    use super::serve;
+    use crate::app::App;
+
+    #[tokio::test]
+    async fn serve_binds_ephemeral_port_with_dev_build_and_rejects_bad_addr() {
+        // SAFETY: isolated unit test restoring env vars before returning.
+        unsafe {
+            std::env::set_var("WEAVE_ADDR", "127.0.0.1:0");
+            std::env::set_var("WEAVE_DEV_BUILD", "dev-1");
+        }
+        let task = tokio::spawn(serve(App::new()));
+        tokio::time::sleep(Duration::from_millis(40)).await;
+        task.abort();
+
+        unsafe {
+            std::env::set_var("WEAVE_ADDR", "256.256.256.256:99999");
+        }
+        assert!(serve(App::new()).await.is_err());
+
+        unsafe {
+            std::env::remove_var("WEAVE_ADDR");
+            std::env::remove_var("WEAVE_DEV_BUILD");
+        }
+    }
+}

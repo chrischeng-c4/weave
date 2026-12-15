@@ -107,3 +107,67 @@ pub(crate) fn run() -> Result<()> {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    use clap::Parser as _;
+
+    use super::{Cli, Commands, run_once};
+    use crate::project::Project;
+
+    #[test]
+    fn parses_build_dev_and_llm_subcommands() {
+        let parsed = Cli::try_parse_from([
+            "weave",
+            "build",
+            "--release",
+            "--locked",
+            "--manifest-path",
+            "a/Cargo.toml",
+        ])
+        .unwrap();
+        assert!(matches!(
+            parsed.command,
+            Commands::Build(ref b) if b.release && b.locked && b.manifest_path.ends_with("a/Cargo.toml")
+        ));
+
+        let parsed = Cli::try_parse_from(["weave", "dev", "--no-watch"]).unwrap();
+        assert!(matches!(parsed.command, Commands::Dev(ref d) if d.no_watch));
+
+        let parsed =
+            Cli::try_parse_from(["weave", "dev", "--watch", "extra", "--watch", "other"]).unwrap();
+        assert!(matches!(parsed.command, Commands::Dev(ref d) if d.watch.len() == 2));
+
+        let parsed =
+            Cli::try_parse_from(["weave", "llm", "--topic", "outline", "--format", "json"])
+                .unwrap();
+        assert!(matches!(
+            parsed.command,
+            Commands::Llm { ref topic, ref format } if topic == "outline" && format == "json"
+        ));
+    }
+
+    #[test]
+    fn run_once_errors_when_build_or_binary_fails() {
+        let base = std::env::temp_dir().join(format!("weave-cli-once-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let bin_dir = base.join("target/debug");
+        std::fs::create_dir_all(&bin_dir).unwrap();
+        let bin = bin_dir.join("demo");
+        std::fs::write(&bin, "#!/bin/sh\nexit 0\n").unwrap();
+        std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+        let project = Project {
+            manifest_path: base.join("Cargo.toml"),
+            name: "demo".into(),
+            target_dir: base.join("target"),
+            release: false,
+            locked: false,
+        };
+        // Manifest does not exist, so `bundle::build` fails cleanly before spawning.
+        assert!(run_once(&project).is_err());
+        let _ = std::fs::remove_dir_all(&base);
+    }
+}

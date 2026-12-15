@@ -101,3 +101,75 @@ pub(crate) fn expand(input: TokenStream, kind: Kind) -> Result<TokenStream> {
         }
     })
 }
+
+#[cfg(test)]
+mod tests {
+    use quote::quote;
+
+    use super::{Kind, expand};
+
+    #[test]
+    fn expands_component_and_island_and_rejects_invalid_signatures() {
+        let comp = expand(
+            quote!(
+                pub fn Card(title: String) -> View {
+                    todo!()
+                }
+            ),
+            Kind::Component,
+        )
+        .unwrap()
+        .to_string();
+        assert!(comp.contains("struct CardProps"));
+
+        let isl = expand(
+            quote!(
+                pub fn Counter(start: i32) -> View {
+                    todo!()
+                }
+            ),
+            Kind::Island,
+        )
+        .unwrap()
+        .to_string();
+        assert!(isl.contains("__weave_island_Counter"));
+
+        for (input, needle) in [
+            (
+                quote!(
+                    pub fn Gen<T>(x: T) -> View {
+                        todo!()
+                    }
+                ),
+                "generic",
+            ),
+            (
+                quote!(
+                    pub async fn AsyncComp() -> View {
+                        todo!()
+                    }
+                ),
+                "`async`",
+            ),
+            (
+                quote!(
+                    pub fn WithSelf(&self) -> View {
+                        todo!()
+                    }
+                ),
+                "`self`",
+            ),
+            (
+                quote!(
+                    pub fn Pat((a, b): (i32, i32)) -> View {
+                        todo!()
+                    }
+                ),
+                "plain name",
+            ),
+        ] {
+            let err = expand(input, Kind::Component).unwrap_err().to_string();
+            assert!(err.contains(needle), "expected {needle:?} in {err:?}");
+        }
+    }
+}

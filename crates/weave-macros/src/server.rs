@@ -164,3 +164,143 @@ fn is_page_request(ty: &Type) -> bool {
                     .is_some_and(|segment| segment.ident == "PageRequest")
     )
 }
+
+#[cfg(test)]
+mod tests {
+    use quote::quote;
+
+    use super::expand;
+
+    #[test]
+    fn expands_default_custom_relative_and_page_request_server_fns() {
+        let out = expand(
+            quote!(),
+            quote!(
+                pub async fn ping(x: i32) -> Result<i32, ServerFnError> {
+                    Ok(x)
+                }
+            ),
+        )
+        .unwrap()
+        .to_string();
+        assert!(out.contains("/_weave/fn/ping"));
+
+        let out = expand(
+            quote!(path = "/api/v1/echo"),
+            quote!(
+                pub async fn echo(req: PageRequest, msg: String) -> Result<String, ServerFnError> {
+                    Ok(msg)
+                }
+            ),
+        )
+        .unwrap()
+        .to_string();
+        assert!(out.contains("/api/v1/echo"));
+        assert!(out.contains("PhantomData"));
+
+        let out = expand(
+            quote!(path = "custom"),
+            quote!(
+                pub async fn custom() -> Result<(), ServerFnError> {
+                    Ok(())
+                }
+            ),
+        )
+        .unwrap()
+        .to_string();
+        assert!(out.contains("/_weave/fn/custom"));
+    }
+
+    #[test]
+    fn rejects_invalid_signatures_and_paths() {
+        for (args, input, needle) in [
+            (
+                quote!(),
+                quote!(
+                    pub fn sync_fn() -> Result<(), ServerFnError> {
+                        Ok(())
+                    }
+                ),
+                "must be `async`",
+            ),
+            (
+                quote!(),
+                quote!(pub async fn gen<T>() -> Result<(), ServerFnError> { Ok(()) }),
+                "generic",
+            ),
+            (
+                quote!(),
+                quote!(
+                    pub async fn no_ret() {}
+                ),
+                "must return",
+            ),
+            (
+                quote!(),
+                quote!(
+                    pub async fn with_self(&self) -> Result<(), ServerFnError> {
+                        Ok(())
+                    }
+                ),
+                "`self`",
+            ),
+            (
+                quote!(),
+                quote!(
+                    pub async fn pat((a, b): (i32, i32)) -> Result<(), ServerFnError> {
+                        Ok(())
+                    }
+                ),
+                "plain identifier",
+            ),
+            (
+                quote!(foo = "/x"),
+                quote!(
+                    pub async fn a() -> Result<(), ServerFnError> {
+                        Ok(())
+                    }
+                ),
+                "expected `#[server]`",
+            ),
+            (
+                quote!(path = 123),
+                quote!(
+                    pub async fn a() -> Result<(), ServerFnError> {
+                        Ok(())
+                    }
+                ),
+                "string literal",
+            ),
+            (
+                quote!(path = ""),
+                quote!(
+                    pub async fn a() -> Result<(), ServerFnError> {
+                        Ok(())
+                    }
+                ),
+                "cannot be empty",
+            ),
+            (
+                quote!(path = "//evil"),
+                quote!(
+                    pub async fn a() -> Result<(), ServerFnError> {
+                        Ok(())
+                    }
+                ),
+                "valid URL path",
+            ),
+            (
+                quote!(path = "/a b"),
+                quote!(
+                    pub async fn a() -> Result<(), ServerFnError> {
+                        Ok(())
+                    }
+                ),
+                "valid URL path",
+            ),
+        ] {
+            let err = expand(args, input).unwrap_err().to_string();
+            assert!(err.contains(needle), "expected {needle:?} in {err:?}");
+        }
+    }
+}

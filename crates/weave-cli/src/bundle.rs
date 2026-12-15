@@ -61,3 +61,40 @@ pub(crate) fn build(project: &Project) -> Result<()> {
     // 3. The server, with the default features of the app.
     run(cargo_build(project), "the server")
 }
+
+#[cfg(test)]
+mod tests {
+    use std::path::PathBuf;
+    use std::process::Command;
+
+    use super::{cargo_build, run};
+    use crate::project::Project;
+
+    #[test]
+    fn run_checks_exit_status_and_missing_binary() {
+        assert!(run(Command::new("true"), "ok").is_ok());
+        let err = run(Command::new("false"), "failing").unwrap_err();
+        assert!(err.to_string().contains("the build of failing failed"));
+        let err = run(Command::new("/no/such/weave-cargo-bin"), "missing").unwrap_err();
+        assert!(err.to_string().contains("cannot run Cargo for missing"));
+    }
+
+    #[test]
+    fn cargo_build_applies_release_and_locked_flags() {
+        let project = Project {
+            manifest_path: PathBuf::from("/app/Cargo.toml"),
+            name: "demo".into(),
+            target_dir: PathBuf::from("/tmp/out"),
+            release: true,
+            locked: true,
+        };
+        let cmd = cargo_build(&project);
+        let args: Vec<_> = cmd
+            .get_args()
+            .map(|a| a.to_string_lossy().into_owned())
+            .collect();
+        assert!(args.contains(&"build".to_owned()));
+        assert!(args.contains(&"--release".to_owned()));
+        assert!(args.contains(&"--locked".to_owned()));
+    }
+}

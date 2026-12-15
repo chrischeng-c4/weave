@@ -365,7 +365,18 @@ fn all_eleven_component_families_render_through_weave_view() {
 
     // Direct Node<WeaveHost> -> View conversion works too.
     let raw_node = surface_material_html::badge::<WeaveHost>(BadgeOptions::dot()).unwrap();
-    let combined = view! { {page} {to_view(raw_node)} };
+    let ico = weave_surface::icon(MaterialSymbol::Home);
+    let base_btn = weave_surface::baseline_button(weave_surface::BaselineButtonOptions::new(
+        "base-btn",
+        "Baseline",
+        ButtonAction::Command(WeaveHandler::noop()),
+    ))
+    .unwrap();
+    let standalone_radio = weave_surface::radio(weave_surface::RadioOptions::new(
+        "rad-1", "choice", "opt-a", "Option A",
+    ))
+    .unwrap();
+    let combined = view! { {page} {to_view(raw_node)} {ico} {base_btn} {standalone_radio} };
     let html = render(combined).html;
 
     for marker in [

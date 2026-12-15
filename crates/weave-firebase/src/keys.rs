@@ -33,6 +33,7 @@ struct State {
 pub(crate) struct Keys {
     /// The client for the requests. `None` for a fixed key set.
     client: Option<reqwest::Client>,
+    url: String,
     state: RwLock<State>,
     /// Held during a request, so one request runs at a time.
     fetching: Mutex<()>,
@@ -41,12 +42,17 @@ pub(crate) struct Keys {
 impl Keys {
     /// Keys that come from Google.
     pub(crate) fn remote() -> Self {
+        Self::remote_at(URL.to_owned())
+    }
+
+    fn remote_at(url: String) -> Self {
         let client = reqwest::Client::builder()
             .timeout(TIMEOUT)
             .build()
             .unwrap_or_default();
         Self {
             client: Some(client),
+            url,
             state: RwLock::default(),
             fetching: Mutex::default(),
         }
@@ -56,6 +62,7 @@ impl Keys {
     pub(crate) fn fixed(set: JwkSet) -> Self {
         Self {
             client: None,
+            url: String::new(),
             state: RwLock::new(State {
                 set: Some(set),
                 ..State::default()
@@ -81,7 +88,7 @@ impl Keys {
         if (found.is_some() && fresh) || !self.start_request() {
             return found;
         }
-        match fetch(client).await {
+        match fetch(client, &self.url).await {
             Ok(set) => {
                 let key = set.find(kid).cloned();
                 if let Ok(mut state) = self.state.write() {
@@ -123,12 +130,74 @@ impl Keys {
     }
 }
 
-async fn fetch(client: &reqwest::Client) -> Result<JwkSet, reqwest::Error> {
+async fn fetch(client: &reqwest::Client, url: &str) -> Result<JwkSet, reqwest::Error> {
     client
-        .get(URL)
+        .get(url)
         .send()
         .await?
         .error_for_status()?
         .json()
         .await
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    use axum::Router;
+    use axum::http::StatusCode;
+    use axum::routing::get;
+    use tokio::net::TcpListener;
+
+    use super::*;
+
+    #[tokio::test]
+    async fn remote_keys_fetch_cache_throttle_and_handle_errors() {
+        let hits = Arc::new(AtomicUsize::new(0));
+        let hits_bg = Arc::clone(&hits);
+        let jwks = r#"{"keys":[{"kty":"RSA","kid":"k1","n":"AQAB","e":"AQAB"}]}"#;
+        let router = Router::new().route(
+            "/jwks",
+            get(move || {
+                let n = hits_bg.fetch_add(1, Ordering::SeqCst);
+                async move {
+                    if n == 0 {
+                        (StatusCode::OK, jwks)
+                    } else {
+                        (StatusCode::INTERNAL_SERVER_ERROR, "boom")
+                    }
+                }
+            }),
+        );
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            let _ = axum::serve(listener, router).await;
+        });
+
+        let keys = Keys::remote_at(format!("http://{addr}/jwks"));
+        // First fetch succeeds and returns k1.
+        assert!(keys.find("k1").await.is_some());
+        assert_eq!(hits.load(Ordering::SeqCst), 1);
+
+        // Cache hit does not refetch.
+        assert!(keys.find("k1").await.is_some());
+        assert_eq!(hits.load(Ordering::SeqCst), 1);
+
+        // Unknown kid within PAUSE window is throttled (no network hit).
+        assert!(keys.find("unknown").await.is_none());
+        assert_eq!(hits.load(Ordering::SeqCst), 1);
+
+        // Expire both freshness and pause -> refetches, hits 500, and keeps stale k1.
+        {
+            let mut st = keys.state.write().unwrap();
+            st.fetched = Some(Instant::now() - FRESH - Duration::from_secs(1));
+            st.tried = Some(Instant::now() - PAUSE - Duration::from_secs(1));
+        }
+        assert!(keys.find("k1").await.is_some());
+        assert_eq!(hits.load(Ordering::SeqCst), 2);
+
+        server.abort();
+    }
 }
