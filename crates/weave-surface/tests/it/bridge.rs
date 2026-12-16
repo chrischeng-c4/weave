@@ -4,18 +4,10 @@ use http_body_util::BodyExt;
 use tower::ServiceExt;
 use weave::{App, Csp, Head, HeadProps, PageRequest, Security, View, render, view};
 use weave_surface::{
-    AppScaffoldOptions, BadgeOptions, BannerOptions, BannerSeverity, ButtonAction,
-    ButtonAppearance, ButtonOptions, ButtonSize, COMBINED_CSS_HASH, CardContent, CardKind,
-    CardOptions, CheckboxOptions, CheckboxState, ChipAction, ChipGroupOptions, ChipKind,
-    ChipOptions, DialogOptions, ELEMENTS_JS_HASH, Href, MaterialSymbol, MenuItem, MenuItemAction,
-    MenuOptions, NavDestination, NavDrawerOptions, NavDrawerSection, NavRailOptions,
-    RadioGroupOptions, RadioOption, SelectOptions, SnackbarOptions, SubmitAction, SurfaceScripts,
-    SurfaceScriptsProps, SurfaceStyles, SurfaceStylesProps, SwitchOptions, TabItem, TableColumn,
-    TableOptions, TableRow, TabsOptions, TextFieldAppearance, TextFieldLines, TextFieldOptions,
-    TopAppBarOptions, WeaveHandler, WeaveHost, app_scaffold, assets_router, badge, banner, button,
-    card, checkbox, chip, chip_group, css_href, dialog, elements_js_href, event_name, menu,
-    nav_drawer, nav_rail, on_event, radio_group, select, snackbar, switch, table, tabs, text_field,
-    theme_style, to_view, top_app_bar,
+    COMBINED_CSS_HASH, DENSITY_ATTR, Density, ELEMENTS_JS_HASH, MOTION_ATTR, MotionScheme,
+    SurfaceScripts, SurfaceScriptsProps, SurfaceStyles, SurfaceStylesProps, TARGET_ATTR,
+    TargetMode, TextFieldLines, TextFieldOptions, WeaveHandler, WeaveHost, assets_router, css_href,
+    elements_js_href, event_name, text_field, theme_style,
 };
 
 fn assert_send<T: Send>() {}
@@ -38,6 +30,17 @@ fn event_names_cover_all_surface_events() {
     assert_eq!(event_name(Event::Close), Some("close"));
     assert_eq!(event_name(Event::Toggle), Some("toggle"));
     assert_eq!(event_name(Event::KeyDown), Some("keydown"));
+}
+
+#[test]
+fn density_motion_and_target_tokens_are_reexported() {
+    assert_eq!(DENSITY_ATTR, "data-sm-density");
+    assert_eq!(MOTION_ATTR, "data-sm-motion");
+    assert_eq!(TARGET_ATTR, "data-sm-target");
+    assert_eq!(Density::Compact.as_str(), "-2");
+    assert_eq!(MotionScheme::default(), MotionScheme::Expressive);
+    assert_eq!(MotionScheme::Standard.as_str(), "standard");
+    assert_eq!(TargetMode::Auto.as_str(), "auto");
 }
 
 #[test]
@@ -239,166 +242,4 @@ async fn theme_style_is_hashed_by_weave_csp_and_assets_work_under_base_path() {
         .await
         .unwrap();
     assert_eq!(css_resp.status(), StatusCode::OK);
-}
-
-#[test]
-fn all_eleven_component_families_render_through_weave_view() {
-    let cmd_btn = button(
-        ButtonOptions::new("cmd-btn", "Run", ButtonAction::Command(on_event(|_| {})))
-            .appearance(ButtonAppearance::Filled)
-            .size(ButtonSize::Small)
-            .leading_icon(MaterialSymbol::PlayArrow),
-    )
-    .unwrap();
-
-    let field = text_field(
-        TextFieldOptions::new("tf", "q", "Query")
-            .appearance(TextFieldAppearance::Outlined)
-            .on_input(WeaveHandler::noop()),
-    )
-    .unwrap();
-
-    let cb = checkbox(
-        CheckboxOptions::new("cb", "cb", "Accept")
-            .state(CheckboxState::Indeterminate)
-            .on_change(WeaveHandler::noop()),
-    )
-    .unwrap();
-
-    let sw = switch(SwitchOptions::new("sw", "sw", "Auto-sync").checked(true)).unwrap();
-    let rg = radio_group(
-        RadioGroupOptions::new("rg", "env", "Environment")
-            .option(RadioOption::new("env-uat", "uat", "UAT"))
-            .option(RadioOption::new("env-prod", "prod", "Prod"))
-            .selected_value("uat"),
-    )
-    .unwrap();
-    let sel = select(SelectOptions::new("sel", "region", "Region").option("tw", "Taiwan")).unwrap();
-
-    let form_card = card(
-        CardOptions::new("c1").kind(CardKind::Outlined),
-        CardContent::new()
-            .title("Controls")
-            .body(view! { {field} {cb} {sw} {rg} {sel} {cmd_btn} }),
-    )
-    .unwrap();
-
-    let dlg = dialog(
-        DialogOptions::new("dlg", "Confirm")
-            .supporting_text("Continue?")
-            .body(view! { <p>"Details"</p> }),
-    )
-    .unwrap();
-
-    let m = menu(
-        MenuOptions::new(
-            "m1",
-            button(ButtonOptions::new(
-                "m1-trig",
-                "Menu",
-                ButtonAction::Command(WeaveHandler::noop()),
-            ))
-            .unwrap(),
-        )
-        .item(MenuItem::new(
-            "Docs",
-            MenuItemAction::Link(Href::new("/docs").unwrap()),
-        )),
-    )
-    .unwrap();
-
-    let t = tabs(TabsOptions::new("t1", "Sections").tab(TabItem::new(
-        "a",
-        "Overview",
-        view! { <p>"A"</p> },
-    )))
-    .unwrap();
-
-    let tbl = table(
-        TableOptions::new("tbl", "Services")
-            .column(TableColumn::new("name", "Name"))
-            .row(TableRow::new("r1", [view! { "api" }])),
-    )
-    .unwrap();
-
-    let chips = chip_group(
-        ChipGroupOptions::new("cg", "Tags").chip(
-            chip(
-                ChipOptions::new("ch1", "Rust")
-                    .kind(ChipKind::Filter)
-                    .action(ChipAction::Submit(SubmitAction::new())),
-            )
-            .unwrap(),
-        ),
-    )
-    .unwrap();
-
-    let bdg = badge(BadgeOptions::label("3")).unwrap();
-    let sb = snackbar(SnackbarOptions::new("sb", "Saved.").dismissible(true)).unwrap();
-    let bnr =
-        banner(BannerOptions::new("bnr", "Ready.").severity(BannerSeverity::Success)).unwrap();
-
-    let nav = view! {
-        {nav_rail(NavRailOptions::new("nr", "Rail").destination(
-            NavDestination::new("d1", "Home", Href::new("/").unwrap(), MaterialSymbol::Home)
-                .active(true),
-        ))}
-        {nav_drawer(NavDrawerOptions::modal("nd", "Drawer").section(
-            NavDrawerSection::new([NavDestination::new(
-                "d2",
-                "Console",
-                Href::new("/console").unwrap(),
-                MaterialSymbol::Dashboard,
-            )]),
-        ))}
-    };
-
-    let page = app_scaffold(
-        AppScaffoldOptions::new(
-            "shell",
-            view! { {bnr} {form_card} {t} {tbl} {m} {chips} {bdg} {dlg} {sb} },
-        )
-        .top_bar(top_app_bar(TopAppBarOptions::new("bar", "Showcase")).unwrap())
-        .navigation(nav),
-    )
-    .unwrap();
-
-    // Direct Node<WeaveHost> -> View conversion works too.
-    let raw_node = surface_material_html::badge::<WeaveHost>(BadgeOptions::dot()).unwrap();
-    let ico = weave_surface::icon(MaterialSymbol::Home);
-    let base_btn = weave_surface::baseline_button(weave_surface::BaselineButtonOptions::new(
-        "base-btn",
-        "Baseline",
-        ButtonAction::Command(WeaveHandler::noop()),
-    ))
-    .unwrap();
-    let standalone_radio = weave_surface::radio(weave_surface::RadioOptions::new(
-        "rad-1", "choice", "opt-a", "Option A",
-    ))
-    .unwrap();
-    let combined = view! { {page} {to_view(raw_node)} {ico} {base_btn} {standalone_radio} };
-    let html = render(combined).html;
-
-    for marker in [
-        "<surface-button",
-        "<surface-text-field",
-        "<surface-card",
-        "<surface-checkbox",
-        "<surface-switch",
-        "<fieldset",
-        "<surface-select",
-        "<surface-dialog",
-        "<surface-menu",
-        "<surface-tabs",
-        "<surface-table",
-        "<header id=\"bar\"",
-        "<nav id=\"nr\"",
-        "<surface-drawer",
-        "sm-chip-group",
-        "sm-badge",
-        "<surface-snackbar",
-        "sm-banner",
-    ] {
-        assert!(html.contains(marker), "missing {marker} in rendered HTML");
-    }
 }

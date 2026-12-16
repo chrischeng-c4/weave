@@ -3,6 +3,20 @@
 - [architecture.md](architecture.md): the crates, the layout of an app and the path of one request.
 - [roadmap.md](roadmap.md): the order and the scope of the versions from the MVP to 1.0.
 - [glossary.md](glossary.md): the words this project uses.
-- [adr/](adr/): the design decisions and the reasons for them.
+- [adr/](adr/): the design decisions and the reasons for them:
+  - [ADR 0001](adr/0001-ssr-islands.md): Server rendering with islands
+  - [ADR 0002](adr/0002-dev-reload.md): Reload in `weave dev`
+  - [ADR 0003](adr/0003-firebase-crate.md): Firebase in its own crate
+  - [ADR 0004](adr/0004-seo.md): SEO support
+  - [ADR 0005](adr/0005-security-headers.md): Security headers, content security policy and a time limit
+  - [ADR 0006](adr/0006-forms-and-origin-check.md): Form actions and a check of the origin
+  - [ADR 0007](adr/0007-island-mount-hook.md): A DOM node hook, cleanups and unmount for islands
+  - [ADR 0008](adr/0008-desktop-bridge.md): A desktop bridge from Weave state to Surface views
+  - [ADR 0009](adr/0009-browser-tests.md): Browser tests drive Chromium through the DevTools protocol
+  - [ADR 0010](adr/0010-base-path.md): Subpath hosting with `base_path`
+  - [ADR 0011](adr/0011-server-functions-and-progressive-forms.md): Server functions and progressive form enhancement
+  - [ADR 0012](adr/0012-true-hydration-and-v04-reactivity.md): True hydration, reactive control flow, and shared island state
+  - [ADR 0013](adr/0013-weave-surface-bridge.md): Material 3 HTML bridge (`weave-surface`)
+  - [ADR 0014](adr/0014-weave-surface-dual-track-md3.md): Dual-track Material Design 3 bridge (`weave-surface` HTML + Desktop)
 - [domain/](domain/): the rules of each part of the framework.
 - [operations/](operations/): how to build and run an app.

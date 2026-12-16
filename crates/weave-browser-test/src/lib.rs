@@ -9,6 +9,7 @@
 
 mod chromium;
 mod devtools;
+mod keyboard;
 mod page;
 mod server;
 

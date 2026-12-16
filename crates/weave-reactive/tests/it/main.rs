@@ -543,7 +543,6 @@ fn memo_tracks_dynamic_dependencies_and_disposes_with_scope() {
     set_b.set(30);
     assert_eq!(computes.get(), 2, "disposed scope stopped the memo");
 }
-
 #[test]
 fn shared_signal_returns_same_signal_for_same_key_and_type() {
     with_shared_scope(|| {

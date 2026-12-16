@@ -3,7 +3,7 @@ resolver = "2"
 members = ["crates/*", "examples/desktop", "examples/firebase", "examples/guide", "examples/hello", "examples/surface-showcase", "examples/todos"]
 
 [workspace.package]
-version = "0.2.0"
+version = "0.2.1"
 edition = "2024"
 license = "MIT"
 authors = ["Faberline contributors"]
@@ -30,12 +30,12 @@ cli-std = { git = "https://github.com/faberline/core", tag = "v0.5.0" }
 
 # Surface, for the desktop and HTML bridges and examples. This is the only
 # place with the Surface revision: change it here.
-surface = { git = "https://github.com/faberline/surface", rev = "19d763c3b65eeaec087ce9d54ee1d93bbdeffe21" }
-surface-app = { git = "https://github.com/faberline/surface", rev = "19d763c3b65eeaec087ce9d54ee1d93bbdeffe21" }
-surface-material = { git = "https://github.com/faberline/surface", rev = "19d763c3b65eeaec087ce9d54ee1d93bbdeffe21" }
-surface-material-html = { git = "https://github.com/faberline/surface", rev = "19d763c3b65eeaec087ce9d54ee1d93bbdeffe21" }
-surface-material-tokens = { git = "https://github.com/faberline/surface", rev = "19d763c3b65eeaec087ce9d54ee1d93bbdeffe21" }
-surface-platform = { git = "https://github.com/faberline/surface", rev = "19d763c3b65eeaec087ce9d54ee1d93bbdeffe21" }
+surface = { git = "https://github.com/faberline/surface", rev = "64d2f90348d5b24e59c532f310a5a53bc3b595d0" }
+surface-app = { git = "https://github.com/faberline/surface", rev = "64d2f90348d5b24e59c532f310a5a53bc3b595d0" }
+surface-material = { git = "https://github.com/faberline/surface", rev = "64d2f90348d5b24e59c532f310a5a53bc3b595d0" }
+surface-material-html = { git = "https://github.com/faberline/surface", rev = "64d2f90348d5b24e59c532f310a5a53bc3b595d0" }
+surface-material-tokens = { git = "https://github.com/faberline/surface", rev = "64d2f90348d5b24e59c532f310a5a53bc3b595d0" }
+surface-platform = { git = "https://github.com/faberline/surface", rev = "64d2f90348d5b24e59c532f310a5a53bc3b595d0" }
 
 # Server.
 base64 = "0.23"

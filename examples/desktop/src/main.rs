@@ -3,6 +3,7 @@
 //! It is a member of the root workspace. Run it from the root of the repository:
 //! `cargo run -p desktop`
 
+mod table;
 mod ui;
 
 #[cfg(target_os = "macos")]
@@ -12,8 +13,8 @@ fn main() -> Result<(), surface_platform::HostError> {
     use surface_platform::{HostConfig, HostError, Options, run_with_host_config};
 
     let options = Options {
-        width: 480,
-        height: 320,
+        width: 820,
+        height: 620,
         ..Options::default()
     };
     run_with_host_config(HostConfig::new(options), |wake, _| {

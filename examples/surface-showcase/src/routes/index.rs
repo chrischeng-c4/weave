@@ -42,7 +42,7 @@ pub async fn page(request: PageRequest) -> View {
             .leading_icon(MaterialSymbol::Send),
     );
     let console_btn = button(
-        ButtonOptions::new("go-console", "Full 11-family console", ButtonAction::Link(console_href))
+        ButtonOptions::new("go-console", "Full 40-family console", ButtonAction::Link(console_href))
             .appearance(ButtonAppearance::Tonal)
             .size(ButtonSize::Small)
             .leading_icon(MaterialSymbol::Dashboard),
@@ -54,7 +54,7 @@ pub async fn page(request: PageRequest) -> View {
             .heading_level(1),
         CardContent::new()
             .title("Weave + Surface Material 3 Showcase")
-            .supporting("Choose either the strict zero-JS feedback acceptance page or the full 11-family interactive console.")
+            .supporting("Choose either the strict zero-JS feedback acceptance page or the full 40-family interactive console.")
             .body(view! {
                 <div class="home-actions">
                     {feedback_btn}

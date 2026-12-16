@@ -215,8 +215,9 @@ async fn full_page_and_devtools_lifecycle_against_mock_cdp() {
     assert!(!page.window_is_marked().await);
     page.reload().await;
 
-    // Click, type_into, eval, wait_for, expect, ensure.
+    // Click, press, type_into, eval, wait_for, expect, ensure.
     page.click("#submit").await;
+    page.press("Enter").await;
     page.type_into("#name", "weave").await;
     assert_eq!(page.eval("1 + 1").await, json!("ok"));
     page.wait_for("ready", "true").await;

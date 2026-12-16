@@ -11,9 +11,9 @@ publish = false
 [dependencies]
 surface = { workspace = true }
 surface-app = { workspace = true }
-surface-material = { workspace = true }
 weave-desktop = { workspace = true }
 weave-reactive = { workspace = true }
+weave-surface = { workspace = true, default-features = false, features = ["desktop"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 surface-platform = { workspace = true }

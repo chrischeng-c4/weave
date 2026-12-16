@@ -82,6 +82,12 @@ impl Page {
         ] {
             page.command(domain, json!({})).await;
         }
+        page.command("Page.bringToFront", json!({})).await;
+        page.command(
+            "Emulation.setFocusEmulationEnabled",
+            json!({ "enabled": true }),
+        )
+        .await;
         page
     }
 
@@ -206,6 +212,14 @@ impl Page {
                 }),
             )
             .await;
+        }
+    }
+
+    /// Dispatches a trusted keyboard press (`keyDown`/`rawKeyDown` + `keyUp`)
+    /// through Chrome DevTools Protocol `Input.dispatchKeyEvent`.
+    pub async fn press(&self, key: &str) {
+        for params in crate::keyboard::cdp_key_events(key) {
+            self.command("Input.dispatchKeyEvent", params).await;
         }
     }
 

@@ -27,10 +27,11 @@ serde = { workspace = true }
 tokio = { workspace = true, optional = true }
 unicode-segmentation = { workspace = true }
 weave = { workspace = true }
-weave-surface = { workspace = true }
+weave-surface = { workspace = true, features = ["html"] }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 wasm-bindgen-futures = { workspace = true }
+web-sys = { workspace = true, features = ["Document", "Element", "Window"] }
 
 [[test]]
 name = "browser"

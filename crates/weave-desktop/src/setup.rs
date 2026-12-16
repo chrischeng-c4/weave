@@ -12,7 +12,6 @@ use crate::sender::{self, Inbox, Pump, Sender, Wake};
 
 /// The hook of [`Setup::cell_grid_fit_changed`].
 type CellGridHook = Box<dyn FnMut(&str, CellGridFit) -> bool>;
-
 /// The callback of [`Setup::node_geometry_changed`].
 type NodeGeometryCallback = Box<dyn FnMut(&str, NodeGeometry) -> bool>;
 

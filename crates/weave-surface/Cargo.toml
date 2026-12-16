@@ -1,6 +1,6 @@
 [package]
 name = "weave-surface"
-description = "Bridge between Surface Material 3 HTML components and weave views."
+description = "Bridge between Surface Material 3 components and weave views."
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -8,16 +8,30 @@ authors.workspace = true
 repository.workspace = true
 
 [features]
-default = []
+default = ["html"]
+# Material 3 HTML / Light-DOM Web Components bridge (zero Canvas/Taffy/wgpu deps).
+html = ["dep:surface-material-html", "dep:weave-view"]
 # Server-side asset routes for Surface CSS and Light-DOM custom elements JS.
-ssr = ["dep:axum"]
+ssr = ["html", "dep:axum"]
+# Native desktop Material 3 bridge backed by surface-material and weave-desktop.
+desktop = [
+    "dep:surface",
+    "dep:surface-app",
+    "dep:surface-material",
+    "dep:weave-desktop",
+    "dep:weave-reactive",
+]
 
 [dependencies]
 axum = { workspace = true, optional = true }
-surface-material-html = { workspace = true }
+surface = { workspace = true, optional = true }
+surface-app = { workspace = true, optional = true }
+surface-material = { workspace = true, optional = true }
+surface-material-html = { workspace = true, optional = true }
 surface-material-tokens = { workspace = true }
-weave-reactive = { workspace = true }
-weave-view = { workspace = true }
+weave-desktop = { workspace = true, optional = true }
+weave-reactive = { workspace = true, optional = true }
+weave-view = { workspace = true, optional = true }
 
 [dev-dependencies]
 axum = { workspace = true }
