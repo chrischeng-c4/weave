@@ -985,6 +985,27 @@ async fn public_file_is_served_and_guarded() {
 }
 
 #[tokio::test]
+async fn the_public_file_fallback_accepts_head_but_not_post() {
+    let path = "/style.css";
+    let (status, headers, body) = send(guide(), path).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(body.contains(".card"));
+
+    let request = Request::head(path).body(Body::empty()).unwrap();
+    let response = guide().into_router().oneshot(request).await.unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(response.headers()[CONTENT_TYPE], headers[CONTENT_TYPE]);
+    assert_eq!(response.headers()[ETAG], headers[ETAG]);
+    let bytes = response.into_body().collect().await.unwrap().to_bytes();
+    assert!(bytes.is_empty());
+
+    let (status, headers, body) = post(guide(), path, &[], "").await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert!(!headers.contains_key(ETAG));
+    assert!(body.contains("<h1>Page not found</h1>"), "{body}");
+}
+
+#[tokio::test]
 async fn custom_not_found_page() {
     let (status, body) = get_from(guide(), "/nope").await;
     assert_eq!(status, StatusCode::NOT_FOUND);

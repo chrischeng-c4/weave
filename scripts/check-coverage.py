@@ -93,8 +93,9 @@ def collect(path, args, env, options):
     # Keep profiles from different compilers separate. Release the build
     # directory before the next pass to bound disk use on hosted runners.
     with tempfile.TemporaryDirectory(dir=path.parent.parent, prefix="coverage-build-") as build:
+        # This directory is new. Cargo cannot clean it before creating CACHEDIR.TAG.
         subprocess.run(
-            ["cargo", "llvm-cov", *args, *options, "--json", "--output-path", str(path)],
+            ["cargo", "llvm-cov", *args, *options, "--no-clean", "--json", "--output-path", str(path)],
             env=dict(env, CARGO_LLVM_COV_TARGET_DIR=build, CARGO_BUILD_BUILD_DIR=build),
             check=True,
         )
