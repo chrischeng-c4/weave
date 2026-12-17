@@ -207,5 +207,10 @@ mod tests {
         assert_eq!(fallback_down["type"], "rawKeyDown");
         assert_eq!(fallback_down["code"], "F1");
         assert_eq!(fallback_down["windowsVirtualKeyCode"], 0);
+
+        let [control, release] = cdp_key_events("\u{1b}");
+        assert_eq!(control["type"], "rawKeyDown");
+        assert!(control.get("text").is_none());
+        assert_eq!(release["type"], "keyUp");
     }
 }

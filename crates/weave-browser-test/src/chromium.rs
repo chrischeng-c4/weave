@@ -97,7 +97,11 @@ impl Chromium {
             .stdout(Stdio::null())
             .stderr(Stdio::piped())
             .spawn()
-            .unwrap_or_else(|error| panic!("cannot start {}: {error}", program.display()));
+            .unwrap_or_else(|error| {
+                // No Chromium guard exists yet and no child has written to the profile.
+                let _ = std::fs::remove_dir(&profile);
+                panic!("cannot start {}: {error}", program.display());
+            });
         let stderr = process.stderr.take().expect("stderr is a pipe");
         let browser = Self { process, profile };
         (browser, address(&program, stderr).await)
