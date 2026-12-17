@@ -3,7 +3,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use crate::route::{is_identifier, pattern, segment};
+use crate::route::{is_identifier, page_route, segment};
 
 /// One page: a file below `src/routes`.
 pub(crate) struct Page {
@@ -59,22 +59,28 @@ type Named = Vec<(String, PathBuf)>;
 
 /// The `.rs` files and the folders of one folder, in the order of their names.
 fn entries(dir: &Path) -> Result<(Named, Named), String> {
+    let listing = fs::read_dir(dir).map_err(|error| format!("{}: {error}", dir.display()))?;
+    sorted_entries(dir, listing.map(|entry| entry.map(|item| item.path())))
+}
+
+fn sorted_entries(
+    dir: &Path,
+    paths: impl IntoIterator<Item = std::io::Result<PathBuf>>,
+) -> Result<(Named, Named), String> {
     let mut files = Vec::new();
     let mut folders = Vec::new();
-    let listing = fs::read_dir(dir).map_err(|error| format!("{}: {error}", dir.display()))?;
-    for entry in listing {
-        let path = entry
-            .map_err(|error| format!("{}: {error}", dir.display()))?
-            .path();
-        let Some(stem) = path.file_stem().and_then(|stem| stem.to_str()) else {
+    for path in paths {
+        let path = path.map_err(|error| format!("{}: {error}", dir.display()))?;
+        let Some(name) = path.file_name().and_then(|name| name.to_str()) else {
             continue;
         };
-        if stem.starts_with('.') {
+        if name.starts_with('.') {
             continue;
         }
         if path.is_dir() {
-            folders.push((stem.to_owned(), path));
-        } else if path.extension().is_some_and(|extension| extension == "rs") {
+            // Keep every dot in a folder (including `[...rest]`) for route validation.
+            folders.push((name.to_owned(), path));
+        } else if let Some(stem) = name.strip_suffix(".rs") {
             files.push((stem.to_owned(), path));
         }
     }
@@ -120,12 +126,11 @@ fn scan_folder(dir: &Path, parents: &mut Vec<String>) -> Result<Folder, String> 
             continue;
         }
         let names: Vec<&str> = parents.iter().map(String::as_str).collect();
-        let pattern = pattern(&names, &stem).map_err(|error| at(&file, &error))?;
-        let module = segment(&stem).map_err(|error| at(&file, &error))?.module();
+        let (pattern, leaf) = page_route(&names, &stem).map_err(|error| at(&file, &error))?;
         let source = fs::read_to_string(&file).map_err(|error| at(&file, &error.to_string()))?;
         let action = has_action(&source).map_err(|error| at(&file, &error))?;
         folder.pages.push(Page {
-            module,
+            module: leaf.module(),
             file,
             pattern,
             action,
@@ -458,7 +463,79 @@ fn is_non_ssr_cfg(attrs: &[syn::Attribute]) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{has_action, island_names};
+    use super::{Folder, IslandFile, Page, entries, has_action, island_names, server_fns};
+    use std::path::Path;
+
+    #[cfg(unix)]
+    #[test]
+    fn non_utf8_names_do_not_hide_valid_routes_or_change_their_order() {
+        use std::os::unix::ffi::OsStrExt as _;
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        // Some file systems reject such names before they can be read back.
+        let invalid = std::ffi::OsStr::from_bytes(b"invalid-\xff.rs");
+        let paths = [
+            Ok(dir.join("scan.rs")),
+            Ok(dir.join(invalid)),
+            Ok(dir.join("lib.rs")),
+        ];
+        let (files, folders) = super::sorted_entries(&dir, paths).unwrap();
+        assert_eq!(
+            files,
+            [
+                ("lib".into(), dir.join("lib.rs")),
+                ("scan".into(), dir.join("scan.rs"))
+            ]
+        );
+        assert!(folders.is_empty());
+    }
+
+    #[test]
+    fn a_read_error_after_a_valid_entry_cannot_publish_a_partial_listing() {
+        let dir = Path::new("routes");
+        let paths = [
+            Ok(dir.join("help.rs")),
+            Err(std::io::Error::other("interrupted listing")),
+        ];
+        assert_eq!(
+            super::sorted_entries(dir, paths).unwrap_err(),
+            "routes: interrupted listing"
+        );
+    }
+
+    #[test]
+    fn an_unreadable_folder_or_disappearing_file_reports_its_path() {
+        let manifest = Path::new(env!("CARGO_MANIFEST_DIR")).join("Cargo.toml");
+        assert!(
+            entries(&manifest)
+                .unwrap_err()
+                .starts_with(&manifest.display().to_string())
+        );
+
+        // A file may be moved or removed between discovery and the server pass.
+        let src = manifest.parent().unwrap().join("src");
+        let file = src.join("routes/removed.rs");
+        let routes = Folder {
+            pages: vec![Page {
+                module: "removed".into(),
+                file: file.clone(),
+                pattern: "/removed".into(),
+                action: false,
+            }],
+            ..Folder::default()
+        };
+        let error = server_fns(&src, &routes, &[]).err().expect("missing route");
+        assert!(error.starts_with(&file.display().to_string()), "{error}");
+        let file = src.join("islands/removed.rs");
+        let island = IslandFile {
+            module: "removed".into(),
+            file: file.clone(),
+            islands: vec!["Counter".into()],
+        };
+        let error = server_fns(&src, &Folder::default(), &[island])
+            .err()
+            .expect("missing island");
+        assert!(error.starts_with(&file.display().to_string()), "{error}");
+    }
 
     #[test]
     fn finds_the_action_function() {
