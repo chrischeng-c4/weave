@@ -22,12 +22,26 @@ In production, start the server binary yourself. Set `WEAVE_PKG_DIR` and `WEAVE_
 The tests that drive a browser are ignored by `cargo test`. Run them with a Chromium or a Google Chrome that is installed on the machine:
 
 ```bash
-cargo test -p weave-browser-test -p todos --locked -- --include-ignored
+rustup target add wasm32-unknown-unknown
+CARGO_TARGET_DIR=/tmp/cargo-target/weave python3 scripts/check-browser.py
 ```
 
 The test program looks for `chromium` or `google-chrome` in `PATH`, then for the application on macOS. Set `WEAVE_CHROMIUM` to use another program. Each test starts its own browser with a new, empty profile. It does not use your profile. No browser is downloaded.
 
-CI runs the same command in the job `test: browser`.
+CI uses the same script in `test: browser`. It finds packages with
+`#[ignore = "needs Chromium"]`, runs their suites, and checks each marked
+test against the results. The hello and Surface examples build their Wasm
+from the current checkout.
+
+## Native coverage
+
+The `weave-native-coverage` CI artifact contains the raw LLVM per-file
+summary (`llvm.json`) and an annotated inventory (`scope.json`). Each run
+records its commit, target, compiler and Cargo flags. The aggregate gate
+requires 95% line coverage with the workspace's default features.
+Files containing test markers keep all their mapped lines in that gate.
+The inventory distinguishes test support and marks browser-only DOM files
+as unmeasured. Check the browser job separately for hydration and interaction.
 
 ## Environment variables
 

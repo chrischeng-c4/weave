@@ -18,7 +18,60 @@ Weave renders pages on the server. Only islands run in the browser.
 | `weave-desktop` | Experimental. The bridge from signals to the views of the [Surface](https://github.com/faberline/surface) component library, for a native app. See [Desktop apps](#desktop-apps). |
 | `weave-browser-test` | Only for tests, not published. It serves a router on a local port and drives a headless Chromium through the DevTools protocol. See [Browser tests](#browser-tests). |
 
-Dependencies point one way: `weave` → `weave-view` → `weave-reactive`. `weave-firebase` depends on `weave-view`, and `weave` does not depend on `weave-firebase`. `weave-surface` depends on `weave-reactive` and `surface-material-tokens`, plus `weave-view` and `surface-material-html` behind the default `html` feature (and optional `axum` behind `ssr`, with zero Canvas/Taffy/wgpu dependencies), or `surface`, `surface-app`, `surface-material`, and `weave-desktop` behind the optional `desktop` feature; `weave` does not depend on `weave-surface`. `weave-desktop` depends only on `weave-reactive` and `surface-app` (never on `surface-material`). No other crate depends on Surface. `weave-browser-test` depends on no crate of Weave; an app gives it an axum router, and `examples/todos` and `examples/surface-showcase` use it as a development dependency. `weave-macros` and `weave-build` produce code that names `::weave`.
+## Rendering paths
+
+The diagrams show data flow in the examples. Run `sh scripts/check-renderers.sh`
+to check the required and forbidden normal dependencies of each path.
+The macOS example check reads its target graph even on Linux. It does
+not build a window or exercise a GPU.
+A workspace build enables both sets of features at once.
+
+### Server and browser
+
+```mermaid
+flowchart LR
+    A[App and page handler] --> V[weave-view]
+    H[surface-material-html] --> B[weave-surface html]
+    B --> V
+    V --> S[Server HTML]
+    S --> D[Light DOM and CSS]
+    I[Wasm islands] -->|hydrate and update| D
+    J[Custom elements] -->|enhance controls| D
+```
+
+The server converts the HTML nodes to a Weave view. Browser islands
+hydrate those nodes and update affected parts as individual signals change.
+The browser controls layout, rasterization and compositing. The HTML path
+needs no Taffy, native Surface runtime or wgpu dependency.
+`weave` depends on `weave-view` and `weave-reactive`. The optional Firebase
+and Surface adapters depend on the view layer. Apps opt into each adapter.
+
+In `crates/weave/src/app`, `router.rs` assembles middleware and routes,
+`request.rs` enforces limits and validates POSTs, and `response.rs`
+executes pages and applies layouts, redirects and error handling.
+In `crates/weave-view/src`, `dom.rs` owns mounts and cleanup.
+`dom/hydration.rs` checks existing nodes. `dom/build.rs` creates new nodes
+and binds listeners. `dom/show.rs` and `dom/keyed.rs` manage branch and
+keyed item lifetimes.
+
+### Desktop
+
+```mermaid
+flowchart LR
+    Q[Action or wake] --> R[weave-reactive batch]
+    R --> V[WeaveApp view]
+    M[weave-surface desktop] --> V
+    V --> A[surface-app Runtime]
+    A --> D[MicroDom and display list]
+    D --> G[surface-wgpu]
+    G --> H[Native window]
+```
+
+`weave-desktop` depends on `weave-reactive`, `surface` and `surface-app`.
+An app chooses the host. `weave-surface` adds Material controllers only
+when the desktop feature is enabled. Both renderers share design tokens.
+The DOM tree and the native MicroDom have separate representations.
+Surface also offers a WebGPU canvas host independent of this HTML adapter.
 
 ## Layout of an app
 
@@ -136,7 +189,9 @@ Without `WEAVE_DEV_BUILD` none of this is in the response: a page without an isl
 - hold, fail or answer the posts (`PostRule`);
 - check that there was no full page load (`mark_window`, `window_is_marked`).
 
-A failed check shows the address and the HTML of the page, the fields, the requests, the console and the violations. The tests of the form of `examples/todos` are in `examples/todos/tests/browser.rs`. [Operations](operations/README.md#browser-tests) says how to run them.
+A failed check shows the address and the HTML of the page, the fields, the requests, the console and the violations. The browser job discovers every package with tests marked
+`#[ignore = "needs Chromium"]`. It checks the test driver, the todos form,
+the hello hydration and keyed updates, and the Surface showcase under a base path. [Operations](operations/README.md#browser-tests) says how to run them.
 
 ## Thread model
 
@@ -152,11 +207,15 @@ A desktop app does not render HTML. It keeps its state in Weave signals and draw
 1. `weave_desktop::WeaveApp` implements `surface_app::Application`. A `setup` function makes the signals in a root scope and returns the view function.
 2. A native host, for example `surface-platform`, runs the app in a `surface_app::Runtime`. The app chooses the host. The bridge does not depend on one.
 3. A component carries an `Action`, a closure. `surface-app` runs the queued closures, then asks for one new view, however many signals they wrote. `WeaveApp` wraps `update`, `wake`, `attach_queue`, and mutating hooks in `weave_reactive::batch` so effects and memos run once per action or wake. One event can cause more than one such flush, and a view can also be built without an action. So the view function has no side effects.
-4. The view function builds the whole view each time, in a new scope paired with a `Weak<()>` liveness witness on the returned `View`. Dead scopes (refused candidate views or previously replaced views) are disposed on the next build, keeping the active installed view's scope alive across any number of consecutive refused views.
+4. The view function builds the whole view each time, in a new scope tracked by `View::lifetime()`. The binding owns the marker independently of any modal transform. Dead scopes (refused candidate views or previously replaced views) are disposed on the next build, keeping the active installed view's scope alive across any number of consecutive refused views.
 5. Background work sends queued values through a `Sender` (`Setup::sender`), keeps only the newest unread value through a single-slot coalescing `LatestSender` (`Setup::latest`), or says "something changed" through a `Notifier` (`Setup::notifier`). All three wake the host, and the UI thread drains them inside one `batch` on `wake`.
 6. `setup` can also register hooks: the message queue, code that runs after each change, a title that follows the state, the viewport, the columns and rows that fit a character grid, watched post-layout node geometry (`node_geometry_changed`), the close request, appearance and display contrast changes, text scale, transient cancel (`Escape`), the keyboard shortcuts, and `wake_on_redraw`, which holds frequent wakes until the next frame (while the window cannot draw, the host runs them at most about 60 times a second).
 7. A test has no host. `weave_desktop::testing::Harness` runs the app in a `surface_app::Runtime` with no window: it gives the app a wake handle, takes the wakes of the background threads, routes keys in host order via `Harness::key_stroke`, and draws with a fixed text cell. It does not hold a wake for a frame.
 
 `examples/desktop` is one window with these parts. It is a member of the root workspace and uses the root `Cargo.lock`. Its Surface crates come from `[workspace.dependencies]`, so the Surface revision is set in one place.
 
-Desktop apps that build their UI with Material Design 3 opt into `weave-surface` with `default-features = false, features = ["desktop"]` ([ADR 0014](adr/0014-weave-surface-dual-track-md3.md)). `weave_surface::desktop` sits above `weave-desktop` without adding Material dependencies to `weave-desktop` itself, providing `DesktopTheme` (reactive `Density`, `TargetMode::Auto`, `MotionScheme::Expressive`) and stateful reactive UX controllers (`MenuState` / `ContextMenuState` with `CommandMenuMeasurement`, viewport edge flip, 500ms typeahead, and focus restoration; `SegmentedControl`; `BannerView`; `TooltipState`; `SnackbarQueue`; and `SearchState`). `examples/desktop` exercises these controllers with Compact density.
+Desktop apps that build their UI with Material Design 3 opt into `weave-surface` with `default-features = false, features = ["desktop"]` ([ADR 0014](adr/0014-weave-surface-dual-track-md3.md)). `weave_surface::desktop` sits above `weave-desktop` without adding Material dependencies to `weave-desktop` itself, providing `DesktopTheme` (reactive `Density`, `TargetMode::Auto`, `MotionScheme::Expressive`) and stateful reactive UX controllers (`MenuState` / `ContextMenuState` with viewport edge flip, 500ms typeahead, and focus restoration; `SegmentedControl`; `BannerView`; `TooltipState`; `SnackbarQueue`; and `SearchState`). `examples/desktop` exercises these controllers with Compact density.
+
+The trigger controller passes the original rectangle and viewport to Surface.
+Prediction and painting share `Theme::command_menu_layout` so a tall menu
+can scroll below its trigger. A context menu uses the pointer position.
