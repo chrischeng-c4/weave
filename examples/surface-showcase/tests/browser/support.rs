@@ -121,12 +121,16 @@ pub fn build_wasm_pkg() -> &'static PathBuf {
             }
         }
 
-        let target_dir = PathBuf::from("/tmp/cargo-target/weave/surface-showcase-wasm");
+        let target_dir = std::env::var_os("CARGO_TARGET_DIR")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| PathBuf::from("/tmp/cargo-target/weave"))
+            .join("surface-showcase-wasm");
         let manifest = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("Cargo.toml");
         let cargo = std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
         let status = Command::new(cargo)
             .args([
                 "build",
+                "--locked",
                 "--lib",
                 "--target",
                 "wasm32-unknown-unknown",
