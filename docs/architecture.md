@@ -127,6 +127,15 @@ Without `WEAVE_DEV_BUILD` none of this is in the response. The page then has onl
 5. For each reactive text or attribute it creates an effect. A reactive boolean attribute adds or removes the bare attribute. A signal write updates only that node. Signals created with `shared_signal` persist across islands on the same page ([ADR 0012](adr/0012-true-hydration-and-v04-reactivity.md)).
 6. After the island is in the document, it runs the `on:mount` hooks (`Element::on_mount`) in the scope of the island. A hook gets the DOM node and can register `on_cleanup`. See [ADR 0007](adr/0007-island-mount-hook.md).
 
+## The states of an enhanced form
+
+The form script marks the form, and the app styles the marks:
+
+- While a post is on its way: `aria-busy="true"` on the form, `aria-disabled="true"` on the pressed button.
+- When the server cannot be reached or answers with another status than 2xx or 422: `data-weave-error` on the form (`network` or the status), and a `weave:error` event. Nothing is swapped.
+
+After a swap the script moves the focus. [ADR 0011](adr/0011-server-functions-and-progressive-forms.md) gives the rules.
+
 ## Islands after a form swap
 
 The form script replaces `<main>` (or the children of `<body>`) with the one of the answer. It fires `weave:before-swap` on the old region and `weave:after-swap` on the new one. Both events bubble.

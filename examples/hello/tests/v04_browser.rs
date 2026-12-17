@@ -637,3 +637,35 @@ async fn the_reload_opt_out_still_loads_a_new_page_with_a_live_island() {
     expect_mounts(&page, 1).await;
     expect_live(&page).await;
 }
+
+#[tokio::test]
+#[ignore = "needs Chromium"]
+async fn an_island_outside_main_keeps_its_state_over_a_swap() {
+    let (_server, page) = start_swap("/swap").await;
+    expect_mounts(&page, 1).await;
+    expect_live(&page).await;
+    // The layout puts the whole page in `<main>`, so the test moves the live
+    // island out of it.
+    page.eval(
+        "window.__kept = document.querySelector('weave-island'); \
+         document.body.prepend(window.__kept)",
+    )
+    .await;
+    submit(&page, "").await;
+    // The new `<main>` brings a second instance. Nothing was disposed.
+    let (mounts, cleanups) = (counter("mounts"), counter("cleanups"));
+    page.wait_for(
+        "a second instance",
+        &format!("{mounts} === 2 && {cleanups} === 0"),
+    )
+    .await;
+    page.expect(
+        "the same node with its state",
+        "document.querySelector('weave-island') === window.__kept \
+         && window.__kept.textContent === 'Count: 1'",
+    )
+    .await;
+    page.click("#swap-count").await;
+    page.wait_for("a live island", "window.__kept.textContent === 'Count: 2'")
+        .await;
+}

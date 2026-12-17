@@ -37,6 +37,13 @@ Two gaps remained:
    - An answer can bring the first island to a page. The POST is already sent then, so a full navigation would post again or read a one-time flash twice. The script loads the browser package instead. For this, a page with an enhanced form in an app with islands has the hash of the loader and `'wasm-unsafe-eval'` in its `script-src`.
 10. **Opt-out at form or app level.** Add `data-weave-reload` to one form to force a full navigation, or call `App::enhance_forms(false)` to disable the script app-wide. With `enhance_forms(false)` and no islands, a page sends no JavaScript.
 
+### Sending, errors and focus (amended 2026-12-18, [issue 23](https://github.com/faberline/weave/issues/23))
+
+11. **Sending state.** While a post is on its way, the script sets `aria-busy="true"` on the form and `aria-disabled="true"` on the pressed submit button. It does not set `disabled`, which would take the focus away. A second submit in that time is ignored.
+12. **What is swapped.** A 2xx or 422 HTML answer is swapped in. A followed redirect that ends with another status is opened as a page, because the post already succeeded. A 2xx answer that is not HTML is opened as a page, as before.
+13. **Error state.** When the server cannot be reached, or the answer has another status, nothing is swapped, so the typed text stays. The script sets `data-weave-error` on the form (`network` or the status number) and fires `weave:error` on it. The event bubbles and has `detail.status` (0 for `network`). The attribute is removed when the next post starts. The script never posts again by itself. An app can show a message with CSS alone, so it needs no script and no change of its policy.
+14. **Focus.** After a swap the focus goes to the first element of the new region with `aria-invalid="true"` or `autofocus`. Without one, unless a redirect led to another path, it goes to the first field of the form at the same position as the submitted one. Otherwise it goes to the `<h1>` of the new region, or to the region, which get `tabindex="-1"`. The focus does not move when the user moved it outside the replaced region, or when the form is outside it.
+
 ## Alternatives
 
 - **Require islands for all mutations.** That forces WebAssembly onto simple CRUD pages that need no client state. Progressive form enhancement keeps zero-WASM pages fast and resilient.
@@ -48,4 +55,7 @@ Two gaps remained:
 - `#[server]` functions cannot be generic and cannot return streaming responses or set custom `Set-Cookie` headers directly (use a form `action` or an `App::merge` route when cookie mutation is required).
 - Swapping `<main>` replaces DOM nodes inside `<main>` on form submission. An island inside `<main>` starts again after a swap. Place an island outside `<main>` when its state must stay.
 - A `<main>` inside an island is not supported: the script would replace DOM that the island owns.
-- Browser tests in `examples/todos/tests/browser.rs` verify both the JS-off path and the enhanced no-reload path under CSP.
+- `fetch` cannot follow a redirect to another origin (`PageResult::ExternalRedirect`): the form shows the error state although the action ran. Give such a form `data-weave-reload`.
+- A `network` error does not say whether the server ran the action. A second send can do it twice.
+- The script is limited to 3.5 KB before compression, and a test holds that limit. The first plan asked for 2 KB. The script passed that without a test, and the error state and focus do not fit in it.
+- Browser tests in `examples/todos/tests/` verify the JS-off path and the enhanced path under CSP.

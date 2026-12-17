@@ -63,7 +63,7 @@ Scope:
 Done when:
 
 - A todo example adds an item with JavaScript off. Done: `examples/todos`.
-- The same example adds an item without a full page load when JavaScript is on. Done: verified in headless Chromium in `examples/todos/tests/browser.rs`.
+- The same example adds an item without a full page load when JavaScript is on. Done: verified in headless Chromium in `examples/todos/tests/`, with the states for sending, errors and focus.
 
 ## v0.4: rendering, part one
 

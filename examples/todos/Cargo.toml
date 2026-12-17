@@ -30,6 +30,10 @@ tokio = { workspace = true, optional = true }
 name = "browser"
 required-features = ["ssr"]
 
+[[test]]
+name = "forms"
+required-features = ["ssr"]
+
 [dev-dependencies]
 tokio = { workspace = true }
 weave-browser-test = { workspace = true }
