@@ -616,3 +616,33 @@ fn empty_names_are_dropped_and_head_whitespace_keeps_its_position() {
         "<html><head> <title>new</title></head><body></body></html>"
     );
 }
+
+#[test]
+fn consecutive_server_renders_build_only_the_chosen_branch_and_escape_its_text() {
+    let yes = Rc::new(Cell::new(0));
+    let no = Rc::new(Cell::new(0));
+    for (active, expected) in [
+        (true, "&lt;open&gt;"),
+        (false, "A &amp; B"),
+        (true, "&lt;open&gt;"),
+    ] {
+        let entered = Rc::clone(&yes);
+        let skipped = Rc::clone(&no);
+        let view = show(
+            active,
+            move || {
+                entered.set(entered.get() + 1);
+                "<open>"
+            },
+            move || {
+                skipped.set(skipped.get() + 1);
+                "A & B"
+            },
+        );
+        assert_eq!(
+            html(view),
+            format!("<!--weave:s-->{expected}<!--/weave:s-->")
+        );
+    }
+    assert_eq!((yes.get(), no.get()), (2, 1));
+}

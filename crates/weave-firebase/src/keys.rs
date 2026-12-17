@@ -249,4 +249,19 @@ mod tests {
         assert!(keys.find("fresh").await.is_none());
         server.abort();
     }
+
+    #[tokio::test]
+    async fn fixed_keys_do_not_start_a_refresh_on_a_miss_or_evict_a_known_key() {
+        let set: JwkSet =
+            serde_json::from_str(r#"{"keys":[{"kty":"RSA","kid":"fixed","n":"AQAB","e":"AQAB"}]}"#)
+                .unwrap();
+        let keys = Keys::fixed(set);
+        assert!(keys.find("unknown").await.is_none());
+        let found = keys.find("fixed").await.unwrap();
+        assert_eq!(found.common.key_id.as_deref(), Some("fixed"));
+        assert!(keys.find("unknown").await.is_none());
+        let state = keys.state.read().unwrap();
+        assert!(state.tried.is_none());
+        assert!(state.fetched.is_none());
+    }
 }

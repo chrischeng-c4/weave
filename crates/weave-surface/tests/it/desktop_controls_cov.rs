@@ -325,3 +325,33 @@ fn making_an_active_tooltip_persistent_only_notifies_persistence_readers() {
     });
     owner.dispose();
 }
+
+#[test]
+fn search_uses_original_indices_and_clears_the_selection_as_results_change() {
+    let _scope = scope(|| {
+        let search = SearchState::new();
+        search.open();
+        let names = ["Notes", "清單 A", "Browser", "清單 B"];
+        let results = || search.filter_indices(&names, |s| *s);
+        assert_eq!(results(), [0, 1, 2, 3]);
+        search.last(names.len());
+        search.set_query(" 清單 ");
+        assert_eq!(search.selected(), None);
+        assert_eq!(results(), [1, 3]);
+        assert_eq!(search.down(results().len()), Some(0));
+        assert_eq!(names[results()[search.selected().unwrap()]], "清單 A");
+
+        search.set_query("BROWSE");
+        assert_eq!(search.selected(), None);
+        assert_eq!(results(), [2]);
+        search.set_query("missing");
+        assert!(results().is_empty());
+        assert_eq!(
+            search.handle_key(&key(Key::Enter), 0),
+            SearchKeyOutcome::Confirm(None)
+        );
+        search.set_query("   ");
+        assert_eq!(results(), [0, 1, 2, 3]);
+        assert!(search.is_open());
+    });
+}

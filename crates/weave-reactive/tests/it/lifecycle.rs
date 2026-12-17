@@ -136,3 +136,22 @@ fn a_leaked_island_and_cloned_handles_live_until_the_thread_ends() {
     .join()
     .unwrap();
 }
+
+#[test]
+fn nested_shared_initialization_does_not_carry_values_into_another_request() {
+    for (nested, expected) in [(false, 10), (true, 20), (false, 10)] {
+        with_shared_scope(|| {
+            let (read, write) = shared_signal("request", || {
+                if nested {
+                    let (_, set) = shared_signal("request", || 0);
+                    set.set(20);
+                }
+                10
+            });
+            assert_eq!(read.get(), expected);
+            write.set(99);
+            let (again, _) = shared_signal("request", || 0);
+            assert_eq!(again.get(), 99);
+        });
+    }
+}

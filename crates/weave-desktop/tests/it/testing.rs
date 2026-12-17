@@ -416,9 +416,15 @@ fn assert_panics_with(expected: &str, run: impl FnOnce()) {
 
 #[test]
 fn invalid_window_sizes_never_build_a_view_or_replace_the_last_frame() {
-    let mut harness = Harness::open(400., 300., |_| {
-        WeaveApp::new(|| {}, |_| || window([label("stable".into())]))
-    });
+    let starts = std::cell::Cell::new(0);
+    let open = |width, height| {
+        Harness::open(width, height, |_| {
+            starts.set(starts.get() + 1);
+            WeaveApp::new(|| {}, |_| || window([label("stable".into())]))
+        })
+    };
+    let mut harness = open(400., 300.);
+    assert_eq!(starts.get(), 1);
     let first = harness.frame().clone();
     for (w, h) in [
         (f32::NAN, 100.),
@@ -427,8 +433,9 @@ fn invalid_window_sizes_never_build_a_view_or_replace_the_last_frame() {
         (100., -1.),
     ] {
         assert_panics_with("is not a window", || {
-            Harness::open(w, h, |_| panic!("invalid sizes must fail before setup"));
+            open(w, h);
         });
+        assert_eq!(starts.get(), 1, "invalid sizes must fail before setup");
         assert_panics_with("is not a window", || harness.resize(w, h));
         harness.draw();
         assert_eq!(harness.frame(), &first);
@@ -516,4 +523,23 @@ fn timeout_reports_values_of_labelled_and_unlabelled_inputs() {
     assert_panics_with("Test\nCity\nTaipei\nTPE\n", || {
         harness.wait("a selection", Duration::ZERO, |_| false);
     });
+}
+
+#[test]
+fn a_timeout_does_not_consume_a_later_wake_or_replace_the_view() {
+    let mut sender = None;
+    let changes = Count::default();
+    let mut harness = Harness::open(400., 300., |wake| sums(wake, &mut sender, &changes));
+    let sender = sender.unwrap();
+    let wait = |harness: &mut Harness, timeout| {
+        harness.wait("sum of 12", timeout, |h| shown(h.runtime()) == "12");
+    };
+    assert_panics_with("no sum of 12", || wait(&mut harness, QUIET));
+    assert_eq!(shown(harness.runtime()), "0");
+    assert_eq!(changes.get(), 0);
+    assert!(sender.send(12));
+    wait(&mut harness, PATIENCE);
+    assert_eq!(shown(harness.runtime()), "12");
+    assert_eq!(changes.get(), 1);
+    assert!(!harness.take_wake(Duration::ZERO));
 }

@@ -523,3 +523,64 @@ fn anchored_menu_uses_keyboard_typeahead_after_its_trigger_is_measured() {
     harness.runtime_mut().key(&char_key("p")).unwrap();
     assert_eq!(harness.runtime().focused(), Some("paste"));
 }
+
+#[test]
+fn anchored_menu_rebuilds_when_density_changes_and_restores_its_trigger() {
+    let mut handle = None;
+    let mut harness = Harness::open(640., 460., |wake| {
+        let (app, menu) = WeaveApp::with_state(
+            move || wake.wake(),
+            |_| {
+                let menu = MenuController::new();
+                menu.set_anchor_rect(
+                    Rect::new(10., 15., 120., 32.),
+                    Rect::new(0., 0., 640., 460.),
+                );
+                let theme = DesktopTheme::dark(Density::Standard);
+                let view = move || {
+                    let trigger = theme.button("toggle", "Open", menu.toggle_action());
+                    let overlay = menu.render(
+                        &theme,
+                        "commands",
+                        "Commands",
+                        "toggle",
+                        220.,
+                        [
+                            DesktopMenuItem::new("copy", "Copy", action(|| {})).into_entry(),
+                            DesktopMenuItem::new("paste", "Paste", action(|| {})).into_entry(),
+                        ],
+                    );
+                    View::new(Node::new(Role::Window, "Test").styled(Style::column()))
+                        .children(std::iter::once(trigger).chain(overlay))
+                };
+                (menu, view)
+            },
+        );
+        handle = Some(menu);
+        app
+    });
+    let menu = handle.unwrap();
+    assert!(harness.runtime().dom().by_id("commands").is_none());
+    assert!(harness.runtime_mut().activate("toggle").unwrap());
+    harness.draw();
+    let standard = bounds_of(&harness, "commands");
+    let focus = harness.runtime().focused().map(str::to_owned);
+    assert!(focus.is_some());
+    harness
+        .runtime_mut()
+        .apply(action(move || menu.set_density(Some(Density::Dense))))
+        .unwrap();
+    harness.draw();
+    assert!(bounds_of(&harness, "commands").height < standard.height);
+    assert_eq!(harness.runtime().focused(), focus.as_deref());
+    harness
+        .runtime_mut()
+        .apply(action(move || menu.set_density(None)))
+        .unwrap();
+    harness.draw();
+    assert_eq!(bounds_of(&harness, "commands"), standard);
+    harness.runtime_mut().dispatch(Event::Cancel).unwrap();
+    harness.draw();
+    assert!(harness.runtime().dom().by_id("commands").is_none());
+    assert_eq!(harness.runtime().focused(), Some("toggle"));
+}

@@ -90,3 +90,23 @@ fn an_unowned_effect_outlives_an_unrelated_scope_and_continues_tracking() {
     assert_eq!(rt.signals[&source].subscribers, [global]);
     assert_eq!(garbage.effects.len(), 1);
 }
+
+#[test]
+fn disposing_a_partially_released_scope_collects_the_remaining_values_once() {
+    let mut rt = Runtime::default();
+    let mut garbage = Garbage::default();
+    let owner = rt.insert_scope();
+    rt.owner = Some(Owner::Scope(owner));
+    let first = rt.insert_signal(Rc::new(RefCell::new(1)));
+    let remaining = rt.insert_signal(Rc::new(RefCell::new(2)));
+    rt.owner = None;
+
+    rt.remove_signals([first], &mut garbage);
+    assert!(rt.has_signal(remaining));
+    assert_eq!(garbage.signals.len(), 1);
+    rt.remove_scope(owner, &mut garbage);
+    assert!(!rt.has_signal(remaining));
+    assert_eq!(garbage.signals.len(), 2);
+    rt.remove_scope(owner, &mut garbage);
+    assert_eq!(garbage.signals.len(), 2);
+}

@@ -185,3 +185,43 @@ async fn files_with_pre_epoch_modification_times_still_serve_without_an_etag() {
     assert_eq!(status, StatusCode::NOT_FOUND);
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+#[tokio::test]
+async fn one_server_function_distinguishes_an_empty_body_from_null_or_malformed_arguments() {
+    use std::collections::BTreeMap;
+    let path = "/_weave/fn/count";
+    let route = weave::ServerFnRoute::new(path, |_, args: BTreeMap<String, u32>| async move {
+        Ok(args.get("count").copied().unwrap_or(3))
+    });
+    for (payload, expected) in [("", 3), ("{}", 3), (r#"{"count":0}"#, 0)] {
+        let (status, headers, body) =
+            post(App::new().server_fn(route.clone()), path, &[JSON], payload).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(text(&headers, CACHE_CONTROL), "no-store");
+        assert_eq!(body, expected.to_string());
+    }
+    for payload in ["null", " ", r#"{"count":"invalid"}"#] {
+        let (status, headers, body) =
+            post(App::new().server_fn(route.clone()), path, &[JSON], payload).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        assert_eq!(text(&headers, CONTENT_TYPE), "application/json");
+        let error: weave::ServerFnError = serde_json::from_str(&body).unwrap();
+        assert_eq!(error.status(), 400);
+    }
+}
+
+#[tokio::test]
+async fn a_shared_action_can_only_be_installed_on_a_registered_page() {
+    async fn save(request: PageRequest) -> weave::View {
+        view! { <p>{request.form("name").unwrap_or_default().to_owned()}</p> }
+    }
+    let install = |path: &str| {
+        App::new()
+            .page("/edit", |_: PageRequest| async { weave::View::Empty }, &[])
+            .action(path, save)
+    };
+    assert!(std::panic::catch_unwind(|| install("/other")).is_err());
+    let (status, _, body) = post(install("/edit"), "/edit", &[FORM], "name=A%26B").await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(body.contains("<p>A&amp;B</p>"));
+}
