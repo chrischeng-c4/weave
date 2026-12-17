@@ -128,25 +128,43 @@ mod tests {
             "a/Cargo.toml",
         ])
         .unwrap();
-        assert!(matches!(
-            parsed.command,
-            Commands::Build(ref b) if b.release && b.locked && b.manifest_path.ends_with("a/Cargo.toml")
-        ));
+        let Commands::Build(build) = parsed.command else {
+            panic!("expected build")
+        };
+        assert!(build.release);
+        assert!(build.locked);
+        assert_eq!(build.manifest_path, std::path::Path::new("a/Cargo.toml"));
 
         let parsed = Cli::try_parse_from(["weave", "dev", "--no-watch"]).unwrap();
-        assert!(matches!(parsed.command, Commands::Dev(ref d) if d.no_watch));
+        let Commands::Dev(once) = parsed.command else {
+            panic!("expected dev")
+        };
+        assert!(once.no_watch);
+        assert!(once.watch.is_empty());
+        assert!(!once.build.release);
+        assert!(!once.build.locked);
+        assert_eq!(once.build.manifest_path, std::path::Path::new("Cargo.toml"));
+        assert!(Cli::try_parse_from(["weave", "dev", "--no-watch", "--watch", "extra"]).is_err());
 
         let parsed =
             Cli::try_parse_from(["weave", "dev", "--watch", "extra", "--watch", "other"]).unwrap();
-        assert!(matches!(parsed.command, Commands::Dev(ref d) if d.watch.len() == 2));
+        let Commands::Dev(watched) = parsed.command else {
+            panic!("expected dev")
+        };
+        assert!(!watched.no_watch);
+        assert_eq!(
+            watched.watch,
+            ["extra", "other"].map(std::path::PathBuf::from)
+        );
 
         let parsed =
             Cli::try_parse_from(["weave", "llm", "--topic", "outline", "--format", "json"])
                 .unwrap();
-        assert!(matches!(
-            parsed.command,
-            Commands::Llm { ref topic, ref format } if topic == "outline" && format == "json"
-        ));
+        let Commands::Llm { topic, format } = parsed.command else {
+            panic!("expected llm")
+        };
+        assert_eq!(topic, "outline");
+        assert_eq!(format, "json");
     }
 
     #[test]
