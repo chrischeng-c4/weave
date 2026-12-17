@@ -13,9 +13,9 @@ The [roadmap](docs/roadmap.md) gives the versions from the MVP to 1.0.
 
 `weave-desktop` is a prototype. It lets a native app keep its state in Weave signals and draw its UI with the [Surface](https://github.com/faberline/surface) component library. Its API can change, and it can also be removed.
 
-An app can also register hooks of the Surface app loop, merged notices from other threads, and a title that follows the state. An app names each Surface crate with the git URL `https://github.com/faberline/surface` and the same `rev` as Weave. With another URL or revision, Cargo builds two copies of Surface, and the types do not match.
+An app can also register hooks of the Surface app loop (including a hook on each animation frame), merged notices from other threads, and a title that follows the state. An app names each Surface crate with the git URL `https://github.com/faberline/surface` and the same `rev` as Weave. With another URL or revision, Cargo builds two copies of Surface, and the types do not match.
 
-A test runs an app with its background threads and no window through `weave_desktop::testing::Harness`.
+A test runs an app with its background threads and no window through `weave_desktop::testing::Harness`. It can also step single frames at chosen times.
 
 [`examples/desktop`](examples/desktop) opens one window. It runs on macOS only:
 

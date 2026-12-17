@@ -39,8 +39,9 @@
 //! - [`Setup::viewport_changed`], [`Setup::cell_grid_fit_changed`],
 //!   [`Setup::node_geometry_changed`], [`Setup::close_requested`],
 //!   [`Setup::shortcuts`], [`Setup::on_appearance_changed`],
-//!   [`Setup::on_display_contrast_changed`], [`Setup::text_scale_from`] and
-//!   [`Setup::on_cancel_transient`]: hooks of `surface_app::Application`.
+//!   [`Setup::on_display_contrast_changed`], [`Setup::text_scale_from`],
+//!   [`Setup::on_cancel_transient`] and [`Setup::animation_frame`]: hooks of
+//!   `surface_app::Application`.
 //!
 //! [`WeaveApp::with_state`] returns a value of `setup` to the caller.
 //!

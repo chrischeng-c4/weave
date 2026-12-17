@@ -62,8 +62,8 @@
 //! - [`Harness::key_stroke`] routes a key press in the order of the host,
 //!   returning the [`surface_app::KeyOutcome`] for the caller to dispatch or
 //!   handle clipboard actions.
-//! - It does not set a clock with `Runtime::set_time`, so it is no test of an
-//!   animation.
+//! - It sets no clock by itself. Only [`Harness::step`] sets one, with the
+//!   time of the test.
 //! - It does not close: read `Runtime::take_close` after an action that closes
 //!   the window.
 //! - It draws nothing on a screen, and its text is a fixed 8 by 16 cell.
@@ -240,6 +240,24 @@ impl Harness {
             panic!("the view after a resize is refused: {error}");
         }
         self.draw();
+    }
+
+    /// Sets the clock of the runtime to `now_ms` with `Runtime::set_time`,
+    /// draws exactly one frame, and returns true when the runtime asks for
+    /// another. Use it to drive an animation. The runtime ignores a time that
+    /// is earlier than the one before.
+    ///
+    /// [`Harness::open`] and [`Harness::draw`] also draw frames, so they also
+    /// call the hook of [`crate::Setup::animation_frame`].
+    ///
+    /// # Panics
+    ///
+    /// When the frame is refused.
+    #[track_caller]
+    pub fn step(&mut self, now_ms: f64) -> bool {
+        self.runtime.set_time(now_ms);
+        self.draw_one();
+        self.runtime.needs_frame()
     }
 
     /// The last frame that was drawn.
