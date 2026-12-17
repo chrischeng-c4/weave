@@ -1,4 +1,4 @@
-//! Form actions on a page whose main region owns a hydrated island.
+//! Form actions on pages that contain or can introduce an island.
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -40,6 +40,60 @@ async fn check_counter(page: &Page) {
         "document.getElementById('hydrate-bump')?.textContent === 'Count: 1'",
     )
     .await;
+}
+
+fn plain_page(message: &'static str) -> View {
+    view! {
+        <html><head><title>"Start"</title></head><body>
+            <main>
+                <form method="post">
+                    <button id="preview" name="choice" value="preview">"Preview"</button>
+                </form>
+                <form method="post" data-weave-reload="true">
+                    <button id="edit" name="choice" value="edit">"Edit"</button>
+                </form>
+                <p id="notice">{message}</p>
+            </main>
+        </body></html>
+    }
+}
+
+#[tokio::test]
+#[ignore = "needs Chromium"]
+async fn one_form_can_navigate_to_an_island_while_another_updates_in_place() {
+    let app = App::new()
+        .package("hello")
+        .package_dir(hello_pkg_dir())
+        .base_path_nested("/team")
+        .route("/start", |_| async { plain_page("ready") })
+        .action("/start", |request| async move {
+            match request.form("choice") {
+                Some("preview") => PageResult::from(plain_page("preview")),
+                Some("edit") => PageResult::from(mixed_page("invalid")).status(422),
+                _ => PageResult::from(plain_page("missing choice")).status(400),
+            }
+        });
+    let server = TestServer::start(app.into_router()).await;
+    let page = Page::open().await;
+    page.goto(&server.url("/team/start")).await;
+    page.mark_window().await;
+    page.click("#preview").await;
+    page.wait_for(
+        "the plain form updated in place",
+        "document.getElementById('notice')?.textContent === 'preview'",
+    )
+    .await;
+    assert!(page.window_is_marked().await);
+
+    // The script is active in this document. Only the marked form bypasses it.
+    page.click("#edit").await;
+    check_counter(&page).await;
+    assert!(!page.window_is_marked().await);
+    assert_eq!(page.status(), Some(422));
+    let posts = page.posts();
+    assert_eq!(posts.len(), 2);
+    assert!(matches!(posts[0].kind.as_str(), "Fetch" | "XHR"));
+    assert_eq!(posts[1].kind, "Document");
 }
 
 #[tokio::test]

@@ -20,11 +20,9 @@ pub(crate) struct Document {
     pub(crate) wasm: bool,
 }
 
-/// Adds the doctype. Adds the loader script only when the page has an island
-/// and the app has a browser package, so a page without an island has no
-/// script. When `enhance_forms` is enabled and an island-free document has a
-/// standard POST form, adds the progressive form enhancement script. In development
-/// mode, every page also gets the reload script.
+/// Adds the doctype and loads the browser package when the page has islands.
+/// On pages without islands, `enhance_forms` adds a script for eligible POST
+/// forms. In development mode, every page also gets the reload script.
 pub(crate) fn page(
     rendered: Rendered,
     package: Option<&str>,

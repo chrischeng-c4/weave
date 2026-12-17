@@ -55,7 +55,7 @@ Scope:
 
 - App state that every page function can read, for example a database pool. Done.
 - Server functions: `#[server]` lets an island call a Rust function on the server over `POST {base_path}/_weave/fn/<name>` with JSON and origin checks. Done.
-- Form actions: a form posts to a Rust function. It works without JavaScript and enhances in place without a full reload when JavaScript is on (`App::enhance_forms`). Done: see [ADR 0006](adr/0006-forms-and-origin-check.md).
+- A form posts to a Rust function and works without JavaScript. On pages without islands, `App::enhance_forms` can update eligible forms in place. Pages with islands use browser navigation. See [ADR 0006](adr/0006-forms-and-origin-check.md) and [ADR 0011](adr/0011-server-functions-and-progressive-forms.md).
 - Cookies and response headers from a page. Done.
 - Middleware: `App::middleware`. Done.
 - Subpath deployment: `App::base_path` and `App::base_path_nested` with `PageRequest::base_path` and `PageRequest::href`. Done.

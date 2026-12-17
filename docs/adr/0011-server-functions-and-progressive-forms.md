@@ -33,7 +33,7 @@ Two gaps remained:
 9. **In-place updates for 303 and 422.** When JavaScript is on, the script intercepts same-origin `application/x-www-form-urlencoded` POST forms, prevents concurrent double submits, and posts with `fetch(..., { credentials: "same-origin", redirect: "follow" })`.
    - For an HTML response (including a followed 303 redirect or a 422 validation view), it parses the HTML with `DOMParser`, updates `document.title`, pushes the redirected URL with `history.pushState` when same-origin, and swaps `<main>` (or `<body>` children, stripping scripts) in place without a full page reload.
    - `popstate` reloads the page so Back/Forward stays consistent.
-10. **Opt-out at form or app level.** Add `data-weave-reload` to one form to force a full navigation, or call `App::enhance_forms(false)` to disable the script app-wide. With `enhance_forms(false)` and no islands, a page sends no JavaScript.
+10. **Opt-out at form or app level.** Add `data-weave-reload` to one form to force a full navigation, or call `App::enhance_forms(false)` to disable the form script app-wide.
 
 ### Island ownership after a form submission (2026-12-17)
 
@@ -55,5 +55,5 @@ know the result of an action when rendering its form.
 ## Consequences
 
 - `#[server]` functions cannot be generic and cannot return streaming responses or set custom `Set-Cookie` headers directly (use a form `action` or an `App::merge` route when cookie mutation is required).
-- Swapping `<main>` replaces DOM nodes inside `<main>` on form submission. An island mounted inside `<main>` is not re-hydrated after a form swap; place persistent islands outside `<main>` or call `#[server]` from the island instead.
-- Browser tests in `examples/todos/tests/browser.rs` verify both the JS-off path and the enhanced no-reload path under CSP.
+- An island anywhere in the document makes a standard POST navigate, even if it sits outside `<main>`. To keep client-only state during a mutation, call a `#[server]` function from the island.
+- [Todo tests](../../examples/todos/tests/browser.rs) exercise plain forms with and without JavaScript under CSP. [Island tests](../../examples/hello/tests/v04_browser/forms.rs) cover repeated validation failures, redirects and a form that introduces the first island.

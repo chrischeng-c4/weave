@@ -1,13 +1,13 @@
 # weave
 
-Weave is a Rust web framework. The server renders every page. Only the components that you mark as islands run in the browser, as WebAssembly. A page without an island sends no JavaScript.
+Weave is a Rust web framework. The server renders every page. Components that you mark as islands run in the browser as WebAssembly. Pages without islands skip the WebAssembly loader. Eligible [POST forms](#forms-and-data) can still use a small script for in-place updates.
 
 The server is a Rust program built on axum. There is no Node.js.
 
 ## Status
 
-This is version 0.4 in progress. The API can change.
-The [roadmap](docs/roadmap.md) gives the versions from the MVP to 1.0.
+See [Cargo.toml](Cargo.toml) for the workspace version and [GitHub Releases](https://github.com/faberline/weave/releases) for published versions. The API can change.
+The [roadmap](docs/roadmap.md) tracks development milestones through 1.0.
 
 ## Desktop (experimental)
 
@@ -374,7 +374,7 @@ and origin checks.
 ## Material 3 HTML (`weave-surface`)
 
 The crate `weave-surface` bridges Surface's `surface-material-html` and `surface-material-tokens` into Weave views. The crate `weave` does not depend on it.
-The example is [`examples/surface-showcase`](examples/surface-showcase) (`/feedback` zero-JS acceptance page and `/console` full 11-family interactive console).
+[`examples/surface-showcase`](examples/surface-showcase) serves a script-free feedback form at `/feedback` and an interactive Material 3 console at `/console`.
 
 - `WeaveHost` implements `surface_material_html::Host` with `Slot = View` and `Handler = WeaveHandler`. `to_view` and the component wrappers (`button`, `text_field`, `card`, `checkbox`, `switch`, `radio_group`, `select`, `dialog`, `menu`, `tabs`, `table`, `top_app_bar`, `nav_rail`, `nav_drawer`, `app_scaffold`, `chip`, `badge`, `snackbar`, `banner`) render into `view!` without double escaping.
 - With the `ssr` feature, `app().merge(weave_surface::assets_router())` serves the hashed CSS (`/_surface/surface-material.<hash>.css`) and Light-DOM Custom Elements JS (`/_surface/surface-elements.<hash>.js`) with immutable cache headers.

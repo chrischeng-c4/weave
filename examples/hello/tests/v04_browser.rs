@@ -5,6 +5,7 @@
 //! 4. Cross-island `shared_signal` reactivity across two `<weave-island>`s.
 //! 5. Fallback and cleanup after a mismatch in a partly hydrated keyed list.
 //! 6. Form submissions on a page with a hydrated island.
+//! 7. Opting a single form into navigation when its response introduces an island.
 //!
 //! Run with:
 //! `CARGO_TARGET_DIR=/tmp/cargo-target/weave/v04 cargo test -p hello --test v04_browser -- --include-ignored`

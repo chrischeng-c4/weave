@@ -171,7 +171,7 @@ For an error the server writes the message to the standard error stream. The ans
 6. The script opens the event stream. The stream sends the build one time, then stays open.
 7. When the server stops, the script connects again. When the build of the new server is not the build of the page, the script loads the page again.
 
-Without `WEAVE_DEV_BUILD` none of this is in the response: a page without an island has no script.
+Without `WEAVE_DEV_BUILD`, Weave omits the reload script and the event stream. The island loader and the form script follow the rules in step 7 of the page request flow.
 
 ## In the browser
 
