@@ -172,6 +172,25 @@ mod tests {
     use super::expand;
 
     #[test]
+    fn server_paths_reject_backslashes_and_control_characters() {
+        let name = syn::parse_quote!(save);
+        for path in ["folder\\save", "save\nnow", "/page\t1"] {
+            let error = super::parse_path(quote!(path = #path), &name).unwrap_err();
+            assert!(error.to_string().contains("valid URL path"));
+        }
+    }
+
+    #[test]
+    fn an_associated_page_request_is_an_argument_not_the_injected_request() {
+        assert!(super::is_page_request(&syn::parse_quote!(
+            weave::PageRequest
+        )));
+        assert!(!super::is_page_request(&syn::parse_quote!(
+            <State as Data>::PageRequest
+        )));
+    }
+
+    #[test]
     fn expands_default_custom_relative_and_page_request_server_fns() {
         let out = expand(
             quote!(),

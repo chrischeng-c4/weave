@@ -106,3 +106,24 @@ fn remove_entries(entries: HashMap<Key, Id>) {
     });
     drop(garbage);
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_shared_key_with_a_retired_slot_initializes_again() {
+        with_shared_scope(|| {
+            let (old, _) = shared_signal("shared", || 2);
+            assert_eq!(old.get(), 2);
+            let key = ("shared", TypeId::of::<i32>());
+            let id = lookup_alive(key).unwrap();
+            let mut garbage = Garbage::default();
+            runtime::with(|rt| rt.remove_signals([id], &mut garbage));
+            drop(garbage);
+            let (new, _) = shared_signal("shared", || 3);
+            assert_eq!(new.get(), 3);
+            assert_ne!(lookup_alive(key), Some(id));
+        });
+    }
+}

@@ -402,3 +402,118 @@ fn key_stroke_routes_key_handler_shortcuts_ascii_fallback_and_default_action() {
     );
     assert!(matches!(outcome, KeyOutcome::Dispatch(Event::Activate)));
 }
+
+fn assert_panics_with(expected: &str, run: impl FnOnce()) {
+    let payload = std::panic::catch_unwind(std::panic::AssertUnwindSafe(run))
+        .expect_err("the harness must reject this operation");
+    let message = payload
+        .downcast_ref::<String>()
+        .map(String::as_str)
+        .or_else(|| payload.downcast_ref::<&str>().copied())
+        .expect("a diagnostic message");
+    assert!(message.contains(expected), "{message}");
+}
+
+#[test]
+fn invalid_window_sizes_never_build_a_view_or_replace_the_last_frame() {
+    let mut harness = Harness::open(400., 300., |_| {
+        WeaveApp::new(|| {}, |_| || window([label("stable".into())]))
+    });
+    let first = harness.frame().clone();
+    for (w, h) in [
+        (f32::NAN, 100.),
+        (100., f32::INFINITY),
+        (0., 100.),
+        (100., -1.),
+    ] {
+        assert_panics_with("is not a window", || {
+            Harness::open(w, h, |_| panic!("invalid sizes must fail before setup"));
+        });
+        assert_panics_with("is not a window", || harness.resize(w, h));
+        harness.draw();
+        assert_eq!(harness.frame(), &first);
+    }
+}
+
+#[test]
+fn a_rejected_resize_keeps_the_installed_dom_and_the_next_valid_size_recovers() {
+    let mut harness = Harness::open(600., 400., |_| {
+        WeaveApp::new(
+            || {},
+            |cx| {
+                let (width, set_width) = signal(600.);
+                cx.viewport_changed(move |w, _| {
+                    set_width.set(w);
+                    true
+                });
+                move || {
+                    if width.get() < 500. {
+                        window([label("duplicate".into()), label("duplicate".into())])
+                    } else {
+                        window([label(width.get().to_string())])
+                    }
+                }
+            },
+        )
+    });
+    let frame = harness.frame().clone();
+    assert_panics_with("the view after a resize is refused", || {
+        harness.resize(400., 400.)
+    });
+    assert_eq!(shown(harness.runtime()), "600");
+    assert_eq!(harness.frame(), &frame);
+    harness.resize(700., 400.);
+    assert_eq!(shown(harness.runtime()), "700");
+}
+
+#[test]
+fn a_refused_wake_does_not_hide_the_next_notification() {
+    let mut send = None;
+    let mut harness = Harness::open(400., 300., |wake| {
+        WeaveApp::new(
+            move || wake.wake(),
+            |cx| {
+                let (status, set_status) = signal("ready");
+                send = Some(cx.sender(move |value| set_status.set(value)));
+                move || {
+                    let mut rows = vec![label(status.get().into())];
+                    if status.get() == "invalid" {
+                        rows.push(label("duplicate id".into()));
+                    }
+                    window(rows)
+                }
+            },
+        )
+    });
+    let send = send.unwrap();
+    assert!(send.send("invalid"));
+    assert_panics_with("the view after a wake is refused", || {
+        harness.take_wake(PATIENCE);
+    });
+    assert_eq!(shown(harness.runtime()), "ready");
+    assert!(send.send("recovered"));
+    assert!(harness.take_wake(PATIENCE));
+    assert_eq!(shown(harness.runtime()), "recovered");
+}
+
+#[test]
+fn timeout_reports_values_of_labelled_and_unlabelled_inputs() {
+    let mut harness = Harness::open(400., 300., |_| {
+        WeaveApp::new(
+            || {},
+            |_| {
+                || {
+                    window([
+                        View::new(Node::new(Role::TextInput, "City").id("city").text("Taipei"))
+                            .on_input(|_| action(|| {})),
+                        View::new(Node::new(Role::TextInput, "").id("code").text("TPE"))
+                            .on_input(|_| action(|| {})),
+                    ])
+                }
+            },
+        )
+    });
+    assert_panics_with("Test\nCity\nTaipei\nTPE\n", || {
+        harness.wait("a selection", Duration::ZERO, |_| false);
+    });
+}

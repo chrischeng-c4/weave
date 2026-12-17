@@ -272,3 +272,56 @@ fn search_segmented_snackbar_and_tooltip_edge_cases() {
         assert_eq!(tip.active(), None);
     });
 }
+
+#[test]
+fn stale_snackbar_actions_keep_the_current_hover_pause_intact() {
+    let ((), owner) = scope(|| {
+        #[derive(Clone)]
+        struct Controls(SnackbarQueue<&'static str>);
+        let controls = Controls(SnackbarQueue::new());
+        let queue = controls.clone().0;
+        let old = queue
+            .push("old", SnackbarDuration::Short, true, Duration::ZERO)
+            .unwrap();
+        let now = Duration::from_secs(1);
+        let next = queue
+            .push("next", SnackbarDuration::Short, false, now)
+            .unwrap();
+        assert_eq!(controls.0.act(old, now), Some("old"));
+        assert!(queue.pause(now));
+        let later = Duration::from_secs(90);
+        assert_eq!(queue.dismiss(old, later), None);
+        assert_eq!(queue.act(old, later), None);
+        assert!(queue.is_paused());
+        assert_eq!(queue.current(), Some((next, "next")));
+        assert!(queue.resume(later));
+        assert!(queue.deadline().unwrap() > later);
+    });
+    owner.dispose();
+}
+
+#[test]
+fn making_an_active_tooltip_persistent_only_notifies_persistence_readers() {
+    use std::cell::Cell;
+    use std::rc::Rc;
+    use weave_reactive::effect;
+
+    let ((), owner) = scope(|| {
+        let state = TooltipState::new();
+        let changes = Rc::new(Cell::new(0));
+        let count = changes.clone();
+        effect(move || {
+            let _ = state.active();
+            count.set(count.get() + 1);
+        });
+        state.activate("settings");
+        assert_eq!(changes.get(), 2);
+        state.activate_persistent("settings");
+        assert_eq!(changes.get(), 2);
+        assert!(state.is_persistent());
+        assert!(state.dismiss());
+        assert!(!state.dismiss());
+        assert_eq!(changes.get(), 3);
+    });
+    owner.dispose();
+}

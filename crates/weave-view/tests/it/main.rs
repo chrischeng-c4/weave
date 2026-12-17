@@ -570,3 +570,49 @@ fn nested_island_renders_inline_without_nested_weave_island_wrapper() {
          <div><em>inner</em></div></weave-island>"
     );
 }
+
+#[test]
+fn control_flow_in_textarea_escapes_text_without_leaking_hydration_markers() {
+    let list = For(ForProps {
+        each: (|| vec!["<one>", "&two"]).into(),
+        key: (|item: &&str| item.to_string()).into(),
+        children: (|item: &'static str| item).into(),
+    });
+    let view = el("div")
+        .child(el("textarea").child(Show(ShowProps {
+            when: true.into(),
+            fallback: ().into(),
+            children: list,
+        })))
+        .child(show(true, || "outside", || "ignored"));
+    assert_eq!(
+        html(view),
+        "<div><textarea>&lt;one&gt;&amp;two</textarea><!--weave:s-->outside<!--/weave:s--></div>"
+    );
+}
+
+#[test]
+fn only_executable_inline_scripts_contribute_to_the_policy() {
+    let view = el("div")
+        .child(el("script").attr("SRC", "/loader.js").child("ignored()"))
+        .child(el("script").attr("type", "module").child("load()"))
+        .child(el("script").attr("type", "application/json").child("{}"));
+    let page = render(view.into_view());
+    assert_eq!(page.scripts, ["load()"]);
+    assert!(
+        page.html
+            .contains(r#"<script SRC="/loader.js">ignored()</script>"#)
+    );
+}
+
+#[test]
+fn empty_names_are_dropped_and_head_whitespace_keeps_its_position() {
+    let view = el("html")
+        .child(el("head").child(" ").child(el("title").child("old")))
+        .child(el("body").attr("", "invalid").child(el("").child("bad")));
+    let rendered = render_with_head(view.into_view(), vec![el("title").child("new").into_view()]);
+    assert_eq!(
+        rendered.html,
+        "<html><head> <title>new</title></head><body></body></html>"
+    );
+}

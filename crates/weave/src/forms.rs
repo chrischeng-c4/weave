@@ -157,4 +157,19 @@ mod tests {
         ));
         assert!(!has_post_form("<formatted method=\"post\"></formatted>"));
     }
+
+    #[test]
+    fn the_method_must_be_an_attribute_of_a_complete_form_tag() {
+        assert!(!has_post_form("<form method=post"));
+        assert!(!has_post_form("<form data-method=post></form>"));
+        assert!(!has_post_form("<form method-name=post></form>"));
+        assert!(has_post_form("<form data-method=get method = post></form>"));
+        assert!(has_post_form(
+            "<form method disabled></form><form method=post>"
+        ));
+        assert_eq!(
+            super::attr_value("method=post action=/", "method"),
+            Some("post")
+        );
+    }
 }

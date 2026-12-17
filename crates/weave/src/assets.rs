@@ -119,3 +119,20 @@ fn content_type(file: &Path) -> &'static str {
         _ => "application/octet-stream",
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn unreadable_entity_tags_do_not_match_the_conditional_request() {
+        let invalid = HeaderValue::from_bytes(b"\xff").unwrap();
+        let mut headers = HeaderMap::new();
+        headers.insert(IF_NONE_MATCH, invalid.clone());
+        let tag = HeaderValue::from_static(r#"W/"version""#);
+        assert!(!matches(&headers, &tag));
+        headers.append(IF_NONE_MATCH, HeaderValue::from_static(r#""version""#));
+        assert!(matches(&headers, &tag));
+        assert!(!matches(&headers, &invalid));
+    }
+}

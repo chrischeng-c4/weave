@@ -5,6 +5,8 @@
 // `view_macro_has_no_lint_warnings` holds the forms that did.
 #![deny(unused_parens, unused_braces)]
 
+mod response_edges;
+
 use axum::body::Body;
 use axum::http::header::{
     ACCEPT_ENCODING, CACHE_CONTROL, CONTENT_ENCODING, CONTENT_TYPE, ETAG, IF_NONE_MATCH, LOCATION,
@@ -348,6 +350,7 @@ fn site_url_must_be_an_origin() {
         "example.com",
         "ftp://example.com",
         "https://",
+        "https:///",
         "https://:80",
         "https://example.com//",
         "https://example.com/base",
@@ -1794,6 +1797,7 @@ async fn an_invalid_cookie_is_a_page_error() {
     for cookie in [
         weave::Cookie::new("bad name", "x"),
         weave::Cookie::new("a", "x").path("/a;b"),
+        weave::Cookie::new("a", "x").path("/a\tb"),
         weave::Cookie::new("a", "x")
             .same_site(weave::SameSite::None)
             .not_secure(),

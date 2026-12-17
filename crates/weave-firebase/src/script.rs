@@ -104,3 +104,18 @@ fn json(value: &impl Serialize) -> String {
         .unwrap_or_else(|_| "null".to_owned())
         .replace('<', "\\u003c")
 }
+
+#[cfg(test)]
+mod tests {
+    use super::json;
+
+    #[test]
+    fn script_json_escapes_markup_and_falls_back_when_a_key_cannot_be_encoded() {
+        let value = std::collections::BTreeMap::from([((1, 2), "pair")]);
+        assert_eq!(json(&value), "null");
+        let text = "</script><!--";
+        let encoded = json(&text);
+        assert!(!encoded.contains('<'));
+        assert_eq!(serde_json::from_str::<String>(&encoded).unwrap(), text);
+    }
+}
