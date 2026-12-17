@@ -3,6 +3,7 @@
 //! 2. `<Show>` / `show(...)` branch toggling with scope & listener disposal.
 //! 3. Keyed `<For>` add, reorder, and remove preserving untouched DOM nodes (`===`).
 //! 4. Cross-island `shared_signal` reactivity across two `<weave-island>`s.
+//! 5. Fallback and cleanup after a mismatch in a partly hydrated keyed list.
 //!
 //! Run with:
 //! `CARGO_TARGET_DIR=/tmp/cargo-target/weave/v04 cargo test -p hello --test v04_browser -- --include-ignored`
@@ -39,6 +40,7 @@ fn hello_pkg_dir() -> PathBuf {
             .current_dir(workspace_root)
             .args([
                 "build",
+                "--locked",
                 "-p",
                 "hello",
                 "--lib",
@@ -308,6 +310,39 @@ async fn show_toggles_branches_and_disposes_old_scope_and_listeners() {
     )
     .await;
     page.ensure(page.console().is_empty(), "no browser console errors")
+        .await;
+}
+
+#[tokio::test]
+#[ignore = "needs Chromium"]
+async fn a_mismatched_keyed_item_disposes_partial_branches_before_rebuilding() {
+    let (_server, page, gate) = start_v04(true).await;
+    // The preceding Show branch and the first row will already have mounted
+    // when the second item's element fails to match its server representation.
+    page.eval(
+        r#"window.oldAction = document.getElementById('show-action');
+           document.querySelector('#for-list li[data-id="2"]').replaceWith(document.createElement('div'));"#,
+    )
+    .await;
+    gate.release();
+    wait_hydrated(&page).await;
+    page.expect(
+        "only one fresh copy remains after the mismatch",
+        "!window.oldAction.isConnected && document.querySelectorAll('#show-action').length === 1 \
+         && document.querySelectorAll('#for-list li').length === 3",
+    )
+    .await;
+    page.eval("window.oldAction.click()").await;
+    page.click("#show-action").await;
+    page.click("#for-remove").await;
+    page.wait_for(
+        "the fresh listener and each row cleanup run once",
+        "document.getElementById('show-clicks').textContent === '1' \
+         && document.getElementById('for-cleanups').textContent === '1' \
+         && document.querySelectorAll('#for-list li').length === 2",
+    )
+    .await;
+    page.ensure(page.console().is_empty(), "no stale listener errors")
         .await;
 }
 
