@@ -122,7 +122,24 @@ mod tests {
             body: "ok".into(),
         };
         assert_eq!(reply.status, 200);
-        spawn_local(async {});
+    }
+
+    #[tokio::test]
+    async fn the_server_drops_browser_tasks_without_polling_or_retaining_them() {
+        use std::{cell::Cell, rc::Rc};
+        async fn mark_started(runs: Rc<Cell<usize>>) {
+            runs.set(runs.get() + 1);
+        }
+        let runs = Rc::new(Cell::new(0));
+        let task = mark_started(Rc::clone(&runs));
+        assert_eq!(Rc::strong_count(&runs), 2);
+        spawn_local(task);
+        assert_eq!(Rc::strong_count(&runs), 1);
+        assert_eq!(runs.get(), 0);
+
+        // Poll the same task directly as a positive control.
+        mark_started(Rc::clone(&runs)).await;
+        assert_eq!(runs.get(), 1);
     }
 }
 

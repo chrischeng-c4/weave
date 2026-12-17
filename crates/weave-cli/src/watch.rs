@@ -266,7 +266,8 @@ mod tests {
         assert!(list.iter().any(|p| p.ends_with("extra.txt")));
 
         // The file existed during discovery but vanished before registration.
-        let mut watcher = notify::recommended_watcher(|_| {}).unwrap();
+        let (sender, events) = super::mpsc::channel();
+        let mut watcher = notify::recommended_watcher(sender).unwrap();
         std::fs::remove_file(&extra_file).unwrap();
         let removed = list
             .into_iter()
@@ -275,6 +276,7 @@ mod tests {
         let error = super::watch_targets(&mut watcher, removed).unwrap_err();
         assert!(error.to_string().contains("extra.txt"), "{error}");
         drop(watcher);
+        assert!(events.try_iter().next().is_none());
 
         let err = super::targets(&project, &[base.join("missing.txt")]).unwrap_err();
         assert!(err.to_string().contains("cannot watch"));
@@ -423,6 +425,15 @@ printf '%s|%s' "$WEAVE_DEV_BUILD" "$WEAVE_PUBLIC_DIR" > launch
         )
         .unwrap();
         fs::set_permissions(&bin, fs::Permissions::from_mode(0o700)).unwrap();
+        // Drive real filesystem changes through notify without depending on the
+        // OS debounce interval. Polling completes before each batch is consumed.
+        fs::create_dir(root.join("src")).unwrap();
+        fs::create_dir(root.join("public")).unwrap();
+        let (sender, events) = super::mpsc::channel();
+        let mut watcher =
+            notify::PollWatcher::new(sender, notify::Config::default().with_manual_polling())
+                .unwrap();
+        super::watch_targets(&mut watcher, super::targets(&project, &[]).unwrap()).unwrap();
         let mut server = super::Server {
             project: &project,
             child: None,
@@ -431,8 +442,19 @@ printf '%s|%s' "$WEAVE_DEV_BUILD" "$WEAVE_PUBLIC_DIR" > launch
         server.on_changes(None);
         server.on_changes(Some(&[root.join("src/.editor")]));
         assert_eq!(server.build, 0);
-        for (build, change) in [(1, "src/lib.rs"), (2, "public/theme.css")] {
-            server.on_changes(Some(&[root.join(change)]));
+        for (build, change, expected) in [
+            (1, "src/lib.rs", Action::Rebuild),
+            (2, "public/theme.css", Action::Restart),
+        ] {
+            let file = root.join(change);
+            fs::write(&file, "changed").unwrap();
+            watcher.poll_blocking().unwrap();
+            let paths = super::changes(&events)
+                .unwrap()
+                .expect("a file notification");
+            assert!(paths.contains(&file), "{paths:?}");
+            assert_eq!(action(&project.public_dir(), &paths), Some(expected));
+            server.on_changes(Some(&paths));
             let status = server.child.as_mut().unwrap().wait().unwrap();
             assert!(status.success());
             server.on_changes(None);
