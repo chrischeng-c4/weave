@@ -29,11 +29,22 @@ Two gaps remained:
 ### Progressive form enhancement (`App::enhance_forms`)
 
 7. **On by default, zero-JS fallback preserved.** `App::enhance_forms(true)` is the default. With JavaScript off, standard `<form method="post">` submits directly to the page `action` as before.
-8. **Emitted only when needed and CSP-hashed.** The server scans rendered HTML for an enhanceable `<form method="post">` (skipping `GET` forms, `multipart/form-data`, and forms with `data-weave-reload`). Only when one is present does the server emit the small inline enhancement script, and `Csp` hashes it automatically like every other inline script.
+8. **Emitted only when needed and CSP-hashed.** On pages without islands the server scans rendered HTML for an enhanceable `<form method="post">` (skipping `GET` forms, `multipart/form-data`, and forms with `data-weave-reload`). Only when one is present does the server emit the small inline enhancement script, and `Csp` hashes it automatically like every other inline script.
 9. **In-place updates for 303 and 422.** When JavaScript is on, the script intercepts same-origin `application/x-www-form-urlencoded` POST forms, prevents concurrent double submits, and posts with `fetch(..., { credentials: "same-origin", redirect: "follow" })`.
    - For an HTML response (including a followed 303 redirect or a 422 validation view), it parses the HTML with `DOMParser`, updates `document.title`, pushes the redirected URL with `history.pushState` when same-origin, and swaps `<main>` (or `<body>` children, stripping scripts) in place without a full page reload.
    - `popstate` reloads the page so Back/Forward stays consistent.
 10. **Opt-out at form or app level.** Add `data-weave-reload` to one form to force a full navigation, or call `App::enhance_forms(false)` to disable the script app-wide. With `enhance_forms(false)` and no islands, a page sends no JavaScript.
+
+### Island ownership after a form submission (2026-12-17)
+
+The enhancement script replaces `main` or the body. This can detach an
+island without releasing its scope and leave the new nodes without listeners.
+When the rendered page contains any islands, use ordinary browser navigation
+from the first POST. A 422 or followed 303 then loads the new page and its
+own browser package. No retry or second GET is needed to mount the islands.
+Client-only state resets on navigation. If a plain page can lead to islands,
+mark the originating form with `data-weave-reload` because the server cannot
+know the result of an action when rendering its form.
 
 ## Alternatives
 

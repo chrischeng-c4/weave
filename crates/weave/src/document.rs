@@ -22,8 +22,8 @@ pub(crate) struct Document {
 
 /// Adds the doctype. Adds the loader script only when the page has an island
 /// and the app has a browser package, so a page without an island has no
-/// script. When `enhance_forms` is enabled and the document has a standard
-/// POST form, adds the progressive form enhancement script. In the development
+/// script. When `enhance_forms` is enabled and an island-free document has a
+/// standard POST form, adds the progressive form enhancement script. In development
 /// mode, every page also gets the reload script.
 pub(crate) fn page(
     rendered: Rendered,
@@ -45,7 +45,9 @@ pub(crate) fn page(
         .collect();
     let mut scripts = rendered.scripts;
     scripts.extend(loader);
-    if enhance_forms && forms::has_post_form(&rendered.html) {
+    // Swapping main or body cannot transfer an island's scope and listeners.
+    // Use browser navigation from the outset so a POST or flash is never replayed.
+    if enhance_forms && rendered.islands == 0 && forms::has_post_form(&rendered.html) {
         tags.push_str("<script>");
         tags.push_str(forms::SCRIPT);
         tags.push_str("</script>");

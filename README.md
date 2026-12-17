@@ -359,7 +359,17 @@ This replaces a CSRF token. The limits are in [ADR 0006](docs/adr/0006-forms-and
 - A route file with a `pub async fn action` that is not a form action now fails to compile. Rename the function.
 - `PageRequest` and `PageResult` have new fields and variants. `PageResult` was `#[non_exhaustive]` already.
 
-The example app is [`examples/todos`](examples/todos): a list that works with JavaScript off, updates without a full page load when JavaScript is on (`App::enhance_forms`, opt out per form with `data-weave-reload` or per app with `App::enhance_forms(false)`), and defines `#[server]` functions called from islands over `POST /_weave/fn/<name>` with JSON and origin checks.
+The list in [`examples/todos`](examples/todos) works with JavaScript off.
+With JavaScript on, a page without islands can update in place after a
+standard POST. A page containing islands uses normal browser navigation
+so its controls work again after a validation error or a redirect.
+This resets client-only state across the navigation.
+
+Use `data-weave-reload` on a form if its response can introduce islands
+to a page that starts without them. Use `App::enhance_forms(false)` to
+turn off in-place updates for the whole app. The example also defines
+`#[server]` functions called over `POST /_weave/fn/<name>` with JSON
+and origin checks.
 
 ## Material 3 HTML (`weave-surface`)
 

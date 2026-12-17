@@ -410,11 +410,12 @@ impl App {
     }
 
     /// Turns progressive enhancement for `<form method="post">` elements on or
-    /// off. It is on by default: when a page contains a standard POST form,
-    /// weave emits a small inline script (automatically hashed in CSP) that
-    /// submits the form via `fetch` without a full page reload when JavaScript
-    /// is enabled, while standard HTML submission continues to work with
-    /// JavaScript disabled.
+    /// off. By default, pages without islands can submit standard POST forms
+    /// via `fetch` and update in place. The content security policy includes
+    /// the script hash. Pages with islands use browser navigation so the
+    /// next document initializes its own islands. Use `data-weave-reload`
+    /// if a form on a plain page can lead to a page with islands.
+    /// Standard HTML submission also works with JavaScript disabled.
     #[must_use]
     pub fn enhance_forms(mut self, on: bool) -> Self {
         self.enhance_forms = on;

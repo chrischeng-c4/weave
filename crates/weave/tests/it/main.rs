@@ -2581,6 +2581,25 @@ async fn todos_auto_registers_discovered_server_fns() {
 // ---- progressive form enhancement ----
 
 #[tokio::test]
+async fn a_post_form_with_an_island_keeps_the_loader_and_uses_browser_navigation() {
+    use hello::islands::counter::{Counter, CounterProps};
+
+    let app = App::new().package("hello").route("/edit", |_| async {
+        view! {
+            <html><body><main>
+                <form method="post"><button>"Save"</button></form>
+                <Counter initial=0/>
+            </main></body></html>
+        }
+    });
+    let (status, body) = get_from(app, "/edit").await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(body.contains("<weave-island"));
+    assert!(body.contains("/_weave/hello.js"));
+    assert!(!body.contains("window.__weaveForms"));
+}
+
+#[tokio::test]
 async fn enhance_forms_only_injects_script_for_standard_post_forms() {
     let app = App::new()
         .route("/post", |_: PageRequest| async {

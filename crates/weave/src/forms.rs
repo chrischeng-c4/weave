@@ -1,7 +1,7 @@
 //! Progressive enhancement for `<form method="post">` elements.
 //!
 //! When JavaScript is off, standard HTML forms post directly to the server.
-//! When JavaScript is on, this tiny inline script intercepts same-origin
+//! On pages without islands, this inline script intercepts same-origin
 //! `application/x-www-form-urlencoded` POST forms, submits them via `fetch`,
 //! follows 303 redirects, and swaps `<main>` (or `<body>` children) in place
 //! without a full page reload.

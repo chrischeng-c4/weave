@@ -4,9 +4,13 @@
 //! 3. Keyed `<For>` add, reorder, and remove preserving untouched DOM nodes (`===`).
 //! 4. Cross-island `shared_signal` reactivity across two `<weave-island>`s.
 //! 5. Fallback and cleanup after a mismatch in a partly hydrated keyed list.
+//! 6. Form submissions on a page with a hydrated island.
 //!
 //! Run with:
 //! `CARGO_TARGET_DIR=/tmp/cargo-target/weave/v04 cargo test -p hello --test v04_browser -- --include-ignored`
+
+#[path = "v04_browser/forms.rs"]
+mod forms;
 
 use std::path::PathBuf;
 use std::process::Command;
