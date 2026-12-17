@@ -1,6 +1,6 @@
 # weave
 
-Weave is a Rust web framework. The server renders every page. Only the components that you mark as islands run in the browser, as WebAssembly. A page without an island sends no JavaScript.
+Weave is a Rust web framework. The server renders every page. Only the components that you mark as islands run in the browser, as WebAssembly. A page without an island sends no JavaScript, unless it has a standard `<form method="post">` without `data-weave-reload`. With `App::enhance_forms` on (the default), such a page gets one small inline script. It submits the form without a full page load when JavaScript is on.
 
 The server is a Rust program built on axum. There is no Node.js.
 
@@ -359,7 +359,9 @@ This replaces a CSRF token. The limits are in [ADR 0006](docs/adr/0006-forms-and
 - A route file with a `pub async fn action` that is not a form action now fails to compile. Rename the function.
 - `PageRequest` and `PageResult` have new fields and variants. `PageResult` was `#[non_exhaustive]` already.
 
-The example app is [`examples/todos`](examples/todos): a list that works with JavaScript off, updates without a full page load when JavaScript is on (`App::enhance_forms`, opt out per form with `data-weave-reload` or per app with `App::enhance_forms(false)`), and defines `#[server]` functions called from islands over `POST /_weave/fn/<name>` with JSON and origin checks.
+The example app is [`examples/todos`](examples/todos): a list that works with JavaScript off, updates without a full page load when JavaScript is on (`App::enhance_forms`), and defines `#[server]` functions called from islands over `POST /_weave/fn/<name>` with JSON and origin checks.
+
+**Opt out of the form script.** A form with `data-weave-reload` posts with a full page load, and the page gets no form script when none of its `<form method="post">` elements is enhanced. To turn it off for the whole app, call `App::enhance_forms(false)`. A page does not have its own switch: give each of its POST forms `data-weave-reload`.
 
 ## Material 3 HTML (`weave-surface`)
 

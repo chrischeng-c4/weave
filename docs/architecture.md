@@ -70,7 +70,7 @@ The examples are `examples/hello` (the smallest app), `examples/guide` (layouts 
 5. `weave_view::render_with_head` walks the tree and writes HTML. Text and attribute values are escaped. At the `<head>` element it adds the `Head` items. The last item of a kind replaces the earlier ones, so the page wins over the metadata and the layouts. A document without `<head>` cannot hold the metadata, and the server says so on the standard error stream.
 6. At an island node the renderer opens a scope, runs the island function, writes
    `<weave-island data-name="…" data-props="…">` around its HTML, and disposes the scope.
-7. If the page has an island, the server adds one `<script type="module">` before `</body>`. When `App::enhance_forms(true)` (the default) and the page contains a standard `<form method="post">` without `data-weave-reload`, the server adds a small inline form-enhancement script and hashes it in the CSP ([ADR 0011](adr/0011-server-functions-and-progressive-forms.md)). When `App::enhance_forms(false)` and there are no islands, the page has no script.
+7. If the page has an island, the server adds one `<script type="module">` before `</body>`. When `App::enhance_forms(true)` (the default) and the page contains a standard `<form method="post">` without `data-weave-reload`, the server adds a small inline form-enhancement script and hashes it in the CSP ([ADR 0011](adr/0011-server-functions-and-progressive-forms.md)). A page with no island and no enhanceable form has no script. `App::enhance_forms(false)` leaves out the form script.
 8. With a content security policy, the server adds the header with the hash of each inline script and `<style>` of the document. `Rendered` gives the text of the ones that the view wrote.
 9. When `App::base_path` or `App::base_path_nested` is set, the server prefixes emitted `/_weave/` asset URLs, dev event URLs, `PageResult::Redirect` targets, `Site` URLs, and injects `<meta name="weave-base-path">` so `#[server]` calls from islands target `{base_path}/_weave/fn/<name>` ([ADR 0010](adr/0010-base-path.md), [ADR 0011](adr/0011-server-functions-and-progressive-forms.md)). With `base_path_nested`, the server also nests the router under the prefix.
 
@@ -116,7 +116,7 @@ For an error the server writes the message to the standard error stream. The ans
 6. The script opens the event stream. The stream sends the build one time, then stays open.
 7. When the server stops, the script connects again. When the build of the new server is not the build of the page, the script loads the page again.
 
-Without `WEAVE_DEV_BUILD` none of this is in the response: a page without an island has no script.
+Without `WEAVE_DEV_BUILD` none of this is in the response. The page then has only the scripts of its islands and, when it has an enhanceable form, the form script of step 7. A page with neither has no script.
 
 ## In the browser
 
