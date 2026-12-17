@@ -1,0 +1,242 @@
+//! Execute page handlers, apply layouts and construct success or error responses.
+
+use super::{Handler, Layout, Shared};
+use crate::document::{self, Document};
+use crate::metadata::Metadata;
+use crate::page::{Outcome, PageRequest, PageResult};
+use crate::{assets, redirect};
+use axum::http::header::{
+    CACHE_CONTROL, CONTENT_SECURITY_POLICY, CONTENT_SECURITY_POLICY_REPORT_ONLY, LOCATION,
+    SET_COOKIE,
+};
+use axum::http::{HeaderMap, HeaderValue, StatusCode};
+use axum::response::{Html, IntoResponse, Response};
+use futures_util::FutureExt;
+use std::panic::AssertUnwindSafe;
+use tokio::time::Instant;
+use weave_view::{View, el};
+
+/// Runs a page function. A panic or a function that does not finish in time
+/// becomes [`PageResult::Error`], so one bad page does not close or hold the
+/// connection without an answer.
+///
+/// A function that is ready at once still gives its result after the deadline,
+/// so the error page of a page that was too slow can still be written.
+async fn run(handler: &Handler, request: PageRequest, deadline: Option<Instant>) -> PageResult {
+    let path = request.path.clone();
+    let page = AssertUnwindSafe(async move { handler(request).await }).catch_unwind();
+    let done = match deadline {
+        Some(deadline) => tokio::time::timeout_at(deadline, page).await,
+        None => Ok(page.await),
+    };
+    match done {
+        Ok(Ok(result)) => result,
+        Ok(Err(_)) => PageResult::Error(format!("the page function for {path} panicked")),
+        Err(_) => PageResult::Error(format!(
+            "the page function for {path} did not finish in time"
+        )),
+    }
+}
+
+/// `layouts` go from the outside to the inside, so the last one wraps first.
+///
+/// The `Head` items are taken after each step, so their order does not depend
+/// on the place of `Head` in a layout: the outer layout is first, then the
+/// metadata and then the page. The last item of a kind wins, so the metadata
+/// wins over the layouts, and a `Head` of the page wins over the metadata.
+fn html(
+    mut view: View,
+    layouts: &[Layout],
+    meta: Option<&Metadata>,
+    path: &str,
+    shared: &Shared,
+) -> Document {
+    let page = weave_view::take_head(&mut view);
+    let mut steps = Vec::with_capacity(layouts.len());
+    for layout in layouts.iter().rev() {
+        view = layout(view);
+        steps.push(weave_view::take_head(&mut view));
+    }
+    let mut head: Vec<View> = steps.into_iter().rev().flatten().collect();
+    if !shared.base_path.is_empty() {
+        head.push(
+            el("meta")
+                .attr("name", "weave-base-path")
+                .attr("content", shared.base_path.clone())
+                .into(),
+        );
+    }
+    if let Some(meta) = meta {
+        head.extend(meta.head(shared.site.as_ref(), &shared.base_path, path));
+    }
+    head.extend(page);
+    let rendered = weave_view::render_with_head(view, head);
+    if meta.is_some() && !rendered.html.contains("</head>") {
+        eprintln!("weave: {path}: the document has no <head>, so the metadata is not written");
+    }
+    document::page(
+        rendered,
+        shared.package.as_deref(),
+        shared.dev.as_deref(),
+        &shared.base_path,
+        shared.enhance_forms,
+    )
+}
+
+/// The response for a document: its content security policy, then the headers
+/// of the page. A page that sets a policy header gets no policy of weave.
+fn answer(
+    status: StatusCode,
+    document: Document,
+    headers: &HeaderMap,
+    shared: &Shared,
+) -> Response {
+    let own = headers.contains_key(CONTENT_SECURITY_POLICY)
+        || headers.contains_key(CONTENT_SECURITY_POLICY_REPORT_ONLY);
+    let policy = if own {
+        None
+    } else {
+        shared.security.policy(&document)
+    };
+    let mut response = (status, Html(document.html)).into_response();
+    if let Some((name, value)) = policy {
+        response.headers_mut().insert(name, value);
+    }
+    with(response, headers)
+}
+
+/// `action` is true for the answer to a form post: see [`App::action`].
+pub(super) async fn respond(
+    handler: &Handler,
+    request: PageRequest,
+    layouts: &[Layout],
+    shared: &Shared,
+    deadline: Option<Instant>,
+    action: bool,
+) -> Response {
+    let again = request.clone();
+    let (outcome, headers, meta) = run(handler, request, deadline).await.into_parts();
+    match outcome {
+        Outcome::View(view, status) => {
+            let page = html(view, layouts, meta.as_deref(), &again.path, shared);
+            let status = status.unwrap_or(StatusCode::OK);
+            let mut response = answer(status, page, &headers, shared);
+            if action {
+                // The answer to a post is for one user at one time.
+                response
+                    .headers_mut()
+                    .entry(CACHE_CONTROL)
+                    .or_insert(HeaderValue::from_static("no-store"));
+            }
+            response
+        }
+        Outcome::Redirect {
+            target,
+            external,
+            permanent,
+        } => {
+            // A `location` header of the page would replace the checked target.
+            if headers.contains_key(LOCATION) {
+                let error = "a redirect cannot also set the `location` header";
+                return failed(again, error, shared, deadline).await;
+            }
+            // A browser sends the post again after 308, so an action never gives it.
+            match redirect::response(&target, external, permanent && !action, &shared.base_path) {
+                Ok(response) => with(response, &headers),
+                Err(error) => failed(again, &error, shared, deadline).await,
+            }
+        }
+        // A route with a parameter at the root, for example `/{city}`, also
+        // matches `/style.css`. When its page has nothing for that name, the
+        // static file gets its turn before the 404 page.
+        Outcome::NotFound => {
+            if !action
+                && let Some(file) =
+                    assets::public_file(&shared.public_dir, &again.path, &again.headers).await
+            {
+                return file;
+            }
+            with(not_found(again, shared, deadline).await, &headers)
+        }
+        Outcome::Error(error) => failed(again, &error, shared, deadline).await,
+    }
+}
+
+/// Sets the headers of a page on its response. A header of the page replaces
+/// a header of the same name that the response has. The exception is
+/// `set-cookie`: the cookies of the page come after the cookies that the
+/// response has, for example from the 404 page.
+fn with(mut response: Response, headers: &HeaderMap) -> Response {
+    for name in headers.keys().filter(|name| **name != SET_COOKIE) {
+        response.headers_mut().remove(name);
+    }
+    for (name, value) in headers {
+        response.headers_mut().append(name, value.clone());
+    }
+    response
+}
+
+/// The page of the app for a status, inside the layout of the app. Only a
+/// view counts: a redirect or an error from this page gives `None`. The
+/// response has the headers of this page.
+async fn special(
+    handler: Option<&Handler>,
+    request: PageRequest,
+    status: StatusCode,
+    shared: &Shared,
+    deadline: Option<Instant>,
+) -> Option<Response> {
+    let path = request.path.clone();
+    let (outcome, headers, meta) = run(handler?, request, deadline).await.into_parts();
+    let view = match outcome {
+        Outcome::View(view, _) => view,
+        Outcome::Error(error) => {
+            eprintln!("weave: {path}: {error}");
+            return None;
+        }
+        _ => return None,
+    };
+    let layouts: Vec<Layout> = shared.layout.into_iter().collect();
+    let page = html(view, &layouts, meta.as_deref(), &path, shared);
+    Some(answer(status, page, &headers, shared))
+}
+
+pub(super) async fn not_found(
+    request: PageRequest,
+    shared: &Shared,
+    deadline: Option<Instant>,
+) -> Response {
+    let status = StatusCode::NOT_FOUND;
+    let page = shared.not_found.as_ref();
+    match special(page, request, status, shared, deadline).await {
+        Some(page) => page,
+        None => {
+            let page = document::plain(
+                document::NOT_FOUND,
+                shared.dev.as_deref(),
+                &shared.base_path,
+            );
+            answer(status, page, &HeaderMap::new(), shared)
+        }
+    }
+}
+
+/// The browser gets the error page, not the message. The message can hold
+/// details of the server, so it goes only to the standard error stream.
+async fn failed(
+    request: PageRequest,
+    error: &str,
+    shared: &Shared,
+    deadline: Option<Instant>,
+) -> Response {
+    eprintln!("weave: {}: {error}", request.path);
+    let status = StatusCode::INTERNAL_SERVER_ERROR;
+    let page = shared.error.as_ref();
+    match special(page, request, status, shared, deadline).await {
+        Some(page) => page,
+        None => {
+            let page = document::plain(document::ERROR, shared.dev.as_deref(), &shared.base_path);
+            answer(status, page, &HeaderMap::new(), shared)
+        }
+    }
+}
