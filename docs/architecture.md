@@ -25,6 +25,8 @@ to check the required and forbidden normal dependencies of each path.
 The macOS example check reads its target graph even on Linux. It does
 not build a window or exercise a GPU.
 A workspace build enables both sets of features at once.
+The [downstream check](operations/README.md#surface-consumer-check)
+resolves the Surface bridge outside that workspace.
 
 ### Server and browser
 
@@ -123,7 +125,7 @@ The examples are `examples/hello` (the smallest app), `examples/guide` (layouts 
 5. `weave_view::render_with_head` walks the tree and writes HTML. Text and attribute values are escaped. At the `<head>` element it adds the `Head` items. The last item of a kind replaces the earlier ones, so the page wins over the metadata and the layouts. A document without `<head>` cannot hold the metadata, and the server says so on the standard error stream.
 6. At an island node the renderer opens a scope, runs the island function, writes
    `<weave-island data-name="…" data-props="…">` around its HTML, and disposes the scope.
-7. If the page has an island, the server adds one `<script type="module">` before `</body>`. When `App::enhance_forms(true)` (the default) and the page contains a standard `<form method="post">` without `data-weave-reload`, the server adds a small inline form-enhancement script and hashes it in the CSP ([ADR 0011](adr/0011-server-functions-and-progressive-forms.md)). When `App::enhance_forms(false)` and there are no islands, the page has no script.
+7. If the page has an island and a browser package, the server adds its module loader before `</body>`. The server uses the rendered island count to leave form submissions on these pages to the browser. A fresh document mounts fresh listeners. On pages without islands, `App::enhance_forms(true)` (the default) adds the [form script](adr/0011-server-functions-and-progressive-forms.md) for eligible POST forms. `data-weave-reload` opts one form out.
 8. With a content security policy, the server adds the header with the hash of each inline script and `<style>` of the document. `Rendered` gives the text of the ones that the view wrote.
 9. When `App::base_path` or `App::base_path_nested` is set, the server prefixes emitted `/_weave/` asset URLs, dev event URLs, `PageResult::Redirect` targets, `Site` URLs, and injects `<meta name="weave-base-path">` so `#[server]` calls from islands target `{base_path}/_weave/fn/<name>` ([ADR 0010](adr/0010-base-path.md), [ADR 0011](adr/0011-server-functions-and-progressive-forms.md)). With `base_path_nested`, the server also nests the router under the prefix.
 
@@ -184,10 +186,11 @@ Without `WEAVE_DEV_BUILD` none of this is in the response: a page without an isl
 
 [ADR 0009](adr/0009-browser-tests.md) gives the design. `weave_browser_test::TestServer` serves the router of an app on a free port. `weave_browser_test::Page` is one tab of its own headless Chromium with a new profile. A test types and clicks as a user does, waits for a condition in the page, and can:
 
-- turn off the scripts of the page;
-- read the requests, the console and the violations of the content security policy;
-- hold, fail or answer the posts (`PostRule`);
-- check that there was no full page load (`mark_window`, `window_is_marked`).
+- set the viewport in CSS pixels before loading a page or during interaction (`Page::set_viewport`)
+- turn off the scripts of the page
+- read requests, console output and violations of the content security policy
+- hold, fail or answer POST requests (`PostRule`)
+- check that there was no full page load (`mark_window`, `window_is_marked`)
 
 A failed check shows the address and the HTML of the page, the fields, the requests, the console and the violations. The browser job discovers every package with tests marked
 `#[ignore = "needs Chromium"]`. It checks the test driver, the todos form,

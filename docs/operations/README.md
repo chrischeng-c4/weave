@@ -33,6 +33,22 @@ CI uses the same script in `test: browser`. It finds packages with
 test against the results. The hello and Surface examples build their Wasm
 from the current checkout.
 
+## Surface consumer check
+
+Run `python3 scripts/check-downstream.py` from the Weave root with the
+Wasm target installed. CI runs it in the Wasm job. It creates a temporary
+Cargo workspace and resolves a fresh lockfile. Only `weave` and
+`weave-surface` come from this checkout. It checks the Surface Git sources,
+compiles a date picker, and serves the matching CSS and custom elements
+under `/ops/demo`. The browser build uses the `html` feature alone.
+Both web builds reject desktop and GPU dependencies.
+
+To reproduce a release, pin Weave by its Git revision. For direct Surface
+dependencies, copy the exact Git URL and revision from the
+[Weave manifest](../../Cargo.toml) at that commit. Use `weave-surface/ssr`
+for the server, `weave-surface/html` for Wasm and
+`default-features = false, features = ["desktop"]` for a desktop-only client.
+
 ## Native coverage
 
 The `weave-native-coverage` CI artifact contains the raw LLVM per-file

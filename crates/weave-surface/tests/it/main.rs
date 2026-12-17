@@ -1,4 +1,5 @@
 mod bridge;
+mod consumer;
 #[cfg(feature = "desktop")]
 mod desktop;
 #[cfg(feature = "desktop")]

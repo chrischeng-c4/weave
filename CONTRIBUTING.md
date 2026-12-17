@@ -17,6 +17,7 @@ cargo fmt --all -- --check
 cargo clippy --workspace --all-targets --locked -- -D warnings
 cargo test --workspace --locked
 sh scripts/check-renderers.sh
+python3 scripts/check-downstream.py
 python3 scripts/check-browser.py
 cargo check -p hello --lib --target wasm32-unknown-unknown --no-default-features --features hydrate --locked
 cargo run --locked -p weave-cli -- build --manifest-path examples/hello/Cargo.toml

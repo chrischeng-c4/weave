@@ -79,6 +79,8 @@ jobs:
         with:
           shared-key: weave-wasm
       - run: sh scripts/check-renderers.sh
+      - name: Compile the Surface bridge from a clean consumer workspace
+        run: python3 scripts/check-downstream.py
       - run: cargo check -p hello --lib --target wasm32-unknown-unknown --no-default-features --features hydrate --locked
       - run: cargo run --locked -p weave-cli -- build --manifest-path examples/hello/Cargo.toml
       - run: cargo check -p guide --lib --target wasm32-unknown-unknown --no-default-features --features hydrate --locked
