@@ -156,14 +156,32 @@ async fn files_with_pre_epoch_modification_times_still_serve_without_an_etag() {
     let file = std::fs::File::options().write(true).open(&path).unwrap();
     file.set_modified(UNIX_EPOCH - Duration::from_secs(10))
         .unwrap();
-    let (status, headers, body) = fetch(
-        App::new().public_dir(&dir),
-        "/archive.txt",
-        &[("if-none-match", "*")],
-    )
-    .await;
+    let app = || App::new().public_dir(&dir).package_dir(&dir);
+    for path in ["/archive.txt", "/_weave/archive.txt"] {
+        for condition in [&[][..], &[("if-none-match", r#""old""#)][..]] {
+            let (status, headers, body) = fetch(app(), path, condition).await;
+            assert_eq!(status, StatusCode::OK);
+            assert!(!headers.contains_key(super::ETAG));
+            assert_eq!(body, b"archived");
+        }
+        // A wildcard tests for an existing representation, even without an ETag.
+        let (status, headers, body) = fetch(app(), path, &[("if-none-match", "*")]).await;
+        assert_eq!(status, StatusCode::NOT_MODIFIED, "{path}");
+        assert!(!headers.contains_key(super::ETAG));
+        assert!(body.is_empty());
+        let response = app()
+            .into_router()
+            .oneshot(
+                Request::head(path)
+                    .header(super::IF_NONE_MATCH, "*")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::NOT_MODIFIED);
+    }
+    let (status, _, _) = fetch(app(), "/missing.txt", &[("if-none-match", "*")]).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
     std::fs::remove_dir_all(dir).unwrap();
-    assert_eq!(status, StatusCode::OK);
-    assert!(!headers.contains_key(super::ETAG));
-    assert_eq!(body, b"archived");
 }

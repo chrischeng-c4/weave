@@ -41,9 +41,8 @@ pub(crate) async fn public_file(dir: &Path, path: &str, headers: &HeaderMap) -> 
 
 /// Reads `file` below `dir`. `file` is the decoded text from the URL.
 ///
-/// The response has an `etag`. When `if-none-match` of the request has that
-/// tag, the answer is 304 without a body, and the server does not read the
-/// content of the file.
+/// A matching `if-none-match` returns 304 without reading the body. A wildcard
+/// matches an existing file even if its metadata cannot provide an ETag.
 async fn read(dir: &Path, file: &str, headers: &HeaderMap) -> Option<Response> {
     let relative = Path::new(file);
     // Only plain names may follow the folder: no `..`, no root, no drive.
@@ -61,13 +60,12 @@ async fn read(dir: &Path, file: &str, headers: &HeaderMap) -> Option<Response> {
         return None;
     }
     let tag = etag(&metadata);
-    if let Some(tag) = &tag
-        && matches(headers, tag)
-    {
-        return Some((StatusCode::NOT_MODIFIED, [(ETAG, tag.clone())]).into_response());
-    }
-    let bytes = tokio::fs::read(path).await.ok()?;
-    let mut response = ([(CONTENT_TYPE, content_type(relative))], bytes).into_response();
+    let mut response = if matches(headers, tag.as_ref()) {
+        StatusCode::NOT_MODIFIED.into_response()
+    } else {
+        let bytes = tokio::fs::read(path).await.ok()?;
+        ([(CONTENT_TYPE, content_type(relative))], bytes).into_response()
+    };
     if let Some(tag) = tag {
         response.headers_mut().insert(ETAG, tag);
     }
@@ -86,20 +84,18 @@ fn etag(metadata: &Metadata) -> Option<HeaderValue> {
 
 /// Whether `if-none-match` of the request has `tag`, or is `*`. The
 /// comparison is weak: `W/` does not count.
-fn matches(headers: &HeaderMap, tag: &HeaderValue) -> bool {
+fn matches(headers: &HeaderMap, tag: Option<&HeaderValue>) -> bool {
     fn opaque(tag: &str) -> &str {
         let tag = tag.trim();
         tag.strip_prefix("W/").unwrap_or(tag)
     }
-    let Ok(tag) = tag.to_str() else {
-        return false;
-    };
+    let tag = tag.and_then(|value| value.to_str().ok()).map(opaque);
     headers
         .get_all(IF_NONE_MATCH)
         .iter()
         .filter_map(|value| value.to_str().ok())
         .flat_map(|value| value.split(','))
-        .any(|candidate| candidate.trim() == "*" || opaque(candidate) == opaque(tag))
+        .any(|candidate| candidate.trim() == "*" || Some(opaque(candidate)) == tag)
 }
 
 fn content_type(file: &Path) -> &'static str {
@@ -130,9 +126,12 @@ mod tests {
         let mut headers = HeaderMap::new();
         headers.insert(IF_NONE_MATCH, invalid.clone());
         let tag = HeaderValue::from_static(r#"W/"version""#);
-        assert!(!matches(&headers, &tag));
+        assert!(!matches(&headers, Some(&tag)));
         headers.append(IF_NONE_MATCH, HeaderValue::from_static(r#""version""#));
-        assert!(matches(&headers, &tag));
-        assert!(!matches(&headers, &invalid));
+        assert!(matches(&headers, Some(&tag)));
+        assert!(!matches(&headers, Some(&invalid)));
+        assert!(!matches(&headers, None));
+        headers.insert(IF_NONE_MATCH, HeaderValue::from_static("*"));
+        assert!(matches(&headers, None));
     }
 }
