@@ -137,6 +137,20 @@ impl Page {
         .await;
     }
 
+    /// Sets this tab's viewport in CSS pixels, before or after navigation.
+    pub async fn set_viewport(&self, width: u32, height: u32) {
+        self.command(
+            "Emulation.setDeviceMetricsOverride",
+            json!({ "width": width, "height": height, "deviceScaleFactor": 1, "mobile": false }),
+        )
+        .await;
+        self.wait_for(
+            "the new viewport",
+            &format!("innerWidth === {width} && innerHeight === {height}"),
+        )
+        .await;
+    }
+
     /// Opens a URL and waits until the page is loaded.
     pub async fn goto(&self, url: &str) {
         self.load("Page.navigate", json!({ "url": url })).await;

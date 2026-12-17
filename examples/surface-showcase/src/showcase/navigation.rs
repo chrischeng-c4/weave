@@ -101,7 +101,7 @@ pub fn build_navigation(console_href: &Href, feedback_href: &Href, root_href: &H
 
     let bottom_nav = nav_bar(
         NavBarOptions::new("console-nav-bar", "Quick routes")
-            .layout(NavBarLayout::Horizontal)
+            .layout(NavBarLayout::Vertical)
             .destination(
                 NavDestination::new(
                     "nb-console",
@@ -116,6 +116,12 @@ pub fn build_navigation(console_href: &Href, feedback_href: &Href, root_href: &H
                 "Feedback",
                 feedback_href.clone(),
                 MaterialSymbol::Mail,
+            ))
+            .destination(NavDestination::new(
+                "nb-home",
+                "Home",
+                root_href.clone(),
+                MaterialSymbol::Home,
             )),
     );
 

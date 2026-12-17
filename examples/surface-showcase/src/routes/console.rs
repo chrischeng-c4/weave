@@ -38,7 +38,7 @@ const CONSOLE_CSS: &str = r#"
   }
   .console-grid {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(17rem, 1fr));
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 17rem), 1fr));
     gap: 1rem;
   }
   .console-row {
@@ -116,12 +116,29 @@ const CONSOLE_CSS: &str = r#"
   }
   .console-footer {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
     justify-content: space-between;
     gap: 0.75rem;
     padding-block-start: 0.75rem;
     border-block-start: 1px solid var(--md-sys-color-outline-variant, CanvasText);
   }
+}
+
+/* The drawer trigger works in both layouts. Keep one persistent navigation. */
+#console-side-sheet { max-inline-size: 100%; }
+#console-nav-bar { display: none; }
+@media (max-width: 56rem) {
+  html { scroll-padding-block-end: 5rem; }
+  .sm-scaffold__body { flex-direction: column; }
+  .sm-scaffold__nav {
+    order: 1;
+    position: sticky;
+    inset-block-end: 0;
+    z-index: 1;
+  }
+  #console-rail { display: none; }
+  #console-nav-bar { display: flex; }
 }
 "#;
 
@@ -221,12 +238,12 @@ pub async fn page(request: PageRequest) -> View {
             {console_tabs}
             {containment_card}
             {pickers_panel}
+            {toast}
             <footer class="console-footer">
                 <span class="theme-controls-label">"Viewport edge-flip probe"</span>
                 {edge_menu}
             </footer>
             {confirm_dialog}
-            {toast}
         </div>
     };
 
