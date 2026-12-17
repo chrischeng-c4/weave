@@ -107,6 +107,45 @@ async fn dynamic_param_is_rendered() {
 }
 
 #[tokio::test]
+async fn the_island_loader_rejects_invalid_package_names() {
+    for package in ["", "with space", "../outside", "quote\""] {
+        let (status, body) = get_from(hello::app().package(package), "/counter").await;
+        assert_eq!(status, StatusCode::OK);
+        assert!(body.contains("<weave-island"));
+        assert!(
+            !body.contains("<script"),
+            "unexpected loader for {package:?}"
+        );
+    }
+    let (_, body) = get_from(hello::app().package("demo-ui_2"), "/counter").await;
+    assert!(body.contains("/_weave/demo-ui_2.js"));
+    assert!(body.contains("/_weave/demo-ui_2_bg.wasm"));
+}
+
+#[tokio::test]
+async fn a_page_can_echo_a_request_header_as_escaped_text() {
+    let app = App::default()
+        .security(Security::default())
+        .route("/label", |req| async move {
+            weave::el("span").child(req.header("X-Label").unwrap_or_default().to_owned())
+        });
+    let (status, headers, bytes) = fetch(app, "/label", &[("x-label", "A < B")]).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(headers["x-content-type-options"], "nosniff");
+    assert!(
+        String::from_utf8(bytes)
+            .unwrap()
+            .contains("<span>A &lt; B</span>")
+    );
+}
+
+#[test]
+#[should_panic(expected = "App::action: there is no page with the path /missing")]
+fn an_action_requires_a_registered_page() {
+    let _ = App::new().action("/missing", |_| async { View::Empty });
+}
+
+#[tokio::test]
 async fn island_page_has_marker_and_script() {
     let (status, body) = get("/counter").await;
     assert_eq!(status, StatusCode::OK);
@@ -2498,6 +2537,36 @@ async fn server_fn_receives_state_extension_cookie_and_base_path() {
 }
 
 #[tokio::test]
+async fn an_empty_request_uses_default_arguments_and_an_unencodable_result_returns_json() {
+    use std::collections::BTreeMap;
+
+    let route = weave::ServerFnRoute::new(
+        "/_weave/fn/pairs",
+        |_, args: BTreeMap<String, u32>| async move {
+            if !args.is_empty() {
+                return Err(weave::ServerFnError::bad_request(
+                    "expected an empty object",
+                ));
+            }
+            // A tuple cannot be a JSON object key.
+            Ok(BTreeMap::from([((1, 2), "entry")]))
+        },
+    );
+    let path = route.path();
+    assert_eq!(path, "/_weave/fn/pairs");
+    let (status, headers, body) = post(App::new().server_fn(route), path, &[JSON], "").await;
+    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
+    assert_eq!(text(&headers, CACHE_CONTROL), "no-store");
+    assert_eq!(text(&headers, CONTENT_TYPE), "application/json");
+    let err: weave::ServerFnError = serde_json::from_str(&body).unwrap();
+    assert_eq!(err.status(), 500);
+    assert!(
+        err.message()
+            .contains("failed to encode server function response")
+    );
+}
+
+#[tokio::test]
 async fn server_fn_enforces_origin_content_type_body_limit_and_errors() {
     let app = || {
         App::new()
@@ -2634,4 +2703,24 @@ async fn enhance_forms_only_injects_script_for_standard_post_forms() {
         });
     let (_, body) = get_from(app_disabled, "/post").await;
     assert!(!body.contains("<script"), "{body}");
+}
+
+#[tokio::test]
+async fn a_post_form_with_two_islands_uses_browser_navigation() {
+    use hello::islands::counter::{Counter, CounterProps};
+
+    let app = App::new().package("hello").route("/edit", |_| async {
+        view! {
+            <html><body><main>
+                <form method="post"><button>"Save"</button></form>
+                <Counter initial=0/>
+                <Counter initial=1/>
+            </main></body></html>
+        }
+    });
+    let (status, body) = get_from(app, "/edit").await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body.matches("<weave-island").count(), 2);
+    assert!(body.contains("/_weave/hello.js"));
+    assert!(!body.contains("window.__weaveForms"));
 }

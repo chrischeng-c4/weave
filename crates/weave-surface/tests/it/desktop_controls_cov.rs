@@ -20,6 +20,36 @@ fn key(k: Key) -> KeyPress {
 }
 
 #[test]
+fn modified_navigation_keys_leave_the_search_selection_alone() {
+    let _scope = scope(|| {
+        let search = SearchState::new();
+        search.open();
+        search.set_selected(Some(1));
+        for modifiers in [
+            Modifiers {
+                shift: true,
+                ..Default::default()
+            },
+            Modifiers {
+                alt: true,
+                ..Default::default()
+            },
+            Modifiers {
+                meta: true,
+                ..Default::default()
+            },
+        ] {
+            for key in [Key::ArrowDown, Key::ArrowUp, Key::Home, Key::End] {
+                let press = KeyPress::new(key, modifiers);
+                assert_eq!(search.handle_key(&press, 3), SearchKeyOutcome::Ignored);
+                assert_eq!(search.selected(), Some(1));
+                assert!(search.is_open());
+            }
+        }
+    });
+}
+
+#[test]
 fn search_segmented_snackbar_and_tooltip_edge_cases() {
     let _scope = scope(|| {
         let search = SearchState::default();

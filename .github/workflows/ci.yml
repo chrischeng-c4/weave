@@ -53,8 +53,17 @@ jobs:
           shared-key: weave-test
       - uses: taiki-e/install-action@5488ac5a951645ce95062214902ac4b6bc1a1037 # v2.87.32
         with:
-          tool: cargo-llvm-cov
-      - run: python3 scripts/check-coverage.py --workspace --locked --fail-under-lines 95
+          tool: cargo-llvm-cov@0.9.4
+      - name: Install branch coverage toolchain
+        run: rustup toolchain install nightly-2026-11-15 --profile minimal --component llvm-tools-preview --no-self-update
+      - name: Test coverage thresholds
+        run: python3 -B scripts/test_coverage_gate.py
+      - name: Require 100% functions and 95% lines, branches and conditions
+        env:
+          CARGO_PROFILE_DEV_DEBUG: "0"
+          CARGO_PROFILE_TEST_DEBUG: "0"
+          CARGO_TARGET_DIR: ${{ runner.temp }}/weave-target
+        run: python3 -B scripts/check-coverage.py --workspace --locked
       - name: Publish native coverage and scope
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -124,5 +133,5 @@ jobs:
           RESULTS: ${{ toJSON(needs) }}
         run: |
           echo "$RESULTS" | jq -r 'to_entries[] | "\(.key): \(.value.result)"'
-          echo "$RESULTS" | jq -e '.lint.result == "success"' > /dev/null
+          echo "$RESULTS" | jq -e '.lint.result == "success" and .["test-workspace"].result == "success"' > /dev/null
           echo "$RESULTS" | jq -e 'all(.[]; .result == "success" or .result == "skipped")' > /dev/null

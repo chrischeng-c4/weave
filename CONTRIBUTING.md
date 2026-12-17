@@ -27,10 +27,10 @@ The [browser tests](docs/operations/README.md#browser-tests) need Chromium
 or Google Chrome. The script discovers all packages that mark tests with
 `#[ignore = "needs Chromium"]` and verifies that each test passed.
 
-CI runs the native workspace tests with [line coverage](docs/operations/README.md#native-coverage).
-With `cargo-llvm-cov` installed, run
-`python3 scripts/check-coverage.py --workspace --locked --fail-under-lines 95`
-to produce the same reports locally.
+CI requires 100% function coverage and at least 95% each for lines, branches
+and conditions across the native workspace. See the
+[coverage instructions](docs/operations/README.md#native-coverage) for the
+compiler versions, local commands and missing-condition report.
 
 ## Rules
 

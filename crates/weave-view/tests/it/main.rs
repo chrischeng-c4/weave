@@ -449,6 +449,41 @@ fn for_escapes_comment_breaking_characters_in_keys() {
 }
 
 #[test]
+fn dynamic_text_boundaries_respect_islands_and_raw_text() {
+    let build = |()| {
+        let text = || View::Dynamic(Box::new(|| "<ok>".into()));
+        el("section")
+            .child(el("span").child(text()).child(text()))
+            .child(el("textarea").child("a").child(text()))
+            .into_view()
+    };
+    let plain = html(build(()));
+    let hydrated = html(island("Status", (), build));
+    assert!(plain.contains("<span>&lt;ok&gt;&lt;ok&gt;</span>"));
+    assert!(hydrated.contains("<span>&lt;ok&gt;<!--weave:t-->&lt;ok&gt;</span>"));
+    for output in [plain, hydrated] {
+        assert!(output.contains("<textarea>a&lt;ok&gt;</textarea>"));
+    }
+}
+
+#[test]
+fn dynamic_boolean_attributes_keep_aria_state_and_omit_false_flags() {
+    use weave_view::AttrValue;
+    for enabled in [false, true] {
+        let flag = || AttrValue::DynamicFlag(Box::new(move || enabled));
+        let button = el("button")
+            .attr("aria-pressed", flag())
+            .attr("disabled", flag())
+            .attr("title", || "A & B");
+        let bare = if enabled { " disabled" } else { "" };
+        assert_eq!(
+            html(button),
+            format!(r#"<button aria-pressed="{enabled}"{bare} title="A &amp; B"></button>"#)
+        );
+    }
+}
+
+#[test]
 fn island_emits_text_boundary_markers_only_between_adjacent_text_nodes() {
     #[derive(Serialize, Deserialize)]
     struct CounterProps {

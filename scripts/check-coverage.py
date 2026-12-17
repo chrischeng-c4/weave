@@ -1,13 +1,17 @@
 #!/usr/bin/env python3
-"""Keep the LLVM gate intact and annotate its raw, per-file denominators."""
+"""Measure native coverage and require all four aggregate thresholds."""
 import json
 import os
 import re
 import subprocess
 import sys
+import tempfile
 from collections import defaultdict
 from pathlib import Path
 
+from coverage_gate import enforce, evaluate
+
+NIGHTLY = "nightly-2026-11-15"
 ROOT = Path(__file__).resolve().parents[1]
 TEST_MARKER = re.compile(r"(?m)^\s*#\[(?:cfg\(test\)|(?:tokio::)?test)\]")
 
@@ -28,7 +32,7 @@ def purpose(path):
     return "source"
 
 
-def inventory(raw, args):
+def inventory(raw, args, details):
     packages = json.loads(subprocess.check_output(
         ["cargo", "metadata", "--locked", "--no-deps", "--format-version", "1"]
     ))["packages"]
@@ -61,55 +65,77 @@ def inventory(raw, args):
             else:
                 reason = "no mapped lines in this target, feature set or report"
         rows.append(dict(package=package, path=str(rel or path.name), purpose=kind,
-                         lines=lines, unmeasured_reason=reason))
+                         lines=lines, unmeasured_reason=reason, **details.get(path, {})))
     return rows
 
 
-def report(directory, args):
-    (data,) = json.loads((directory / "llvm.json").read_text())["data"]
-    rows = inventory(data, args)
+def compiler(env):
+    output = subprocess.check_output(["rustc", "-vV"], text=True, env=env)
+    return output.splitlines()[0], output.split("host: ")[1].splitlines()[0]
+
+
+def package_lines(rows, total):
     counts = defaultdict(lambda: [0, 0])
     for row in rows:
         count = counts[row["package"] or "other"]
         if row["lines"] is not None:
             count[0] += row["lines"]["covered"]
             count[1] += row["lines"]["count"]
-    totals = data["totals"]
     for i, key in enumerate(("covered", "count")):
-        if sum(pair[i] for pair in counts.values()) != totals["lines"][key]:
-            raise SystemExit("File counts disagree with the raw LLVM total")
-    host = subprocess.check_output(["rustc", "-vV"], text=True)
-    commit = os.environ.get("GITHUB_SHA") or subprocess.check_output(
-        ["git", "rev-parse", "HEAD"], text=True
-    ).strip()
-    scope = dict(commit=commit, target=host.split("host: ")[1].splitlines()[0],
-                 rustc=host.splitlines()[0], cargo_llvm_cov_args=args, totals=totals, files=rows)
-    (directory / "scope.json").write_text(json.dumps(scope, indent=2) + "\n")
-    for name, (covered, total) in sorted(counts.items()):
-        value = f"{covered}/{total} ({covered/total:.2%})" if total else "unmeasured"
-        print(f"{name}: {value}")
-    print("TOTAL", *(f"{key} {totals[key]['percent']:.2f}%" for key in
-                     ("regions", "functions", "lines")))
-    if not totals["lines"]["count"]:
-        raise SystemExit("Empty coverage report")
+        if sum(pair[i] for pair in counts.values()) != total[key]:
+            raise SystemExit("Package counts disagree with the raw LLVM total")
+    for name, (covered, count) in sorted(counts.items()):
+        value = f"{covered}/{count} ({covered/count:.2%})" if count else "unmeasured"
+        print(f"{name} lines: {value}")
+
+
+def collect(path, args, env, options):
+    # Keep profiles from different compilers separate. Release the build
+    # directory before the next pass to bound disk use on hosted runners.
+    with tempfile.TemporaryDirectory(dir=path.parent.parent, prefix="coverage-build-") as build:
+        subprocess.run(
+            ["cargo", "llvm-cov", *args, *options, "--json", "--output-path", str(path)],
+            env=dict(env, CARGO_LLVM_COV_TARGET_DIR=build, CARGO_BUILD_BUILD_DIR=build),
+            check=True,
+        )
+    (data,) = json.loads(path.read_text())["data"]
+    return data
 
 
 def main():
     os.chdir(ROOT)
     folder = Path(os.environ.get("RUNNER_TEMP", os.environ.get("CARGO_TARGET_DIR", "target")))
-    directory = folder / "coverage"
+    directory = folder.resolve() / "coverage"
     directory.mkdir(parents=True, exist_ok=True)
+    for name in ("scope.json", "llvm.json", "llvm-branches.json"):
+        (directory / name).unlink(missing_ok=True)
     args = sys.argv[1:]
-    raw = directory / "llvm.json"
-    (directory / "scope.json").unlink(missing_ok=True)
-    raw.unlink(missing_ok=True)
-    result = subprocess.run(["cargo", "llvm-cov", *args, "--json", "--summary-only",
-                             "--output-path", str(raw)])
-    if raw.exists():
-        report(directory, args)
-    result.check_returncode()
-    if not raw.exists():
-        raise SystemExit("Missing LLVM output")
+    stable, target = compiler(os.environ)
+    branch_env = dict(os.environ, RUSTUP_TOOLCHAIN=NIGHTLY)
+    nightly, branch_target = compiler(branch_env)
+    if target != branch_target:
+        raise SystemExit("Coverage toolchains must target the same host")
+    # Run trybuild with the same compiler that produced the diagnostic snapshots.
+    branch_env["WEAVE_TEST_SYSROOT"] = subprocess.check_output(
+        ["rustc", "--print", "sysroot"], text=True
+    ).strip()
+    runner = "CARGO_TARGET_" + target.upper().replace("-", "_") + "_RUNNER"
+    branch_env[runner] = f"{sys.executable} {ROOT / 'scripts/coverage_runner.py'}"
+
+    native = collect(directory / "llvm.json", args, os.environ, ["--summary-only"])
+    instrumented = collect(directory / "llvm-branches.json", args, branch_env,
+                           ["--branch", "--skip-functions"])
+    metrics, details = evaluate(native, instrumented)
+    rows = inventory(native, args, details)
+    package_lines(rows, native["totals"]["lines"])
+    commit = os.environ.get("GITHUB_SHA") or subprocess.check_output(
+        ["git", "rev-parse", "HEAD"], text=True
+    ).strip()
+    scope = dict(commit=commit, target=target, rustc=stable, cargo_llvm_cov_args=args,
+                 branch_rustc=nightly, branch_toolchain=NIGHTLY, gate=metrics,
+                 totals=native["totals"], files=rows)
+    (directory / "scope.json").write_text(json.dumps(scope, indent=2) + "\n")
+    enforce(metrics, os.environ.get("GITHUB_STEP_SUMMARY"))
 
 
 if __name__ == "__main__":

@@ -281,6 +281,26 @@ fn anchored_menu_controller_clamps_tall_menu_scales_density_and_supports_live_ty
 }
 
 #[test]
+fn menu_actions_clear_the_search_prefix_on_each_reopen() {
+    let _scope = scope(|| {
+        let menu = MenuController::new();
+        let toggle = menu.toggle_action();
+        let dismiss = menu.dismiss_action();
+        for close in [toggle.clone(), dismiss] {
+            toggle();
+            assert!(menu.is_open());
+            let state = menu.typeahead_state();
+            assert!(state.borrow().buffer().is_empty());
+            state.borrow_mut().push_char('a', 100, &[], None);
+            assert_eq!(state.borrow().buffer(), "a");
+            close();
+            assert!(!menu.is_open());
+            assert!(state.borrow().buffer().is_empty());
+        }
+    });
+}
+
+#[test]
 fn menu_typeahead_struct_density_override_and_checked_icon_precedence() {
     let mut ta = MenuTypeahead::new();
     assert_eq!(ta.timeout_ms(), TYPEAHEAD_TIMEOUT_MS);
