@@ -5,12 +5,21 @@
 //! `application/x-www-form-urlencoded` POST forms, submits them via `fetch`,
 //! follows 303 redirects, and swaps `<main>` (or `<body>` children) in place
 //! without a full page reload.
+//!
+//! The script fires `weave:before-swap` and `weave:after-swap` on the region
+//! that it replaces, so that the islands there are unmounted and mounted. When
+//! the answer brings the first island to the page, it also adds the loader
+//! script of the answer.
 
 /// Inline JavaScript that progressively enhances POST forms without a full page load.
 pub(crate) const SCRIPT: &str = concat!(
     "(()=>{",
     "if(window.__weaveForms)return;window.__weaveForms=1;",
     "let busy=false;",
+    "const loader=d=>[...d.querySelectorAll(\"script[type=module]\")]",
+    ".find(s=>s.textContent.startsWith(\"import init from \"));",
+    "let loaded=!!loader(document);",
+    "const emit=(el,name)=>el.dispatchEvent(new Event(name,{bubbles:true}));",
     "window.addEventListener(\"popstate\",()=>location.reload());",
     "document.addEventListener(\"submit\",async e=>{",
     "const f=e.target;",
@@ -47,10 +56,25 @@ pub(crate) const SCRIPT: &str = concat!(
     "if(next.href!==location.href)history.pushState(null,\"\",next.pathname+next.search+next.hash);",
     "}",
     "const nm=doc.querySelector(\"main\"),cm=document.querySelector(\"main\");",
-    "if(nm&&cm){cm.replaceWith(document.importNode(nm,true));}",
+    "const tag=loader(doc);",
+    "if(nm&&cm){",
+    "const n=document.importNode(nm,true);",
+    "emit(cm,\"weave:before-swap\");",
+    "cm.replaceWith(n);",
+    "emit(n,\"weave:after-swap\");",
+    "}",
     "else if(doc.body&&document.body){",
     "for(const s of doc.body.querySelectorAll(\"script\"))s.remove();",
+    "emit(document.body,\"weave:before-swap\");",
     "document.body.replaceChildren(...doc.body.childNodes);",
+    "emit(document.body,\"weave:after-swap\");",
+    "}",
+    "if(!loaded&&tag&&document.querySelector(\"weave-island\")){",
+    "const s=document.createElement(\"script\");",
+    "s.type=\"module\";",
+    "s.textContent=tag.textContent;",
+    "document.body.append(s);",
+    "loaded=true;",
     "}",
     "}finally{busy=false;}",
     "});",

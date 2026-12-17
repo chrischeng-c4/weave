@@ -22,7 +22,7 @@ In production, start the server binary yourself. Set `WEAVE_PKG_DIR` and `WEAVE_
 The tests that drive a browser are ignored by `cargo test`. Run them with a Chromium or a Google Chrome that is installed on the machine:
 
 ```bash
-cargo test -p weave-browser-test -p todos --locked -- --include-ignored
+cargo test -p weave-browser-test -p todos -p hello --locked -- --include-ignored
 ```
 
 The test program looks for `chromium` or `google-chrome` in `PATH`, then for the application on macOS. Set `WEAVE_CHROMIUM` to use another program. Each test starts its own browser with a new, empty profile. It does not use your profile. No browser is downloaded.

@@ -276,7 +276,7 @@ img-src 'self' data:; object-src 'none'; base-uri 'self'; form-action 'self'; fr
 ```
 
 - Weave adds the hash of every inline script and `<style>` that a view writes, also the script that loads the islands and the script of `weave dev`. You write no hash and no nonce. The HTML and its header can be cached together.
-- A page with islands also gets `'wasm-unsafe-eval'`.
+- A page with islands also gets `'wasm-unsafe-eval'`. So does a page with an enhanced form in an app with islands, because the answer to the form can have one.
 - `source(directive, value)` allows one more source. A new directive such as `connect-src` keeps `'self'`.
 - `report_only()` blocks nothing. The browser reports what it would block. Start with it on a site that runs.
 - Only the pages of weave get the policy, not a static file and not a route of `App::merge`.

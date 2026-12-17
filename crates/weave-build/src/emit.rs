@@ -110,6 +110,9 @@ pub(crate) fn app(
         out,
         "    ::weave::App::new()\n        .package({package:?})"
     );
+    if islands.iter().any(|file| !file.islands.is_empty()) {
+        out.push_str("        .with_islands()\n");
+    }
     if routes.layout.is_some() {
         out.push_str("        .layout(routes::r#_layout::layout)\n");
     }

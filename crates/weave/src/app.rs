@@ -66,6 +66,7 @@ pub struct App {
     not_found: Option<Handler>,
     error: Option<Handler>,
     package: Option<String>,
+    islands: bool,
     package_dir: PathBuf,
     public_dir: PathBuf,
     base_path: String,
@@ -94,6 +95,7 @@ struct Shared {
     not_found: Option<Handler>,
     error: Option<Handler>,
     package: Option<String>,
+    islands: bool,
     public_dir: PathBuf,
     base_path: String,
     enhance_forms: bool,
@@ -121,6 +123,7 @@ impl App {
             not_found: None,
             error: None,
             package: None,
+            islands: false,
             package_dir: folder("WEAVE_PKG_DIR", "pkg"),
             public_dir: folder("WEAVE_PUBLIC_DIR", "public"),
             base_path: String::new(),
@@ -267,6 +270,16 @@ impl App {
     #[must_use]
     pub fn package(mut self, name: &str) -> Self {
         self.package = Some(name.to_owned());
+        self
+    }
+
+    /// Says that the browser package has islands. The code of `weave-build`
+    /// calls it, so that an answer to an enhanced form can bring the first
+    /// island to a page.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn with_islands(mut self) -> Self {
+        self.islands = true;
         self
     }
 
@@ -462,6 +475,7 @@ impl App {
             not_found: self.not_found,
             error: self.error,
             package: self.package,
+            islands: self.islands,
             public_dir: self.public_dir,
             base_path: self.base_path.clone(),
             enhance_forms: self.enhance_forms,
@@ -930,6 +944,7 @@ fn html(
         shared.dev.as_deref(),
         &shared.base_path,
         shared.enhance_forms,
+        shared.islands,
     )
 }
 

@@ -127,6 +127,20 @@ Without `WEAVE_DEV_BUILD` none of this is in the response. The page then has onl
 5. For each reactive text or attribute it creates an effect. A reactive boolean attribute adds or removes the bare attribute. A signal write updates only that node. Signals created with `shared_signal` persist across islands on the same page ([ADR 0012](adr/0012-true-hydration-and-v04-reactivity.md)).
 6. After the island is in the document, it runs the `on:mount` hooks (`Element::on_mount`) in the scope of the island. A hook gets the DOM node and can register `on_cleanup`. See [ADR 0007](adr/0007-island-mount-hook.md).
 
+## Islands after a form swap
+
+The form script replaces `<main>` (or the children of `<body>`) with the one of the answer. It fires `weave:before-swap` on the old region and `weave:after-swap` on the new one. Both events bubble.
+
+1. The islands that the app started (`mount_islands`) listen on the document.
+2. Before the swap they unmount each island inside the old region: the effects stop, the `on_cleanup` functions run and the listeners are released.
+3. After the swap they hydrate each `weave-island` of the new region one time. An island outside the region stays as it is.
+
+The state of a replaced island starts again from the props of the answer. A `shared_signal` keeps its value.
+
+A page without an island did not load the browser package. When the answer has an island, the form script adds the loader script of the answer. So a page with an enhanced form, in an app that has islands, allows that script and `'wasm-unsafe-eval'` in its policy. It loads nothing before the swap. [ADR 0011](adr/0011-server-functions-and-progressive-forms.md) gives the reasons.
+
+Islands that an app mounts with `mount_islands_with_handles` belong to the app. A swap does not unmount or mount them.
+
 ## Browser tests
 
 [ADR 0009](adr/0009-browser-tests.md) gives the design. `weave_browser_test::TestServer` serves the router of an app on a free port. `weave_browser_test::Page` is one tab of its own headless Chromium with a new profile. A test types and clicks as a user does, waits for a condition in the page, and can:

@@ -23,7 +23,9 @@ pub(crate) struct Document {
 /// Adds the doctype. Adds the loader script only when the page has an island
 /// and the app has a browser package, so a page without an island has no
 /// script. When `enhance_forms` is enabled and the document has a standard
-/// POST form, adds the progressive form enhancement script. In the development
+/// POST form, adds the progressive form enhancement script. Such a page, in an
+/// app with islands (`islands`), also allows the loader without writing it: the
+/// form script adds it when an answer brings an island. In the development
 /// mode, every page also gets the reload script.
 pub(crate) fn page(
     rendered: Rendered,
@@ -31,21 +33,26 @@ pub(crate) fn page(
     dev: Option<&str>,
     base_path: &str,
     enhance_forms: bool,
+    islands: bool,
 ) -> Document {
-    let loader = match package {
-        Some(package) if rendered.islands > 0 && is_package_name(package) => Some(format!(
-            "import init from \"{base_path}/_weave/{package}.js\";init({{module_or_path:\"{base_path}/_weave/{package}_bg.wasm\"}});"
-        )),
-        _ => None,
-    };
+    let form = enhance_forms && forms::has_post_form(&rendered.html);
+    let wanted = rendered.islands > 0 || (form && islands);
+    let loader = package
+        .filter(|package| wanted && is_package_name(package))
+        .map(|package| {
+            format!(
+                "import init from \"{base_path}/_weave/{package}.js\";init({{module_or_path:\"{base_path}/_weave/{package}_bg.wasm\"}});"
+            )
+        });
     let wasm = loader.is_some();
     let mut tags: String = loader
         .iter()
+        .filter(|_| rendered.islands > 0)
         .map(|code| format!("<script type=\"module\">{code}</script>"))
         .collect();
     let mut scripts = rendered.scripts;
     scripts.extend(loader);
-    if enhance_forms && forms::has_post_form(&rendered.html) {
+    if form {
         tags.push_str("<script>");
         tags.push_str(forms::SCRIPT);
         tags.push_str("</script>");

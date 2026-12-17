@@ -33,6 +33,8 @@ Two gaps remained:
 9. **In-place updates for 303 and 422.** When JavaScript is on, the script intercepts same-origin `application/x-www-form-urlencoded` POST forms, prevents concurrent double submits, and posts with `fetch(..., { credentials: "same-origin", redirect: "follow" })`.
    - For an HTML response (including a followed 303 redirect or a 422 validation view), it parses the HTML with `DOMParser`, updates `document.title`, pushes the redirected URL with `history.pushState` when same-origin, and swaps `<main>` (or `<body>` children, stripping scripts) in place without a full page reload.
    - `popstate` reloads the page so Back/Forward stays consistent.
+   - Islands follow the swap (amended 2026-12-18, [issue 38](https://github.com/faberline/weave/issues/38)). The script fires `weave:before-swap` and `weave:after-swap`; the islands of the old region are unmounted and the ones of the new region are mounted. See [architecture](../architecture.md#islands-after-a-form-swap).
+   - An answer can bring the first island to a page. The POST is already sent then, so a full navigation would post again or read a one-time flash twice. The script loads the browser package instead. For this, a page with an enhanced form in an app with islands has the hash of the loader and `'wasm-unsafe-eval'` in its `script-src`.
 10. **Opt-out at form or app level.** Add `data-weave-reload` to one form to force a full navigation, or call `App::enhance_forms(false)` to disable the script app-wide. With `enhance_forms(false)` and no islands, a page sends no JavaScript.
 
 ## Alternatives
@@ -44,5 +46,6 @@ Two gaps remained:
 ## Consequences
 
 - `#[server]` functions cannot be generic and cannot return streaming responses or set custom `Set-Cookie` headers directly (use a form `action` or an `App::merge` route when cookie mutation is required).
-- Swapping `<main>` replaces DOM nodes inside `<main>` on form submission. An island mounted inside `<main>` is not re-hydrated after a form swap; place persistent islands outside `<main>` or call `#[server]` from the island instead.
+- Swapping `<main>` replaces DOM nodes inside `<main>` on form submission. An island inside `<main>` starts again after a swap. Place an island outside `<main>` when its state must stay.
+- A `<main>` inside an island is not supported: the script would replace DOM that the island owns.
 - Browser tests in `examples/todos/tests/browser.rs` verify both the JS-off path and the enhanced no-reload path under CSP.

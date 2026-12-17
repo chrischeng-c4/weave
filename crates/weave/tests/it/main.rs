@@ -1410,6 +1410,31 @@ async fn csp_covers_dev_mode_and_the_built_in_pages() {
     }
 }
 
+// An answer to the form can bring the first island, so the page allows the
+// loader. It does not write it: nothing is loaded before the swap.
+#[tokio::test]
+async fn csp_allows_a_late_loader_on_a_form_page_of_an_app_with_islands() {
+    let (policy, body) = policy_of(secured(hello::app()), "/swap_start").await;
+    assert!(!body.contains("<weave-island"), "{body}");
+    assert!(!body.contains("<script type=\"module\">"), "{body}");
+    assert!(directive(&policy, "script-src").contains(&"'wasm-unsafe-eval'"));
+    let loader =
+        "import init from \"/_weave/hello.js\";init({module_or_path:\"/_weave/hello_bg.wasm\"});";
+    let hash = source_of(loader);
+    assert!(
+        directive(&policy, "script-src").contains(&hash.as_str()),
+        "{policy}"
+    );
+
+    // Without the enhancement, or in an app without islands, nothing is added.
+    let plain = secured(hello::app().enhance_forms(false));
+    let (policy, _) = policy_of(plain, "/swap_start").await;
+    assert!(!policy.contains("wasm"), "{policy}");
+    let (policy, body) = policy_of(secured(todos::server::server()), "/").await;
+    assert!(body.contains("<form"), "{body}");
+    assert!(!policy.contains("wasm"), "{policy}");
+}
+
 #[tokio::test]
 async fn csp_allows_wasm_only_where_there_are_islands() {
     let (policy, body) = policy_of(guide(), "/search").await;

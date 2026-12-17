@@ -236,22 +236,80 @@ fn build_roots(view: View, parent: &Node, document: Document) -> (Vec<Node>, Lis
 /// back to fresh DOM creation.
 ///
 /// An element with a name or props that this app does not know stays as it is.
-/// The islands stay for the life of the page. Use
-/// [`mount_islands_with_handles`] to be able to unmount them.
+/// An island stays for the life of the page, until an enhanced form replaces
+/// the region around it. The form script fires `weave:before-swap` on the old
+/// region, and the islands there are unmounted. It fires `weave:after-swap` on
+/// the new one, and the islands there are mounted. Use
+/// [`mount_islands_with_handles`] to unmount the islands yourself.
 pub fn mount_islands(entries: &[IslandEntry]) {
-    for mounted in mount_islands_with_handles(entries) {
-        // The handle goes away and the island stays.
-        std::mem::forget(mounted);
-    }
+    let Some(document) = document() else {
+        return;
+    };
+    let entries: Vec<IslandEntry> = entries
+        .iter()
+        .map(|entry| IslandEntry {
+            name: entry.name,
+            build: entry.build,
+        })
+        .collect();
+    let found = document.query_selector_all("weave-island");
+    let live = Rc::new(RefCell::new(mount_found(&entries, &document, found)));
+
+    let old = Rc::clone(&live);
+    on_region(&document, "weave:before-swap", move |region| {
+        let (gone, kept): (Vec<_>, Vec<_>) = old
+            .take()
+            .into_iter()
+            .partition(|(element, _)| region.contains(Some(element)));
+        old.replace(kept);
+        // The borrow is over, so a cleanup can do anything.
+        for (_, mounted) in gone {
+            mounted.unmount();
+        }
+    });
+    let owner = document.clone();
+    on_region(&document, "weave:after-swap", move |region| {
+        let found = region.query_selector_all("weave-island");
+        let mounted = mount_found(&entries, &owner, found);
+        live.borrow_mut().extend(mounted);
+    });
+}
+
+/// Calls `handle` with the target of each event `name`, for the life of the page.
+fn on_region(document: &Document, name: &str, mut handle: impl FnMut(web_sys::Element) + 'static) {
+    let callback = Callback::new(move |event: web_sys::Event| {
+        if let Some(region) = event
+            .target()
+            .and_then(|target| target.dyn_into::<web_sys::Element>().ok())
+        {
+            handle(region);
+        }
+    });
+    let _ = document.add_event_listener_with_callback(name, callback.as_ref().unchecked_ref());
+    callback.forget();
 }
 
 /// Like [`mount_islands`], and gives one handle for each island that it mounted.
+/// A form swap does not unmount or mount these islands.
 pub fn mount_islands_with_handles(entries: &[IslandEntry]) -> Vec<Mounted> {
-    let mut handles = Vec::new();
     let Some(document) = document() else {
-        return handles;
+        return Vec::new();
     };
-    let Ok(elements) = document.query_selector_all("weave-island") else {
+    let found = document.query_selector_all("weave-island");
+    mount_found(entries, &document, found)
+        .into_iter()
+        .map(|(_, mounted)| mounted)
+        .collect()
+}
+
+/// Mounts the island of each element, and gives each element with its handle.
+fn mount_found(
+    entries: &[IslandEntry],
+    document: &Document,
+    found: Result<web_sys::NodeList, wasm_bindgen::JsValue>,
+) -> Vec<(web_sys::Element, Mounted)> {
+    let mut handles = Vec::new();
+    let Ok(elements) = found else {
         return handles;
     };
     for index in 0..elements.length() {
@@ -278,7 +336,9 @@ pub fn mount_islands_with_handles(entries: &[IslandEntry]) -> Vec<Mounted> {
                 Some(build_roots(view, &element, document.clone()))
             });
             match built {
-                Some((roots, listeners)) => handles.push(Mounted::new(scope, roots, listeners)),
+                Some((roots, listeners)) => {
+                    handles.push((element, Mounted::new(scope, roots, listeners)));
+                }
                 None => scope.dispose(),
             }
             continue;
@@ -291,7 +351,7 @@ pub fn mount_islands_with_handles(entries: &[IslandEntry]) -> Vec<Mounted> {
         });
         match hydrated {
             Some(Ok((roots, listeners))) => {
-                handles.push(Mounted::new(scope, roots, listeners));
+                handles.push((element, Mounted::new(scope, roots, listeners)));
             }
             Some(Err(HydrationMismatch)) => {
                 // Dispose partial effects/sub-scopes from the failed attempt,
@@ -304,7 +364,7 @@ pub fn mount_islands_with_handles(entries: &[IslandEntry]) -> Vec<Mounted> {
                 });
                 match built {
                     Some((roots, listeners)) => {
-                        handles.push(Mounted::new(fallback_scope, roots, listeners));
+                        handles.push((element, Mounted::new(fallback_scope, roots, listeners)));
                     }
                     None => fallback_scope.dispose(),
                 }
