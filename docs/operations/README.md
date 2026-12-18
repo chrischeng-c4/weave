@@ -47,6 +47,23 @@ scrollbar. A table or a tab strip can scroll inside its own bounds.
 The document itself must have no horizontal overflow. The drawer,
 navigation links and the current form state must survive resizing.
 
+## Upgrading to v0.3.0
+
+Use the Surface v0.1.138 revision in this workspace's `Cargo.toml` for
+every direct Surface dependency. Rebuild the server and the browser
+package together so the HTML uses the matching hashed asset URLs.
+
+Enhanced form submissions can update pages with islands in place. A swap
+remounts the islands it replaces. Islands outside the replaced region
+keep their state. Use `data-weave-reload` on forms that need full navigation,
+redirect to a different origin or can take longer than 60 seconds.
+See [the form lifecycle](../adr/0011-server-functions-and-progressive-forms.md).
+
+Desktop applications can use the animation frame hook to request a new
+view. Keep the stable IDs of interactive controls across frames so a held
+Space key activates the current binding on release. Moving focus away
+cancels the pending activation.
+
 ## Surface consumer check
 
 Run `python3 scripts/check-downstream.py` from the Weave root with the
