@@ -65,22 +65,40 @@ for the server, `weave-surface/html` for Wasm and
 
 ## Native coverage
 
-CI requires at least 95% line coverage across the native workspace.
-The compiler maps executable lines. One visit counts even when the other
-outcome of a decision is missing.
+The [coverage check](../../scripts/check-coverage.py) runs the same native
+tests twice, with the same packages and features. Each metric has its own
+required minimum across the selected packages.
+
+| Metric | Minimum | Measurement |
+|---|---:|---|
+| Functions | 100% | LLVM functions executed at least once, including mapped closures. |
+| Lines | 95% | Executed lines divided by all mapped lines. |
+| Branches | 95% | Covered branch outcomes divided by LLVM's reported branch count. |
+| Conditions | 95% | Source conditions observed with both true and false outcomes divided by the number of mapped conditions. |
+
+The project compiler supplies functions and lines. A pinned nightly supplies
+branch records. A condition is one LLVM branch region identified by its file
+and start and end coordinates. Observations across generic instantiations at
+one source location count together. A condition observed only one way gets
+no credit. For example, exercising `a && b` with only `false && _` and
+`true && true` still leaves the false outcome of `b` untested.
+Only compiler-mapped decisions are measurable. This check does not measure
+MC/DC or prove that the tests assert the right result.
+
+The check compares integer counts before rounding. Missing reports, different
+file sets, empty aggregate denominators and any unmet minimum fail the job.
+The `weave-native-coverage` artifact keeps the stable LLVM summary
+(`llvm.json`), the nightly export (`llvm-branches.json`) and the combined
+`scope.json`. Read the `gate` field in `scope.json` for the four results.
+The `totals` field preserves the stable export. Each measured file lists its counts and
+`conditions.gaps` with source spans and missing outcomes. Labels for test
+helpers and files with inline tests do not change the denominator.
 
 The required `gate` job checks that `test-workspace` succeeded. The default
 workspace features cover native code. Browser-only DOM code, JavaScript
-and Wasm behavior need the separate browser job.
-
-To reproduce native coverage with Rust 1.99.1 and `cargo-llvm-cov` 0.9.4,
-use these commands from the workspace root.
-
-```sh
-export CARGO_TARGET_DIR=/tmp/cargo-target/weave
-rustup component add llvm-tools-preview --toolchain 1.99.1
-cargo llvm-cov --workspace --locked --fail-under-lines 95
-```
+and Wasm behavior need the separate browser job. The instrumented tests run
+nested compiler diagnostics through Rust 1.99.1 so the compile-fail fixtures
+use the same spans as the ordinary build.
 
 ### Checking behavior across state changes
 
@@ -89,6 +107,26 @@ outcomes using the same handler or controller when the input can vary at
 runtime. Check the observable result after each change. For a desktop
 view this includes the installed tree, focus and the action count. For
 server rendering it includes the response status, body and headers.
+
+The LLVM export can contain several records for one source condition.
+Compare the combined result with the positions where at least one record
+contains both outcomes. A difference can come from separate test binaries
+or a type-dependent check such as `is_bool::<T>()`. This comparison is a
+diagnostic. The four required thresholds above still use the same counts.
+
+To reproduce CI, install `cargo-llvm-cov` 0.9.4 and the two LLVM components,
+then run the check from the workspace root.
+
+```sh
+export CARGO_TARGET_DIR=/tmp/cargo-target/weave
+rustup component add llvm-tools-preview --toolchain 1.99.1
+rustup toolchain install nightly-2026-11-15 --profile minimal --component llvm-tools-preview --no-self-update
+python3 -B scripts/test_coverage_gate.py
+python3 -B scripts/check-coverage.py --workspace --locked
+```
+
+Read the results under `$RUNNER_TEMP/coverage` in CI or `$CARGO_TARGET_DIR/coverage`
+locally.
 
 ## Environment variables
 
