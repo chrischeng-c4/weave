@@ -139,6 +139,11 @@ const CONSOLE_CSS: &str = r#"
   }
   #console-rail { display: none; }
   #console-nav-bar { display: flex; }
+  /* A reserved scrollbar can leave less than 288px inside the main padding. */
+  #console-snackbar { min-inline-size: min(288px, 100%); }
+}
+@media (max-width: 22.5rem) {
+  #console-bar { padding-inline: 8px; column-gap: 8px; }
 }
 "#;
 
