@@ -125,7 +125,7 @@ The examples are `examples/hello` (the smallest app), `examples/guide` (layouts 
 5. `weave_view::render_with_head` walks the tree and writes HTML. Text and attribute values are escaped. At the `<head>` element it adds the `Head` items. The last item of a kind replaces the earlier ones, so the page wins over the metadata and the layouts. A document without `<head>` cannot hold the metadata, and the server says so on the standard error stream.
 6. At an island node the renderer opens a scope, runs the island function, writes
    `<weave-island data-name="…" data-props="…">` around its HTML, and disposes the scope.
-7. If the page has an island and a browser package, the server adds its module loader before `</body>`. The server uses the rendered island count to leave form submissions on these pages to the browser. A fresh document mounts fresh listeners. On pages without islands, `App::enhance_forms(true)` (the default) adds the [form script](adr/0011-server-functions-and-progressive-forms.md) for eligible POST forms. `data-weave-reload` opts one form out.
+7. If the page has an island, the server adds one `<script type="module">` before `</body>`. When `App::enhance_forms(true)` (the default) and the page contains a standard `<form method="post">` without `data-weave-reload`, the server adds a small inline form-enhancement script and hashes it in the CSP ([ADR 0011](adr/0011-server-functions-and-progressive-forms.md)). A page with no island and no enhanceable form has no script. `App::enhance_forms(false)` leaves out the form script.
 8. With a content security policy, the server adds the header with the hash of each inline script and `<style>` of the document. `Rendered` gives the text of the ones that the view wrote.
 9. When `App::base_path` or `App::base_path_nested` is set, the server prefixes emitted `/_weave/` asset URLs, dev event URLs, `PageResult::Redirect` targets, `Site` URLs, and injects `<meta name="weave-base-path">` so `#[server]` calls from islands target `{base_path}/_weave/fn/<name>` ([ADR 0010](adr/0010-base-path.md), [ADR 0011](adr/0011-server-functions-and-progressive-forms.md)). With `base_path_nested`, the server also nests the router under the prefix.
 
@@ -182,6 +182,29 @@ Without `WEAVE_DEV_BUILD`, Weave omits the reload script and the event stream. T
 5. For each reactive text or attribute it creates an effect. A reactive boolean attribute adds or removes the bare attribute. A signal write updates only that node. Signals created with `shared_signal` persist across islands on the same page ([ADR 0012](adr/0012-true-hydration-and-v04-reactivity.md)).
 6. After the island is in the document, it runs the `on:mount` hooks (`Element::on_mount`) in the scope of the island. A hook gets the DOM node and can register `on_cleanup`. See [ADR 0007](adr/0007-island-mount-hook.md).
 
+## The states of an enhanced form
+
+The form script marks the form, and the app styles the marks:
+
+- While a post is on its way: `aria-busy="true"` on the form, `aria-disabled="true"` on the pressed button.
+- When the server cannot be reached, gives no answer within 60 seconds, or answers with another status than 2xx or 422: `data-weave-error` on the form (`network` or the status), and a `weave:error` event. Nothing is swapped.
+
+After a swap the script moves the focus. [ADR 0011](adr/0011-server-functions-and-progressive-forms.md) gives the rules.
+
+## Islands after a form swap
+
+The form script replaces `<main>` (or the children of `<body>`) with the one of the answer. It fires `weave:before-swap` on the old region and `weave:after-swap` on the new one. Both events bubble.
+
+1. The islands that the app started (`mount_islands`) listen on the document.
+2. Before the swap they unmount each island inside the old region: the effects stop, the `on_cleanup` functions run and the listeners are released.
+3. After the swap they hydrate each `weave-island` of the new region one time. An island outside the region stays as it is.
+
+The state of a replaced island starts again from the props of the answer. A `shared_signal` keeps its value.
+
+A page without an island did not load the browser package. When the answer has an island, the form script adds the loader script of the answer. So a page with an enhanced form, in an app that has islands, allows that script and `'wasm-unsafe-eval'` in its policy. It loads nothing before the swap. [ADR 0011](adr/0011-server-functions-and-progressive-forms.md) gives the reasons.
+
+Islands that an app mounts with `mount_islands_with_handles` belong to the app. A swap does not unmount or mount them.
+
 ## Browser tests
 
 [ADR 0009](adr/0009-browser-tests.md) gives the design. `weave_browser_test::TestServer` serves the router of an app on a free port. `weave_browser_test::Page` is one tab of its own headless Chromium with a new profile. A test types and clicks as a user does, waits for a condition in the page, and can:
@@ -201,7 +224,7 @@ the hello hydration and keyed updates, and the Surface showcase under a base pat
 - A page function is `async`, and its view is `Send`. It must not hold a signal.
 - The signal runtime is thread-local, and `ReadSignal`/`WriteSignal` are `!Send + !Sync` (enforced via `compile_fail` doctests). On the server it is used only inside `render`, which is synchronous.
 - `weave_reactive::batch` defers and deduplicates subscriber effects and `memo` recomputations across nested calls and cleans up pending state on panic unwind. `weave_reactive::memo` creates a prioritized derived `ReadSignal` that notifies downstream readers only when `*current != next`.
-- In the browser there is one thread. Island scopes live as long as the page, unless the app keeps a `Mounted` handle (`mount_islands_with_handles`) and calls `unmount`.
+- In the browser there is one thread. The generated start function releases island scopes when a form swap replaces their region. An app using `mount_islands_with_handles` owns the handles and calls `unmount` itself.
 
 ## Desktop apps
 
@@ -212,7 +235,7 @@ A desktop app does not render HTML. It keeps its state in Weave signals and draw
 3. A component carries an `Action`, a closure. `surface-app` runs the queued closures, then asks for one new view, however many signals they wrote. `WeaveApp` wraps `update`, `wake`, `attach_queue`, and mutating hooks in `weave_reactive::batch` so effects and memos run once per action or wake. One event can cause more than one such flush, and a view can also be built without an action. So the view function has no side effects.
 4. The view function builds the whole view each time, in a new scope tracked by `View::lifetime()`. The binding owns the marker independently of any modal transform. Dead scopes (refused candidate views or previously replaced views) are disposed on the next build, keeping the active installed view's scope alive across any number of consecutive refused views.
 5. Background work sends queued values through a `Sender` (`Setup::sender`), keeps only the newest unread value through a single-slot coalescing `LatestSender` (`Setup::latest`), or says "something changed" through a `Notifier` (`Setup::notifier`). All three wake the host, and the UI thread drains them inside one `batch` on `wake`.
-6. `setup` can also register hooks: the message queue, code that runs after each change, a title that follows the state, the viewport, the columns and rows that fit a character grid, watched post-layout node geometry (`node_geometry_changed`), the close request, appearance and display contrast changes, text scale, transient cancel (`Escape`), the keyboard shortcuts, and `wake_on_redraw`, which holds frequent wakes until the next frame (while the window cannot draw, the host runs them at most about 60 times a second).
+6. `setup` can also register hooks: the message queue, code that runs after each change, a title that follows the state, the viewport, the columns and rows that fit a character grid, watched post-layout node geometry (`node_geometry_changed`), each animation frame (`animation_frame`), the close request, appearance and display contrast changes, text scale, transient cancel (`Escape`), the keyboard shortcuts, and `wake_on_redraw`, which holds frequent wakes until the next frame (while the window cannot draw, the host runs them at most about 60 times a second).
 7. A test has no host. `weave_desktop::testing::Harness` runs the app in a `surface_app::Runtime` with no window: it gives the app a wake handle, takes the wakes of the background threads, routes keys in host order via `Harness::key_stroke`, and draws with a fixed text cell. It does not hold a wake for a frame.
 
 `examples/desktop` is one window with these parts. It is a member of the root workspace and uses the root `Cargo.lock`. Its Surface crates come from `[workspace.dependencies]`, so the Surface revision is set in one place.

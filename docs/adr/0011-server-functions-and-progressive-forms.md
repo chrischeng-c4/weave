@@ -29,22 +29,22 @@ Two gaps remained:
 ### Progressive form enhancement (`App::enhance_forms`)
 
 7. **On by default, zero-JS fallback preserved.** `App::enhance_forms(true)` is the default. With JavaScript off, standard `<form method="post">` submits directly to the page `action` as before.
-8. **Emitted only when needed and CSP-hashed.** On pages without islands the server scans rendered HTML for an enhanceable `<form method="post">` (skipping `GET` forms, `multipart/form-data`, and forms with `data-weave-reload`). Only when one is present does the server emit the small inline enhancement script, and `Csp` hashes it automatically like every other inline script.
+8. **Emitted only when needed and CSP-hashed.** The server scans rendered HTML for an enhanceable `<form method="post">` (skipping `GET` forms, `multipart/form-data`, and forms with `data-weave-reload`). Only when one is present does the server emit the small inline enhancement script, and `Csp` hashes it automatically like every other inline script.
 9. **In-place updates for 303 and 422.** When JavaScript is on, the script intercepts same-origin `application/x-www-form-urlencoded` POST forms, prevents concurrent double submits, and posts with `fetch(..., { credentials: "same-origin", redirect: "follow" })`.
    - For an HTML response (including a followed 303 redirect or a 422 validation view), it parses the HTML with `DOMParser`, updates `document.title`, pushes the redirected URL with `history.pushState` when same-origin, and swaps `<main>` (or `<body>` children, stripping scripts) in place without a full page reload.
    - `popstate` reloads the page so Back/Forward stays consistent.
-10. **Opt-out at form or app level.** Add `data-weave-reload` to one form to force a full navigation, or call `App::enhance_forms(false)` to disable the form script app-wide.
+   - Islands follow the swap (amended 2026-12-18, [issue 38](https://github.com/faberline/weave/issues/38)). The script fires `weave:before-swap` and `weave:after-swap`; the islands of the old region are unmounted and the ones of the new region are mounted. See [architecture](../architecture.md#islands-after-a-form-swap).
+   - An answer can bring the first island to a page. The POST is already sent then, so a full navigation would post again or read a one-time flash twice. The script loads the browser package instead. For this, a page with an enhanced form in an app with islands has the hash of the loader and `'wasm-unsafe-eval'` in its `script-src`.
+10. **Opt-out at form or app level.** Add `data-weave-reload` to one form to force a full navigation, or call `App::enhance_forms(false)` to disable the script app-wide. With `enhance_forms(false)` and no islands, a page sends no JavaScript.
 
-### Island ownership after a form submission (2026-12-17)
+### Sending, errors and focus (amended 2026-12-18, [issue 23](https://github.com/faberline/weave/issues/23))
 
-The enhancement script replaces `main` or the body. This can detach an
-island without releasing its scope and leave the new nodes without listeners.
-When the rendered page contains any islands, use ordinary browser navigation
-from the first POST. A 422 or followed 303 then loads the new page and its
-own browser package. No retry or second GET is needed to mount the islands.
-Client-only state resets on navigation. If a plain page can lead to islands,
-mark the originating form with `data-weave-reload` because the server cannot
-know the result of an action when rendering its form.
+11. **Sending state.** While a post is on its way, the script sets `aria-busy="true"` on the form and `aria-disabled="true"` on the pressed submit button. It does not set `disabled`, which would take the focus away. A second submit in that time is ignored.
+12. **What is swapped.** A 2xx or 422 HTML answer is swapped in. A followed redirect that ends with another status is opened as a page, because the post already succeeded. A 2xx answer that is not HTML is opened as a page, as before.
+13. **Error state.** When the server cannot be reached, or the answer has another status, nothing is swapped, so the typed text stays. The script sets `data-weave-error` on the form (`network` or the status number) and fires `weave:error` on it. The event bubbles and has `detail.status` (0 for `network`). The attribute is removed when the next post starts. The script never posts again by itself. An app can show a message with CSS alone, so it needs no script and no change of its policy.
+
+    A post that has no complete answer after 60 seconds is aborted with an `AbortController` and ends in the same state, with `network` (amended 2026-12-18, [issue 48](https://github.com/faberline/weave/issues/48)). Without a limit, a connection that hangs blocks every enhanced form of the page. The limit is longer than two times `App::timeout` (30 s), because a followed redirect has a second server deadline. It has no setting.
+14. **Focus.** After a swap the focus goes to the first element of the new region with `aria-invalid="true"` or `autofocus`. Without one, unless a redirect led to another path, it goes to the first field of the form at the same position as the submitted one. Otherwise it goes to the `<h1>` of the new region, or to the region, which get `tabindex="-1"`. The focus does not move when the user moved it outside the replaced region, or when the form is outside it.
 
 ## Alternatives
 
@@ -55,5 +55,11 @@ know the result of an action when rendering its form.
 ## Consequences
 
 - `#[server]` functions cannot be generic and cannot return streaming responses or set custom `Set-Cookie` headers directly (use a form `action` or an `App::merge` route when cookie mutation is required).
-- An island anywhere in the document makes a standard POST navigate, even if it sits outside `<main>`. To keep client-only state during a mutation, call a `#[server]` function from the island.
-- [Todo tests](../../examples/todos/tests/browser.rs) exercise plain forms with and without JavaScript under CSP. [Island tests](../../examples/hello/tests/v04_browser/forms.rs) cover repeated validation failures, redirects and a form that introduces the first island.
+- Swapping `<main>` replaces DOM nodes inside `<main>` on form submission. An island inside `<main>` starts again after a swap. Place an island outside `<main>` when its state must stay.
+- A `<main>` inside an island is not supported: the script would replace DOM that the island owns.
+- `fetch` cannot follow a redirect to another origin (`PageResult::ExternalRedirect`): the form shows the error state although the action ran. Give such a form `data-weave-reload`.
+- A `network` error does not say whether the server ran the action. A second send can do it twice. This is also true after the 60 second limit.
+- An action that can take longer than 60 seconds needs `data-weave-reload` on its form.
+- The body of an answer that is not 2xx and not 422 is not shown, for example the 403 of the origin check or a 500 page. The app styles `form[data-weave-error]`; without that style, the user sees no message.
+- The script is limited to 3.5 KB before compression, and a test holds that limit. The first plan asked for 2 KB. The script passed that without a test, and the error state and focus do not fit in it.
+- [Todo tests](../../examples/todos/tests/) verify the JS-off path and the enhanced path under CSP. [Island tests](../../examples/hello/tests/v04_browser.rs) check repeated submissions, redirects and a response that introduces the first island.

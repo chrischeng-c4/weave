@@ -80,6 +80,7 @@ fn html(
         shared.dev.as_deref(),
         &shared.base_path,
         shared.enhance_forms,
+        shared.islands,
     )
 }
 

@@ -1473,6 +1473,31 @@ async fn csp_covers_dev_mode_and_the_built_in_pages() {
     }
 }
 
+// An answer to the form can bring the first island, so the page allows the
+// loader. It does not write it: nothing is loaded before the swap.
+#[tokio::test]
+async fn csp_allows_a_late_loader_on_a_form_page_of_an_app_with_islands() {
+    let (policy, body) = policy_of(secured(hello::app()), "/swap_start").await;
+    assert!(!body.contains("<weave-island"), "{body}");
+    assert!(!body.contains("<script type=\"module\">"), "{body}");
+    assert!(directive(&policy, "script-src").contains(&"'wasm-unsafe-eval'"));
+    let loader =
+        "import init from \"/_weave/hello.js\";init({module_or_path:\"/_weave/hello_bg.wasm\"});";
+    let hash = source_of(loader);
+    assert!(
+        directive(&policy, "script-src").contains(&hash.as_str()),
+        "{policy}"
+    );
+
+    // Without the enhancement, or in an app without islands, nothing is added.
+    let plain = secured(hello::app().enhance_forms(false));
+    let (policy, _) = policy_of(plain, "/swap_start").await;
+    assert!(!policy.contains("wasm"), "{policy}");
+    let (policy, body) = policy_of(secured(todos::server::server()), "/").await;
+    assert!(body.contains("<form"), "{body}");
+    assert!(!policy.contains("wasm"), "{policy}");
+}
+
 #[tokio::test]
 async fn csp_allows_wasm_only_where_there_are_islands() {
     let (policy, body) = policy_of(guide(), "/search").await;
@@ -2675,22 +2700,27 @@ async fn todos_auto_registers_discovered_server_fns() {
 // ---- progressive form enhancement ----
 
 #[tokio::test]
-async fn a_post_form_with_an_island_keeps_the_loader_and_uses_browser_navigation() {
+async fn a_post_form_with_an_island_keeps_the_loader_in_both_submission_modes() {
     use hello::islands::counter::{Counter, CounterProps};
 
-    let app = App::new().package("hello").route("/edit", |_| async {
-        view! {
-            <html><body><main>
-                <form method="post"><button>"Save"</button></form>
-                <Counter initial=0/>
-            </main></body></html>
-        }
-    });
-    let (status, body) = get_from(app, "/edit").await;
-    assert_eq!(status, StatusCode::OK);
-    assert!(body.contains("<weave-island"));
-    assert!(body.contains("/_weave/hello.js"));
-    assert!(!body.contains("window.__weaveForms"));
+    for enhance in [false, true] {
+        let app = App::new()
+            .package("hello")
+            .enhance_forms(enhance)
+            .route("/edit", |_| async {
+                view! {
+                    <html><body><main>
+                        <form method="post"><button>"Save"</button></form>
+                        <Counter initial=0/>
+                    </main></body></html>
+                }
+            });
+        let (status, body) = get_from(app, "/edit").await;
+        assert_eq!(status, StatusCode::OK);
+        assert!(body.contains("<weave-island"));
+        assert_eq!(body.matches("/_weave/hello.js").count(), 1);
+        assert_eq!(body.contains("window.__weaveForms"), enhance);
+    }
 }
 
 #[tokio::test]
@@ -2731,21 +2761,26 @@ async fn enhance_forms_only_injects_script_for_standard_post_forms() {
 }
 
 #[tokio::test]
-async fn a_post_form_with_two_islands_uses_browser_navigation() {
+async fn a_post_form_with_two_islands_uses_one_loader_in_both_submission_modes() {
     use hello::islands::counter::{Counter, CounterProps};
 
-    let app = App::new().package("hello").route("/edit", |_| async {
-        view! {
-            <html><body><main>
-                <form method="post"><button>"Save"</button></form>
-                <Counter initial=0/>
-                <Counter initial=1/>
-            </main></body></html>
-        }
-    });
-    let (status, body) = get_from(app, "/edit").await;
-    assert_eq!(status, StatusCode::OK);
-    assert_eq!(body.matches("<weave-island").count(), 2);
-    assert!(body.contains("/_weave/hello.js"));
-    assert!(!body.contains("window.__weaveForms"));
+    for enhance in [false, true] {
+        let app = App::new()
+            .package("hello")
+            .enhance_forms(enhance)
+            .route("/edit", |_| async {
+                view! {
+                    <html><body><main>
+                        <form method="post"><button>"Save"</button></form>
+                        <Counter initial=0/>
+                        <Counter initial=1/>
+                    </main></body></html>
+                }
+            });
+        let (status, body) = get_from(app, "/edit").await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(body.matches("<weave-island").count(), 2);
+        assert_eq!(body.matches("/_weave/hello.js").count(), 1);
+        assert_eq!(body.contains("window.__weaveForms"), enhance);
+    }
 }

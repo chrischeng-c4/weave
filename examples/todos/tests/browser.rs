@@ -1,7 +1,7 @@
 //! The form of the example in a real browser. Run it with:
 //! `cargo test -p todos --test browser -- --include-ignored`
 
-use weave_browser_test::{Page, TestServer};
+use weave_browser_test::{Page, PostRule, TestServer};
 
 const FIELD: &str = "input[name=item]";
 const BUTTON: &str = "button[type=submit]";
@@ -179,4 +179,165 @@ async fn a_post_updates_the_page_without_a_full_reload() {
         "no new Document navigation request",
     )
     .await;
+}
+
+/// The field has the focus.
+const FOCUSED: &str = "document.activeElement === document.querySelector('input[name=item]')";
+const OFFLINE: &str = "Could not reach the server. Your text is still here. Try again.";
+const FAILED: &str = "The server had a problem. Your text is still here. Try again.";
+
+/// The page shows the text, to the eye and not only in the HTML.
+fn shows(text: &str) -> String {
+    format!("document.body.innerText.includes('{text}')")
+}
+
+#[tokio::test]
+#[ignore = "needs Chromium"]
+async fn sending_shows_on_the_button_and_two_fast_submits_send_one_post() {
+    let (_server, page) = todos().await;
+    page.expect("no sending text", &format!("!{}", shows("Adding…")))
+        .await;
+    page.on_post(PostRule::Hold);
+    add(&page, "Milk").await;
+    page.wait_for_posts(1).await;
+    page.click(BUTTON).await;
+    page.eval("document.querySelector('form').requestSubmit()")
+        .await;
+    page.wait_for(
+        "the sending state",
+        "document.querySelector('form').getAttribute('aria-busy') === 'true' \
+         && document.querySelector('button').getAttribute('aria-disabled') === 'true'",
+    )
+    .await;
+    page.expect(
+        "the button and the field of the design",
+        &format!(
+            "{} && document.querySelector('button').innerText === 'Adding…' \
+             && getComputedStyle(document.querySelector('button')).backgroundColor === 'rgb(224, 224, 224)' \
+             && {TYPED} === 'Milk'",
+            shows("Adding…")
+        ),
+    )
+    .await;
+
+    page.release_posts();
+    expect_added(&page).await;
+    page.expect(
+        "the button works again",
+        "!document.querySelector('[aria-busy], [aria-disabled]') \
+         && document.querySelector('button').innerText === 'Add'",
+    )
+    .await;
+    // A later post shows that no second one was waiting.
+    add(&page, "Eggs").await;
+    page.wait_for("both items", "document.querySelectorAll('li').length === 2")
+        .await;
+    page.ensure(page.posts().len() == 2, "two posts").await;
+    page.ensure(page.violations().is_empty(), "no violation")
+        .await;
+}
+
+#[tokio::test]
+#[ignore = "needs Chromium"]
+async fn the_pressed_button_is_sent() {
+    let (_server, page) = todos().await;
+    page.eval("Object.assign(document.querySelector('button'), { name: 'via', value: 'button' })")
+        .await;
+    add(&page, "Milk").await;
+    expect_added(&page).await;
+    let body = page.posts()[0].body.clone();
+    page.ensure(
+        body.as_deref() == Some("item=Milk&via=button"),
+        "the button in the body",
+    )
+    .await;
+}
+
+#[tokio::test]
+#[ignore = "needs Chromium"]
+async fn after_an_added_item_the_field_has_the_focus() {
+    let (_server, page) = todos().await;
+    add(&page, "Milk").await;
+    expect_added(&page).await;
+    page.wait_for("the focus in the field", FOCUSED).await;
+    page.expect("an empty field", &format!("{TYPED} === ''"))
+        .await;
+}
+
+#[tokio::test]
+#[ignore = "needs Chromium"]
+async fn a_field_that_is_not_valid_is_marked_and_has_the_focus() {
+    let (_server, page) = todos().await;
+    add(&page, "   ").await;
+    expect_refused(&page, "Type an item first.").await;
+    page.wait_for("the focus in the field", FOCUSED).await;
+    page.expect(
+        "the mark of the design",
+        "document.activeElement.getAttribute('aria-invalid') === 'true' \
+         && getComputedStyle(document.activeElement).borderTopColor === 'rgb(183, 28, 28)'",
+    )
+    .await;
+}
+
+#[tokio::test]
+#[ignore = "needs Chromium"]
+async fn without_a_connection_the_text_stays_and_can_be_sent_again() {
+    let (_server, page) = todos().await;
+    page.expect(
+        "no error text",
+        &format!("!{} && !{}", shows(OFFLINE), shows(FAILED)),
+    )
+    .await;
+    page.eval(
+        "document.addEventListener('weave:error', e => { window.__failed = e.detail.status })",
+    )
+    .await;
+    page.on_post(PostRule::Fail);
+    add(&page, "Milk").await;
+    page.wait_for("the message", &shows(OFFLINE)).await;
+    page.expect(
+        "the error state, the event and the text",
+        &format!(
+            "document.querySelector('form').getAttribute('data-weave-error') === 'network' \
+             && window.__failed === 0 && {TYPED} === 'Milk' && !{} \
+             && !document.querySelector('[aria-busy], [aria-disabled]')",
+            shows(FAILED)
+        ),
+    )
+    .await;
+    page.eval("new Promise(done => setTimeout(done, 300))")
+        .await;
+    page.ensure(page.posts().len() == 1, "no post by itself")
+        .await;
+
+    page.on_post(PostRule::Send);
+    page.click(BUTTON).await;
+    expect_added(&page).await;
+    page.expect("no error text", &format!("!{}", shows(OFFLINE)))
+        .await;
+    page.ensure(page.violations().is_empty(), "no violation")
+        .await;
+}
+
+#[tokio::test]
+#[ignore = "needs Chromium"]
+async fn a_server_error_has_its_own_text() {
+    let (_server, page) = todos().await;
+    page.on_post(PostRule::Answer {
+        status: 500,
+        body: "<main>Broken</main>".to_owned(),
+    });
+    add(&page, "Milk").await;
+    page.wait_for("the message", &shows(FAILED)).await;
+    page.expect(
+        "the text stays and the page too",
+        &format!(
+            "{TYPED} === 'Milk' && !{} && !{}",
+            shows(OFFLINE),
+            shows("Broken")
+        ),
+    )
+    .await;
+    page.ensure(page.violations().is_empty(), "no violation")
+        .await;
 }

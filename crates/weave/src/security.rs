@@ -258,7 +258,8 @@ impl Security {
 ///   its view writes. So do not build the text of a script from the data of a
 ///   request: the policy trusts what the view writes. Put data in a
 ///   `<script type="application/ld+json">` or in a `data-` attribute.
-/// - A page with islands also gets `'wasm-unsafe-eval'`.
+/// - A page with islands also gets `'wasm-unsafe-eval'`. So does a page with an
+///   enhanced form in an app with islands, because the answer can have one.
 /// - A `style` attribute is allowed. An attribute such as `onclick` and a
 ///   `javascript:` URL are not.
 /// - A form that the server sends on to another site needs that site in

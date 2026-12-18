@@ -3,7 +3,10 @@
 use std::sync::Arc;
 
 use surface::CellGridFit;
-use surface_app::{Appearance, CloseDecision, DisplayContrast, NodeGeometry, Queue, Shortcut};
+use surface_app::{
+    AnimationFrame, AnimationUpdate, Appearance, CloseDecision, DisplayContrast, NodeGeometry,
+    Queue, Shortcut,
+};
 
 use crate::app::Action;
 use crate::latest::{self, LatestSender};
@@ -12,6 +15,8 @@ use crate::sender::{self, Inbox, Pump, Sender, Wake};
 
 /// The hook of [`Setup::cell_grid_fit_changed`].
 type CellGridHook = Box<dyn FnMut(&str, CellGridFit) -> bool>;
+/// The hook of [`Setup::animation_frame`].
+type AnimationHook = Box<dyn FnMut(AnimationFrame<'_>) -> AnimationUpdate>;
 /// The callback of [`Setup::node_geometry_changed`].
 type NodeGeometryCallback = Box<dyn FnMut(&str, NodeGeometry) -> bool>;
 
@@ -49,6 +54,7 @@ pub(crate) struct Hooks {
     pub(crate) display_contrast_changed: Option<Box<dyn FnMut(DisplayContrast) -> bool>>,
     pub(crate) text_scale_from: Option<Box<dyn Fn() -> f32>>,
     pub(crate) cancel_transient: Option<Box<dyn FnMut() -> bool>>,
+    pub(crate) animation_frame: Option<AnimationHook>,
     pub(crate) wake_on_redraw: bool,
 }
 
@@ -74,14 +80,13 @@ impl Setup {
     /// `title` runs after `setup`, before the first view, and after each call of
     /// Surface that can change the state: an action, a `wake`, a viewport
     /// change, a change of a cell grid's fit, a change of a watched node's
-    /// geometry, an appearance or contrast change, a transient cancel, and a
+    /// geometry, an animation frame that asks for a rebuild, an appearance or contrast change, a transient cancel, and a
     /// close request. It must only read. It replaces an earlier
     /// [`Setup::title`].
     ///
     /// The native host of Surface reads the title when it creates the window,
-    /// and not again. So the window shows the title that the state gives before
-    /// the host starts. A later title is what `Application::title` returns, and
-    /// a devtools snapshot shows it, but the window keeps the first one.
+    /// and again after a wake, input and each frame that it draws. It sets the
+    /// window title when it changed.
     pub fn title_from(&mut self, title: impl Fn() -> String + 'static) {
         self.hooks.title_from = Some(Box::new(title));
     }
@@ -105,7 +110,8 @@ impl Setup {
     /// `after` writes. After a `wake` it runs when each receiver of
     /// [`Setup::receive`] is done. Surface can run several actions and then
     /// build one view: `after` runs once after each action, all before that
-    /// build. It does not run for a viewport change or for a close request.
+    /// build. It does not run for a viewport change, a close request or an
+    /// animation frame.
     ///
     /// An action that `after` posts to the queue runs before the same build,
     /// and `after` runs after it too. So a post on each run never ends.
@@ -250,6 +256,27 @@ impl Setup {
     /// make signals.
     pub fn shortcuts(&mut self, table: impl Fn() -> Vec<Shortcut<Action>> + 'static) {
         self.hooks.shortcuts = Some(Box::new(table));
+    }
+
+    /// Runs at the start of each frame that Surface draws, before the view
+    /// build and the layout, backed by
+    /// `surface_app::Application::animation_frame`.
+    ///
+    /// The [`AnimationFrame`] has the frame time, the reduced-motion
+    /// preference, the DOM and the layout of the frame before. The first frame
+    /// has no layout. Return `rebuild` to build the view again, and
+    /// `request_next` to get one more frame. Surface also calls the hook for
+    /// frames that the hook did not ask for, so do not count calls as time.
+    ///
+    /// It runs inside a reactive batch. A signal write is shown only when the
+    /// hook returns `rebuild`, which also refreshes [`Setup::title_from`]. It
+    /// does not run [`Setup::after_change`]. Without this call, the bridge asks
+    /// for no frames.
+    pub fn animation_frame(
+        &mut self,
+        frame: impl FnMut(AnimationFrame<'_>) -> AnimationUpdate + 'static,
+    ) {
+        self.hooks.animation_frame = Some(Box::new(frame));
     }
 
     /// Makes the way from another thread to the signals.

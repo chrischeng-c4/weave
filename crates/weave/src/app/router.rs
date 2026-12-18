@@ -34,6 +34,7 @@ impl App {
             not_found: self.not_found,
             error: self.error,
             package: self.package,
+            islands: self.islands,
             public_dir: self.public_dir,
             base_path: self.base_path.clone(),
             enhance_forms: self.enhance_forms,

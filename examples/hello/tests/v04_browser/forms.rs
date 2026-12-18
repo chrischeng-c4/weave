@@ -99,12 +99,23 @@ async fn one_form_can_navigate_to_an_island_while_another_updates_in_place() {
 #[tokio::test]
 #[ignore = "needs Chromium"]
 async fn an_island_stays_interactive_after_validation_and_redirects() {
+    check_submissions(true).await;
+}
+
+#[tokio::test]
+#[ignore = "needs Chromium"]
+async fn disabling_enhancement_keeps_navigation_and_consumes_each_flash_once() {
+    check_submissions(false).await;
+}
+
+async fn check_submissions(enhance: bool) {
     let gets = Arc::new(AtomicUsize::new(0));
     let counter = Arc::clone(&gets);
     let app = App::new()
         .package("hello")
         .package_dir(hello_pkg_dir())
         .base_path_nested("/team")
+        .enhance_forms(enhance)
         .route("/edit", move |request| {
             counter.fetch_add(1, Ordering::SeqCst);
             async move {
@@ -136,8 +147,19 @@ async fn an_island_stays_interactive_after_validation_and_redirects() {
             &format!("document.getElementById('notice')?.textContent === '{notice}'"),
         )
         .await;
-        assert!(!page.window_is_marked().await);
-        assert_eq!(page.status(), Some(status));
+        let requests = page.posts();
+        assert_eq!(requests.len(), posts);
+        let kind = requests.last().unwrap().kind.as_str();
+        if enhance {
+            assert!(page.window_is_marked().await);
+            assert!(matches!(kind, "Fetch" | "XHR"));
+            // A validation response changes the region, not the document status.
+            assert_eq!(page.status(), Some(200));
+        } else {
+            assert!(!page.window_is_marked().await);
+            assert_eq!(kind, "Document");
+            assert_eq!(page.status(), Some(status));
+        }
         check_counter(&page).await;
         assert_eq!(page.posts().len(), posts);
         assert_eq!(gets.load(Ordering::SeqCst), reads);

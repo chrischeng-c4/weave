@@ -52,6 +52,7 @@ pub struct App {
     not_found: Option<Handler>,
     error: Option<Handler>,
     package: Option<String>,
+    islands: bool,
     package_dir: PathBuf,
     public_dir: PathBuf,
     base_path: String,
@@ -80,6 +81,7 @@ struct Shared {
     not_found: Option<Handler>,
     error: Option<Handler>,
     package: Option<String>,
+    islands: bool,
     public_dir: PathBuf,
     base_path: String,
     enhance_forms: bool,
@@ -107,6 +109,7 @@ impl App {
             not_found: None,
             error: None,
             package: None,
+            islands: false,
             package_dir: folder("WEAVE_PKG_DIR", "pkg"),
             public_dir: folder("WEAVE_PUBLIC_DIR", "public"),
             base_path: String::new(),
@@ -253,6 +256,16 @@ impl App {
     #[must_use]
     pub fn package(mut self, name: &str) -> Self {
         self.package = Some(name.to_owned());
+        self
+    }
+
+    /// Says that the browser package has islands. The code of `weave-build`
+    /// calls it, so that an answer to an enhanced form can bring the first
+    /// island to a page.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn with_islands(mut self) -> Self {
+        self.islands = true;
         self
     }
 
@@ -409,12 +422,10 @@ impl App {
         self
     }
 
-    /// Turns progressive enhancement for `<form method="post">` elements on or
-    /// off. By default, pages without islands can submit standard POST forms
-    /// via `fetch` and update in place. The content security policy includes
-    /// the script hash. Pages with islands use browser navigation so the
-    /// next document initializes its own islands. Use `data-weave-reload`
-    /// if a form on a plain page can lead to a page with islands.
+    /// Enable or disable in-place updates for eligible POST forms.
+    /// By default Weave swaps the response region and remounts its islands.
+    /// Islands outside that region keep their state. Add `data-weave-reload`
+    /// to a form to request a full navigation for that form alone.
     /// Standard HTML submission also works with JavaScript disabled.
     #[must_use]
     pub fn enhance_forms(mut self, on: bool) -> Self {

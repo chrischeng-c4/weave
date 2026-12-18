@@ -6,8 +6,8 @@ use std::sync::Arc;
 
 use surface::CellGridFit;
 use surface_app::{
-    Appearance, Application, CloseDecision, DisplayContrast, LayoutReport, Queue, Shortcut, View,
-    ViewLifetime,
+    AnimationFrame, AnimationUpdate, Appearance, Application, CloseDecision, DisplayContrast,
+    LayoutReport, Queue, Shortcut, View, ViewLifetime,
 };
 use weave_reactive::{Scope, batch, scope};
 
@@ -198,6 +198,17 @@ impl Application for WeaveApp {
             self.refresh_title();
         }
         rebuild
+    }
+
+    fn animation_frame(&mut self, frame: AnimationFrame<'_>) -> AnimationUpdate {
+        let Some(hook) = &mut self.hooks.animation_frame else {
+            return AnimationUpdate::default();
+        };
+        let update = batch(|| hook(frame));
+        if update.rebuild {
+            self.refresh_title();
+        }
+        update
     }
 
     fn close_requested(&mut self) -> CloseDecision {

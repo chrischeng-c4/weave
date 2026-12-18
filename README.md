@@ -13,9 +13,9 @@ The [roadmap](docs/roadmap.md) tracks development milestones through 1.0.
 
 `weave-desktop` is a prototype. It lets a native app keep its state in Weave signals and draw its UI with the [Surface](https://github.com/faberline/surface) component library. Its API can change, and it can also be removed.
 
-An app can also register hooks of the Surface app loop, merged notices from other threads, and a title that follows the state. An app names each Surface crate with the git URL `https://github.com/faberline/surface` and the same `rev` as Weave. With another URL or revision, Cargo builds two copies of Surface, and the types do not match.
+An app can also register hooks of the Surface app loop (including a hook on each animation frame), merged notices from other threads, and a title that follows the state. An app names each Surface crate with the git URL `https://github.com/faberline/surface` and the same `rev` as Weave. With another URL or revision, Cargo builds two copies of Surface, and the types do not match.
 
-A test runs an app with its background threads and no window through `weave_desktop::testing::Harness`.
+A test runs an app with its background threads and no window through `weave_desktop::testing::Harness`. It can also step single frames at chosen times.
 
 [`examples/desktop`](examples/desktop) opens one window. It runs on macOS only:
 
@@ -276,7 +276,7 @@ img-src 'self' data:; object-src 'none'; base-uri 'self'; form-action 'self'; fr
 ```
 
 - Weave adds the hash of every inline script and `<style>` that a view writes, also the script that loads the islands and the script of `weave dev`. You write no hash and no nonce. The HTML and its header can be cached together.
-- A page with islands also gets `'wasm-unsafe-eval'`.
+- A page with islands also gets `'wasm-unsafe-eval'`. So does a page with an enhanced form in an app with islands, because the answer to the form can have one.
 - `source(directive, value)` allows one more source. A new directive such as `connect-src` keeps `'self'`.
 - `report_only()` blocks nothing. The browser reports what it would block. Start with it on a site that runs.
 - Only the pages of weave get the policy, not a static file and not a route of `App::merge`.
@@ -359,17 +359,23 @@ This replaces a CSRF token. The limits are in [ADR 0006](docs/adr/0006-forms-and
 - A route file with a `pub async fn action` that is not a form action now fails to compile. Rename the function.
 - `PageRequest` and `PageResult` have new fields and variants. `PageResult` was `#[non_exhaustive]` already.
 
-The list in [`examples/todos`](examples/todos) works with JavaScript off.
-With JavaScript on, a page without islands can update in place after a
-standard POST. A page containing islands uses normal browser navigation
-so its controls work again after a validation error or a redirect.
-This resets client-only state across the navigation.
+The example app is [`examples/todos`](examples/todos): a list that works with JavaScript off, updates without a full page load when JavaScript is on (`App::enhance_forms`), and defines `#[server]` functions called from islands over `POST /_weave/fn/<name>` with JSON and origin checks.
 
-Use `data-weave-reload` on a form if its response can introduce islands
-to a page that starts without them. Use `App::enhance_forms(false)` to
-turn off in-place updates for the whole app. The example also defines
-`#[server]` functions called over `POST /_weave/fn/<name>` with JSON
-and origin checks.
+An enhanced form can update a page with islands. Weave unmounts the
+islands in the replaced region and mounts the new ones. An island outside
+that region keeps its state. If a response introduces the first island,
+Weave loads the browser package without resubmitting the form.
+
+**Sending, errors and focus.** While a post is on its way, the form has `aria-busy="true"` and the pressed button `aria-disabled="true"`. When the server cannot be reached, gives no answer within 60 seconds, or answers with another status than 2xx or 422, the typed text stays, the form gets `data-weave-error` (`network` or the status) and fires `weave:error`, and you can send it again. The body of such an answer is not shown, so style `form[data-weave-error]`, or the user sees no message. After an update, the focus goes to the first `aria-invalid="true"` field, else to the first field of the form, or to the heading of another page. A message needs only CSS:
+
+```css
+form .offline { display: none; }
+form[data-weave-error] .offline { display: block; }
+```
+
+A form whose action redirects to another origin needs `data-weave-reload`: `fetch` cannot follow it. So does a form whose action can take longer than 60 seconds.
+
+**Opt out of the form script.** A form with `data-weave-reload` posts with a full page load, and the page gets no form script when none of its `<form method="post">` elements is enhanced. To turn it off for the whole app, call `App::enhance_forms(false)`. A page does not have its own switch: give each of its POST forms `data-weave-reload`.
 
 ## Material 3 HTML (`weave-surface`)
 
@@ -466,7 +472,7 @@ The reasons are in [ADR 0003](docs/adr/0003-firebase-crate.md).
 ## Not in the MVP
 
 - Streaming SSR
-- Unmount from the generated start function. The islands stay for the life of the page. An app can call `mount_islands_with_handles` and `Mounted::unmount` itself ([ADR 0007](docs/adr/0007-island-mount-hook.md)).
+- Unmount from the generated start function. The generated start function handles form swaps. For manual control, an app can call `mount_islands_with_handles` and `Mounted::unmount` itself ([ADR 0007](docs/adr/0007-island-mount-hook.md)).
 - Hot module replacement. `weave dev` loads the whole page again, so the state of the islands is lost.
 - Static generation (SSG, ISR)
 - A CSS pipeline. Static files in `public/` are served as they are.

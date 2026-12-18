@@ -55,7 +55,7 @@ Scope:
 
 - App state that every page function can read, for example a database pool. Done.
 - Server functions: `#[server]` lets an island call a Rust function on the server over `POST {base_path}/_weave/fn/<name>` with JSON and origin checks. Done.
-- A form posts to a Rust function and works without JavaScript. On pages without islands, `App::enhance_forms` can update eligible forms in place. Pages with islands use browser navigation. See [ADR 0006](adr/0006-forms-and-origin-check.md) and [ADR 0011](adr/0011-server-functions-and-progressive-forms.md).
+- A form posts to a Rust function and works without JavaScript. `App::enhance_forms` can update eligible forms in place. A swap replaces islands inside the affected region and preserves those outside it. See [ADR 0006](adr/0006-forms-and-origin-check.md) and [ADR 0011](adr/0011-server-functions-and-progressive-forms.md).
 - Cookies and response headers from a page. Done.
 - Middleware: `App::middleware`. Done.
 - Subpath deployment: `App::base_path` and `App::base_path_nested` with `PageRequest::base_path` and `PageRequest::href`. Done.
@@ -63,7 +63,7 @@ Scope:
 Done when:
 
 - A todo example adds an item with JavaScript off. Done: `examples/todos`.
-- The same example adds an item without a full page load when JavaScript is on. Done: verified in headless Chromium in `examples/todos/tests/browser.rs`.
+- The same example adds an item without a full page load when JavaScript is on. Done: verified in headless Chromium in `examples/todos/tests/`, with the states for sending, errors and focus.
 
 ## v0.4: rendering, part one
 
@@ -157,14 +157,12 @@ The tests check the text of the responses. How a search engine or a social netwo
 
 This was done ahead of the versions above.
 
-Done: security headers on every response, HSTS and a content security policy that the app turns on, and a time limit for page functions.
-[ADR 0005](adr/0005-security-headers.md) gives the design.
+Done: security headers on every response, HSTS and a content security policy that the app turns on, a time limit for page functions, and protection against cross-site requests: the origin check of form actions and `#[server]` functions. [ADR 0005](adr/0005-security-headers.md) gives the design of the headers, and [ADR 0006](adr/0006-forms-and-origin-check.md) the design of the origin check.
 
 Not done:
 
 - A nonce, and a `Csp` value for one page.
 - A time limit for reading a request in `weave::serve`, and rate limits. A proxy in front of the server gives both.
-- Protection against cross-site requests. It comes with the form actions of v0.3.
 - Limits for the size of a form body, also with v0.3.
 
 The security check of v1.0 is a separate item.

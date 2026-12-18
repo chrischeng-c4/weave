@@ -100,6 +100,7 @@ fn generates_routes_layouts_actions_islands_and_server_fns() {
     assert!(code.contains("name: \"counter\""), "{code}");
     assert!(code.contains("name: \"timer\""), "{code}");
     assert!(code.contains("pub fn __weave_start()"), "{code}");
+    assert!(code.contains(".with_islands()"), "{code}");
 
     // Auto-discovered server modules & server_fn registration.
     assert!(code.contains("pub mod server {"), "{code}");
@@ -120,6 +121,7 @@ fn empty_app_without_routes_or_islands_generates_valid_skeleton() {
     app.write("src/lib.rs", "");
     let code = generate_to_string(app.root(), "empty_app").unwrap();
     assert!(code.contains(".package(\"empty_app\")"), "{code}");
+    assert!(!code.contains(".with_islands()"), "{code}");
     assert!(code.contains("pub static ISLANDS: &[::weave::IslandEntry] = &[\n];"));
     assert!(!code.contains("pub mod server {"));
 }

@@ -23,14 +23,18 @@ fn list(items: Vec<String>, notice: Option<&str>, problem: Option<&str>, typed: 
         .map(|item| view! { <li>{item}</li> })
         .collect();
     let notice = notice.map(|text| view! { <p class="notice" role="status">{text.to_owned()}</p> });
+    let invalid = if problem.is_some() { "true" } else { "false" };
     let problem = problem.map(|text| view! { <p class="problem" role="alert">{text.to_owned()}</p> });
     view! {
         <h1>"Todos"</h1>
         {notice}
         <ul>{rows}</ul>
         <form method="post">
-            <label>"New item " <input name="item" value=typed.to_owned() maxlength="100" required/></label>
-            <button type="submit">"Add"</button>
+            <label>"New item " <input name="item" value=typed.to_owned() maxlength="100" required aria-invalid=invalid/></label>
+            <button type="submit"><span class="idle">"Add"</span><span class="sending">"Adding…"</span></button>
+            // The form script marks the form. The style sheet shows the text.
+            <p class="send-problem offline" role="alert">"Could not reach the server. Your text is still here. Try again."</p>
+            <p class="send-problem failed" role="alert">"The server had a problem. Your text is still here. Try again."</p>
         </form>
         {problem}
     }

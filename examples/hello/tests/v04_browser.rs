@@ -22,8 +22,10 @@ use axum::extract::Request;
 use axum::http::StatusCode;
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
+use axum::routing::get;
 use tokio::sync::Notify;
 use wasm_bindgen_cli_support::Bindgen;
+use weave::{Csp, Security};
 use weave_browser_test::{Page, TestServer};
 
 /// Builds `hello` for `wasm32-unknown-unknown` and generates its `wasm-bindgen`
@@ -476,5 +478,234 @@ async fn shared_signal_syncs_two_separate_islands_in_the_browser() {
     )
     .await;
     page.ensure(page.console().is_empty(), "no browser console errors")
+        .await;
+}
+
+// ---------------------------------------------------------------------------
+// Islands after an enhanced form replaces `<main>` (issue #38).
+
+const PROBE: &str = "#swap-count";
+const SEND: &str = "#enhanced button";
+
+async fn start_swap(path: &str) -> (TestServer, Page) {
+    let pkg_dir = hello_pkg_dir();
+    let router = hello::app()
+        .security(Security::new().csp(Csp::new()))
+        .package_dir(&pkg_dir)
+        .into_router()
+        .route("/favicon.ico", get(|| async { StatusCode::NO_CONTENT }));
+    let server = TestServer::start(router).await;
+    let page = Page::open().await;
+    page.goto(&server.url(path)).await;
+    (server, page)
+}
+
+/// The value of a counter of the island.
+fn counter(name: &str) -> String {
+    format!("Number(document.documentElement.getAttribute('data-swap-{name}') ?? 0)")
+}
+
+/// The island was mounted `mounts` times, and all but the last were disposed.
+async fn expect_mounts(page: &Page, mounts: u32) {
+    let (mounted, cleaned) = (counter("mounts"), counter("cleanups"));
+    let condition = format!("{mounted} === {mounts} && {cleaned} === {}", mounts - 1);
+    page.wait_for("one live instance of the island", &condition)
+        .await;
+}
+
+/// One click updates the island, and one subscription runs.
+async fn expect_live(page: &Page) {
+    let runs = counter("runs");
+    page.eval(&format!("window.__runs = {runs}")).await;
+    page.click(PROBE).await;
+    page.wait_for(
+        "the click in the island",
+        "document.querySelector('#swap-count')?.textContent === 'Count: 1'",
+    )
+    .await;
+    page.expect(
+        "one run of one subscription",
+        &format!("{runs} === window.__runs + 1"),
+    )
+    .await;
+}
+
+/// Submits the enhanced form and waits until `<main>` is replaced.
+async fn submit(page: &Page, word: &str) {
+    page.eval("window.__main = document.querySelector('main')")
+        .await;
+    if !word.is_empty() {
+        page.type_into("#enhanced input", word).await;
+    }
+    page.click(SEND).await;
+    page.wait_for(
+        "a new main",
+        "document.querySelector('main') !== window.__main",
+    )
+    .await;
+}
+
+fn documents(page: &Page) -> usize {
+    page.requests()
+        .iter()
+        .filter(|request| request.kind == "Document")
+        .count()
+}
+
+/// The island is live, a swap keeps one live instance, and the old one is inert.
+async fn swaps_and_stays_live(word: &str, shows: &str) {
+    let (_server, page) = start_swap("/swap").await;
+    expect_mounts(&page, 1).await;
+    expect_live(&page).await;
+    page.mark_window().await;
+    page.eval("window.__old = document.querySelector('#swap-count')")
+        .await;
+
+    submit(&page, word).await;
+    page.wait_for("the answer", shows).await;
+    expect_mounts(&page, 2).await;
+    let runs = counter("runs");
+    page.eval(&format!("window.__before = {runs}; window.__old.click()"))
+        .await;
+    page.expect(
+        "the old listener is released",
+        &format!("{runs} === window.__before && window.__old.textContent === 'Count: 1'"),
+    )
+    .await;
+    expect_live(&page).await;
+    page.ensure(page.window_is_marked().await, "no full page load")
+        .await;
+    page.ensure(page.posts().len() == 1, "one post").await;
+    page.ensure(page.violations().is_empty(), "no violation")
+        .await;
+}
+
+#[tokio::test]
+#[ignore = "needs Chromium"]
+async fn an_island_stays_live_after_a_422_replaces_main() {
+    swaps_and_stays_live("", "document.querySelector('.problem')").await;
+}
+
+#[tokio::test]
+#[ignore = "needs Chromium"]
+async fn an_island_stays_live_after_a_followed_303_replaces_main() {
+    swaps_and_stays_live("a", "document.querySelector('.notice')").await;
+}
+
+#[tokio::test]
+#[ignore = "needs Chromium"]
+async fn repeated_submissions_keep_one_live_instance() {
+    let (_server, page) = start_swap("/swap").await;
+    expect_mounts(&page, 1).await;
+    for (mounts, word) in [(2, ""), (3, "a"), (4, ""), (5, "b")] {
+        submit(&page, word).await;
+        expect_mounts(&page, mounts).await;
+        expect_live(&page).await;
+    }
+    page.ensure(page.posts().len() == 4, "four posts").await;
+}
+
+#[tokio::test]
+#[ignore = "needs Chromium"]
+async fn an_island_stays_live_after_the_whole_body_is_replaced() {
+    let (_server, page) = start_swap("/swap").await;
+    expect_mounts(&page, 1).await;
+    // Without a `<main>` in the page, the script replaces the body.
+    page.eval(
+        "const main = document.querySelector('main'); const div = document.createElement('div'); \
+         div.append(...main.childNodes); main.replaceWith(div)",
+    )
+    .await;
+    page.eval("window.__main = null").await;
+    page.click(SEND).await;
+    page.wait_for("the answer", "document.querySelector('.problem')")
+        .await;
+    expect_mounts(&page, 2).await;
+    expect_live(&page).await;
+}
+
+/// The page has no island, so it did not load the browser package.
+async fn loads_the_islands_of_the_answer(word: &str, shows: &str) {
+    let (_server, page) = start_swap("/swap_start").await;
+    page.ensure(
+        !page.requests().iter().any(|r| r.url.ends_with(".wasm")),
+        "no browser package on a page without an island",
+    )
+    .await;
+    page.mark_window().await;
+    let loaded = documents(&page);
+    submit(&page, word).await;
+    page.wait_for("the answer", shows).await;
+    expect_mounts(&page, 1).await;
+    expect_live(&page).await;
+
+    // The next swap uses the package that is there.
+    submit(&page, "").await;
+    expect_mounts(&page, 2).await;
+    expect_live(&page).await;
+    page.ensure(page.window_is_marked().await, "no full page load")
+        .await;
+    page.ensure(documents(&page) == loaded, "no second read of the answer")
+        .await;
+    page.ensure(page.violations().is_empty(), "no violation")
+        .await;
+}
+
+#[tokio::test]
+#[ignore = "needs Chromium"]
+async fn a_422_brings_islands_to_a_page_without_one() {
+    loads_the_islands_of_the_answer("", "document.querySelector('.problem')").await;
+}
+
+#[tokio::test]
+#[ignore = "needs Chromium"]
+async fn a_followed_303_brings_islands_to_a_page_without_one() {
+    loads_the_islands_of_the_answer("a", "location.pathname === '/swap'").await;
+}
+
+#[tokio::test]
+#[ignore = "needs Chromium"]
+async fn the_reload_opt_out_still_loads_a_new_page_with_a_live_island() {
+    let (_server, page) = start_swap("/swap").await;
+    expect_mounts(&page, 1).await;
+    page.mark_window().await;
+    page.click("#plain button").await;
+    page.wait_for("the answer", "document.querySelector('.problem')")
+        .await;
+    page.ensure(!page.window_is_marked().await, "a full page load")
+        .await;
+    expect_mounts(&page, 1).await;
+    expect_live(&page).await;
+}
+
+#[tokio::test]
+#[ignore = "needs Chromium"]
+async fn an_island_outside_main_keeps_its_state_over_a_swap() {
+    let (_server, page) = start_swap("/swap").await;
+    expect_mounts(&page, 1).await;
+    expect_live(&page).await;
+    // The layout puts the whole page in `<main>`, so the test moves the live
+    // island out of it.
+    page.eval(
+        "window.__kept = document.querySelector('weave-island'); \
+         document.body.prepend(window.__kept)",
+    )
+    .await;
+    submit(&page, "").await;
+    // The new `<main>` brings a second instance. Nothing was disposed.
+    let (mounts, cleanups) = (counter("mounts"), counter("cleanups"));
+    page.wait_for(
+        "a second instance",
+        &format!("{mounts} === 2 && {cleanups} === 0"),
+    )
+    .await;
+    page.expect(
+        "the same node with its state",
+        "document.querySelector('weave-island') === window.__kept \
+         && window.__kept.textContent === 'Count: 1'",
+    )
+    .await;
+    page.click("#swap-count").await;
+    page.wait_for("a live island", "window.__kept.textContent === 'Count: 2'")
         .await;
 }

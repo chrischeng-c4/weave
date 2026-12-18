@@ -1,16 +1,30 @@
 //! Progressive enhancement for `<form method="post">` elements.
 //!
 //! When JavaScript is off, standard HTML forms post directly to the server.
-//! On pages without islands, this inline script intercepts same-origin
+//! With JavaScript enabled, this inline script intercepts same-origin
 //! `application/x-www-form-urlencoded` POST forms, submits them via `fetch`,
 //! follows 303 redirects, and swaps `<main>` (or `<body>` children) in place
 //! without a full page reload.
+//!
+//! While a post is on its way, the form has `aria-busy`. When the server
+//! cannot be reached, gives no answer within 60 seconds, or answers with another status than 2xx or 422, nothing is
+//! swapped and the form gets `data-weave-error` and the event `weave:error`.
+//! After a swap the script moves the focus. ADR 0011 gives the rules.
+//!
+//! The script fires `weave:before-swap` and `weave:after-swap` on the region
+//! that it replaces, so that the islands there are unmounted and mounted. When
+//! the answer brings the first island to the page, it also adds the loader
+//! script of the answer.
 
 /// Inline JavaScript that progressively enhances POST forms without a full page load.
 pub(crate) const SCRIPT: &str = concat!(
     "(()=>{",
     "if(window.__weaveForms)return;window.__weaveForms=1;",
     "let busy=false;",
+    "const loader=d=>[...d.querySelectorAll(\"script[type=module]\")]",
+    ".find(s=>s.textContent.startsWith(\"import init from \"));",
+    "let loaded=!!loader(document);",
+    "const emit=(el,name)=>el.dispatchEvent(new Event(name,{bubbles:true}));",
     "window.addEventListener(\"popstate\",()=>location.reload());",
     "document.addEventListener(\"submit\",async e=>{",
     "const f=e.target;",
@@ -25,34 +39,82 @@ pub(crate) const SCRIPT: &str = concat!(
     "if(url.origin!==location.origin)return;",
     "e.preventDefault();",
     "if(busy)return;busy=true;",
+    "const b=e.submitter;",
+    "const fail=s=>{",
+    "f.setAttribute(\"data-weave-error\",s||\"network\");",
+    "f.dispatchEvent(new CustomEvent(\"weave:error\",{bubbles:true,detail:{status:s}}));",
+    "};",
     "try{",
-    "const fd=new FormData(f,e.submitter||undefined);",
+    "const fd=new FormData(f,b||undefined);",
     "const body=new URLSearchParams();",
     "for(const[k,v]of fd.entries()){if(typeof v===\"string\")body.append(k,v);}",
-    "const res=await fetch(url.href,{",
+    "f.removeAttribute(\"data-weave-error\");",
+    "f.setAttribute(\"aria-busy\",\"true\");",
+    "b&&b.setAttribute(\"aria-disabled\",\"true\");",
+    "let res,html;",
+    // A hanging connection would block every enhanced form of the page. The
+    // limit covers the reading of the answer too.
+    "const c=new AbortController(),t=setTimeout(()=>c.abort(),60000);",
+    // Only the exchange with the server is in this `try`: an error of the
+    // page after it must not look like a lost connection.
+    "try{",
+    "res=await fetch(url.href,{",
     "method:\"POST\",",
     "headers:{\"content-type\":\"application/x-www-form-urlencoded;charset=UTF-8\",\"accept\":\"text/html\"},",
     "body:body.toString(),",
     "credentials:\"same-origin\",",
-    "redirect:\"follow\"",
+    "redirect:\"follow\",",
+    "signal:c.signal",
     "});",
+    "if(!res.ok&&res.status!==422){",
+    "if(res.redirected)location.assign(res.url);else fail(res.status);",
+    "return;",
+    "}",
     "const ct=(res.headers.get(\"content-type\")||\"\").toLowerCase();",
     "if(!ct.includes(\"text/html\")){location.assign(res.url||url.href);return;}",
-    "const html=await res.text();",
+    "html=await res.text();",
+    "}catch{fail(0);return;}finally{clearTimeout(t);}",
     "const doc=new DOMParser().parseFromString(html,\"text/html\");",
     "if(doc.title)document.title=doc.title;",
+    "let same=true;",
     "if(res.redirected&&res.url){",
     "const next=new URL(res.url,location.href);",
     "if(next.origin!==location.origin){location.assign(res.url);return;}",
+    "same=next.pathname===location.pathname;",
     "if(next.href!==location.href)history.pushState(null,\"\",next.pathname+next.search+next.hash);",
     "}",
     "const nm=doc.querySelector(\"main\"),cm=document.querySelector(\"main\");",
-    "if(nm&&cm){cm.replaceWith(document.importNode(nm,true));}",
-    "else if(doc.body&&document.body){",
+    "const tag=loader(doc);",
+    "const main=nm&&cm,old=main?cm:document.body;",
+    "const a=document.activeElement;",
+    "const move=old.contains(f)&&(!a||a===document.body||old.contains(a));",
+    "const at=[...old.querySelectorAll(\"form\")].indexOf(f);",
+    "let n=old;",
+    "emit(old,\"weave:before-swap\");",
+    "if(main){n=document.importNode(nm,true);cm.replaceWith(n);}",
+    "else{",
     "for(const s of doc.body.querySelectorAll(\"script\"))s.remove();",
-    "document.body.replaceChildren(...doc.body.childNodes);",
+    "old.replaceChildren(...doc.body.childNodes);",
     "}",
-    "}finally{busy=false;}",
+    "emit(n,\"weave:after-swap\");",
+    "if(move){",
+    "let t=n.querySelector(\"[aria-invalid=true],[autofocus]\");",
+    "if(!t&&same)t=n.querySelectorAll(\"form\")[at]?.querySelector(\"input:not([type=hidden]),textarea,select\");",
+    "if(!t){t=n.querySelector(\"h1\")||n;t.setAttribute(\"tabindex\",\"-1\");}",
+    "t.focus();",
+    "}",
+    "if(!loaded&&tag&&document.querySelector(\"weave-island\")){",
+    "const s=document.createElement(\"script\");",
+    "s.type=\"module\";",
+    "s.textContent=tag.textContent;",
+    "document.body.append(s);",
+    "loaded=true;",
+    "}",
+    "}finally{",
+    "busy=false;",
+    "f.removeAttribute(\"aria-busy\");",
+    "b&&b.removeAttribute(\"aria-disabled\");",
+    "}",
     "});",
     "})();"
 );
@@ -131,7 +193,13 @@ fn attr_value<'a>(attrs: &'a str, name: &str) -> Option<&'a str> {
 
 #[cfg(test)]
 mod tests {
-    use super::has_post_form;
+    use super::{SCRIPT, has_post_form};
+
+    /// ADR 0011 gives the reason for the limit.
+    #[test]
+    fn the_script_stays_small() {
+        assert!(SCRIPT.len() <= 3584, "{} bytes", SCRIPT.len());
+    }
 
     #[test]
     fn detects_standard_post_forms() {
