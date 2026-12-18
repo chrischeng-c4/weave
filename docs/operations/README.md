@@ -86,6 +86,20 @@ and Wasm behavior need the separate browser job. The instrumented tests run
 nested compiler diagnostics through Rust 1.99.1 so the compile-fail fixtures
 use the same spans as the ordinary build.
 
+### Checking behavior across state changes
+
+For [#28](https://github.com/faberline/weave/issues/28), exercise both
+outcomes using the same handler or controller when the input can vary at
+runtime. Check the observable result after each change. For a desktop
+view this includes the installed tree, focus and the action count. For
+server rendering it includes the response status, body and headers.
+
+The LLVM export can contain several records for one source condition.
+Compare the combined result with the positions where at least one record
+contains both outcomes. A difference can come from separate test binaries
+or a type-dependent check such as `is_bool::<T>()`. This comparison is a
+diagnostic. The four required thresholds above still use the same counts.
+
 To reproduce CI, install `cargo-llvm-cov` 0.9.4 and the two LLVM components,
 then run the check from the workspace root.
 
