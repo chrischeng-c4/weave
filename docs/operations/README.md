@@ -33,6 +33,20 @@ CI uses the same script in `test: browser`. It finds packages with
 test against the results. The hello and Surface examples build their Wasm
 from the current checkout.
 
+### Compact console
+
+For [#37](https://github.com/faberline/weave/issues/37), check the console
+at 320, 390, 768 and 1280 CSS pixels before and after resizing the same tab.
+Check both overlay scrollbars and scrollbars that reserve space.
+Compare the document's scroll width and the main region's right edge with
+`document.documentElement.clientWidth`. The window's `innerWidth` also
+includes the space taken by a vertical scrollbar.
+
+The app bar actions and the snackbar must fit the space left by the
+scrollbar. A table or a tab strip can scroll inside its own bounds.
+The document itself must have no horizontal overflow. The drawer,
+navigation links and the current form state must survive resizing.
+
 ## Surface consumer check
 
 Run `python3 scripts/check-downstream.py` from the Weave root with the
