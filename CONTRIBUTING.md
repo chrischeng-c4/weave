@@ -27,9 +27,9 @@ The [browser tests](docs/operations/README.md#browser-tests) need Chromium
 or Google Chrome. The script discovers all packages that mark tests with
 `#[ignore = "needs Chromium"]` and verifies that each test passed.
 
-CI requires at least 95% line coverage across the native workspace.
-See the [coverage instructions](docs/operations/README.md#native-coverage)
-for the compiler version, scope and local command.
+CI runs the workspace tests and has no coverage threshold. To measure
+coverage locally (optional), see the
+[coverage instructions](docs/operations/README.md#native-coverage).
 
 ## Rules
 

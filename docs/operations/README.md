@@ -82,7 +82,9 @@ for the server, `weave-surface/html` for Wasm and
 
 ## Native coverage
 
-CI requires at least 95% line coverage across the native workspace.
+CI runs the workspace tests (`cargo test --workspace --locked`) and has no
+coverage threshold. The `test: workspace` job does not measure coverage.
+
 The compiler maps executable lines. One visit counts even when the other
 outcome of a decision is missing.
 
@@ -90,13 +92,13 @@ The required `gate` job checks that `test-workspace` succeeded. The default
 workspace features cover native code. Browser-only DOM code, JavaScript
 and Wasm behavior need the separate browser job.
 
-To reproduce native coverage with Rust 1.99.1 and `cargo-llvm-cov` 0.9.4,
-use these commands from the workspace root.
+To measure native coverage locally (optional, not run in CI) with Rust 1.99.1
+and `cargo-llvm-cov` 0.9.4, use these commands from the workspace root.
 
 ```sh
 export CARGO_TARGET_DIR=/tmp/cargo-target/weave
 rustup component add llvm-tools-preview --toolchain 1.99.1
-cargo llvm-cov --workspace --locked --fail-under-lines 95
+cargo llvm-cov --workspace --locked
 ```
 
 ### Checking behavior across state changes
