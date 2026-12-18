@@ -15,10 +15,10 @@ impl Firebase {
     /// it at the end of `<body>` in the root layout, or inside `<Head>`.
     ///
     /// The script loads the SDK from `www.gstatic.com`. It sets
-    /// `window.__weaveFirebase` with two functions: `token()` gives a promise
-    /// of the App Check token, and `consent(granted)` changes the consent
-    /// state of Analytics. `consent` takes `true`, `false` or the object that
-    /// `setConsent` of the SDK takes.
+    /// `window.__weaveFirebase` with the initialized `app` and two functions:
+    /// `token()` gives a promise of the App Check token, and `consent(granted)`
+    /// changes the consent state of Analytics. `consent` takes `true`, `false`
+    /// or the object that `setConsent` of the SDK takes.
     ///
     /// When the SDK version is not made of digits and `.`, the result is an
     /// empty view, and the reason goes to the standard error stream.
@@ -61,7 +61,7 @@ impl Firebase {
         let _ = write!(
             js,
             "const app=initializeApp({});\
-             const api={{token:()=>Promise.reject(new Error(\"App Check is off\")),consent:()=>{{}}}};\
+             const api={{app,token:()=>Promise.reject(new Error(\"App Check is off\")),consent:()=>{{}}}};\
              window.__weaveFirebase=api;",
             json(&self.config)
         );

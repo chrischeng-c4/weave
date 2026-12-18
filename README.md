@@ -361,7 +361,7 @@ The example app is [`examples/todos`](examples/todos): a list that works with Ja
 
 ## Firebase
 
-The crate `weave-firebase` adds Google Analytics and Firebase App Check to an app. The crate `weave` does not depend on it.
+The crate `weave-firebase` adds Google Analytics, Firebase App Check and server-side Firebase Auth ID token verification to an app. The crate `weave` does not depend on it.
 The example is [`examples/firebase`](examples/firebase).
 
 Add `weave-firebase` to the dependencies of the app, and `weave-firebase/ssr` to its feature `ssr`. Copy both from the `Cargo.toml` of the example.
@@ -406,6 +406,25 @@ let app = app().merge(app_check.protect(api));
 - `AppCheck::new` takes the project number, not the project ID.
 - The server gets the public keys of App Check from Google and keeps them for 6 hours.
 - `AppCheck::allow_apps` accepts only the app IDs that you name.
+
+**Firebase Auth on the server.** `FirebaseAuth` checks Firebase Auth ID tokens (`Authorization: Bearer <token>`) on axum routes:
+
+```rust
+use axum::{Extension, Router, routing::get};
+use weave_firebase::{FirebaseAuth, FirebaseAuthClaims};
+
+async fn me(Extension(claims): Extension<FirebaseAuthClaims>) -> String {
+    claims.uid
+}
+
+let auth = FirebaseAuth::new(project_id)?.allow_uids(["uid-alice"]);
+let api = Router::new().route("/api/me", get(me));
+let app = app().merge(auth.protect(api));
+```
+
+- A request with a missing or invalid token gets the status 401 with an empty body. A token whose UID is not in `allow_uids` gets 403 with an empty body. The reason goes to the standard error stream.
+- The server fetches Google's Firebase Auth JWKS and caches them (honoring `Cache-Control` `max-age` clamped to 300s..=21600s, defaulting to 1 hour).
+- `FirebaseAuth::emulator(true)` accepts unsigned `alg="none"` tokens from the Firebase Auth Emulator while still validating `aud`, `iss`, `sub`, `exp` and `allow_uids`. Do not enable it in production.
 
 **App Check in an island.**
 
@@ -459,7 +478,7 @@ The reasons are in [ADR 0003](docs/adr/0003-firebase-crate.md).
 - `weave upgrade` and `weave issue`
 - For SEO: routes for more than one language, a component for JSON-LD, share images that weave makes, one form of a URL (the `/` at the end, upper case), and a command that checks the pages.
 - For security: a nonce, a `Csp` value for one page, a limit for the time that a client takes to send a request, rate limits, and a check for the origin of the routes of `App::merge`.
-- In `weave-firebase`: replay protection for App Check tokens, App Check for pages, Firebase Auth, Firestore and Firebase Hosting.
+- In `weave-firebase`: replay protection for App Check tokens, App Check for pages, Firestore and Firebase Hosting.
 
 ## Documents
 

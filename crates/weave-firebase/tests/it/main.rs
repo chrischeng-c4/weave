@@ -52,6 +52,7 @@ fn script_imports_the_sdk_and_holds_the_config() {
         "\"measurementId\":\"G-TEST\"",
         "new ReCaptchaEnterpriseProvider(\"site-key\")",
         "isTokenAutoRefreshEnabled:true",
+        "const api={app,token:",
         "window.__weaveFirebase=api",
     ] {
         assert!(html.contains(part), "{part} is not in {html}");
