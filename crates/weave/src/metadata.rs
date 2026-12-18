@@ -37,6 +37,8 @@ pub struct Metadata {
     image: Option<String>,
     noindex: bool,
     nofollow: bool,
+    json_ld: Vec<String>,
+    verifications: Vec<(String, String)>,
 }
 
 impl Metadata {
@@ -51,6 +53,8 @@ impl Metadata {
             image: None,
             noindex: false,
             nofollow: false,
+            json_ld: Vec::new(),
+            verifications: Vec::new(),
         }
     }
 
@@ -102,6 +106,29 @@ impl Metadata {
     #[must_use]
     pub fn nofollow(mut self) -> Self {
         self.nofollow = true;
+        self
+    }
+
+    /// Adds a JSON-LD structured data block (`<script type="application/ld+json">`).
+    ///
+    /// `<` characters are escaped to `\u003c` so `</script>` injection is
+    /// impossible while preserving valid JSON. Multiple calls are emitted in order.
+    #[must_use]
+    pub fn json_ld(mut self, json: impl Into<String>) -> Self {
+        self.json_ld.push(json.into());
+        self
+    }
+
+    /// Adds a site verification meta tag (`<meta name="{name}" content="{token}">`).
+    ///
+    /// Empty or whitespace-only names or tokens are ignored.
+    #[must_use]
+    pub fn verification(mut self, name: impl Into<String>, token: impl Into<String>) -> Self {
+        let name = name.into();
+        let token = token.into();
+        if !name.trim().is_empty() && !token.trim().is_empty() {
+            self.verifications.push((name, token));
+        }
         self
     }
 
@@ -178,6 +205,23 @@ impl Metadata {
                     .attr("hreflang", language.clone());
                 head.push(link.attr("href", url).into());
             }
+        }
+        for (name, token) in &self.verifications {
+            head.push(
+                el("meta")
+                    .attr("name", name.clone())
+                    .attr("content", token.clone())
+                    .into(),
+            );
+        }
+        for json in &self.json_ld {
+            let escaped = json.replace('<', "\\u003c");
+            head.push(
+                el("script")
+                    .attr("type", "application/ld+json")
+                    .child(escaped)
+                    .into(),
+            );
         }
         head
     }

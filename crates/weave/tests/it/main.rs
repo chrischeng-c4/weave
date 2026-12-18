@@ -2784,3 +2784,104 @@ async fn a_post_form_with_two_islands_uses_one_loader_in_both_submission_modes()
         assert_eq!(body.contains("window.__weaveForms"), enhance);
     }
 }
+
+#[test]
+fn subpath_url_helpers_normalize_and_join_base_path() {
+    assert_eq!(weave::normalize_base_path(""), "");
+    assert_eq!(weave::normalize_base_path("/"), "");
+    assert_eq!(weave::normalize_base_path("///"), "");
+    assert_eq!(weave::normalize_base_path("tw/springs"), "/tw/springs");
+    assert_eq!(weave::normalize_base_path("/tw/springs/"), "/tw/springs");
+    assert_eq!(
+        weave::normalize_base_path("  /tw/springs/  "),
+        "/tw/springs"
+    );
+
+    assert_eq!(
+        weave::join_base_path("/tw/springs", "/guanziling"),
+        "/tw/springs/guanziling"
+    );
+    assert_eq!(
+        weave::join_base_path("/tw/springs/", "/guanziling"),
+        "/tw/springs/guanziling"
+    );
+    assert_eq!(weave::join_base_path("/tw/springs", "/"), "/tw/springs");
+    assert_eq!(weave::join_base_path("/tw/springs/", "/"), "/tw/springs");
+    assert_eq!(weave::join_base_path("/tw/springs", ""), "/tw/springs");
+    assert_eq!(weave::join_base_path("", "/"), "/");
+    assert_eq!(weave::join_base_path("", ""), "");
+    assert_eq!(weave::join_base_path("", "/guanziling"), "/guanziling");
+    assert_eq!(
+        weave::join_base_path("/tw/springs", "/guanziling?lang=en#map"),
+        "/tw/springs/guanziling?lang=en#map"
+    );
+    assert_eq!(
+        weave::join_base_path("/tw/springs", "https://example.com/a"),
+        "https://example.com/a"
+    );
+    assert_eq!(
+        weave::join_base_path("/tw/springs", "//other.example/x"),
+        "//other.example/x"
+    );
+    assert_eq!(weave::join_base_path("/tw/springs", "#section"), "#section");
+    assert_eq!(weave::join_base_path("/tw/springs", "?tab=1"), "?tab=1");
+}
+
+#[tokio::test]
+async fn metadata_json_ld_emits_escaped_scripts_in_order() {
+    async fn page(_request: PageRequest) -> PageResult {
+        PageResult::from(view! { <p>"Springs"</p> }).meta(
+            Metadata::new("Guanziling")
+                .json_ld(r#"{"@context":"https://schema.org","@type":"WebSite","name":"First"}"#)
+                .json_ld(
+                    r#"{"@context":"https://schema.org","@type":"Article","name":"</script><script>alert(1)</script>"}"#,
+                ),
+        )
+    }
+    let app = App::new().layout(document).route("/", page);
+    let (status, body) = get_from(app, "/").await;
+    assert_eq!(status, StatusCode::OK);
+
+    let first = r#"<script type="application/ld+json">{"@context":"https://schema.org","@type":"WebSite","name":"First"}</script>"#;
+    let second = r#"<script type="application/ld+json">{"@context":"https://schema.org","@type":"Article","name":"\u003c/script>\u003cscript>alert(1)\u003c/script>"}</script>"#;
+
+    let first_pos = body.find(first).expect("first JSON-LD script missing");
+    let second_pos = body.find(second).expect("second JSON-LD script missing");
+    assert!(
+        first_pos < second_pos,
+        "JSON-LD scripts out of order: {body}"
+    );
+    assert!(
+        !body.contains("<script>alert(1)</script>"),
+        "raw </script> injection must be escaped: {body}"
+    );
+}
+
+#[tokio::test]
+async fn metadata_verification_emits_non_empty_tokens_and_ignores_blank() {
+    async fn page(_request: PageRequest) -> PageResult {
+        PageResult::from(view! { <p>"Verify"</p> }).meta(
+            Metadata::new("Home")
+                .verification("google-site-verification", "google-token-123")
+                .verification("msvalidate.01", "bing-token-456")
+                .verification("empty-token", "")
+                .verification("whitespace-token", "   \t\n  ")
+                .verification("   ", "ignored-empty-name"),
+        )
+    }
+    let app = App::new().layout(document).route("/", page);
+    let (status, body) = get_from(app, "/").await;
+    assert_eq!(status, StatusCode::OK);
+
+    assert!(
+        body.contains(r#"<meta name="google-site-verification" content="google-token-123">"#),
+        "{body}"
+    );
+    assert!(
+        body.contains(r#"<meta name="msvalidate.01" content="bing-token-456">"#),
+        "{body}"
+    );
+    assert!(!body.contains("empty-token"), "{body}");
+    assert!(!body.contains("whitespace-token"), "{body}");
+    assert!(!body.contains("ignored-empty-name"), "{body}");
+}

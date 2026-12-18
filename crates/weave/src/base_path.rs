@@ -6,7 +6,8 @@
 ///
 /// Panics if `raw` contains characters that cannot safely appear in an HTML
 /// attribute, JavaScript string literal, or HTTP `Location` path.
-pub(crate) fn normalize(raw: &str) -> String {
+#[must_use]
+pub fn normalize_base_path(raw: &str) -> String {
     let trimmed = raw.trim().trim_matches('/');
     if trimmed.is_empty() {
         return String::new();
@@ -25,10 +26,42 @@ pub(crate) fn normalize(raw: &str) -> String {
     }
 }
 
+/// Normalizes a configured base path to either `""` or `"/prefix"` (no trailing slash).
+#[cfg_attr(not(feature = "ssr"), allow(dead_code))]
+pub(crate) fn normalize(raw: &str) -> String {
+    normalize_base_path(raw)
+}
+
+/// Joins a base path with an app-relative path for links and navigation.
+///
+/// `base_path` is normalized with [`normalize_base_path`]. When `base_path` is
+/// non-empty, `"/"` and `""` resolve to the base path without a trailing slash
+/// (for example `"/tw/springs"`), and paths starting with a single `/` are
+/// prefixed with it (`"/tw/springs/guanziling"`).
+///
+/// External URLs (`https://...`), protocol-relative URLs (`//host/...`),
+/// fragments (`#section`), and query-only strings (`?tab=1`) are returned
+/// unchanged.
+#[must_use]
+pub fn join_base_path(base_path: &str, path: &str) -> String {
+    let base = normalize_base_path(base_path);
+    if base.is_empty() {
+        return path.to_owned();
+    }
+    if path.is_empty() || path == "/" {
+        return base;
+    }
+    if !path.starts_with('/') || path.starts_with("//") {
+        return path.to_owned();
+    }
+    format!("{base}{path}")
+}
+
 /// Prepends a normalized `base_path` (`""` or `"/prefix"`) to an app-relative path.
 ///
 /// Paths that do not start with a single `/` (such as `https://...`, `//host/...`,
 /// `#anchor`, or `?query`) are returned unchanged.
+#[cfg_attr(not(feature = "ssr"), allow(dead_code))]
 pub(crate) fn join(base_path: &str, path: &str) -> String {
     if base_path.is_empty() || !path.starts_with('/') || path.starts_with("//") {
         return path.to_owned();

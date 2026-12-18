@@ -11,7 +11,6 @@ mod app;
 mod app_macro;
 #[cfg(feature = "ssr")]
 mod assets;
-#[cfg(feature = "ssr")]
 mod base_path;
 #[cfg(feature = "ssr")]
 mod cookie;
@@ -45,6 +44,7 @@ mod url;
 
 #[cfg(feature = "ssr")]
 pub use app::App;
+pub use base_path::{join_base_path, normalize_base_path};
 #[cfg(feature = "ssr")]
 pub use cookie::{Cookie, SameSite};
 #[cfg(feature = "ssr")]
