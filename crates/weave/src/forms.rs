@@ -7,7 +7,7 @@
 //! without a full page reload.
 //!
 //! While a post is on its way, the form has `aria-busy`. When the server
-//! cannot be reached or answers with another status than 2xx or 422, nothing is
+//! cannot be reached, gives no answer within 60 seconds, or answers with another status than 2xx or 422, nothing is
 //! swapped and the form gets `data-weave-error` and the event `weave:error`.
 //! After a swap the script moves the focus. ADR 0011 gives the rules.
 //!
@@ -52,6 +52,9 @@ pub(crate) const SCRIPT: &str = concat!(
     "f.setAttribute(\"aria-busy\",\"true\");",
     "b&&b.setAttribute(\"aria-disabled\",\"true\");",
     "let res,html;",
+    // A hanging connection would block every enhanced form of the page. The
+    // limit covers the reading of the answer too.
+    "const c=new AbortController(),t=setTimeout(()=>c.abort(),60000);",
     // Only the exchange with the server is in this `try`: an error of the
     // page after it must not look like a lost connection.
     "try{",
@@ -60,7 +63,8 @@ pub(crate) const SCRIPT: &str = concat!(
     "headers:{\"content-type\":\"application/x-www-form-urlencoded;charset=UTF-8\",\"accept\":\"text/html\"},",
     "body:body.toString(),",
     "credentials:\"same-origin\",",
-    "redirect:\"follow\"",
+    "redirect:\"follow\",",
+    "signal:c.signal",
     "});",
     "if(!res.ok&&res.status!==422){",
     "if(res.redirected)location.assign(res.url);else fail(res.status);",
@@ -69,7 +73,7 @@ pub(crate) const SCRIPT: &str = concat!(
     "const ct=(res.headers.get(\"content-type\")||\"\").toLowerCase();",
     "if(!ct.includes(\"text/html\")){location.assign(res.url||url.href);return;}",
     "html=await res.text();",
-    "}catch{fail(0);return;}",
+    "}catch{fail(0);return;}finally{clearTimeout(t);}",
     "const doc=new DOMParser().parseFromString(html,\"text/html\");",
     "if(doc.title)document.title=doc.title;",
     "let same=true;",

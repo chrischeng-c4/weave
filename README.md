@@ -361,14 +361,14 @@ This replaces a CSRF token. The limits are in [ADR 0006](docs/adr/0006-forms-and
 
 The example app is [`examples/todos`](examples/todos): a list that works with JavaScript off, updates without a full page load when JavaScript is on (`App::enhance_forms`), and defines `#[server]` functions called from islands over `POST /_weave/fn/<name>` with JSON and origin checks.
 
-**Sending, errors and focus.** While a post is on its way, the form has `aria-busy="true"` and the pressed button `aria-disabled="true"`. When the server cannot be reached, or answers with another status than 2xx or 422, the typed text stays, the form gets `data-weave-error` (`network` or the status) and fires `weave:error`, and you can send it again. After an update, the focus goes to the first `aria-invalid="true"` field, else to the form, or to the heading of another page. A message needs only CSS:
+**Sending, errors and focus.** While a post is on its way, the form has `aria-busy="true"` and the pressed button `aria-disabled="true"`. When the server cannot be reached, gives no answer within 60 seconds, or answers with another status than 2xx or 422, the typed text stays, the form gets `data-weave-error` (`network` or the status) and fires `weave:error`, and you can send it again. The body of such an answer is not shown, so style `form[data-weave-error]`, or the user sees no message. After an update, the focus goes to the first `aria-invalid="true"` field, else to the first field of the form, or to the heading of another page. A message needs only CSS:
 
 ```css
 form .offline { display: none; }
 form[data-weave-error] .offline { display: block; }
 ```
 
-A form whose action redirects to another origin needs `data-weave-reload`: `fetch` cannot follow it.
+A form whose action redirects to another origin needs `data-weave-reload`: `fetch` cannot follow it. So does a form whose action can take longer than 60 seconds.
 
 **Opt out of the form script.** A form with `data-weave-reload` posts with a full page load, and the page gets no form script when none of its `<form method="post">` elements is enhanced. To turn it off for the whole app, call `App::enhance_forms(false)`. A page does not have its own switch: give each of its POST forms `data-weave-reload`.
 

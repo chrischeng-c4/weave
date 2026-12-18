@@ -1,6 +1,9 @@
 //! The form script against pages that the example does not have. Run it with:
 //! `cargo test -p todos --test forms -- --include-ignored`
 
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+
 use weave::{App, PageRequest, PageResult, View, view};
 use weave_browser_test::{Page, PostRule, TestServer};
 
@@ -43,7 +46,20 @@ async fn redirect_to_broken(_: PageRequest) -> PageResult {
 }
 
 async fn start(path: &str) -> (TestServer, Page) {
+    let posts = Arc::new(AtomicUsize::new(0));
     let app = App::new()
+        // The test of the time limit needs a server that never answers.
+        .timeout(None)
+        .route("/hangs", |_: PageRequest| async { page("Hangs", "/hangs") })
+        .action("/hangs", move |_: PageRequest| {
+            let first = posts.fetch_add(1, Ordering::SeqCst) == 0;
+            async move {
+                if first {
+                    std::future::pending::<()>().await;
+                }
+                PageResult::from(page("Answered", "/hangs"))
+            }
+        })
         .route("/", |_: PageRequest| async { page("Start", "/") })
         .action("/", redirect_to_other)
         .route("/same", |_: PageRequest| async { page("Same", "/same") })
@@ -209,4 +225,36 @@ async fn the_focus_stays_where_the_user_moved_it_outside_the_region() {
         "document.activeElement.name === 'side'",
     )
     .await;
+}
+
+#[tokio::test]
+#[ignore = "needs Chromium"]
+async fn a_post_without_an_answer_is_aborted_and_can_be_sent_again() {
+    let (_server, page) = start("/hangs").await;
+    // The limit of 60 seconds becomes a short one. Other timers stay.
+    page.eval(
+        "const real = window.setTimeout; \
+         window.setTimeout = (run, ms, ...rest) => real(run, ms === 60000 ? 300 : ms, ...rest); \
+         document.addEventListener('weave:error', e => { window.__failed = [e.target.id, e.detail.status].join() })",
+    )
+    .await;
+    page.type_into(FIELD, "kept").await;
+    page.click(SEND).await;
+    page.wait_for(
+        "the error state",
+        "document.querySelector('#form').getAttribute('data-weave-error') === 'network'",
+    )
+    .await;
+    page.expect(
+        "the event, the text and no sending state",
+        "window.__failed === 'form,0' && document.querySelector('#form input').value === 'kept' \
+         && !document.querySelector('[aria-busy], [aria-disabled]')",
+    )
+    .await;
+    page.ensure(page.posts().len() == 1, "no post by itself")
+        .await;
+
+    page.click(SEND).await;
+    heading(&page, "Answered").await;
+    page.ensure(page.posts().len() == 2, "a second post").await;
 }

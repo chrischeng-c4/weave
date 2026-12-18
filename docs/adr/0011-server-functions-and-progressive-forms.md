@@ -42,6 +42,8 @@ Two gaps remained:
 11. **Sending state.** While a post is on its way, the script sets `aria-busy="true"` on the form and `aria-disabled="true"` on the pressed submit button. It does not set `disabled`, which would take the focus away. A second submit in that time is ignored.
 12. **What is swapped.** A 2xx or 422 HTML answer is swapped in. A followed redirect that ends with another status is opened as a page, because the post already succeeded. A 2xx answer that is not HTML is opened as a page, as before.
 13. **Error state.** When the server cannot be reached, or the answer has another status, nothing is swapped, so the typed text stays. The script sets `data-weave-error` on the form (`network` or the status number) and fires `weave:error` on it. The event bubbles and has `detail.status` (0 for `network`). The attribute is removed when the next post starts. The script never posts again by itself. An app can show a message with CSS alone, so it needs no script and no change of its policy.
+
+    A post that has no complete answer after 60 seconds is aborted with an `AbortController` and ends in the same state, with `network` (amended 2026-12-18, [issue 48](https://github.com/faberline/weave/issues/48)). Without a limit, a connection that hangs blocks every enhanced form of the page. The limit is longer than two times `App::timeout` (30 s), because a followed redirect has a second server deadline. It has no setting.
 14. **Focus.** After a swap the focus goes to the first element of the new region with `aria-invalid="true"` or `autofocus`. Without one, unless a redirect led to another path, it goes to the first field of the form at the same position as the submitted one. Otherwise it goes to the `<h1>` of the new region, or to the region, which get `tabindex="-1"`. The focus does not move when the user moved it outside the replaced region, or when the form is outside it.
 
 ## Alternatives
@@ -56,6 +58,8 @@ Two gaps remained:
 - Swapping `<main>` replaces DOM nodes inside `<main>` on form submission. An island inside `<main>` starts again after a swap. Place an island outside `<main>` when its state must stay.
 - A `<main>` inside an island is not supported: the script would replace DOM that the island owns.
 - `fetch` cannot follow a redirect to another origin (`PageResult::ExternalRedirect`): the form shows the error state although the action ran. Give such a form `data-weave-reload`.
-- A `network` error does not say whether the server ran the action. A second send can do it twice.
+- A `network` error does not say whether the server ran the action. A second send can do it twice. This is also true after the 60 second limit.
+- An action that can take longer than 60 seconds needs `data-weave-reload` on its form.
+- The body of an answer that is not 2xx and not 422 is not shown, for example the 403 of the origin check or a 500 page. The app styles `form[data-weave-error]`; without that style, the user sees no message.
 - The script is limited to 3.5 KB before compression, and a test holds that limit. The first plan asked for 2 KB. The script passed that without a test, and the error state and focus do not fit in it.
 - Browser tests in `examples/todos/tests/` verify the JS-off path and the enhanced path under CSP.

@@ -132,7 +132,7 @@ Without `WEAVE_DEV_BUILD` none of this is in the response. The page then has onl
 The form script marks the form, and the app styles the marks:
 
 - While a post is on its way: `aria-busy="true"` on the form, `aria-disabled="true"` on the pressed button.
-- When the server cannot be reached or answers with another status than 2xx or 422: `data-weave-error` on the form (`network` or the status), and a `weave:error` event. Nothing is swapped.
+- When the server cannot be reached, gives no answer within 60 seconds, or answers with another status than 2xx or 422: `data-weave-error` on the form (`network` or the status), and a `weave:error` event. Nothing is swapped.
 
 After a swap the script moves the focus. [ADR 0011](adr/0011-server-functions-and-progressive-forms.md) gives the rules.
 
