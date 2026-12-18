@@ -2,7 +2,7 @@
 //! and `Page` using a local in-process mock CDP WebSocket server.
 
 use std::os::unix::fs::PermissionsExt as _;
-use std::path::PathBuf;
+use std::process::Command;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -22,6 +22,7 @@ struct MockState {
     commands: Vec<(String, Value)>,
     marked: bool,
     fail_next_eval: bool,
+    move_once: bool,
     missing_click: bool,
     nav_error: Option<String>,
     return_cdp_error_for: Option<String>,
@@ -141,6 +142,8 @@ fn handle_method(method: &str, params: &Value, st: &mut MockState) -> Value {
                 if st.missing_click {
                     st.missing_click = false;
                     json!({ "result": { "value": Value::Null } })
+                } else if std::mem::take(&mut st.move_once) {
+                    json!({ "result": { "value": [4.0, 2.0] } })
                 } else {
                     json!({ "result": { "value": [42.0, 24.0] } })
                 }
@@ -156,19 +159,6 @@ fn handle_method(method: &str, params: &Value, st: &mut MockState) -> Value {
         }
         _ => json!({}),
     }
-}
-
-fn write_fake_chromium_script(name: &str, ws_url: &str) -> PathBuf {
-    let path = std::env::temp_dir().join(format!(
-        "weave-fake-chromium-{name}-{}.sh",
-        std::process::id()
-    ));
-    let script = format!(
-        "#!/bin/sh\necho 'starting mock chromium' >&2\necho 'DevTools listening on {ws_url}' >&2\nexec sleep 60\n"
-    );
-    std::fs::write(&path, script).unwrap();
-    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
-    path
 }
 
 #[tokio::test]
@@ -197,15 +187,44 @@ async fn test_server_serves_routes_and_stops_on_drop() {
 
 #[tokio::test]
 async fn full_page_and_devtools_lifecycle_against_mock_cdp() {
-    let cdp = MockCdp::start().await;
-    let script = write_fake_chromium_script("full", &cdp.ws_url);
-    // SAFETY: this test binary runs a single test mutating `WEAVE_CHROMIUM`.
-    unsafe {
-        std::env::set_var("WEAVE_CHROMIUM", &script);
+    // The browser path belongs to this test. Never change the process environment
+    // while another test or the WebSocket reader could be using it.
+    const CHILD: &str = "WEAVE_CDP_MOCK_CHILD";
+    if std::env::var_os(CHILD).is_none() {
+        let dir = std::env::temp_dir().join(format!("weave-cdp-{}", std::process::id()));
+        std::fs::create_dir(&dir).unwrap();
+        let script = dir.join("chromium");
+        std::fs::write(
+            &script,
+            r#"#!/bin/sh
+echo 'starting mock chromium' >&2
+echo "DevTools listening on $(cat ws-url)" >&2
+echo 'other browser output' >&2
+exec sleep 60
+"#,
+        )
+        .unwrap();
+        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let out = Command::new(std::env::current_exe().unwrap())
+            .current_dir(&dir)
+            .env(CHILD, "1")
+            .env("WEAVE_CHROMIUM", &script)
+            .args([
+                "--exact",
+                "full_page_and_devtools_lifecycle_against_mock_cdp",
+            ])
+            .output()
+            .unwrap();
+        std::fs::remove_dir_all(dir).unwrap();
+        assert!(out.status.success(), "{out:?}");
+        assert!(String::from_utf8_lossy(&out.stdout).contains("1 passed"));
+        return;
     }
 
+    let cdp = MockCdp::start().await;
+    std::fs::write("ws-url", &cdp.ws_url).unwrap();
     let mut page = Page::open().await;
-    page.timeout = Duration::from_millis(60);
+    page.set_viewport(780, 450).await;
 
     // Navigation, reload, mark_window, disable_javascript.
     page.disable_javascript().await;
@@ -216,7 +235,26 @@ async fn full_page_and_devtools_lifecycle_against_mock_cdp() {
     page.reload().await;
 
     // Click, press, type_into, eval, wait_for, expect, ensure.
+    cdp.state.lock().unwrap().move_once = true;
     page.click("#submit").await;
+    {
+        let st = cdp.state.lock().unwrap();
+        assert!(st.commands.iter().any(|(k,v)| k == "Emulation.setDeviceMetricsOverride"
+            && v == &json!({"width":780,"height":450,"deviceScaleFactor":1,"mobile":false})));
+        let clicks = st
+            .commands
+            .iter()
+            .filter(|(k, _)| k == "Input.dispatchMouseEvent")
+            .map(|(_, v)| (&v["type"], &v["x"], &v["y"]))
+            .collect::<Vec<_>>();
+        assert_eq!(clicks.len(), 2);
+        assert_eq!(clicks[0].0, "mousePressed");
+        assert_eq!(clicks[1].0, "mouseReleased");
+        for (_, x, y) in clicks {
+            assert_eq!((x.as_f64(), y.as_f64()), (Some(42.), Some(24.)));
+        }
+    }
+    page.timeout = Duration::from_millis(60);
     page.press("Enter").await;
     page.type_into("#name", "weave").await;
     assert_eq!(page.eval("1 + 1").await, json!("ok"));
@@ -231,6 +269,14 @@ async fn full_page_and_devtools_lifecycle_against_mock_cdp() {
     cdp.push_event(json!({
         "method": "Network.responseReceived",
         "params": { "type": "Document", "response": { "status": 200 } }
+    }));
+    cdp.push_event(json!({
+        "method": "Network.responseReceived",
+        "params": { "type": "Image", "response": { "status": 404 } }
+    }));
+    cdp.push_event(json!({
+        "method": "Audits.issueAdded",
+        "params": { "issue": { "code": "CookieIssue" } }
     }));
     cdp.push_event(json!({
         "method": "Runtime.consoleAPICalled",
@@ -304,6 +350,7 @@ async fn full_page_and_devtools_lifecycle_against_mock_cdp() {
         }
     }));
 
+    page.wait_for_posts(1).await;
     page.on_post(PostRule::Hold);
     cdp.push_event(json!({
         "method": "Fetch.requestPaused",
@@ -315,6 +362,7 @@ async fn full_page_and_devtools_lifecycle_against_mock_cdp() {
         }
     }));
 
+    page.wait_for_posts(2).await;
     page.on_post(PostRule::Fail);
     cdp.push_event(json!({
         "method": "Fetch.requestPaused",
@@ -326,6 +374,7 @@ async fn full_page_and_devtools_lifecycle_against_mock_cdp() {
         }
     }));
 
+    page.wait_for_posts(3).await;
     page.on_post(PostRule::Answer {
         status: 500,
         body: "<p>oops</p>".to_owned(),
@@ -356,27 +405,41 @@ async fn full_page_and_devtools_lifecycle_against_mock_cdp() {
 
     let desc = page.describe().await;
     assert!(desc.contains("status: Some(200)"), "{desc}");
+    let commands = cdp.state.lock().unwrap().commands.clone();
+    for (request, expected) in [
+        ("req-get", "Fetch.continueRequest"),
+        ("req-post-send", "Fetch.continueRequest"),
+        ("req-post-hold", "Fetch.continueRequest"),
+        ("req-post-fail", "Fetch.failRequest"),
+        ("req-post-answer", "Fetch.fulfillRequest"),
+    ] {
+        let matches = commands
+            .iter()
+            .filter(|(_, p)| p["requestId"] == request)
+            .map(|(method, _)| method.as_str())
+            .collect::<Vec<_>>();
+        assert_eq!(matches, [expected], "{request}");
+    }
 
-    // Exercise panic/error paths in spawned tasks so we cover every failure formatter!
-    let err_task = tokio::spawn({
-        let cdp_state = Arc::clone(&cdp.state);
-        async move {
-            let mut p = Page::open().await;
-            p.timeout = Duration::from_millis(30);
-            cdp_state.lock().unwrap().fail_next_eval = true;
-            p.eval("boom()").await;
-        }
-    });
-    // Wait: MockCdp accepts one connection; instead test failure paths directly on `page`
-    // via a second MockCdp or dedicated helper below.
-    err_task.abort();
+    cdp.state.lock().unwrap().fail_next_eval = true;
+    assert!(
+        page.describe()
+            .await
+            .contains("the page cannot be read: ReferenceError: boom")
+    );
+    cdp.task.abort();
+    let desc = tokio::time::timeout(Duration::from_secs(2), page.describe())
+        .await
+        .unwrap();
+    assert!(desc.contains("the DevTools socket closed"), "{desc}");
 
     // Test failure paths using catch-panic via spawned task on fresh MockCdp instances:
     drop(page);
     drop(cdp);
-    let _ = std::fs::remove_file(&script);
-
     for case in [
+        "Target.getTargets",
+        "Target.attachToTarget",
+        "click_timeout",
         "eval_exception",
         "missing_click",
         "nav_error",
@@ -388,15 +451,19 @@ async fn full_page_and_devtools_lifecycle_against_mock_cdp() {
         "wait_for_violation_timeout",
     ] {
         let cdp = MockCdp::start().await;
-        let script = write_fake_chromium_script(case, &cdp.ws_url);
-        unsafe {
-            std::env::set_var("WEAVE_CHROMIUM", &script);
+        std::fs::write("ws-url", &cdp.ws_url).unwrap();
+        if case.starts_with("Target.") {
+            cdp.state.lock().unwrap().return_cdp_error_for = Some(case.to_owned());
         }
         let state = Arc::clone(&cdp.state);
         let handle = tokio::spawn(async move {
             let mut p = Page::open().await;
             p.timeout = Duration::from_millis(25);
             match case {
+                "click_timeout" => {
+                    p.timeout = Duration::ZERO;
+                    p.click("#moving").await;
+                }
                 "eval_exception" => {
                     state.lock().unwrap().fail_next_eval = true;
                     let _ = p.eval("bad()").await;
@@ -422,9 +489,67 @@ async fn full_page_and_devtools_lifecycle_against_mock_cdp() {
                 _ => unreachable!(),
             }
         });
-        let joined = handle.await;
-        assert!(joined.is_err(), "case {case} should have panicked");
+        let failure = handle
+            .await
+            .expect_err("the simulated failure must reach the caller");
+        let payload = failure.into_panic();
+        let message = payload
+            .downcast_ref::<String>()
+            .map(String::as_str)
+            .or_else(|| payload.downcast_ref::<&str>().copied())
+            .unwrap();
+        let expected = match case {
+            "eval_exception" => "ReferenceError: boom",
+            "missing_click" | "click_timeout" => "no stable target",
+            "nav_error" => "net::ERR_FAILED",
+            "cdp_error" => "Emulation.setScriptExecutionDisabled",
+            "expect_false" => "expected false",
+            "ensure_false" => "expected nope",
+            "wait_for_timeout" => "waited for never",
+            "wait_for_posts_timeout" => "waited for 1 posts",
+            "wait_for_violation_timeout" => "violation",
+            method => method,
+        };
+        assert!(message.contains(expected), "{case}: {message}");
         drop(cdp);
-        let _ = std::fs::remove_file(&script);
     }
+}
+
+#[tokio::test]
+async fn failed_browser_launch_leaves_no_temporary_profile() {
+    const CHILD: &str = "WEAVE_FAILED_LAUNCH_CHILD";
+    if std::env::var_os(CHILD).is_some() {
+        let _page = Page::open().await;
+        panic!("a missing or non-executable program started");
+    }
+
+    let dir = std::env::temp_dir().join(format!("weave-launch-{}", std::process::id()));
+    std::fs::create_dir(&dir).unwrap();
+    let program = dir.join("browser");
+    let profiles = dir.join("profiles");
+    std::fs::create_dir(&profiles).unwrap();
+    for message in ["there is no such file", "cannot start"] {
+        if message == "cannot start" {
+            std::fs::write(&program, b"not executable").unwrap();
+            std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o600)).unwrap();
+        }
+        let result = Command::new(std::env::current_exe().unwrap())
+            .env(CHILD, "1")
+            .env("WEAVE_CHROMIUM", &program)
+            .env("TMPDIR", &profiles)
+            .args([
+                "--exact",
+                "failed_browser_launch_leaves_no_temporary_profile",
+            ])
+            .output()
+            .unwrap();
+        assert!(!result.status.success());
+        assert!(
+            String::from_utf8_lossy(&result.stdout).contains(message),
+            "{result:?}"
+        );
+    }
+    let leftover = std::fs::read_dir(&profiles).unwrap().count();
+    std::fs::remove_dir_all(dir).unwrap();
+    assert_eq!(leftover, 0, "a failed launch leaked a browser profile");
 }

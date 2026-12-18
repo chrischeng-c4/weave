@@ -311,3 +311,33 @@ fn decide(params: &Value, session: &str, record: &mut Record) -> Option<Command>
         answer: None,
     })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test(start_paused = true)]
+    async fn an_unanswered_command_times_out_and_discards_its_late_reply() {
+        let (commands, mut receiver) = mpsc::unbounded_channel();
+        let tools = DevTools {
+            commands,
+            record: Arc::default(),
+        };
+        let start = tokio::time::Instant::now();
+        let error = tools
+            .call(Some("page"), "Runtime.evaluate", json!({}))
+            .await
+            .unwrap_err();
+        assert_eq!(error, "Runtime.evaluate: no answer from Chromium");
+        assert!(start.elapsed() >= Duration::from_secs(20));
+        let late = receiver.try_recv().unwrap();
+        assert_eq!(late.session.as_deref(), Some("page"));
+        assert!(late.answer.unwrap().send(json!({"result": 1})).is_err());
+        drop(receiver);
+        let error = tools
+            .call(None, "Page.enable", json!({}))
+            .await
+            .unwrap_err();
+        assert_eq!(error, "Page.enable: the DevTools socket closed");
+    }
+}

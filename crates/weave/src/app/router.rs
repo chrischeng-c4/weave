@@ -1,0 +1,203 @@
+//! Assemble HTTP routes, fallbacks and outer middleware in host order.
+
+use axum::Router;
+use axum::extract::{Query, RawPathParams, Request};
+use axum::http::{HeaderMap, HeaderName, HeaderValue, Method, Uri};
+use axum::middleware::map_response;
+use axum::response::Response;
+use axum::routing::{get, post};
+use std::collections::HashMap;
+use std::sync::Arc;
+use tower_http::compression::CompressionLayer;
+
+use super::request::{accept, page_request, params_of, respond_server_fn};
+use super::response::{not_found, respond};
+use super::{App, Layout, Route, Shared, deadline};
+use crate::server_fn::ServerFnRoute;
+use crate::{assets, dev};
+
+impl App {
+    /// Builds the axum router: one route for each page, the routes of
+    /// [`App::merge`], `/sitemap.xml` and `/robots.txt` of [`App::site`],
+    /// `/_weave/` for the browser package, then the static files, then the 404
+    /// page. The compression and the security headers wrap all of them.
+    pub fn into_router(self) -> Router {
+        let hidden = self.site.as_ref().is_some_and(|site| !site.indexable);
+        let files = self.site.as_ref().map(|site| {
+            let pages = self.routes.iter().map(|route| &route.path);
+            let pages = pages.filter(|path| !path.contains('{')).cloned().collect();
+            site.router(pages, self.timeout, &self.base_path)
+        });
+        let security = Arc::new(self.security);
+        let shared = Arc::new(Shared {
+            layout: self.layout,
+            not_found: self.not_found,
+            error: self.error,
+            package: self.package,
+            islands: self.islands,
+            public_dir: self.public_dir,
+            base_path: self.base_path.clone(),
+            enhance_forms: self.enhance_forms,
+            dev: self.dev.clone(),
+            site: self.site,
+            security: Arc::clone(&security),
+            timeout: self.timeout,
+            state: Arc::new(self.state),
+            body_limit: self.body_limit,
+        });
+        let mut router = Router::new();
+        if let Some(build) = self.dev {
+            router = router.route(dev::EVENTS, get(move || async move { dev::events(&build) }));
+        }
+        for ServerFnRoute { path, handler } in self.server_fns {
+            let shared = Arc::clone(&shared);
+            router = router.route(
+                path,
+                post(
+                    move |Query(query): Query<HashMap<String, String>>,
+                          uri: Uri,
+                          headers: HeaderMap,
+                          request: Request| {
+                        let (handler, shared) = (Arc::clone(&handler), Arc::clone(&shared));
+                        async move {
+                            respond_server_fn(&handler, &shared, &uri, query, headers, request)
+                                .await
+                        }
+                    },
+                ),
+            );
+        }
+        for Route {
+            path,
+            handler,
+            action,
+            layouts,
+        } in self.routes
+        {
+            let layouts: Arc<[Layout]> = layouts
+                .unwrap_or_else(|| self.layout.into_iter().collect())
+                .into();
+            let mut route = get({
+                let (handler, layouts, shared) =
+                    (handler, Arc::clone(&layouts), Arc::clone(&shared));
+                move |params: RawPathParams,
+                      Query(query): Query<HashMap<String, String>>,
+                      uri: Uri,
+                      headers: HeaderMap,
+                      request: Request| {
+                    let request = page_request(
+                        &uri,
+                        params_of(&params),
+                        query,
+                        headers,
+                        &shared,
+                        request.into_parts().0.extensions,
+                        Vec::new(),
+                    );
+                    let (handler, layouts, shared) = (
+                        Arc::clone(&handler),
+                        Arc::clone(&layouts),
+                        Arc::clone(&shared),
+                    );
+                    async move {
+                        let deadline = deadline(shared.timeout);
+                        respond(&handler, request, &layouts, &shared, deadline, false).await
+                    }
+                }
+            });
+            if let Some(action) = action {
+                let (layouts, shared) = (Arc::clone(&layouts), Arc::clone(&shared));
+                route = route.post(
+                    move |params: RawPathParams,
+                          Query(query): Query<HashMap<String, String>>,
+                          uri: Uri,
+                          headers: HeaderMap,
+                          request: Request| {
+                        let params = params_of(&params);
+                        let (action, layouts, shared) = (
+                            Arc::clone(&action),
+                            Arc::clone(&layouts),
+                            Arc::clone(&shared),
+                        );
+                        async move {
+                            let deadline = deadline(shared.timeout);
+                            let (extensions, form) =
+                                match accept(&shared, &uri, &headers, request, deadline).await {
+                                    Ok(post) => post,
+                                    Err(refusal) => return *refusal,
+                                };
+                            let request = page_request(
+                                &uri, params, query, headers, &shared, extensions, form,
+                            );
+                            respond(&action, request, &layouts, &shared, deadline, true).await
+                        }
+                    },
+                );
+            }
+            router = router.route(&path, route);
+        }
+        if let Some(extra) = self.extra {
+            router = router.merge(extra);
+        }
+        if let Some(files) = files {
+            router = router.merge(files);
+        }
+        let mut router = router.merge(assets::router(self.package_dir)).fallback(
+            move |method: Method,
+                  Query(query): Query<HashMap<String, String>>,
+                  uri: Uri,
+                  headers: HeaderMap,
+                  request: Request| {
+                let shared = Arc::clone(&shared);
+                async move {
+                    if (method == Method::GET || method == Method::HEAD)
+                        && let Some(file) =
+                            assets::public_file(&shared.public_dir, uri.path(), &headers).await
+                    {
+                        return file;
+                    }
+                    let request = page_request(
+                        &uri,
+                        HashMap::new(),
+                        query,
+                        headers,
+                        &shared,
+                        request.into_parts().0.extensions,
+                        Vec::new(),
+                    );
+                    not_found(request, &shared, deadline(shared.timeout)).await
+                }
+            },
+        );
+        for wrap in self.middleware {
+            router = wrap(router);
+        }
+        if self.nest_base_path && !self.base_path.is_empty() {
+            router = Router::new().nest_service(&self.base_path, router);
+        }
+        if hidden {
+            router = router.layer(map_response(noindex));
+        }
+        router = router.layer(map_response(move |mut response: Response| {
+            let security = Arc::clone(&security);
+            async move {
+                security.apply(response.headers_mut());
+                response
+            }
+        }));
+        if self.compression {
+            router.layer(CompressionLayer::new())
+        } else {
+            router
+        }
+    }
+}
+
+/// For a site that is not indexable: see [`crate::Site::indexable`].
+async fn noindex(mut response: Response) -> Response {
+    response.headers_mut().insert(
+        HeaderName::from_static("x-robots-tag"),
+        HeaderValue::from_static("noindex, nofollow"),
+    );
+    response
+}

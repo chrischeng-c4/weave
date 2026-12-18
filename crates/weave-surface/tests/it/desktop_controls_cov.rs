@@ -20,6 +20,36 @@ fn key(k: Key) -> KeyPress {
 }
 
 #[test]
+fn modified_navigation_keys_leave_the_search_selection_alone() {
+    let _scope = scope(|| {
+        let search = SearchState::new();
+        search.open();
+        search.set_selected(Some(1));
+        for modifiers in [
+            Modifiers {
+                shift: true,
+                ..Default::default()
+            },
+            Modifiers {
+                alt: true,
+                ..Default::default()
+            },
+            Modifiers {
+                meta: true,
+                ..Default::default()
+            },
+        ] {
+            for key in [Key::ArrowDown, Key::ArrowUp, Key::Home, Key::End] {
+                let press = KeyPress::new(key, modifiers);
+                assert_eq!(search.handle_key(&press, 3), SearchKeyOutcome::Ignored);
+                assert_eq!(search.selected(), Some(1));
+                assert!(search.is_open());
+            }
+        }
+    });
+}
+
+#[test]
 fn search_segmented_snackbar_and_tooltip_edge_cases() {
     let _scope = scope(|| {
         let search = SearchState::default();
@@ -240,5 +270,88 @@ fn search_segmented_snackbar_and_tooltip_edge_cases() {
         });
         h2.runtime_mut().activate("tip-dis").unwrap();
         assert_eq!(tip.active(), None);
+    });
+}
+
+#[test]
+fn stale_snackbar_actions_keep_the_current_hover_pause_intact() {
+    let ((), owner) = scope(|| {
+        #[derive(Clone)]
+        struct Controls(SnackbarQueue<&'static str>);
+        let controls = Controls(SnackbarQueue::new());
+        let queue = controls.clone().0;
+        let old = queue
+            .push("old", SnackbarDuration::Short, true, Duration::ZERO)
+            .unwrap();
+        let now = Duration::from_secs(1);
+        let next = queue
+            .push("next", SnackbarDuration::Short, false, now)
+            .unwrap();
+        assert_eq!(controls.0.act(old, now), Some("old"));
+        assert!(queue.pause(now));
+        let later = Duration::from_secs(90);
+        assert_eq!(queue.dismiss(old, later), None);
+        assert_eq!(queue.act(old, later), None);
+        assert!(queue.is_paused());
+        assert_eq!(queue.current(), Some((next, "next")));
+        assert!(queue.resume(later));
+        assert!(queue.deadline().unwrap() > later);
+    });
+    owner.dispose();
+}
+
+#[test]
+fn making_an_active_tooltip_persistent_only_notifies_persistence_readers() {
+    use std::cell::Cell;
+    use std::rc::Rc;
+    use weave_reactive::effect;
+
+    let ((), owner) = scope(|| {
+        let state = TooltipState::new();
+        let changes = Rc::new(Cell::new(0));
+        let count = changes.clone();
+        effect(move || {
+            let _ = state.active();
+            count.set(count.get() + 1);
+        });
+        state.activate("settings");
+        assert_eq!(changes.get(), 2);
+        state.activate_persistent("settings");
+        assert_eq!(changes.get(), 2);
+        assert!(state.is_persistent());
+        assert!(state.dismiss());
+        assert!(!state.dismiss());
+        assert_eq!(changes.get(), 3);
+    });
+    owner.dispose();
+}
+
+#[test]
+fn search_uses_original_indices_and_clears_the_selection_as_results_change() {
+    let _scope = scope(|| {
+        let search = SearchState::new();
+        search.open();
+        let names = ["Notes", "清單 A", "Browser", "清單 B"];
+        let results = || search.filter_indices(&names, |s| *s);
+        assert_eq!(results(), [0, 1, 2, 3]);
+        search.last(names.len());
+        search.set_query(" 清單 ");
+        assert_eq!(search.selected(), None);
+        assert_eq!(results(), [1, 3]);
+        assert_eq!(search.down(results().len()), Some(0));
+        assert_eq!(names[results()[search.selected().unwrap()]], "清單 A");
+
+        search.set_query("BROWSE");
+        assert_eq!(search.selected(), None);
+        assert_eq!(results(), [2]);
+        search.set_query("missing");
+        assert!(results().is_empty());
+        assert_eq!(
+            search.handle_key(&key(Key::Enter), 0),
+            SearchKeyOutcome::Confirm(None)
+        );
+        search.set_query("   ");
+        assert_eq!(results(), [0, 1, 2, 3]);
+        assert!(search.is_open());
     });
 }

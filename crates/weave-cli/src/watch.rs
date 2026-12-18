@@ -100,6 +100,29 @@ impl Server<'_> {
             eprintln!("weave: waiting for a change");
         }
     }
+
+    /// Handle one batch or check the running child after a quiet period.
+    fn on_changes(&mut self, paths: Option<&[PathBuf]>) {
+        let Some(paths) = paths else {
+            if let Some(status) = self.stopped() {
+                eprintln!("weave: the server stopped with {status}; waiting for a change");
+            }
+            return;
+        };
+        match action(&self.project.public_dir(), paths) {
+            Some(Action::Rebuild) => {
+                eprintln!("weave: change found, building");
+                self.rebuild();
+            }
+            Some(Action::Restart) => {
+                eprintln!("weave: static file changed");
+                if let Err(error) = self.start() {
+                    eprintln!("weave: {error:#}");
+                }
+            }
+            None => {}
+        }
+    }
 }
 
 impl Drop for Server<'_> {
@@ -147,19 +170,23 @@ fn changes(events: &Receiver<notify::Result<Event>>) -> Result<Option<Vec<PathBu
     }
 }
 
-/// Builds and runs the app, and does it again after each change. It returns
-/// only with an error.
-pub(crate) fn run(project: &Project, extra: &[PathBuf]) -> Result<()> {
-    let (sender, events) = mpsc::channel();
-    let mut watcher = notify::recommended_watcher(sender).context("cannot start the file watch")?;
-    for target in targets(project, extra)? {
+fn watch_targets(watcher: &mut impl Watcher, paths: Vec<PathBuf>) -> Result<()> {
+    for target in paths {
         watcher
             .watch(&target, RecursiveMode::Recursive)
             .with_context(|| format!("cannot watch {}", target.display()))?;
         eprintln!("weave: watching {}", target.display());
     }
+    Ok(())
+}
 
-    let public = project.public_dir();
+/// Builds and runs the app, and does it again after each change. It returns
+/// only with an error.
+pub(crate) fn run(project: &Project, extra: &[PathBuf]) -> Result<()> {
+    let (sender, events) = mpsc::channel();
+    let mut watcher = notify::recommended_watcher(sender).context("cannot start the file watch")?;
+    watch_targets(&mut watcher, targets(project, extra)?)?;
+
     let mut server = Server {
         project,
         child: None,
@@ -167,25 +194,7 @@ pub(crate) fn run(project: &Project, extra: &[PathBuf]) -> Result<()> {
     };
     server.rebuild();
     loop {
-        let Some(paths) = changes(&events)? else {
-            if let Some(status) = server.stopped() {
-                eprintln!("weave: the server stopped with {status}; waiting for a change");
-            }
-            continue;
-        };
-        match action(&public, &paths) {
-            Some(Action::Rebuild) => {
-                eprintln!("weave: change found, building");
-                server.rebuild();
-            }
-            Some(Action::Restart) => {
-                eprintln!("weave: static file changed");
-                if let Err(error) = server.start() {
-                    eprintln!("weave: {error:#}");
-                }
-            }
-            None => {}
-        }
+        server.on_changes(changes(&events)?.as_deref());
     }
 }
 
@@ -255,6 +264,19 @@ mod tests {
         assert!(list.iter().any(|p| p.ends_with("public")));
         assert!(list.iter().any(|p| p.ends_with("Cargo.toml")));
         assert!(list.iter().any(|p| p.ends_with("extra.txt")));
+
+        // The file existed during discovery but vanished before registration.
+        let (sender, events) = super::mpsc::channel();
+        let mut watcher = notify::recommended_watcher(sender).unwrap();
+        std::fs::remove_file(&extra_file).unwrap();
+        let removed = list
+            .into_iter()
+            .filter(|p| p.ends_with("extra.txt"))
+            .collect();
+        let error = super::watch_targets(&mut watcher, removed).unwrap_err();
+        assert!(error.to_string().contains("extra.txt"), "{error}");
+        drop(watcher);
+        assert!(events.try_iter().next().is_none());
 
         let err = super::targets(&project, &[base.join("missing.txt")]).unwrap_err();
         assert!(err.to_string().contains("cannot watch"));
@@ -327,13 +349,122 @@ mod tests {
         assert!(exited.is_some(), "child script should have exited");
 
         // Restarting a long-lived child and dropping kills it cleanly.
-        std::fs::write(&bin, "#!/bin/sh\nsleep 30\n").unwrap();
+        std::fs::write(&bin, "#!/bin/sh\nexec sleep 30\n").unwrap();
         server.start().unwrap();
+        assert_eq!(server.build, 2);
+        assert!(server.stopped().is_none());
+        // There is no Cargo.toml. A failed rebuild must leave this server alive.
+        let running = server.child.as_ref().unwrap().id();
+        server.on_changes(Some(&[base.join("src/lib.rs")]));
+        assert_eq!(server.child.as_ref().unwrap().id(), running);
         assert_eq!(server.build, 2);
         assert!(server.stopped().is_none());
         server.stop();
         assert!(server.child.is_none());
 
+        std::fs::remove_file(&bin).unwrap();
+        let error = server.start().unwrap_err();
+        assert!(error.to_string().contains("cannot run"));
+        assert!(server.child.is_none());
+        server.on_changes(Some(&[base.join("public/changed.css")]));
+        assert!(server.child.is_none());
+        assert_eq!(server.build, 4);
+
         let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn watch_rebuilds_sources_but_restarts_static_files_without_cargo() {
+        use std::fs;
+        use std::os::unix::fs::PermissionsExt as _;
+        use std::process::Command;
+
+        // The mock Cargo command succeeds without replacing our tiny Wasm fixture.
+        // Keep all environment overrides local to a single invocation.
+        const CHILD: &str = "WEAVE_WATCH_TEST_CHILD";
+        if std::env::var_os(CHILD).is_none() {
+            let dir =
+                std::env::temp_dir().join(format!("weave-watch-rebuild-{}", std::process::id()));
+            fs::create_dir(&dir).unwrap();
+            let out = Command::new(std::env::current_exe().unwrap())
+                .current_dir(&dir)
+                .env(CHILD, "1")
+                .env("CARGO", "true")
+                .env("WEAVE_PUBLIC_DIR", "my public")
+                .args([
+                    "--exact",
+                    "watch::tests::watch_rebuilds_sources_but_restarts_static_files_without_cargo",
+                ])
+                .output()
+                .unwrap();
+            fs::remove_dir_all(dir).unwrap();
+            assert!(out.status.success(), "{out:?}");
+            assert!(String::from_utf8_lossy(&out.stdout).contains("1 passed"));
+            return;
+        }
+        let root = std::env::current_dir().unwrap();
+        let project = super::Project {
+            manifest_path: root.join("Cargo.toml"),
+            name: "app".into(),
+            target_dir: root.join("target"),
+            release: false,
+            locked: false,
+        };
+        let wasm = project.wasm_file();
+        fs::create_dir_all(wasm.parent().unwrap()).unwrap();
+        fs::write(&wasm, b"\0asm\x01\0\0\0").unwrap();
+        let bin = project.server_binary();
+        fs::create_dir_all(bin.parent().unwrap()).unwrap();
+        fs::write(
+            &bin,
+            r#"#!/bin/sh
+test -f "$WEAVE_PKG_DIR/app.js" || exit 10
+printf '%s|%s' "$WEAVE_DEV_BUILD" "$WEAVE_PUBLIC_DIR" > launch
+"#,
+        )
+        .unwrap();
+        fs::set_permissions(&bin, fs::Permissions::from_mode(0o700)).unwrap();
+        // Drive real filesystem changes through notify without depending on the
+        // OS debounce interval. Polling completes before each batch is consumed.
+        fs::create_dir(root.join("src")).unwrap();
+        fs::create_dir(root.join("public")).unwrap();
+        let (sender, events) = super::mpsc::channel();
+        let mut watcher =
+            notify::PollWatcher::new(sender, notify::Config::default().with_manual_polling())
+                .unwrap();
+        super::watch_targets(&mut watcher, super::targets(&project, &[]).unwrap()).unwrap();
+        let mut server = super::Server {
+            project: &project,
+            child: None,
+            build: 0,
+        };
+        server.on_changes(None);
+        server.on_changes(Some(&[root.join("src/.editor")]));
+        assert_eq!(server.build, 0);
+        for (build, change, expected) in [
+            (1, "src/lib.rs", Action::Rebuild),
+            (2, "public/theme.css", Action::Restart),
+        ] {
+            let file = root.join(change);
+            fs::write(&file, "changed").unwrap();
+            watcher.poll_blocking().unwrap();
+            let paths = super::changes(&events)
+                .unwrap()
+                .expect("a file notification");
+            assert!(paths.contains(&file), "{paths:?}");
+            assert_eq!(action(&project.public_dir(), &paths), Some(expected));
+            server.on_changes(Some(&paths));
+            let status = server.child.as_mut().unwrap().wait().unwrap();
+            assert!(status.success());
+            server.on_changes(None);
+            assert!(server.child.is_none());
+            assert_eq!(
+                fs::read_to_string("launch").unwrap(),
+                format!("{}-{build}|my public", std::process::id())
+            );
+            // The second launch can only succeed if it skips the Wasm build.
+            fs::write(&wasm, b"invalid").unwrap();
+        }
     }
 }

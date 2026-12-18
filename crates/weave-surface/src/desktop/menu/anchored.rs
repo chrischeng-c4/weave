@@ -5,17 +5,14 @@ use std::{cell::RefCell, rc::Rc};
 use surface::Rect;
 use surface_app::{NodeGeometry, View};
 use surface_material::{
-    CommandMenuEntry, Density, MenuAnchor, MenuAtOptions, MenuLayout, MenuTypeahead,
-    SharedMenuTypeahead, Theme, place_menu, shape::LayoutDirection,
+    Density, MenuAnchor, MenuAtOptions, MenuLayout, MenuTypeahead, SharedMenuTypeahead, Theme,
+    shape::LayoutDirection,
 };
-use surface_material_tokens::components::{divider as divider_tok, menu as menu_tok};
+use surface_material_tokens::components::menu::SAFE_VIEWPORT_INSET;
 use weave_desktop::{Action, action};
 use weave_reactive::{ReadSignal, WriteSignal, signal};
 
-use super::{MenuEntry, context_menu_with_typeahead_state};
-
-const SEPARATOR_TOTAL_HEIGHT: f32 = 2. * menu_tok::CONTAINER_PADDING_BLOCK + divider_tok::THICKNESS;
-const POINT_ANCHOR_VERTICAL_OFFSET: f32 = 1. + menu_tok::ANCHOR_OFFSET;
+use super::MenuEntry;
 
 type AnchorSignal = (
     ReadSignal<Option<MenuAnchor>>,
@@ -28,7 +25,7 @@ type NonReactive<T> = ReadSignal<T>;
 ///
 /// Feed trigger bounds from [`weave_desktop::Setup::node_geometry_changed`]
 /// into [`Self::update_from_geometry`]; when open, [`Self::render`] places the
-/// menu via [`place_menu`] with automatic `Below <-> Above` and
+/// menu via [`Theme::command_menu_layout`] with automatic `Below <-> Above` and
 /// `Trailing <-> Leading` viewport collision flipping, viewport height clamping
 /// with scrolling, live 500 ms multi-character typeahead, and focus restoration
 /// back to `trigger_id`.
@@ -158,10 +155,9 @@ impl MenuController {
         entries: &[MenuEntry<'a>],
         direction: LayoutDirection,
     ) -> Option<MenuLayout> {
-        let anchor = self.anchor.0.get()?;
-        let effective = theme.effective_density(self.density.0.get());
-        let height = estimated_menu_height(effective, entries);
-        place_menu(anchor, (preferred_width, height.max(1.)), direction)
+        theme
+            .with_density_override(self.density())
+            .command_menu_layout(self.anchor()?, preferred_width, entries, direction)
     }
 
     /// Render the anchored menu overlay when open (LTR direction).
@@ -200,58 +196,21 @@ impl MenuController {
         if !self.open.0.get() {
             return None;
         }
-        let entries: Vec<MenuEntry<'a>> = entries.into_iter().collect();
-        let override_density = self.density.0.get();
-        let effective_density = theme.effective_density(override_density);
-        let mut options = if let Some(anchor) = self.anchor.0.get() {
-            let desired_height = estimated_menu_height(effective_density, &entries);
-            let viewport_w = anchor.viewport.x + anchor.viewport.width;
-            let viewport_h = anchor.viewport.y + anchor.viewport.height;
-            if let Some(layout) =
-                place_menu(anchor, (preferred_width, desired_height.max(1.)), direction)
-            {
-                let px = match direction {
-                    LayoutDirection::LeftToRight => layout.bounds.x,
-                    LayoutDirection::RightToLeft => layout.bounds.x + layout.bounds.width - 1.,
-                };
-                let py = (layout.bounds.y - POINT_ANCHOR_VERTICAL_OFFSET).max(0.);
-                let bounded_h = if layout.bounds.y <= menu_tok::SAFE_VIEWPORT_INSET + 0.5 {
-                    (layout.bounds.y + layout.bounds.height + menu_tok::SAFE_VIEWPORT_INSET)
-                        .min(viewport_h)
-                } else {
-                    viewport_h
-                };
-                MenuAtOptions::new(id, name, (px, py))
-                    .with_viewport(viewport_w, bounded_h)
-                    .with_preferred_width(layout.bounds.width)
-            } else {
-                MenuAtOptions::new(
-                    id,
-                    name,
-                    (menu_tok::SAFE_VIEWPORT_INSET, menu_tok::SAFE_VIEWPORT_INSET),
-                )
-                .with_viewport(viewport_w, viewport_h)
-                .with_preferred_width(preferred_width)
-            }
-        } else {
-            MenuAtOptions::new(
-                id,
-                name,
-                (menu_tok::SAFE_VIEWPORT_INSET, menu_tok::SAFE_VIEWPORT_INSET),
-            )
+        // A trigger can open before its first layout report. Use the inset
+        // as the fallback point only until Surface can place the full anchor.
+        let anchor = self.anchor();
+        let mut options = MenuAtOptions::new(id, name, (SAFE_VIEWPORT_INSET, SAFE_VIEWPORT_INSET))
             .with_preferred_width(preferred_width)
-        };
-        if let Some(density) = override_density {
-            options = options.with_density(density);
-        }
-        options = options
             .with_direction(direction)
             .with_restore_focus_to(trigger_id);
+        if let Some(density) = self.density() {
+            options = options.with_density(density);
+        }
         let typeahead = self.typeahead.get_untracked();
         let last = self.last_typeahead.get_untracked();
-        Some(context_menu_with_typeahead_state(
-            theme,
+        Some(theme.command_menu_overlay_with_typeahead_state(
             options,
+            anchor,
             entries,
             &typeahead,
             move |focused| {
@@ -271,20 +230,4 @@ impl MenuController {
         self.last_typeahead
             .with_untracked(|target| *target.borrow_mut() = None);
     }
-}
-
-fn estimated_menu_height(density: Density, entries: &[MenuEntry<'_>]) -> f32 {
-    let item_height = density.scale_height(menu_tok::ITEM_HEIGHT, menu_tok::MIN_VISUAL_HEIGHT);
-    let outer_padding = density.scale_padding(
-        menu_tok::CONTAINER_PADDING_BLOCK,
-        menu_tok::MIN_CONTAINER_PADDING_BLOCK,
-    );
-    2. * outer_padding
-        + entries
-            .iter()
-            .map(|entry| match entry {
-                CommandMenuEntry::Item(_) => item_height,
-                CommandMenuEntry::Separator { .. } => SEPARATOR_TOTAL_HEIGHT,
-            })
-            .sum::<f32>()
 }

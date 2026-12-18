@@ -38,6 +38,34 @@ async fn form() -> (TestServer, Page) {
 
 #[tokio::test]
 #[ignore = "needs Chromium"]
+async fn click_uses_the_settled_position_after_reflow() {
+    let (_server, page) = form().await;
+    page.eval(
+        r#"(() => {
+            const button = document.getElementById('fetch');
+            button.addEventListener('click', event => {
+                if (event.isTrusted) window.hits = (window.hits || 0) + 1;
+            });
+            const scroll = button.scrollIntoView.bind(button);
+            button.scrollIntoView = options => {
+                scroll(options);
+                requestAnimationFrame(() => button.style.transform = 'translateX(150px)');
+            };
+        })()"#,
+    )
+    .await;
+    page.click("#fetch").await;
+    page.expect(
+        "one trusted click after the layout settled",
+        "window.hits === 1",
+    )
+    .await;
+    page.wait_for_posts(1).await;
+    assert_eq!(page.posts().len(), 1);
+}
+
+#[tokio::test]
+#[ignore = "needs Chromium"]
 async fn a_held_post_waits_for_the_release() {
     let (_server, page) = form().await;
     page.on_post(PostRule::Hold);

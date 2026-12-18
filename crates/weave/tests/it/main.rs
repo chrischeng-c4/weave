@@ -5,6 +5,8 @@
 // `view_macro_has_no_lint_warnings` holds the forms that did.
 #![deny(unused_parens, unused_braces)]
 
+mod response_edges;
+
 use axum::body::Body;
 use axum::http::header::{
     ACCEPT_ENCODING, CACHE_CONTROL, CONTENT_ENCODING, CONTENT_TYPE, ETAG, IF_NONE_MATCH, LOCATION,
@@ -104,6 +106,45 @@ async fn dynamic_param_is_rendered() {
     assert_eq!(status, StatusCode::OK);
     assert!(body.contains("<h1>Post: abc</h1>"), "{body}");
     assert!(!body.contains("<script"), "{body}");
+}
+
+#[tokio::test]
+async fn the_island_loader_rejects_invalid_package_names() {
+    for package in ["", "with space", "../outside", "quote\""] {
+        let (status, body) = get_from(hello::app().package(package), "/counter").await;
+        assert_eq!(status, StatusCode::OK);
+        assert!(body.contains("<weave-island"));
+        assert!(
+            !body.contains("<script"),
+            "unexpected loader for {package:?}"
+        );
+    }
+    let (_, body) = get_from(hello::app().package("demo-ui_2"), "/counter").await;
+    assert!(body.contains("/_weave/demo-ui_2.js"));
+    assert!(body.contains("/_weave/demo-ui_2_bg.wasm"));
+}
+
+#[tokio::test]
+async fn a_page_can_echo_a_request_header_as_escaped_text() {
+    let app = App::default()
+        .security(Security::default())
+        .route("/label", |req| async move {
+            weave::el("span").child(req.header("X-Label").unwrap_or_default().to_owned())
+        });
+    let (status, headers, bytes) = fetch(app, "/label", &[("x-label", "A < B")]).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(headers["x-content-type-options"], "nosniff");
+    assert!(
+        String::from_utf8(bytes)
+            .unwrap()
+            .contains("<span>A &lt; B</span>")
+    );
+}
+
+#[test]
+#[should_panic(expected = "App::action: there is no page with the path /missing")]
+fn an_action_requires_a_registered_page() {
+    let _ = App::new().action("/missing", |_| async { View::Empty });
 }
 
 #[tokio::test]
@@ -309,6 +350,7 @@ fn site_url_must_be_an_origin() {
         "example.com",
         "ftp://example.com",
         "https://",
+        "https:///",
         "https://:80",
         "https://example.com//",
         "https://example.com/base",
@@ -943,6 +985,27 @@ async fn public_file_is_served_and_guarded() {
     let (status, body) = get_from(guide(), "/%2E%2E/Cargo.toml").await;
     assert_eq!(status, StatusCode::NOT_FOUND);
     assert!(!body.contains("[package]"), "{body}");
+}
+
+#[tokio::test]
+async fn the_public_file_fallback_accepts_head_but_not_post() {
+    let path = "/style.css";
+    let (status, headers, body) = send(guide(), path).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(body.contains(".card"));
+
+    let request = Request::head(path).body(Body::empty()).unwrap();
+    let response = guide().into_router().oneshot(request).await.unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(response.headers()[CONTENT_TYPE], headers[CONTENT_TYPE]);
+    assert_eq!(response.headers()[ETAG], headers[ETAG]);
+    let bytes = response.into_body().collect().await.unwrap().to_bytes();
+    assert!(bytes.is_empty());
+
+    let (status, headers, body) = post(guide(), path, &[], "").await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert!(!headers.contains_key(ETAG));
+    assert!(body.contains("<h1>Page not found</h1>"), "{body}");
 }
 
 #[tokio::test]
@@ -1759,6 +1822,7 @@ async fn an_invalid_cookie_is_a_page_error() {
     for cookie in [
         weave::Cookie::new("bad name", "x"),
         weave::Cookie::new("a", "x").path("/a;b"),
+        weave::Cookie::new("a", "x").path("/a\tb"),
         weave::Cookie::new("a", "x")
             .same_site(weave::SameSite::None)
             .not_secure(),
@@ -2523,6 +2587,36 @@ async fn server_fn_receives_state_extension_cookie_and_base_path() {
 }
 
 #[tokio::test]
+async fn an_empty_request_uses_default_arguments_and_an_unencodable_result_returns_json() {
+    use std::collections::BTreeMap;
+
+    let route = weave::ServerFnRoute::new(
+        "/_weave/fn/pairs",
+        |_, args: BTreeMap<String, u32>| async move {
+            if !args.is_empty() {
+                return Err(weave::ServerFnError::bad_request(
+                    "expected an empty object",
+                ));
+            }
+            // A tuple cannot be a JSON object key.
+            Ok(BTreeMap::from([((1, 2), "entry")]))
+        },
+    );
+    let path = route.path();
+    assert_eq!(path, "/_weave/fn/pairs");
+    let (status, headers, body) = post(App::new().server_fn(route), path, &[JSON], "").await;
+    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
+    assert_eq!(text(&headers, CACHE_CONTROL), "no-store");
+    assert_eq!(text(&headers, CONTENT_TYPE), "application/json");
+    let err: weave::ServerFnError = serde_json::from_str(&body).unwrap();
+    assert_eq!(err.status(), 500);
+    assert!(
+        err.message()
+            .contains("failed to encode server function response")
+    );
+}
+
+#[tokio::test]
 async fn server_fn_enforces_origin_content_type_body_limit_and_errors() {
     let app = || {
         App::new()
@@ -2606,6 +2700,30 @@ async fn todos_auto_registers_discovered_server_fns() {
 // ---- progressive form enhancement ----
 
 #[tokio::test]
+async fn a_post_form_with_an_island_keeps_the_loader_in_both_submission_modes() {
+    use hello::islands::counter::{Counter, CounterProps};
+
+    for enhance in [false, true] {
+        let app = App::new()
+            .package("hello")
+            .enhance_forms(enhance)
+            .route("/edit", |_| async {
+                view! {
+                    <html><body><main>
+                        <form method="post"><button>"Save"</button></form>
+                        <Counter initial=0/>
+                    </main></body></html>
+                }
+            });
+        let (status, body) = get_from(app, "/edit").await;
+        assert_eq!(status, StatusCode::OK);
+        assert!(body.contains("<weave-island"));
+        assert_eq!(body.matches("/_weave/hello.js").count(), 1);
+        assert_eq!(body.contains("window.__weaveForms"), enhance);
+    }
+}
+
+#[tokio::test]
 async fn enhance_forms_only_injects_script_for_standard_post_forms() {
     let app = App::new()
         .route("/post", |_: PageRequest| async {
@@ -2640,4 +2758,29 @@ async fn enhance_forms_only_injects_script_for_standard_post_forms() {
         });
     let (_, body) = get_from(app_disabled, "/post").await;
     assert!(!body.contains("<script"), "{body}");
+}
+
+#[tokio::test]
+async fn a_post_form_with_two_islands_uses_one_loader_in_both_submission_modes() {
+    use hello::islands::counter::{Counter, CounterProps};
+
+    for enhance in [false, true] {
+        let app = App::new()
+            .package("hello")
+            .enhance_forms(enhance)
+            .route("/edit", |_| async {
+                view! {
+                    <html><body><main>
+                        <form method="post"><button>"Save"</button></form>
+                        <Counter initial=0/>
+                        <Counter initial=1/>
+                    </main></body></html>
+                }
+            });
+        let (status, body) = get_from(app, "/edit").await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(body.matches("<weave-island").count(), 2);
+        assert_eq!(body.matches("/_weave/hello.js").count(), 1);
+        assert_eq!(body.contains("window.__weaveForms"), enhance);
+    }
 }

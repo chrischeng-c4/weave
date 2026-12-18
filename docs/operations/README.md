@@ -22,12 +22,73 @@ In production, start the server binary yourself. Set `WEAVE_PKG_DIR` and `WEAVE_
 The tests that drive a browser are ignored by `cargo test`. Run them with a Chromium or a Google Chrome that is installed on the machine:
 
 ```bash
-cargo test -p weave-browser-test -p todos -p hello --locked -- --include-ignored
+rustup target add wasm32-unknown-unknown
+CARGO_TARGET_DIR=/tmp/cargo-target/weave python3 scripts/check-browser.py
 ```
 
 The test program looks for `chromium` or `google-chrome` in `PATH`, then for the application on macOS. Set `WEAVE_CHROMIUM` to use another program. Each test starts its own browser with a new, empty profile. It does not use your profile. No browser is downloaded.
 
-CI runs the same command in the job `test: browser`.
+CI uses the same script in `test: browser`. It finds packages with
+`#[ignore = "needs Chromium"]`, runs their suites, and checks each marked
+test against the results. The hello and Surface examples build their Wasm
+from the current checkout.
+
+### Compact console
+
+For [#37](https://github.com/faberline/weave/issues/37), check the console
+at 320, 390, 768 and 1280 CSS pixels before and after resizing the same tab.
+Check both overlay scrollbars and scrollbars that reserve space.
+Compare the document's scroll width and the main region's right edge with
+`document.documentElement.clientWidth`. The window's `innerWidth` also
+includes the space taken by a vertical scrollbar.
+
+The app bar actions and the snackbar must fit the space left by the
+scrollbar. A table or a tab strip can scroll inside its own bounds.
+The document itself must have no horizontal overflow. The drawer,
+navigation links and the current form state must survive resizing.
+
+## Surface consumer check
+
+Run `python3 scripts/check-downstream.py` from the Weave root with the
+Wasm target installed. CI runs it in the Wasm job. It creates a temporary
+Cargo workspace and resolves a fresh lockfile. Only `weave` and
+`weave-surface` come from this checkout. It checks the Surface Git sources,
+compiles a date picker, and serves the matching CSS and custom elements
+under `/ops/demo`. The browser build uses the `html` feature alone.
+Both web builds reject desktop and GPU dependencies.
+
+To reproduce a release, pin Weave by its Git revision. For direct Surface
+dependencies, copy the exact Git URL and revision from the
+[Weave manifest](../../Cargo.toml) at that commit. Use `weave-surface/ssr`
+for the server, `weave-surface/html` for Wasm and
+`default-features = false, features = ["desktop"]` for a desktop-only client.
+
+## Native coverage
+
+CI requires at least 95% line coverage across the native workspace.
+The compiler maps executable lines. One visit counts even when the other
+outcome of a decision is missing.
+
+The required `gate` job checks that `test-workspace` succeeded. The default
+workspace features cover native code. Browser-only DOM code, JavaScript
+and Wasm behavior need the separate browser job.
+
+To reproduce native coverage with Rust 1.99.1 and `cargo-llvm-cov` 0.9.4,
+use these commands from the workspace root.
+
+```sh
+export CARGO_TARGET_DIR=/tmp/cargo-target/weave
+rustup component add llvm-tools-preview --toolchain 1.99.1
+cargo llvm-cov --workspace --locked --fail-under-lines 95
+```
+
+### Checking behavior across state changes
+
+For [#28](https://github.com/faberline/weave/issues/28), exercise both
+outcomes using the same handler or controller when the input can vary at
+runtime. Check the observable result after each change. For a desktop
+view this includes the installed tree, focus and the action count. For
+server rendering it includes the response status, body and headers.
 
 ## Environment variables
 

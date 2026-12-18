@@ -19,7 +19,7 @@ Weave targets two application surfaces:
 At the same time, two architectural boundaries must stay intact:
 
 - Web builds using `weave-surface` must pull in **zero** Canvas, Taffy, wgpu, or `surface-app` dependencies.
-- `weave-desktop` must remain thin and component-agnostic ([ADR 0008](0008-desktop-bridge.md)): it depends only on `surface-app` and `weave-reactive`, never on `surface-material`.
+- `weave-desktop` must remain thin and component-agnostic ([ADR 0008](0008-desktop-bridge.md)): it depends only on `surface`, `surface-app` and `weave-reactive`, never on `surface-material`.
 
 ## Decisions
 
@@ -61,7 +61,7 @@ The `html` track retains `WeaveHost`, single-escape `to_view` / `to_views`, `bas
 
 - **`DesktopTheme`:** wraps `surface_material::Theme` with reactive `Density` (`Signal<Density>` / configured density `Standard = 0`, `Comfortable = -1`, `Compact = -2`, `Dense = -3`), `TargetMode::Auto` (compact fine-pointer hit boxes on desktop, 48x48dp accessible hit boxes on coarse touch pointers), and `MotionScheme::Expressive` by default (with `MotionScheme::Standard` opt-in and OS Reduce Motion zero-overshoot fallback).
 - **Stateful reactive MD3 UX controllers** backed by `weave-reactive` signals and `weave_desktop::Action`:
-  - **`MenuState` & `ContextMenuState`:** manage anchored and pointer-coordinate menus using `CommandMenuMeasurement` and `surface-material`'s `place_menu` viewport edge flip (`Below <-> Above`, `Trailing <-> Leading`) + safe inset clamping, keyboard roving arrows/`Home`/`End` (skipping disabled items), a 500ms prefix typeahead buffer, and mandatory focus restoration (`restore_focus_to`) on `Escape` or dismissal.
+  - **`MenuState` & `ContextMenuState`:** pass the measured trigger rectangle or pointer position to Surface for viewport edge flip (`Below <-> Above`, `Trailing <-> Leading`) + safe inset clamping, keyboard roving arrows/`Home`/`End` (skipping disabled items), a 500ms prefix typeahead buffer, and mandatory focus restoration (`restore_focus_to`) on `Escape` or dismissal.
   - **`SegmentedControl`:** ergonomic reactive builder for 2-state, 3-state, and multi-select MD3 `SegmentedButton` controls bound to `weave_desktop::action`, with roving `ArrowLeft`/`ArrowRight`/`Home`/`End`, `:focus-visible` 3px focus ring, and Expressive press corner morphing.
   - **`BannerView`:** MD3 `Banner` wrapper with severity role colors, leading icon, multi-line body text, 1–2 action buttons, dismiss action, and Compact/Expressive styling.
   - **`TooltipState`:** hover/focus delayed tooltip visibility, viewport collision flip, and Escape layer isolation (closing a tooltip without closing an underlying modal dialog).
@@ -81,7 +81,7 @@ Weave enforces two static architecture rules that shape `weave-surface`'s intern
 ## Alternatives
 
 - **Create a separate `weave-surface-desktop` crate.** Splitting HTML and Desktop Material 3 bridges into two crates fragments docs, token re-exports, and versioning even though both expose the same Surface MD3 system to Weave. Additive Cargo features keep compile graphs completely disjoint while giving users one crate (`weave-surface`).
-- **Add Material 3 helpers directly to `weave-desktop`.** Violates [ADR 0008](0008-desktop-bridge.md): `weave-desktop` must depend only on `surface-app` and `weave-reactive` so non-Material desktop apps do not inherit `surface-material`.
+- **Add Material 3 helpers directly to `weave-desktop`.** Violates [ADR 0008](0008-desktop-bridge.md): `weave-desktop` must depend only on `surface`, `surface-app` and `weave-reactive` so non-Material desktop apps do not inherit `surface-material`.
 - **Leave desktop apps to hand-roll `surface-material` overlays and controls.** Duplicates window-edge clamping, leaves menus without viewport flip, typeahead, or focus restoration, and drifts from Surface's shared MD3 UX contract.
 
 ## Consequences

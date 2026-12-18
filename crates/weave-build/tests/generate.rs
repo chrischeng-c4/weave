@@ -269,3 +269,205 @@ pub mod helper {
     assert!(!code.contains("skipped_wasm"), "{code}");
     assert!(!code.contains("skipped_non_ssr"), "{code}");
 }
+
+#[test]
+fn unreadable_rust_text_reports_the_file_that_failed() {
+    for file in [
+        "src/lib.rs",
+        "src/routes/index.rs",
+        "src/islands/card.rs",
+        "src/server/list.rs",
+        "src/api.rs",
+    ] {
+        let app = TempApp::new("encoding");
+        app.write("src/lib.rs", "pub mod api;");
+        let path = app.root().join(file);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(&path, [0xff]).unwrap();
+        let error = generate_to_string(app.root(), "app").unwrap_err();
+        assert!(
+            error.starts_with(&format!("{}:", path.display())),
+            "{error}"
+        );
+    }
+}
+
+#[test]
+fn invalid_route_folders_and_conditional_actions_report_their_source() {
+    for (path, source, expected) in [
+        ("src/routes/9pages/index.rs", "", "9pages"),
+        ("src/routes/docs.v2/index.rs", "", "`docs.v2`"),
+        ("src/routes/[...rest]/index.rs", "", "catch-all"),
+        (
+            "src/routes/index.rs",
+            "#[cfg(test)] pub async fn action() {}",
+            "action",
+        ),
+    ] {
+        let app = TempApp::new("invalid");
+        app.write(path, source);
+        let error = generate_to_string(app.root(), "app").unwrap_err();
+        assert!(error.contains(expected), "{error}");
+        assert!(error.contains("routes"), "{error}");
+    }
+}
+
+#[test]
+fn discovery_ignores_unavailable_modules_without_losing_valid_siblings() {
+    let app = TempApp::new("siblings");
+    app.write(
+        "src/lib.rs",
+        r#"
+        fn ordinary() {}
+        #[cfg(test)] mod tests;
+        #[cfg(feature = "ssr")] mod api;
+        #[path] mod incomplete_path;
+        #[path = 1] mod invalid_path;
+        #[path = "gone.rs"] mod missing_path;
+        mod missing;
+        mod incomplete;
+        pub mod nested {
+            mod routes {
+                #[server] pub async fn keep_nested() {}
+            }
+        }
+    "#,
+    );
+    app.write("src/tests.rs", "#[server] pub async fn test_only() {}");
+    app.write("src/api.rs", "#[server] pub async fn keep_api() {}");
+    app.write("src/gone_other.rs", "#[server] pub async fn unrelated() {}");
+    app.write("src/incomplete.rs", "#[server] pub async fn unfinished(");
+    app.write(
+        "src/routes/index.rs",
+        r#"
+        pub fn page() {}
+        mod helper;
+        #[cfg(test)] #[server] pub async fn test_route() {}
+        #[cfg(target_arch = "wasm32")] mod client {
+            #[server] pub async fn client_only() {}
+        }
+        mod inline {
+            #[server] pub async fn keep_route() {}
+        }
+    "#,
+    );
+    app.write("src/server/draft.rs", "fn unfinished(");
+    let code = generate_to_string(app.root(), "app").unwrap();
+    for keep in [
+        "crate::r#api::__weave_server_fn_keep_api()",
+        "crate::r#nested::r#routes::__weave_server_fn_keep_nested()",
+        "routes::r#index::r#inline::__weave_server_fn_keep_route()",
+    ] {
+        assert_eq!(code.matches(keep).count(), 1, "{code}");
+    }
+    for skip in [
+        "test_only",
+        "client_only",
+        "test_route",
+        "unrelated",
+        "ordinary",
+        "unfinished",
+    ] {
+        assert!(
+            !code.contains(&format!("__weave_server_fn_{skip}")),
+            "{code}"
+        );
+    }
+}
+
+#[test]
+fn a_standalone_server_file_prevents_automatic_module_mounts() {
+    let app = TempApp::new("standalone");
+    app.write("src/server.rs", "pub mod api;");
+    app.write("src/server/api.rs", "#[server] pub async fn rpc() {}");
+    app.write("src/lib.rs", "weave::app!();");
+    let code = generate_to_string(app.root(), "app").unwrap();
+    assert!(!code.contains("pub mod server {"));
+    assert!(!code.contains("__weave_server_fn_rpc"));
+}
+
+#[test]
+fn an_incomplete_crate_root_keeps_the_independent_route_scan() {
+    let app = TempApp::new("incomplete");
+    app.write("src/lib.rs", "mod routes; fn broken(");
+    app.write("src/routes/help.rs", "pub fn page() {}");
+    let code = generate_to_string(app.root(), "app").unwrap();
+    assert!(code.contains(".page(\"/help\""), "{code}");
+}
+
+#[test]
+fn the_build_script_entry_point_writes_the_app_or_exits_with_a_diagnostic() {
+    // The build script exits on error. Keep its environment and exit local to a child.
+    const CHILD: &str = "WEAVE_BUILD_ENTRY_TEST";
+    if std::env::var_os(CHILD).is_some() {
+        weave_build::generate();
+        return;
+    }
+    let app = TempApp::new("script");
+    app.write("src/routes/index.rs", "pub fn page() {}");
+    let out = app.root().join("out");
+    fs::create_dir(&out).unwrap();
+    let run = |dir: &Path| {
+        std::process::Command::new(std::env::current_exe().unwrap())
+            .arg("--exact")
+            .arg("the_build_script_entry_point_writes_the_app_or_exits_with_a_diagnostic")
+            .arg("--nocapture")
+            .env(CHILD, "1")
+            .env("CARGO_MANIFEST_DIR", app.root())
+            .env("OUT_DIR", dir)
+            .env("CARGO_PKG_NAME", "demo-page")
+            .output()
+            .unwrap()
+    };
+    let result = run(&out);
+    assert!(result.status.success(), "{result:?}");
+    assert!(String::from_utf8_lossy(&result.stdout).contains("cargo:rerun-if-changed=src"));
+    let generated = fs::read_to_string(out.join("weave_app.rs")).unwrap();
+    assert_eq!(
+        generated,
+        generate_to_string(app.root(), "demo_page").unwrap()
+    );
+
+    let missing = out.join("absent");
+    let result = run(&missing);
+    assert_eq!(result.status.code(), Some(1));
+    let error = String::from_utf8_lossy(&result.stderr);
+    assert!(error.contains("weave-build:"), "{error}");
+    assert!(
+        error.contains(&missing.join("weave_app.rs").display().to_string()),
+        "{error}"
+    );
+}
+
+#[test]
+fn the_rs_suffix_only_belongs_to_files_and_catch_all_files_keep_their_dots() {
+    let app = TempApp::new("dotted");
+    app.write("src/routes/docs/[...rest].rs", "pub fn page() {}");
+    app.write("src/routes/.draft.v2/index.rs", "");
+    app.write("src/routes/docs/ignored.rs.bak", "");
+    let code = generate_to_string(app.root(), "app").unwrap();
+    assert!(code.contains(".page(\"/docs/{*rest}\""), "{code}");
+    assert!(!code.contains(".draft"));
+    assert!(!code.contains("ignored"));
+    app.write("src/routes/docs.rs/index.rs", "pub fn page() {}");
+    let err = generate_to_string(app.root(), "app").unwrap_err();
+    assert!(err.contains("`docs.rs`"), "{err}");
+}
+
+#[test]
+fn route_paths_and_module_names_share_the_same_file_segment() {
+    let app = TempApp::new("route_names");
+    for file in ["index", "docs/user-guide", "users/[id]", "media/[...rest]"] {
+        app.write(&format!("src/routes/{file}.rs"), "pub fn page() {}");
+    }
+    let code = generate_to_string(app.root(), "app").unwrap();
+    for (path, module) in [
+        ("/", "r#index"),
+        ("/docs/user-guide", "r#docs::r#user_guide"),
+        ("/users/{id}", "r#users::r#p_id"),
+        ("/media/{*rest}", "r#media::r#r_rest"),
+    ] {
+        let entry = format!(r#".page("{path}", routes::{module}::page"#);
+        assert_eq!(code.matches(&entry).count(), 1, "{code}");
+    }
+}

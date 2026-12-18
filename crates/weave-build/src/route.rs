@@ -72,6 +72,13 @@ pub fn segment(name: &str) -> Result<Segment, String> {
 /// Returns a message when a name cannot be a part of a route, or when a
 /// folder is a catch-all.
 pub fn pattern(folders: &[&str], file: &str) -> Result<String, String> {
+    let (path, _) = page_route(folders, file)?;
+    Ok(path)
+}
+
+/// The scanner needs both the URL pattern and the segment naming the Rust module.
+/// Parse the file once so both always use the same interpretation.
+pub(crate) fn page_route(folders: &[&str], file: &str) -> Result<(String, Segment), String> {
     let mut parts = Vec::new();
     for folder in folders {
         let part = segment(folder)?;
@@ -82,30 +89,29 @@ pub fn pattern(folders: &[&str], file: &str) -> Result<String, String> {
         }
         parts.push(part);
     }
-    if file != "index" {
-        parts.push(segment(file)?);
-    }
-    if parts.is_empty() {
-        return Ok("/".to_owned());
-    }
+    let leaf = segment(file)?;
+    let tail = (file != "index").then_some(&leaf);
     let mut pattern = String::new();
-    for part in parts {
+    for part in parts.iter().chain(tail) {
         pattern.push('/');
         match part {
-            Segment::Static(name) => pattern.push_str(&name),
+            Segment::Static(name) => pattern.push_str(name),
             Segment::Param(name) => {
                 pattern.push('{');
-                pattern.push_str(&name);
+                pattern.push_str(name);
                 pattern.push('}');
             }
             Segment::CatchAll(name) => {
                 pattern.push_str("{*");
-                pattern.push_str(&name);
+                pattern.push_str(name);
                 pattern.push('}');
             }
         }
     }
-    Ok(pattern)
+    if pattern.is_empty() {
+        pattern.push('/');
+    }
+    Ok((pattern, leaf))
 }
 
 pub(crate) fn is_identifier(name: &str) -> bool {

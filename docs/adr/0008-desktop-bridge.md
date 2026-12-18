@@ -15,7 +15,7 @@ The later `weave-surface` crate, for a canvas island in a web page, is a differe
 ### The boundary
 
 1. The crate `weave-desktop` implements `surface_app::Application` one time, over `weave-reactive`. An app does not implement the trait.
-2. It depends on `surface-app` and `weave-reactive` only. It does not depend on a native host, on `weave` or on `weave-view`.
+2. It depends on `surface`, `surface-app` and `weave-reactive`. It does not depend on a native host, on `weave` or on `weave-view`.
    The app gives the host and the components to the bridge, and it uses the Surface types directly. The bridge wraps no component.
 3. `WeaveApp::new(wake, setup)` runs `setup` in a root scope. `setup` makes the signals and returns the view function.
    The view function returns a `surface_app::View<Action>`. `view!` makes HTML and is not used here.
@@ -77,9 +77,9 @@ The later `weave-surface` crate, for a canvas island in a web page, is a differe
 4. So the view function must have no side effects, and it must not depend on how often it runs.
 5. The view function builds the whole view each time.
 6. Each build runs in its own scope. What the view function makes goes away with that scope.
-7. Instead of a fixed 2-scope rolling window, the bridge tracks each view's `Scope` alongside a `Weak<()>` liveness witness whose strong `Rc<()>` token is attached to the returned `View` (via `paint_modal_panel_transform`). On each build, scopes whose witness has dropped (`strong_count() == 0`) are collected and disposed outside the `RefCell` borrow. This fixes consecutive refused views:
-   - while `surface-app` keeps the old installed view and its bindings across any number of refused candidate views, its token remains alive and its scope stays intact;
-   - a refused candidate view or a previously replaced view drops its token and is disposed on the next build, while the just-replaced view remains valid through `cancel_pointer`.
+7. `View::lifetime()` lets the bridge track the scope of each candidate without using a paint callback. A callback on the root panel previously replaced the app's own modal transform.
+   - The active binding stays alive through consecutive rejected candidates.
+   - Each rebuild disposes expired scopes outside the `RefCell` borrow. The outgoing scope remains available for `cancel_pointer` until replacement.
 8. When the app is dropped, the bridge drops the queued values, disposes the view scopes, then disposes the root scope.
    `on_cleanup` runs there.
 

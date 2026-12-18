@@ -449,6 +449,41 @@ fn for_escapes_comment_breaking_characters_in_keys() {
 }
 
 #[test]
+fn dynamic_text_boundaries_respect_islands_and_raw_text() {
+    let build = |()| {
+        let text = || View::Dynamic(Box::new(|| "<ok>".into()));
+        el("section")
+            .child(el("span").child(text()).child(text()))
+            .child(el("textarea").child("a").child(text()))
+            .into_view()
+    };
+    let plain = html(build(()));
+    let hydrated = html(island("Status", (), build));
+    assert!(plain.contains("<span>&lt;ok&gt;&lt;ok&gt;</span>"));
+    assert!(hydrated.contains("<span>&lt;ok&gt;<!--weave:t-->&lt;ok&gt;</span>"));
+    for output in [plain, hydrated] {
+        assert!(output.contains("<textarea>a&lt;ok&gt;</textarea>"));
+    }
+}
+
+#[test]
+fn dynamic_boolean_attributes_keep_aria_state_and_omit_false_flags() {
+    use weave_view::AttrValue;
+    for enabled in [false, true] {
+        let flag = || AttrValue::DynamicFlag(Box::new(move || enabled));
+        let button = el("button")
+            .attr("aria-pressed", flag())
+            .attr("disabled", flag())
+            .attr("title", || "A & B");
+        let bare = if enabled { " disabled" } else { "" };
+        assert_eq!(
+            html(button),
+            format!(r#"<button aria-pressed="{enabled}"{bare} title="A &amp; B"></button>"#)
+        );
+    }
+}
+
+#[test]
 fn island_emits_text_boundary_markers_only_between_adjacent_text_nodes() {
     #[derive(Serialize, Deserialize)]
     struct CounterProps {
@@ -534,4 +569,80 @@ fn nested_island_renders_inline_without_nested_weave_island_wrapper() {
         "<weave-island style=\"display:contents\" data-name=\"Outer\" data-props=\"{}\">\
          <div><em>inner</em></div></weave-island>"
     );
+}
+
+#[test]
+fn control_flow_in_textarea_escapes_text_without_leaking_hydration_markers() {
+    let list = For(ForProps {
+        each: (|| vec!["<one>", "&two"]).into(),
+        key: (|item: &&str| item.to_string()).into(),
+        children: (|item: &'static str| item).into(),
+    });
+    let view = el("div")
+        .child(el("textarea").child(Show(ShowProps {
+            when: true.into(),
+            fallback: ().into(),
+            children: list,
+        })))
+        .child(show(true, || "outside", || "ignored"));
+    assert_eq!(
+        html(view),
+        "<div><textarea>&lt;one&gt;&amp;two</textarea><!--weave:s-->outside<!--/weave:s--></div>"
+    );
+}
+
+#[test]
+fn only_executable_inline_scripts_contribute_to_the_policy() {
+    let view = el("div")
+        .child(el("script").attr("SRC", "/loader.js").child("ignored()"))
+        .child(el("script").attr("type", "module").child("load()"))
+        .child(el("script").attr("type", "application/json").child("{}"));
+    let page = render(view.into_view());
+    assert_eq!(page.scripts, ["load()"]);
+    assert!(
+        page.html
+            .contains(r#"<script SRC="/loader.js">ignored()</script>"#)
+    );
+}
+
+#[test]
+fn empty_names_are_dropped_and_head_whitespace_keeps_its_position() {
+    let view = el("html")
+        .child(el("head").child(" ").child(el("title").child("old")))
+        .child(el("body").attr("", "invalid").child(el("").child("bad")));
+    let rendered = render_with_head(view.into_view(), vec![el("title").child("new").into_view()]);
+    assert_eq!(
+        rendered.html,
+        "<html><head> <title>new</title></head><body></body></html>"
+    );
+}
+
+#[test]
+fn consecutive_server_renders_build_only_the_chosen_branch_and_escape_its_text() {
+    let yes = Rc::new(Cell::new(0));
+    let no = Rc::new(Cell::new(0));
+    for (active, expected) in [
+        (true, "&lt;open&gt;"),
+        (false, "A &amp; B"),
+        (true, "&lt;open&gt;"),
+    ] {
+        let entered = Rc::clone(&yes);
+        let skipped = Rc::clone(&no);
+        let view = show(
+            active,
+            move || {
+                entered.set(entered.get() + 1);
+                "<open>"
+            },
+            move || {
+                skipped.set(skipped.get() + 1);
+                "A & B"
+            },
+        );
+        assert_eq!(
+            html(view),
+            format!("<!--weave:s-->{expected}<!--/weave:s-->")
+        );
+    }
+    assert_eq!((yes.get(), no.get()), (2, 1));
 }

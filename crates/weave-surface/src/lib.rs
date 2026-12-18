@@ -1,21 +1,39 @@
 //! Material 3 components from Surface inside Weave views.
 //!
-//! - With the default `html` feature:
-//!   - [`WeaveHost`] connects `surface-material-html` trees to [`weave_view::View`]
-//!     slots and browser event handlers across all 40 Material 3 HTML families.
-//!   - [`to_view`] converts a `Node<WeaveHost>` into a [`weave_view::View`] without
-//!     double escaping.
-//!   - [`SurfaceStyles`], [`SurfaceScripts`], [`css_href`], [`elements_js_href`],
-//!     and [`theme_style`] wire stylesheets, scripts, and custom seed themes into
-//!     a page head while respecting Weave's `base_path` and CSP.
-//! - With the `ssr` feature, [`assets_router`] serves the hashed Surface CSS and
-//!   Light-DOM Custom Elements JS assets under `/_surface/`.
-//! - With the `desktop` feature, [`desktop`] provides reactive Material 3
-//!   themes, ergonomic `View<weave_desktop::Action>` builders, and desktop UX
-//!   controllers backed by `surface-material` and `weave-desktop`.
-//! - Shared Material 3 design tokens (`Density`, `TargetMode`, `MotionScheme`,
-//!   `ColorScheme`, `MaterialSymbol`, etc.) are always re-exported regardless of
-//!   active target features.
+//! The default `html` feature renders Light DOM. Enable `ssr` to serve the web
+//! assets. For native controls alone, disable default features and enable
+//! `desktop`. All configurations re-export the shared design tokens, including
+//! [`Density`], [`TargetMode`], [`MotionScheme`], [`ColorScheme`] and [`MaterialSymbol`].
+#![cfg_attr(
+    feature = "html",
+    doc = "
+# HTML components
+
+[`WeaveHost`] connects `surface-material-html` trees to [`weave_view::View`]
+slots and browser event handlers.
+[`to_view`] converts a `Node<WeaveHost>` into a [`weave_view::View`] without
+double escaping.
+
+[`SurfaceStyles`], [`SurfaceScripts`], [`css_href`], [`elements_js_href`]
+and [`theme_style`] add stylesheets, scripts and custom seed themes to the
+page head while respecting Weave's `base_path` and CSP."
+)]
+#![cfg_attr(
+    feature = "ssr",
+    doc = "
+# Server assets
+
+[`assets_router`] serves the hashed Surface CSS and custom element scripts
+under `/_surface/`."
+)]
+#![cfg_attr(
+    feature = "desktop",
+    doc = "
+# Desktop controls
+
+[`desktop`] provides reactive Material 3 themes, `View<weave_desktop::Action>`
+builders and controllers backed by `surface-material` and `weave-desktop`."
+)]
 
 #[cfg(feature = "html")]
 mod assets;

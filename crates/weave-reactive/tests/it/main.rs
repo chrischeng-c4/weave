@@ -1,5 +1,7 @@
 //! Integration tests of the signal runtime.
 
+mod lifecycle;
+
 use std::cell::Cell;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::rc::Rc;

@@ -62,4 +62,4 @@ Two gaps remained:
 - An action that can take longer than 60 seconds needs `data-weave-reload` on its form.
 - The body of an answer that is not 2xx and not 422 is not shown, for example the 403 of the origin check or a 500 page. The app styles `form[data-weave-error]`; without that style, the user sees no message.
 - The script is limited to 3.5 KB before compression, and a test holds that limit. The first plan asked for 2 KB. The script passed that without a test, and the error state and focus do not fit in it.
-- Browser tests in `examples/todos/tests/` verify the JS-off path and the enhanced path under CSP.
+- [Todo tests](../../examples/todos/tests/) verify the JS-off path and the enhanced path under CSP. [Island tests](../../examples/hello/tests/v04_browser.rs) check repeated submissions, redirects and a response that introduces the first island.

@@ -1,0 +1,236 @@
+//! Parse request data and enforce origin, deadline and body limits for POST.
+
+use super::{Shared, deadline};
+use crate::page::PageRequest;
+use crate::server_fn::{ServerFnError, ServerFnHandler};
+use crate::site::Site;
+use axum::body::to_bytes;
+use axum::extract::{RawPathParams, Request};
+use axum::http::header::{CACHE_CONTROL, CONTENT_TYPE};
+use axum::http::{Extensions, HeaderMap, HeaderValue, StatusCode, Uri};
+use axum::response::{IntoResponse, Response};
+use futures_util::FutureExt;
+use std::collections::HashMap;
+use std::panic::AssertUnwindSafe;
+use std::sync::Arc;
+use tokio::time::Instant;
+
+/// The request that a page function gets.
+pub(super) fn page_request(
+    uri: &Uri,
+    params: HashMap<String, String>,
+    query: HashMap<String, String>,
+    headers: HeaderMap,
+    shared: &Shared,
+    extensions: Extensions,
+    form: Vec<(String, String)>,
+) -> PageRequest {
+    PageRequest {
+        path: uri.path().to_owned(),
+        base_path: shared.base_path.clone(),
+        params,
+        query,
+        headers,
+        state: Arc::clone(&shared.state),
+        extensions: Arc::new(extensions),
+        form: Arc::new(form),
+    }
+}
+
+pub(super) fn params_of(params: &RawPathParams) -> HashMap<String, String> {
+    params
+        .iter()
+        .map(|(name, value)| (name.to_owned(), value.to_owned()))
+        .collect()
+}
+
+/// A plain answer for a post that the server does not pass to the action.
+fn refuse(status: StatusCode, text: &'static str) -> Box<Response> {
+    Box::new((status, text).into_response())
+}
+
+/// Whether the error of the body reader is the size limit. The limit is a
+/// cause of the error, not the error itself.
+fn too_large(error: &axum::Error) -> bool {
+    let mut source: Option<&(dyn std::error::Error + 'static)> = Some(error);
+    while let Some(error) = source {
+        if error.is::<http_body_util::LengthLimitError>() {
+            return true;
+        }
+        source = error.source();
+    }
+    false
+}
+
+/// Whether the `content-type` is a form: the type, without its parameters.
+fn is_form(headers: &HeaderMap) -> bool {
+    headers
+        .get(CONTENT_TYPE)
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| value.split(';').next())
+        .is_some_and(|kind| {
+            kind.trim()
+                .eq_ignore_ascii_case("application/x-www-form-urlencoded")
+        })
+}
+
+/// Whether the `content-type` is JSON: the type, without its parameters.
+fn is_json(headers: &HeaderMap) -> bool {
+    headers
+        .get(CONTENT_TYPE)
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| value.split(';').next())
+        .is_some_and(|kind| kind.trim().eq_ignore_ascii_case("application/json"))
+}
+
+fn json_error(error: ServerFnError) -> Response {
+    let status = StatusCode::from_u16(error.status()).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
+    let body = serde_json::to_vec(&error)
+        .unwrap_or_else(|_| b"{\"status\":500,\"message\":\"internal server error\"}".to_vec());
+    (
+        status,
+        [
+            (CONTENT_TYPE, HeaderValue::from_static("application/json")),
+            (CACHE_CONTROL, HeaderValue::from_static("no-store")),
+        ],
+        body,
+    )
+        .into_response()
+}
+
+/// Handles a `POST /_weave/fn/<name>` server function invocation.
+pub(super) async fn respond_server_fn(
+    handler: &ServerFnHandler,
+    shared: &Shared,
+    uri: &Uri,
+    query: HashMap<String, String>,
+    headers: HeaderMap,
+    request: Request,
+) -> Response {
+    let deadline = deadline(shared.timeout);
+    let site = shared.site.as_ref().map(Site::origin);
+    if let Err(reason) = shared.security.check_origin(&headers, uri, site) {
+        eprintln!(
+            "weave: {}: the server function call is refused: {reason}",
+            uri.path()
+        );
+        return json_error(ServerFnError::forbidden(
+            "this request does not come from this site",
+        ));
+    }
+    if !is_json(&headers) {
+        return json_error(ServerFnError::with_status(
+            415,
+            "the body must be application/json",
+        ));
+    }
+    let (parts, body) = request.into_parts();
+    let read = to_bytes(body, shared.body_limit);
+    let bytes = match deadline {
+        Some(deadline) => match tokio::time::timeout_at(deadline, read).await {
+            Ok(result) => result,
+            Err(_) => {
+                return json_error(ServerFnError::with_status(408, "the body came too slowly"));
+            }
+        },
+        None => read.await,
+    };
+    let bytes = match bytes {
+        Ok(bytes) => bytes,
+        Err(error) => {
+            return if too_large(&error) {
+                json_error(ServerFnError::with_status(413, "the body is too large"))
+            } else {
+                json_error(ServerFnError::bad_request("the body cannot be read"))
+            };
+        }
+    };
+    let page_req = page_request(
+        uri,
+        HashMap::new(),
+        query,
+        headers,
+        shared,
+        parts.extensions,
+        Vec::new(),
+    );
+    let fut =
+        AssertUnwindSafe(async move { handler(page_req, bytes.to_vec()).await }).catch_unwind();
+    let done = match deadline {
+        Some(deadline) => tokio::time::timeout_at(deadline, fut).await,
+        None => Ok(fut.await),
+    };
+    match done {
+        Ok(Ok(Ok(payload))) => (
+            StatusCode::OK,
+            [
+                (CONTENT_TYPE, HeaderValue::from_static("application/json")),
+                (CACHE_CONTROL, HeaderValue::from_static("no-store")),
+            ],
+            payload,
+        )
+            .into_response(),
+        Ok(Ok(Err(error))) => json_error(error),
+        Ok(Err(_)) => {
+            eprintln!("weave: {}: the server function panicked", uri.path());
+            json_error(ServerFnError::new("internal server error"))
+        }
+        Err(_) => {
+            eprintln!(
+                "weave: {}: the server function did not finish in time",
+                uri.path()
+            );
+            json_error(ServerFnError::new(
+                "the server function did not finish in time",
+            ))
+        }
+    }
+}
+
+/// Checks a form post and reads its body, before the action runs. The error
+/// is the answer to send.
+pub(super) async fn accept(
+    shared: &Shared,
+    uri: &Uri,
+    headers: &HeaderMap,
+    request: Request,
+    deadline: Option<Instant>,
+) -> Result<(Extensions, Vec<(String, String)>), Box<Response>> {
+    let site = shared.site.as_ref().map(Site::origin);
+    if let Err(reason) = shared.security.check_origin(headers, uri, site) {
+        eprintln!("weave: {}: the post is refused: {reason}", uri.path());
+        return Err(refuse(
+            StatusCode::FORBIDDEN,
+            "403: this post does not come from this site\n",
+        ));
+    }
+    if !is_form(headers) {
+        return Err(refuse(
+            StatusCode::UNSUPPORTED_MEDIA_TYPE,
+            "415: the body must be application/x-www-form-urlencoded\n",
+        ));
+    }
+    let (parts, body) = request.into_parts();
+    let read = to_bytes(body, shared.body_limit);
+    let bytes = match deadline {
+        Some(deadline) => tokio::time::timeout_at(deadline, read).await.map_err(|_| {
+            refuse(
+                StatusCode::REQUEST_TIMEOUT,
+                "408: the body came too slowly\n",
+            )
+        })?,
+        None => read.await,
+    };
+    let bytes = bytes.map_err(|error| {
+        if too_large(&error) {
+            refuse(
+                StatusCode::PAYLOAD_TOO_LARGE,
+                "413: the body is too large\n",
+            )
+        } else {
+            refuse(StatusCode::BAD_REQUEST, "400: the body cannot be read\n")
+        }
+    })?;
+    let form = form_urlencoded::parse(&bytes).into_owned().collect();
+    Ok((parts.extensions, form))
+}

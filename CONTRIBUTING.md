@@ -8,18 +8,28 @@
 
 ## Checks
 
-Run these commands before you open a pull request. CI runs the same commands.
+Run these checks before you open a pull request. Use Python 3.9 or newer
+for the scripts.
 
 ```bash
+export CARGO_TARGET_DIR=/tmp/cargo-target/weave
 cargo fmt --all -- --check
 cargo clippy --workspace --all-targets --locked -- -D warnings
 cargo test --workspace --locked
-cargo test -p weave-browser-test -p todos --locked -- --include-ignored
+sh scripts/check-renderers.sh
+python3 scripts/check-downstream.py
+python3 scripts/check-browser.py
 cargo check -p hello --lib --target wasm32-unknown-unknown --no-default-features --features hydrate --locked
 cargo run --locked -p weave-cli -- build --manifest-path examples/hello/Cargo.toml
 ```
 
-The line with `--include-ignored` runs the [browser tests](docs/operations/README.md#browser-tests). It needs Chromium or Google Chrome.
+The [browser tests](docs/operations/README.md#browser-tests) need Chromium
+or Google Chrome. The script discovers all packages that mark tests with
+`#[ignore = "needs Chromium"]` and verifies that each test passed.
+
+CI requires at least 95% line coverage across the native workspace.
+See the [coverage instructions](docs/operations/README.md#native-coverage)
+for the compiler version, scope and local command.
 
 ## Rules
 

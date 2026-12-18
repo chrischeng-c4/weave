@@ -734,3 +734,18 @@ fn no_op_wake_skips_title_refresh_when_nothing_was_delivered() {
     assert_eq!(title_calls.get(), after_init + 1);
     assert_eq!(runtime.app().title(), "9");
 }
+
+#[test]
+fn unregistered_window_hooks_leave_the_title_and_view_unchanged() {
+    let mut app = WeaveApp::new(
+        || {},
+        |cx| {
+            cx.title("Default");
+            || window([])
+        },
+    );
+    assert!(!app.appearance_changed(Appearance::Dark));
+    assert!(!app.display_contrast_changed(DisplayContrast::Increased));
+    assert!(!app.cancel_transient());
+    assert_eq!(app.title(), "Default");
+}

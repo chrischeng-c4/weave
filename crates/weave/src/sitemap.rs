@@ -285,7 +285,8 @@ mod tests {
         let files = split(blocks(), 10, empty + 8);
         assert_eq!(files.len(), 2);
         assert!(files.iter().all(|file| file.len() <= empty + 8));
-        assert!(files[0].contains("aaaabbbb") && files[1].contains("cccc"));
+        assert_eq!(files[0], format!("{XML}{OPEN}aaaabbbb{CLOSE}"));
+        assert_eq!(files[1], format!("{XML}{OPEN}cccc{CLOSE}"));
         // A block above the limit still gets a file, and no file is empty.
         assert_eq!(split(blocks(), 10, 1).len(), 3);
         assert_eq!(split(std::iter::empty(), 10, 1).len(), 1);

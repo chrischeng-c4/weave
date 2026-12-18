@@ -13,5 +13,7 @@ mod feedback_e2e;
 mod http;
 #[path = "browser/md3_ux.rs"]
 mod md3_ux;
+#[path = "browser/responsive.rs"]
+mod responsive;
 #[path = "browser/support.rs"]
 mod support;

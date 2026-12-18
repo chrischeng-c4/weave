@@ -243,3 +243,22 @@ async fn theme_style_is_hashed_by_weave_csp_and_assets_work_under_base_path() {
         .unwrap();
     assert_eq!(css_resp.status(), StatusCode::OK);
 }
+
+#[test]
+fn server_button_keeps_the_label_but_discards_browser_captures_immediately() {
+    use std::{cell::Cell, rc::Rc};
+    use weave_surface::{ButtonAction, ButtonOptions, button, on_event};
+
+    let calls = Rc::new(Cell::new(0));
+    let captured = Rc::clone(&calls);
+    let listener = move |_| captured.set(captured.get() + 1);
+    assert_eq!(Rc::strong_count(&calls), 2);
+    let action = ButtonAction::Command(on_event(listener));
+    assert_eq!(Rc::strong_count(&calls), 1);
+    let view = button(ButtonOptions::new("export-file", "Export & save", action)).unwrap();
+    let html = render(view).html;
+    assert!(html.contains("id=\"export-file\""), "{html}");
+    assert!(html.contains("Export &amp; save"), "{html}");
+    assert!(!html.contains("onclick="), "{html}");
+    assert_eq!(calls.get(), 0);
+}

@@ -1,13 +1,13 @@
 //! The `surface_app::Application` that runs a weave view function.
 
 use std::cell::RefCell;
-use std::rc::{Rc, Weak};
+use std::rc::Rc;
 use std::sync::Arc;
 
 use surface::CellGridFit;
 use surface_app::{
     AnimationFrame, AnimationUpdate, Appearance, Application, CloseDecision, DisplayContrast,
-    LayoutReport, Queue, Shortcut, View,
+    LayoutReport, Queue, Shortcut, View, ViewLifetime,
 };
 use weave_reactive::{Scope, batch, scope};
 
@@ -22,15 +22,10 @@ pub fn action(f: impl Fn() + 'static) -> Action {
     Rc::new(f)
 }
 
-/// A scope created during one call to `Application::view`, paired with a weak
-/// witness whose strong handle lives inside the returned `View`.
-///
-/// While `surface-app` holds the installed `View`, `live.strong_count() > 0`.
-/// When `surface-app` refuses a candidate view or replaces an older view, its
-/// witness drops immediately (`live.strong_count() == 0`).
+/// Keep each scope available for as long as Surface retains its bindings.
 struct ViewScope {
     scope: Scope,
-    live: Weak<()>,
+    lifetime: ViewLifetime,
 }
 
 /// A Surface application whose state is weave signals.
@@ -282,7 +277,7 @@ impl Application for WeaveApp {
             let mut dead = Vec::new();
             let mut index = 0;
             while index < views.len() {
-                if views[index].live.strong_count() == 0 {
+                if !views[index].lifetime.is_alive() {
                     dead.push(views.remove(index).scope);
                 } else {
                     index += 1;
@@ -293,20 +288,11 @@ impl Application for WeaveApp {
         for scope in dead {
             scope.dispose();
         }
-        let token = Rc::new(());
-        let live = Rc::downgrade(&token);
-        let (view, owner) = scope(|| (self.view)());
-        // Attach the liveness witness to the root view. For a non-modal root
-        // node, `surface-app` never invokes this callback during paint, yet
-        // drops the closure as soon as the candidate view is refused or
-        // replaced by a newer installed view.
-        let view = view.paint_modal_panel_transform(move || {
-            let _ = &token;
-            None
+        let (mut view, owner) = scope(|| (self.view)());
+        self.views.borrow_mut().push(ViewScope {
+            scope: owner,
+            lifetime: view.lifetime(),
         });
-        self.views
-            .borrow_mut()
-            .push(ViewScope { scope: owner, live });
         view
     }
 }

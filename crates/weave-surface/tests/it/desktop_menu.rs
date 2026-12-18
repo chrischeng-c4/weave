@@ -281,6 +281,26 @@ fn anchored_menu_controller_clamps_tall_menu_scales_density_and_supports_live_ty
 }
 
 #[test]
+fn menu_actions_clear_the_search_prefix_on_each_reopen() {
+    let _scope = scope(|| {
+        let menu = MenuController::new();
+        let toggle = menu.toggle_action();
+        let dismiss = menu.dismiss_action();
+        for close in [toggle.clone(), dismiss] {
+            toggle();
+            assert!(menu.is_open());
+            let state = menu.typeahead_state();
+            assert!(state.borrow().buffer().is_empty());
+            state.borrow_mut().push_char('a', 100, &[], None);
+            assert_eq!(state.borrow().buffer(), "a");
+            close();
+            assert!(!menu.is_open());
+            assert!(state.borrow().buffer().is_empty());
+        }
+    });
+}
+
+#[test]
 fn menu_typeahead_struct_density_override_and_checked_icon_precedence() {
     let mut ta = MenuTypeahead::new();
     assert_eq!(ta.timeout_ms(), TYPEAHEAD_TIMEOUT_MS);
@@ -376,4 +396,191 @@ fn menu_typeahead_struct_density_override_and_checked_icon_precedence() {
         i2.leading_icon.is_some(),
         "check placed in free leading slot"
     );
+}
+
+#[test]
+fn checked_items_preserve_both_explicit_icons() {
+    let entry = DesktopMenuItem::new("pin", "Pin", action(|| {}))
+        .leading_symbol(MaterialSymbol::Bookmark)
+        .trailing_symbol(MaterialSymbol::OpenInNew)
+        .checked(true)
+        .into_entry();
+    let CommandMenuEntry::Item(item) = entry else {
+        panic!("expected a command")
+    };
+    assert_eq!(
+        item.leading_icon.as_ref(),
+        Some(MaterialSymbol::Bookmark.icon())
+    );
+    assert_eq!(
+        item.trailing_icon.as_ref(),
+        Some(MaterialSymbol::OpenInNew.icon())
+    );
+}
+
+#[test]
+fn context_menus_work_before_the_first_viewport_report() {
+    for custom in [false, true] {
+        let mut harness = Harness::open(600., 400., |wake| {
+            WeaveApp::new(
+                move || wake.wake(),
+                move |_| {
+                    let state = ContextMenuState::new();
+                    state.open_at((30., 40.));
+                    let theme = DesktopTheme::dark(Density::Compact);
+                    move || {
+                        let menu =
+                            if custom {
+                                state.render_custom(
+                                    &theme,
+                                    "sheet",
+                                    "Actions",
+                                    180.,
+                                    [theme.button("copy", "Copy", action(|| {}))],
+                                )
+                            } else {
+                                state.render(
+                                    &theme,
+                                    "sheet",
+                                    "Actions",
+                                    [DesktopMenuItem::new("copy", "Copy", action(|| {}))
+                                        .into_entry()],
+                                )
+                            };
+                        View::new(Node::new(Role::Window, "Test")).children(menu)
+                    }
+                },
+            )
+        });
+        let bounds = bounds_of(&harness, "sheet");
+        assert!(bounds.width > 0. && bounds.height > 0.);
+        assert!(harness.runtime().dom().by_id("copy").is_some());
+        let escape = surface_app::KeyStroke::new(Some(Key::Escape), Modifiers::default());
+        let surface_app::KeyOutcome::Dispatch(event @ Event::Cancel) =
+            harness.key_stroke(&escape, None)
+        else {
+            panic!("Escape should dispatch Cancel")
+        };
+        harness.runtime_mut().dispatch(event).unwrap();
+        assert!(harness.runtime().dom().by_id("sheet").is_none());
+    }
+}
+
+#[test]
+fn anchored_menu_uses_keyboard_typeahead_after_its_trigger_is_measured() {
+    use std::cell::Cell;
+    use std::rc::Rc;
+    use surface_app::AnimationFrame;
+    use surface_material::{CommandMenuMeasurement, CommandMenuOptions};
+    use weave_surface::desktop::{anchored_menu, menu_item};
+
+    let measured = Rc::new(Cell::new(CommandMenuMeasurement::default()));
+    let handle = measured.clone();
+    let mut harness = Harness::open(600., 400., |wake| {
+        WeaveApp::new(
+            move || wake.wake(),
+            move |_| {
+                let theme = DesktopTheme::dark(Density::Standard);
+                move || {
+                    let menu = anchored_menu(
+                        &theme,
+                        CommandMenuOptions {
+                            id: "commands",
+                            label: "Actions",
+                            trigger_id: "open",
+                            open: true,
+                            direction: LayoutDirection::LeftToRight,
+                            preferred_width: 200.,
+                            restore_focus_to: Some("open"),
+                        },
+                        theme.button("open", "Open", action(|| {})),
+                        [
+                            menu_item("copy", "Copy", action(|| {})),
+                            menu_item("paste", "Paste", action(|| {})),
+                        ],
+                        action(|| {}),
+                        &handle.get(),
+                    );
+                    View::new(Node::new(Role::Window, "Test").styled(Style::column()))
+                        .children([menu])
+                }
+            },
+        )
+    });
+    assert!(harness.runtime().dom().by_id("paste").is_none());
+    let mut measurement = measured.get();
+    let frame = AnimationFrame {
+        dom: harness.runtime().dom(),
+        layout: harness.runtime().computed(),
+        now_ms: Some(0.),
+        reduced_motion: true,
+    };
+    assert!(measurement.advance("commands", "open", &frame).rebuild);
+    measured.set(measurement);
+    harness.runtime_mut().wake().unwrap();
+    harness.draw();
+    harness.runtime_mut().set_time(100.);
+    harness.runtime_mut().key(&char_key("p")).unwrap();
+    assert_eq!(harness.runtime().focused(), Some("paste"));
+}
+
+#[test]
+fn anchored_menu_rebuilds_when_density_changes_and_restores_its_trigger() {
+    let mut handle = None;
+    let mut harness = Harness::open(640., 460., |wake| {
+        let (app, menu) = WeaveApp::with_state(
+            move || wake.wake(),
+            |_| {
+                let menu = MenuController::new();
+                menu.set_anchor_rect(
+                    Rect::new(10., 15., 120., 32.),
+                    Rect::new(0., 0., 640., 460.),
+                );
+                let theme = DesktopTheme::dark(Density::Standard);
+                let view = move || {
+                    let trigger = theme.button("toggle", "Open", menu.toggle_action());
+                    let overlay = menu.render(
+                        &theme,
+                        "commands",
+                        "Commands",
+                        "toggle",
+                        220.,
+                        [
+                            DesktopMenuItem::new("copy", "Copy", action(|| {})).into_entry(),
+                            DesktopMenuItem::new("paste", "Paste", action(|| {})).into_entry(),
+                        ],
+                    );
+                    View::new(Node::new(Role::Window, "Test").styled(Style::column()))
+                        .children(std::iter::once(trigger).chain(overlay))
+                };
+                (menu, view)
+            },
+        );
+        handle = Some(menu);
+        app
+    });
+    let menu = handle.unwrap();
+    assert!(harness.runtime().dom().by_id("commands").is_none());
+    assert!(harness.runtime_mut().activate("toggle").unwrap());
+    harness.draw();
+    let standard = bounds_of(&harness, "commands");
+    let focus = harness.runtime().focused().map(str::to_owned);
+    assert!(focus.is_some());
+    harness
+        .runtime_mut()
+        .apply(action(move || menu.set_density(Some(Density::Dense))))
+        .unwrap();
+    harness.draw();
+    assert!(bounds_of(&harness, "commands").height < standard.height);
+    assert_eq!(harness.runtime().focused(), focus.as_deref());
+    harness
+        .runtime_mut()
+        .apply(action(move || menu.set_density(None)))
+        .unwrap();
+    harness.draw();
+    assert_eq!(bounds_of(&harness, "commands"), standard);
+    harness.runtime_mut().dispatch(Event::Cancel).unwrap();
+    harness.draw();
+    assert!(harness.runtime().dom().by_id("commands").is_none());
+    assert_eq!(harness.runtime().focused(), Some("toggle"));
 }

@@ -137,6 +137,20 @@ impl Page {
         .await;
     }
 
+    /// Sets this tab's viewport in CSS pixels, before or after navigation.
+    pub async fn set_viewport(&self, width: u32, height: u32) {
+        self.command(
+            "Emulation.setDeviceMetricsOverride",
+            json!({ "width": width, "height": height, "deviceScaleFactor": 1, "mobile": false }),
+        )
+        .await;
+        self.wait_for(
+            "the new viewport",
+            &format!("innerWidth === {width} && innerHeight === {height}"),
+        )
+        .await;
+    }
+
     /// Opens a URL and waits until the page is loaded.
     pub async fn goto(&self, url: &str) {
         self.load("Page.navigate", json!({ "url": url })).await;
@@ -186,19 +200,37 @@ impl Page {
             "document.readyState === 'complete' && performance.getEntriesByType('paint').length > 0",
         )
         .await;
-        let point = self
-            .eval(&format!(
-                "(() => {{ const e = document.querySelector({}); if (!e) return null; \
-                 e.scrollIntoView({{ block: 'center' }}); const r = e.getBoundingClientRect(); \
-                 return [r.x + r.width / 2, r.y + r.height / 2]; }})()",
-                literal(selector)
-            ))
-            .await;
-        if point.is_null() {
-            panic!(
-                "no element `{selector}` to click\n{}",
-                self.describe().await
-            );
+        // Scroll once. Layout can move again when a density change reflows
+        // the page. Poll from the host because requestAnimationFrame callbacks
+        // do not run after disable_javascript. Never retry a form submission.
+        let selector_js = literal(selector);
+        self.eval(&format!(
+            "document.querySelector({selector_js})?.scrollIntoView({{block:'center',behavior:'instant'}})"
+        )).await;
+        let centre = format!(
+            r#"(() => {{
+                const e = document.querySelector({selector_js});
+                if (!e) return null;
+                const r = e.getBoundingClientRect();
+                if (!r.width || !r.height) return null;
+                return [r.x + r.width / 2, r.y + r.height / 2];
+            }})()"#
+        );
+        let end = Instant::now() + self.timeout;
+        let mut point = self.eval(&centre).await;
+        loop {
+            if point.is_null() || Instant::now() >= end {
+                panic!(
+                    "no stable target for `{selector}`\n{}",
+                    self.describe().await
+                );
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+            let next = self.eval(&centre).await;
+            if next == point {
+                break;
+            }
+            point = next;
         }
         for kind in ["mousePressed", "mouseReleased"] {
             self.command(

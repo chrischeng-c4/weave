@@ -177,8 +177,15 @@ mod tests {
         });
 
         let keys = Keys::remote_at(format!("http://{addr}/jwks"));
-        // First fetch succeeds and returns k1.
-        assert!(keys.find("k1").await.is_some());
+        // A second reader waiting for the first request must reuse its result.
+        let (first, second) = tokio::join!(keys.find("k1"), keys.find("k1"));
+        let first = first.expect("the first lookup must return the fetched key");
+        assert_eq!(first.common.key_id.as_deref(), Some("k1"));
+        assert_eq!(
+            second.as_ref(),
+            Some(&first),
+            "the waiting reader received a different key"
+        );
         assert_eq!(hits.load(Ordering::SeqCst), 1);
 
         // Cache hit does not refetch.
@@ -199,5 +206,62 @@ mod tests {
         assert_eq!(hits.load(Ordering::SeqCst), 2);
 
         server.abort();
+    }
+
+    #[test]
+    fn a_poisoned_cache_cannot_authorize_or_start_a_refresh() {
+        let keys = Keys::remote_at("http://127.0.0.1/unused".into());
+        let failed = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let _writer = keys.state.write().unwrap();
+            panic!("interrupted cache writer");
+        }));
+        assert!(failed.is_err());
+        assert!(keys.state.is_poisoned());
+        let (found, fresh) = keys.look("missing");
+        assert!(found.is_none());
+        assert!(!fresh);
+        assert!(!keys.start_request());
+    }
+
+    #[tokio::test]
+    async fn a_failed_cache_write_does_not_lose_the_current_fetch_or_authorize_later_calls() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let keys = Arc::new(Keys::remote_at(format!(
+            "http://{}/jwks",
+            listener.local_addr().unwrap()
+        )));
+        let pending = Arc::clone(&keys);
+        let router = Router::new().route(
+            "/jwks",
+            get(move || {
+                // The request is in flight. Interrupt a writer before the response arrives.
+                let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    let _writer = pending.state.write().unwrap();
+                    panic!("interrupted cache writer");
+                }));
+                async { r#"{"keys":[{"kty":"RSA","kid":"fresh","n":"AQAB","e":"AQAB"}]}"# }
+            }),
+        );
+        let server = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+        let found = keys.find("fresh").await.expect("fresh response");
+        assert_eq!(found.common.key_id.as_deref(), Some("fresh"));
+        assert!(keys.state.is_poisoned());
+        assert!(keys.find("fresh").await.is_none());
+        server.abort();
+    }
+
+    #[tokio::test]
+    async fn fixed_keys_do_not_start_a_refresh_on_a_miss_or_evict_a_known_key() {
+        let set: JwkSet =
+            serde_json::from_str(r#"{"keys":[{"kty":"RSA","kid":"fixed","n":"AQAB","e":"AQAB"}]}"#)
+                .unwrap();
+        let keys = Keys::fixed(set);
+        assert!(keys.find("unknown").await.is_none());
+        let found = keys.find("fixed").await.unwrap();
+        assert_eq!(found.common.key_id.as_deref(), Some("fixed"));
+        assert!(keys.find("unknown").await.is_none());
+        let state = keys.state.read().unwrap();
+        assert!(state.tried.is_none());
+        assert!(state.fetched.is_none());
     }
 }

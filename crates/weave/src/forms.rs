@@ -1,7 +1,7 @@
 //! Progressive enhancement for `<form method="post">` elements.
 //!
 //! When JavaScript is off, standard HTML forms post directly to the server.
-//! When JavaScript is on, this tiny inline script intercepts same-origin
+//! With JavaScript enabled, this inline script intercepts same-origin
 //! `application/x-www-form-urlencoded` POST forms, submits them via `fetch`,
 //! follows 303 redirects, and swaps `<main>` (or `<body>` children) in place
 //! without a full page reload.
@@ -224,5 +224,20 @@ mod tests {
             "<form method=\"post\" enctype=\"multipart/form-data\"></form>"
         ));
         assert!(!has_post_form("<formatted method=\"post\"></formatted>"));
+    }
+
+    #[test]
+    fn the_method_must_be_an_attribute_of_a_complete_form_tag() {
+        assert!(!has_post_form("<form method=post"));
+        assert!(!has_post_form("<form data-method=post></form>"));
+        assert!(!has_post_form("<form method-name=post></form>"));
+        assert!(has_post_form("<form data-method=get method = post></form>"));
+        assert!(has_post_form(
+            "<form method disabled></form><form method=post>"
+        ));
+        assert_eq!(
+            super::attr_value("method=post action=/", "method"),
+            Some("post")
+        );
     }
 }

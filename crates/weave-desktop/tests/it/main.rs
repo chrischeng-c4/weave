@@ -8,6 +8,7 @@ mod notify;
 mod state;
 mod testing;
 mod title;
+mod view_lifetime;
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
