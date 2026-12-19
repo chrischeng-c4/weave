@@ -64,20 +64,28 @@ scrollbar. A table or a tab strip can scroll inside its own bounds.
 The document itself must have no horizontal overflow. The drawer,
 navigation links and the current form state must survive resizing.
 
-## Upgrading to the next release
+## Upgrading to v0.10.0
 
-No code change is needed in your Rust code. The Surface revision changes: see the first bullet below.
+No code change is needed in your Rust code. Check these points first: they can need a change in `Cargo.toml`, in your proxy or in your policy.
 
-- **Surface is at v0.1.139, revision `905d876d4531fa86897ed37e33eb602aadc3a5f5`.** Weave uses this revision for all six Surface crates. An app that names Surface crates in its `Cargo.toml` must give each of them the same Git URL (`https://github.com/chrischeng-c4/surface`) and the same `rev`. Copy the values from the Weave manifest at this release. Two revisions in one app build two copies of Surface, and their types do not match.
+- **Surface is at v0.1.139, revision `905d876d4531fa86897ed37e33eb602aadc3a5f5`.** Up to v0.9.0 it was `c9575561faa8a060fd86f18a300017014b6db0aa`. Weave uses this revision for all six Surface crates. An app that names Surface crates in its `Cargo.toml` must give each of them the same Git URL (`https://github.com/chrischeng-c4/surface`) and the same `rev`. Copy the values from the Weave manifest at this release. Two revisions in one app build two copies of Surface, and their types do not match.
 - **`weave dev` no longer stops loading pages.** With HTTP/1.1, the seventh page that you opened one after the other did not load, because each page that the browser kept still held the connection of the reload script. The reload script now closes it and connects again when you go back ([ADR 0002](../adr/0002-dev-reload.md), decision 9). Production does not change. The hash of the reload script in the policy of `Csp` changes with it, and Weave writes it for you. A page that sets its own `content-security-policy` header in development must allow the new hash in `script-src`.
-
-New:
-
-- **`event_source` shows events of the server in an island** ([ADR 0019](../adr/0019-server-sent-events.md)). If your app has a function or a type of its own with the name `event_source`, `EventSource`, `SourceEvent` or `SourceState`, and also imports `weave::*`, your own item wins.
 - **A proxy that buffers responses holds the events back.** For nginx, set `proxy_buffering off` for the routes of event streams.
+- **Your own items can have the same names.** If your app has a function or a type of its own with the name `event_source`, `EventSource`, `SourceEvent` or `SourceState`, and also imports `weave::*`, your own item wins. Check that the code still uses the item you mean.
+
+New in v0.10.0:
+
+- **`event_source` shows events of the server in an island** ([ADR 0019](../adr/0019-server-sent-events.md)).
 - **A platform can end a long request.** The browser then connects again. Send an `id` with each event, so that the server can continue where it was.
 - **A desktop node can learn about modifier keys without pointer movement.** The host reports each change of the modifier keys, also while the pointer stays still. A node that needs them sets `View::on_modifiers_change` (Surface, v0.1.139). Its handler gets the pointer position, the bounds of the node and the held keys, and returns an `Action` or nothing. The host calls `Runtime::dispatch_modifiers` on each change. An app that does not set the handler does not change.
 - **Text with mixed directions has the right glyph order and source ranges** (Surface, v0.1.139).
+
+Known limits:
+
+- **Weave does not connect again after `Closed`.** Call `reopen()` when the app decides so.
+- **A new connection has no `Last-Event-ID`.** This is so after `reopen()` and after a page comes back from the back/forward cache. Keep the last `event.id()` in the app, or let the server send the current state first.
+- **HTTP/1.1 limits the connections.** A browser opens about six connections to one host, over all tabs. Use HTTP/2 at the proxy.
+- **Not in this release:** WebSocket, sending data to the server over the connection, a broadcast helper on the server, and one shared connection for all tabs.
 
 ## Upgrading to v0.9.0
 
