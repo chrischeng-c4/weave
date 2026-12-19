@@ -408,12 +408,80 @@ async fn an_island_of_a_late_part_reads_its_stream() {
 
 #[tokio::test]
 #[ignore = "needs Chromium"]
-async fn leaving_the_page_ends_the_connection() {
+async fn a_reload_ends_the_connection() {
     let (_server, page, hub) = start().await;
-    let stream = hub.nth(0).await;
+    let first = hub.nth(0).await;
     state(&page, "Open").await;
-    page.goto("about:blank").await;
-    stream.closed().await;
+    page.reload().await;
+    first.closed().await;
+    hub.nth(1).await;
+    state(&page, "Open").await;
+    clean(&page, &[]).await;
+}
+
+/// The browser keeps a page that the reader leaves, to show it again. Its
+/// connections must not stay with it: with HTTP/1.1 there are about six.
+#[tokio::test]
+#[ignore = "needs Chromium"]
+async fn pages_that_the_browser_keeps_hold_no_connection() {
+    let (server, page, hub) = start().await;
+    for number in 1..10 {
+        let before = hub.nth(number - 1).await;
+        state(&page, "Open").await;
+        page.goto(&server.url(&format!("/lab?page={number}"))).await;
+        before.closed().await;
+    }
+    hub.nth(9).await;
+    state(&page, "Open").await;
+    assert_eq!(hub.live(), 1);
+    clean(&page, &[]).await;
+}
+
+#[tokio::test]
+#[ignore = "needs Chromium"]
+async fn a_page_that_comes_back_connects_again() {
+    let (_server, page, hub) = start().await;
+    let first = hub.nth(0).await;
+    state(&page, "Open").await;
+    first.send("data: before\n\n");
+    log(&page, "message id= data=\"before\";").await;
+    page.mark_window().await;
+    page.eval("location.assign('about:blank')").await;
+    first.closed().await;
+    page.eval("history.back()").await;
+    let second = hub.nth(1).await;
+    state(&page, "Open").await;
+    page.ensure(page.window_is_marked().await, "the kept page")
+        .await;
+    second.send("data: after\n\n");
+    log(
+        &page,
+        "message id= data=\"before\";message id= data=\"after\";",
+    )
+    .await;
+    assert_eq!(hub.live(), 1);
+    clean(&page, &[]).await;
+}
+
+#[tokio::test]
+#[ignore = "needs Chromium"]
+async fn a_closed_source_stays_closed_when_the_page_comes_back() {
+    let (_server, page, hub) = start().await;
+    hub.nth(0).await;
+    state(&page, "Open").await;
+    page.click("#close").await;
+    state(&page, "Closed").await;
+    page.mark_window().await;
+    page.eval("location.assign('about:blank')").await;
+    page.wait_for("the other page", "location.href === 'about:blank'")
+        .await;
+    page.eval("history.back()").await;
+    page.wait_for("the kept page", "document.getElementById('state')")
+        .await;
+    page.ensure(page.window_is_marked().await, "the kept page")
+        .await;
+    state(&page, "Closed").await;
+    assert_eq!(hub.count(), 1);
     clean(&page, &[]).await;
 }
 
