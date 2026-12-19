@@ -87,7 +87,7 @@ Done when:
 
 Scope:
 
-- Streaming SSR with suspense: slow data does not block the rest of the page. Done: see [ADR 0018](adr/0018-streaming-suspense.md).
+- Streaming SSR with suspense: slow data does not block the rest of the page. Done in v0.9.0, not in v0.5: see [ADR 0018](adr/0018-streaming-suspense.md).
 - A CSS pipeline: styles per component, and a page sends only the styles it uses.
 
 Done when:
@@ -183,7 +183,7 @@ The list is in the [README](../README.md). This table gives the version of each 
 
 | Item | Version |
 |---|---|
-| Streaming SSR | Done in v0.5 (out of order, with `<Suspense>`) |
+| Streaming SSR | Done in v0.9.0 (planned for v0.5, with `<Suspense>`) |
 | Server functions | Done in v0.3 |
 | True hydration | Done in v0.4 |
 | Hot reload and file watch | Done in v0.2: file watch and a full reload. Hot module replacement is after 1.0. |
