@@ -193,21 +193,7 @@ where
     use web_sys::{Headers, Request, RequestCredentials, RequestInit, Response};
 
     let window = web_sys::window().ok_or_else(|| ServerFnError::new("window is not available"))?;
-    let base_path = window
-        .document()
-        .and_then(|doc| {
-            doc.query_selector("meta[name=\"weave-base-path\"]")
-                .ok()
-                .flatten()
-        })
-        .and_then(|el| el.get_attribute("content"))
-        .unwrap_or_default();
-    let base_path = base_path.trim().trim_end_matches('/');
-    let url = if base_path.is_empty() {
-        path.to_owned()
-    } else {
-        format!("{base_path}{path}")
-    };
+    let url = crate::base_path::in_browser(path);
 
     let body = serde_json::to_string(args).map_err(|error| {
         ServerFnError::bad_request(format!("failed to serialize args: {error}"))

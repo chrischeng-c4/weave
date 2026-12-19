@@ -137,6 +137,12 @@ These items are not in this roadmap:
 - Image optimization.
 - An edge runtime (WASI).
 
+## Live updates
+
+Done ahead of the versions: `event_source` for server-sent events in islands ([ADR 0019](adr/0019-server-sent-events.md)).
+
+Not done: WebSocket, sending data to the server over the connection, a broadcast helper on the server, and one shared connection for all tabs.
+
 ## SEO
 
 SEO support is in the crate `weave`. It was done ahead of the versions above.

@@ -18,7 +18,7 @@ use tokio::sync::watch;
 use weave::{App, Csp, Head, HeadProps, Security, Suspense, SuspenseProps, View, view};
 
 /// How long a test waits for something that must happen.
-const PATIENCE: Duration = Duration::from_secs(10);
+pub(crate) const PATIENCE: Duration = Duration::from_secs(10);
 
 /// Holds the content of boundaries until the test opens it, and counts the
 /// futures that were started and the ones that were dropped.
@@ -75,7 +75,7 @@ impl Gate {
     }
 }
 
-async fn start(app: App) -> SocketAddr {
+pub(crate) async fn start(app: App) -> SocketAddr {
     let listener = TcpListener::bind("127.0.0.1:0").await.expect("a port");
     let address = listener.local_addr().expect("an address");
     let router = app.into_router();
@@ -84,13 +84,13 @@ async fn start(app: App) -> SocketAddr {
 }
 
 /// One HTTP/1.1 exchange that is read piece by piece.
-struct Answer {
+pub(crate) struct Answer {
     stream: TcpStream,
     raw: Vec<u8>,
 }
 
 impl Answer {
-    async fn request(address: SocketAddr, head: &str) -> Self {
+    pub(crate) async fn request(address: SocketAddr, head: &str) -> Self {
         let mut stream = TcpStream::connect(address).await.expect("connects");
         stream
             .write_all(format!("{head}connection: close\r\n\r\n").as_bytes())
@@ -102,7 +102,7 @@ impl Answer {
         }
     }
 
-    async fn get(address: SocketAddr, path: &str, encoding: &str) -> Self {
+    pub(crate) async fn get(address: SocketAddr, path: &str, encoding: &str) -> Self {
         let accept = if encoding.is_empty() {
             String::new()
         } else {
@@ -116,7 +116,7 @@ impl Answer {
     }
 
     /// Reads once. `false` at the end of the connection.
-    async fn read(&mut self) -> bool {
+    pub(crate) async fn read(&mut self) -> bool {
         let mut buffer = vec![0; 1 << 16];
         let count = tokio::time::timeout(PATIENCE, self.stream.read(&mut buffer))
             .await
@@ -127,7 +127,7 @@ impl Answer {
     }
 
     /// The status line and the headers, in lower case names, when they are here.
-    fn head(&self) -> Option<(String, usize)> {
+    pub(crate) fn head(&self) -> Option<(String, usize)> {
         let end = self.raw.windows(4).position(|w| w == b"\r\n\r\n")?;
         Some((
             String::from_utf8_lossy(&self.raw[..end]).into_owned(),
@@ -135,7 +135,7 @@ impl Answer {
         ))
     }
 
-    fn header(&self, name: &str) -> String {
+    pub(crate) fn header(&self, name: &str) -> String {
         let (head, _) = self.head().expect("the headers are here");
         head.lines()
             .filter_map(|line| line.split_once(": "))
@@ -144,7 +144,7 @@ impl Answer {
     }
 
     /// The body that is here now, without chunks and without compression.
-    fn body(&self) -> String {
+    pub(crate) fn body(&self) -> String {
         let Some((_, start)) = self.head() else {
             return String::new();
         };
@@ -184,7 +184,7 @@ impl Answer {
     }
 
     /// Reads until the body holds `needle`.
-    async fn until(&mut self, needle: &str) -> String {
+    pub(crate) async fn until(&mut self, needle: &str) -> String {
         loop {
             let body = self.body();
             if body.contains(needle) {

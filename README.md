@@ -454,6 +454,42 @@ pub async fn page(_request: PageRequest) -> View {
 
 The rules are in [ADR 0018](docs/adr/0018-streaming-suspense.md). The example is `/slow` in `examples/guide`.
 
+## Live updates
+
+An island shows new data from the server without a reload with `event_source`:
+
+```rust
+use weave::{View, event_source, island, signal, view};
+
+#[island]
+pub fn Log(job: u32) -> View {
+    let (lines, set_lines) = signal(Vec::<String>::new());
+    let feed = event_source(&format!("/api/jobs/{job}/events"))
+        .on("message", move |event| set_lines.update(|all| all.push(event.data().to_owned())));
+    let state = feed.state();
+    view! {
+        <p>{move || format!("{:?}", state.get())}</p>
+        <pre>{move || lines.get().join("\n")}</pre>
+    }
+}
+```
+
+The server side is an axum route that returns `axum::response::sse::Sse`. Add it with `App::merge`.
+
+- The island needs no `cfg`. On the server `event_source` opens nothing, and the state is `Connecting`.
+- A path with one leading `/` gets the base path.
+- `on(name, handler)` gets every event of that name, `message` for events without one. `event.data()`, `event.id()` and `event.json::<T>()` read it.
+- The state is `Connecting`, `Open` or `Closed`. The browser connects again by itself after a broken connection, and sends `Last-Event-ID`. After an error status, 204 or another content type it gives up: the state is `Closed`, and `reopen()` connects again.
+- A new connection of `reopen()` has no `Last-Event-ID`. Put the last `event.id()` in the URL of a new source, or let the server send the current state first.
+- The connection closes when the island is unmounted. `close()` closes it earlier.
+- A page that the browser keeps for the back button closes its connections, and opens new ones when it comes back. These have no `Last-Event-ID`.
+- An app that serves itself with a graceful shutdown must end its event streams when the shutdown starts, or the shutdown waits for them.
+- The route must check who asks. Send keep-alive comments. With HTTP/1.1 a browser has about six connections to one host, so use HTTP/2 at the proxy.
+- A proxy that buffers holds the events back, and a platform can limit the time of a request.
+- For another origin, allow it with `Csp::new().source("connect-src", …)`.
+
+The rules are in [ADR 0019](docs/adr/0019-server-sent-events.md). The example is `/progress` in `examples/guide`.
+
 ## Material 3 HTML (`weave-surface`)
 
 The crate `weave-surface` bridges Surface's `surface-material-html` and `surface-material-tokens` into Weave views. The crate `weave` does not depend on it.
@@ -580,6 +616,7 @@ The reasons are in [ADR 0003](docs/adr/0003-firebase-crate.md).
 - Streaming in the order of the document, and loading data in islands. `<Suspense>` streams a part when it is ready ([ADR 0018](docs/adr/0018-streaming-suspense.md))
 - Unmount from the generated start function. The generated start function handles form swaps. For manual control, an app can call `mount_islands_with_handles` and `Mounted::unmount` itself ([ADR 0007](docs/adr/0007-island-mount-hook.md)).
 - Hot module replacement. `weave dev` loads the whole page again, so the state of the islands is lost.
+- WebSocket, sending data to the server over an event stream, a broadcast helper on the server, and one shared event stream for all tabs ([ADR 0019](docs/adr/0019-server-sent-events.md))
 - Static generation (SSG, ISR)
 - A CSS pipeline. Static files in `public/` are served as they are.
 - Sessions, signed cookies and CSRF tokens
@@ -609,6 +646,7 @@ The reasons are in [ADR 0003](docs/adr/0003-firebase-crate.md).
 - [ADR 0018: streaming SSR with `<Suspense>`](docs/adr/0018-streaming-suspense.md)
 - [ADR 0016: file uploads in form actions](docs/adr/0016-file-uploads.md)
 - [ADR 0017: hashed browser package and wasm-opt](docs/adr/0017-hashed-browser-package.md)
+- [ADR 0019: server-sent events in islands](docs/adr/0019-server-sent-events.md)
 - [Contributing](CONTRIBUTING.md)
 
 ## License
