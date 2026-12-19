@@ -64,6 +64,84 @@ impl SitemapEntry {
     }
 }
 
+/// An index of sitemap files, for a site that has more than one. Its URLs are
+/// complete `http` or `https` URLs. A URL that is not complete is not written,
+/// and the standard error stream says so.
+///
+/// `/sitemap.xml` of a large [`Sitemap`] is written with it. An app can also
+/// serve it itself, for example with [`crate::App::merge`]: an `IntoResponse`
+/// answer gives `application/xml`.
+///
+/// ```
+/// let index = weave::SitemapIndex::new()
+///     .sitemap("https://example.com/sitemap-posts.xml")
+///     .sitemap_with_lastmod("https://example.com/sitemap-pages.xml", "2026-01-31");
+/// let xml = index.to_xml();
+/// ```
+#[derive(Clone, Default)]
+pub struct SitemapIndex {
+    sitemaps: Vec<(String, Option<String>)>,
+}
+
+impl SitemapIndex {
+    /// An index without files. Its XML has no `<sitemap>` element.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// The sitemap file at `location`, a complete `http` or `https` URL.
+    #[must_use]
+    pub fn sitemap(self, location: impl Into<String>) -> Self {
+        self.add(location.into(), None)
+    }
+
+    /// The sitemap file at `location`, with the day of its last change, as a
+    /// W3C date such as `2026-01-31`.
+    #[must_use]
+    pub fn sitemap_with_lastmod(
+        self,
+        location: impl Into<String>,
+        date: impl Into<String>,
+    ) -> Self {
+        self.add(location.into(), Some(date.into()))
+    }
+
+    fn add(mut self, location: String, lastmod: Option<String>) -> Self {
+        if url::is_web(&location) {
+            self.sitemaps.push((location, lastmod));
+        } else {
+            eprintln!(
+                "weave: sitemap index: the URL {location:?} is not written. \
+                 It must be a complete http or https URL"
+            );
+        }
+        self
+    }
+
+    /// The XML of the index, with the XML declaration. Both the text of the
+    /// URLs and the date are escaped.
+    pub fn to_xml(&self) -> String {
+        let mut body =
+            format!("{XML}<sitemapindex xmlns=\"http://www.sitemaps.org/schemas/sitemap/0.9\">\n");
+        for (location, lastmod) in &self.sitemaps {
+            let _ = write!(body, "<sitemap><loc>{}</loc>", escape(location));
+            if let Some(date) = lastmod {
+                let _ = write!(body, "<lastmod>{}</lastmod>", escape(date));
+            }
+            body.push_str("</sitemap>\n");
+        }
+        body.push_str("</sitemapindex>\n");
+        body
+    }
+}
+
+impl IntoResponse for SitemapIndex {
+    fn into_response(self) -> Response {
+        let kind = [(CONTENT_TYPE, "application/xml; charset=utf-8")];
+        (kind, self.to_xml()).into_response()
+    }
+}
+
 /// What `/sitemap.xml` lists. Give it to [`Site::sitemap`].
 ///
 /// Above 50,000 URLs or 50 MB, `/sitemap.xml` is an index and the URLs are in
@@ -264,14 +342,11 @@ fn split(blocks: impl Iterator<Item = String>, max_urls: usize, max_bytes: usize
 
 /// The index of a sitemap with `files` pages.
 fn index(site: &Site, prefix: &str, files: usize) -> String {
-    let mut body =
-        format!("{XML}<sitemapindex xmlns=\"http://www.sitemaps.org/schemas/sitemap/0.9\">\n");
+    let mut index = SitemapIndex::new();
     for page in 1..=files {
-        let location = site.url_with_base(prefix, &format!("/sitemap.xml?page={page}"));
-        let _ = writeln!(body, "<sitemap><loc>{}</loc></sitemap>", escape(&location));
+        index = index.sitemap(site.url_with_base(prefix, &format!("/sitemap.xml?page={page}")));
     }
-    body.push_str("</sitemapindex>\n");
-    body
+    index.to_xml()
 }
 
 #[cfg(test)]

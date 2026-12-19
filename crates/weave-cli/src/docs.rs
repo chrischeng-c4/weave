@@ -58,7 +58,7 @@ const TOPICS: &[Topic] = &[
 - `Site` has `.name(..)`, `.title_template(\"%s | Example\")`, `.indexable(false)`, `.sitemap(..)` and `.robots(..)`.\n\
 - A page returns `PageResult::from(view).meta(Metadata::new(title).description(..).canonical(\"/path\"))`.\n\
 - `Metadata` also has `.alternate(language, url)`, `.image(url)`, `.noindex()`, `.nofollow()` and `.title_template(..)`.\n\
-- `Metadata` has `.locale("zh_TW")`, `.locale_alternate(..)`, `.image_size(width, height)` and `.image_alt(..)` for Open Graph. The image details need `.image(url)`.\n\
+- `Metadata` has `.locale(\"zh_TW\")`, `.locale_alternate(..)`, `.image_size(width, height)` and `.image_alt(..)` for Open Graph. The image details need `.image(url)`.\n\
 - `escape_json_ld(json)` escapes `<` for a JSON-LD script. `.json_ld(..)` uses it.\n\
 - An element that the page writes in `<Head>` wins over the same element of the metadata.\n\
 - Without `App::site`, a metadata URL that is a path is not written.\n\

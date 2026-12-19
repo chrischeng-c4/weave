@@ -5,12 +5,16 @@ use std::fmt::Display;
 
 use std::sync::Arc;
 
+use axum::http::header::CACHE_CONTROL;
 use axum::http::{Extensions, HeaderMap, HeaderName, HeaderValue, StatusCode};
 use weave_view::{Element, View};
 
 use crate::base_path;
 use crate::cookie::{self, Cookie};
 use crate::metadata::Metadata;
+use crate::redirect::Kind;
+
+const X_ROBOTS_TAG: HeaderName = HeaderName::from_static("x-robots-tag");
 
 /// The request that a page function receives.
 #[derive(Clone)]
@@ -122,6 +126,12 @@ pub enum PageResult {
     /// complete `http` or `https` URL. Do not build it from text of the
     /// request without a check of the host.
     ExternalRedirect(String),
+    /// Send the browser to another site with status 302, and no cache keeps
+    /// the redirect. The response has `cache-control: no-store` and
+    /// `x-robots-tag: noindex, nofollow`. The value is checked like
+    /// [`PageResult::ExternalRedirect`]: a complete `http` or `https` URL.
+    /// [`PageResult::tracking_redirect`] makes it.
+    TrackingRedirect(String),
     /// The page does not exist. The status is 404.
     NotFound,
     /// The page failed. The status is 500. The server writes the message to
@@ -144,7 +154,7 @@ pub(crate) enum Outcome {
     Redirect {
         target: String,
         external: bool,
-        permanent: bool,
+        kind: Kind,
     },
     NotFound,
     Error(String),
@@ -218,10 +228,33 @@ impl PageResult {
 
     /// Makes a redirect permanent: the status is 308, not 303. A search engine
     /// then keeps the new URL, and a browser can remember the redirect. It
-    /// does nothing for a result that is not a redirect.
+    /// does nothing for a result that is not a redirect, and for
+    /// [`PageResult::tracking_redirect`], which stays 302.
     #[must_use]
     pub fn permanent(self) -> Self {
         PageResult::Permanent(Box::new(self))
+    }
+
+    /// A redirect to another site for a link that counts its clicks: status
+    /// 302, `cache-control: no-store` and `x-robots-tag: noindex, nofollow`.
+    /// Browsers and search engines do not keep it.
+    ///
+    /// The value must be a complete `http` or `https` URL without a control
+    /// character or a `\`. Another value makes the page an error, and the
+    /// response has no `location` header. The helper does not check the host,
+    /// or whether the site may send the reader there. Use it for a fixed link:
+    /// do not pass text of the request.
+    #[must_use]
+    pub fn tracking_redirect(url: impl Into<String>) -> Self {
+        PageResult::TrackingRedirect(url.into())
+    }
+
+    /// Adds `x-robots-tag: noindex, nofollow` to the response. It is the
+    /// header form of [`Metadata::noindex`]: it works for a result that is not
+    /// HTML, and for a page without metadata.
+    #[must_use]
+    pub fn noindex(self) -> Self {
+        self.header("x-robots-tag", "noindex, nofollow")
     }
 
     /// Adds the metadata of the page: see [`Metadata`]. It applies to a view,
@@ -240,10 +273,16 @@ impl PageResult {
         let mut result = self;
         let mut permanent = false;
         let mut status = None;
-        let redirect = |target, external, permanent| Outcome::Redirect {
+        // `permanent` can be set by a wrapper after the redirect is seen, so
+        // the kind is read when the redirect is returned.
+        let redirect = |target, external, permanent: bool| Outcome::Redirect {
             target,
             external,
-            permanent,
+            kind: if permanent {
+                Kind::Permanent
+            } else {
+                Kind::See
+            },
         };
         loop {
             result = match result {
@@ -253,6 +292,20 @@ impl PageResult {
                 }
                 PageResult::ExternalRedirect(target) => {
                     return (redirect(target, true, permanent), headers, meta);
+                }
+                PageResult::TrackingRedirect(target) => {
+                    // These replace a header of an outer result with the same name.
+                    headers.insert(CACHE_CONTROL, HeaderValue::from_static("no-store"));
+                    headers.insert(X_ROBOTS_TAG, HeaderValue::from_static("noindex, nofollow"));
+                    return (
+                        Outcome::Redirect {
+                            target,
+                            external: true,
+                            kind: Kind::Found,
+                        },
+                        headers,
+                        meta,
+                    );
                 }
                 // The outer one is the later call.
                 PageResult::Meta(inner, metadata) => {

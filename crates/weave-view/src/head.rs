@@ -16,8 +16,9 @@ pub struct HeadProps {
 /// An element replaces an element of the same kind that came before it:
 /// `<title>`, `<base>`, `<meta>` with the same `name`, `property` or
 /// `http-equiv`, `<meta charset>`, `<link rel="canonical">` and
-/// `<link rel="alternate">` with the same `hreflang`, `type` and `media`. All
-/// other elements are added. An `<html>` element in it gives its attributes to the
+/// `<link rel="alternate">` with the same `hreflang`, `type` and `media`. A
+/// `<meta property="og:locale:alternate">` is kept by its `content`, because a
+/// page has one for each language. All other elements are added. An `<html>` element in it gives its attributes to the
 /// `<html>` element of the document, for example `<html lang="de"/>`.
 ///
 /// The document must have a `<head>` element, usually from the root layout.
@@ -116,6 +117,11 @@ fn key(view: &View) -> Option<String> {
         "meta" => {
             if element.attrs.iter().any(|(name, _)| name == "charset") {
                 return Some("meta charset".to_owned());
+            }
+            // Open Graph has one `og:locale:alternate` for each language.
+            if attr(element, "property") == Some("og:locale:alternate") {
+                let locale = attr(element, "content").unwrap_or_default();
+                return Some(format!("meta property og:locale:alternate {locale}"));
             }
             ["name", "property", "http-equiv"]
                 .iter()
