@@ -74,6 +74,12 @@ New:
 - **A proxy that buffers responses holds the events back.** For nginx, set `proxy_buffering off` for the routes of event streams.
 - **A platform can end a long request.** The browser then connects again. Send an `id` with each event, so that the server can continue where it was.
 
+## Upgrading to the next release
+
+No code change is needed.
+
+- **`weave dev` no longer stops loading pages.** With HTTP/1.1, the seventh page that you opened one after the other did not load, because each page that the browser kept still held the connection of the reload script. The reload script now closes it and connects again when you go back ([ADR 0002](../adr/0002-dev-reload.md), decision 9). Production does not change. Its hash in the policy of `Csp` changes with it, and Weave writes it for you. A page that sets its own `content-security-policy` header in development must allow the new hash in `script-src`.
+
 ## Upgrading to v0.9.0
 
 No code change is needed, unless your code has a `match` on `View` or a component with the name `Suspense`. The reasons and the rules are in [ADR 0018](../adr/0018-streaming-suspense.md).
