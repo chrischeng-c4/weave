@@ -420,6 +420,39 @@ A form whose action redirects to another origin needs `data-weave-reload`: `fetc
 
 **Opt out of the form script.** A form with `data-weave-reload` posts with a full page load, and the page gets no form script when none of its `<form method="post">` elements is enhanced. To turn it off for the whole app, call `App::enhance_forms(false)`. A page does not have its own switch: give each of its POST forms `data-weave-reload`.
 
+## Streaming
+
+A slow part of a page does not have to hold back the rest. Put it in `<Suspense>`:
+
+```rust
+use weave::{PageRequest, Suspense, SuspenseProps, View, view};
+
+async fn reviews() -> Result<View, String> {
+    let list = load_reviews().await?;
+    Ok(view! { <ul>{list}</ul> })
+}
+
+pub async fn page(_request: PageRequest) -> View {
+    view! {
+        <h1>"Product"</h1>
+        <Suspense fallback="Loading the reviews…" content={reviews()} error="No reviews now."/>
+    }
+}
+```
+
+- `content` is a future that gives a view, or a `Result` of a view and an error. The futures of all boundaries run at the same time.
+- When all are ready at the first poll, the answer is one document. Otherwise the server sends the page with the fallbacks, then each part when it is ready. A small script moves it into its place. Without JavaScript the content is still there, at the end of the page.
+- The status, the headers, cookies, redirects and `Head` come from the page function. A `Head` inside a boundary is not written. Keep the content that search engines need outside.
+- An error, a panic or a timeout shows `error`, or a short built-in text. The reason goes to the standard error stream. `App::timeout` counts from the start of the request.
+- A late boundary runs in another task than the request. A task-local or a tracing span of `App::middleware` does not reach it: read the value in the page function and move it into the future.
+- A boundary that waits has `aria-busy="true"`. There is no live region: add one where a screen reader must announce the content.
+- `App::streaming(false)` waits for all parts and sends one document.
+- A boundary cannot stand inside an island, in `<head>`, or between a table and its cells.
+- With `Csp`, weave adds the hashes. An inline `<script>` or `<style>` that only a late part has is blocked.
+- A reverse proxy that buffers responses holds back the whole page. Turn the buffering off.
+
+The rules are in [ADR 0018](docs/adr/0018-streaming-suspense.md). The example is `/slow` in `examples/guide`.
+
 ## Material 3 HTML (`weave-surface`)
 
 The crate `weave-surface` bridges Surface's `surface-material-html` and `surface-material-tokens` into Weave views. The crate `weave` does not depend on it.
@@ -543,7 +576,7 @@ The reasons are in [ADR 0003](docs/adr/0003-firebase-crate.md).
 
 ## Not in the MVP
 
-- Streaming SSR
+- Streaming in the order of the document, and loading data in islands. `<Suspense>` streams a part when it is ready ([ADR 0018](docs/adr/0018-streaming-suspense.md))
 - Unmount from the generated start function. The generated start function handles form swaps. For manual control, an app can call `mount_islands_with_handles` and `Mounted::unmount` itself ([ADR 0007](docs/adr/0007-island-mount-hook.md)).
 - Hot module replacement. `weave dev` loads the whole page again, so the state of the islands is lost.
 - Static generation (SSG, ISR)
@@ -572,6 +605,7 @@ The reasons are in [ADR 0003](docs/adr/0003-firebase-crate.md).
 - [ADR 0012: true hydration, reactive control flow, and shared island state](docs/adr/0012-true-hydration-and-v04-reactivity.md)
 - [ADR 0013: Material 3 HTML bridge (`weave-surface`)](docs/adr/0013-weave-surface-bridge.md)
 - [ADR 0015: Firebase Auth ID tokens on the server](docs/adr/0015-firebase-auth.md)
+- [ADR 0018: streaming SSR with `<Suspense>`](docs/adr/0018-streaming-suspense.md)
 - [ADR 0016: file uploads in form actions](docs/adr/0016-file-uploads.md)
 - [ADR 0017: hashed browser package and wasm-opt](docs/adr/0017-hashed-browser-package.md)
 - [Contributing](CONTRIBUTING.md)

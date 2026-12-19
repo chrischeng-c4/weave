@@ -227,6 +227,29 @@ impl Security {
         Some((name, HeaderValue::from_str(&value).ok()?))
     }
 
+    /// What the policy of the app does with an inline text of this directive,
+    /// when weave put no hash of it there.
+    pub(crate) fn inline(&self, directive: &str, text: &str) -> Inline {
+        let Some(csp) = self.csp.as_ref().filter(|csp| !csp.report_only) else {
+            return Inline::Allowed;
+        };
+        let sources = csp.sources_of(directive, self.frames_restricted);
+        let has = |start: &str| sources.iter().any(|value| value.starts_with(start));
+        if hashes(&[text.to_owned()])
+            .iter()
+            .any(|hash| sources.contains(hash))
+        {
+            Inline::Allowed
+        } else if has("'nonce-") || has("'sha384-") || has("'sha512-") || has("'strict-dynamic'") {
+            Inline::Unsure
+        // A browser ignores `'unsafe-inline'` next to a hash.
+        } else if has("'unsafe-inline'") && !has("'sha256-") {
+            Inline::Allowed
+        } else {
+            Inline::Blocked
+        }
+    }
+
     /// Adds the headers that the response does not have.
     pub(crate) fn apply(&self, headers: &mut HeaderMap) {
         if self.basics {
@@ -248,6 +271,14 @@ impl Security {
             headers.entry(STRICT_TRANSPORT_SECURITY).or_insert(value);
         }
     }
+}
+
+/// What a policy does with an inline text. A later value is worse.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum Inline {
+    Allowed,
+    Unsure,
+    Blocked,
 }
 
 /// A content security policy that fits what weave writes. Give it to

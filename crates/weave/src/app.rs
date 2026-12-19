@@ -4,6 +4,7 @@ mod multipart;
 mod request;
 mod response;
 mod router;
+mod stream;
 
 use std::future::Future;
 use std::path::PathBuf;
@@ -62,6 +63,7 @@ pub struct App {
     base_path: String,
     nest_base_path: bool,
     enhance_forms: bool,
+    streaming: bool,
     dev: Option<String>,
     extra: Option<Router>,
     compression: bool,
@@ -93,6 +95,7 @@ struct Shared {
     public_dir: PathBuf,
     base_path: String,
     enhance_forms: bool,
+    streaming: bool,
     dev: Option<String>,
     site: Option<Site>,
     security: Arc<Security>,
@@ -125,6 +128,7 @@ impl App {
             base_path: String::new(),
             nest_base_path: false,
             enhance_forms: true,
+            streaming: true,
             dev: None,
             extra: None,
             compression: true,
@@ -474,6 +478,17 @@ impl App {
     #[must_use]
     pub fn enhance_forms(mut self, on: bool) -> Self {
         self.enhance_forms = on;
+        self
+    }
+
+    /// Turns streaming of `<Suspense>` on or off. It is on at the start.
+    ///
+    /// When a boundary of a page is not ready at its first poll, the server
+    /// sends the page with the fallbacks, then each part when it is ready.
+    /// With `false` it waits for all boundaries and sends one document.
+    #[must_use]
+    pub fn streaming(mut self, on: bool) -> Self {
+        self.streaming = on;
         self
     }
 

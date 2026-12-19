@@ -322,7 +322,8 @@ fn mount_found(
         else {
             continue;
         };
-        if !element.is_connected() {
+        // The part of a streamed page is mounted after its script moved it.
+        if !element.is_connected() || matches!(element.closest("weave-part"), Ok(Some(_))) {
             continue;
         }
         let name = element.get_attribute("data-name").unwrap_or_default();

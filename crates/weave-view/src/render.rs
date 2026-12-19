@@ -1,9 +1,15 @@
 //! The server renderer: a view tree to an HTML string.
 
 use std::borrow::Cow;
+#[cfg(not(target_arch = "wasm32"))]
+use std::panic::{AssertUnwindSafe, catch_unwind};
 
 use crate::escape;
 use crate::head;
+#[cfg(not(target_arch = "wasm32"))]
+use crate::into_view::IntoView;
+#[cfg(not(target_arch = "wasm32"))]
+use crate::suspense::{FAILED, content_of};
 use crate::view::{AttrValue, Element, View};
 
 /// Elements that have no content and no end tag.
@@ -29,6 +35,9 @@ pub struct Rendered {
     /// The byte position of the `</head>` of the first `<head>` element in
     /// [`Rendered::html`], when there is one.
     pub head_end: Option<usize>,
+    /// The byte position of the `</body>` of the last `<body>` element in
+    /// [`Rendered::html`], when there is one.
+    pub body_end: Option<usize>,
 }
 
 /// Renders a view to HTML.
@@ -59,6 +68,100 @@ pub fn render_with_head_bare_islands(view: View, head: Vec<View>) -> Rendered {
 }
 
 fn render_document(view: View, head: Vec<View>, bare_islands: bool) -> Rendered {
+    render_state(view, head, bare_islands, None, None).0
+}
+
+/// A boundary whose content is not ready: the page has its fallback.
+#[cfg(not(target_arch = "wasm32"))]
+#[doc(hidden)]
+pub struct Boundary {
+    /// The `data-weave-id` of its `<weave-suspense>`.
+    pub id: String,
+    pub future: crate::suspense::ContentFuture,
+    pub error: Option<Box<View>>,
+}
+
+/// The result of [`render_streamed`].
+#[cfg(not(target_arch = "wasm32"))]
+#[doc(hidden)]
+pub struct Streamed {
+    pub rendered: Rendered,
+    pub waiting: Vec<Boundary>,
+    /// The number of `<weave-suspense>` elements.
+    pub wrappers: usize,
+    /// The number of boundaries at a place that holds none.
+    pub dropped: usize,
+    /// The messages for the log of the server.
+    pub messages: Vec<String>,
+}
+
+/// Like [`render_with_head`], and gives the boundaries that wait. `id` makes
+/// the ID of each one. With `bare`, islands and boundaries have no `style`
+/// attribute.
+#[cfg(not(target_arch = "wasm32"))]
+#[doc(hidden)]
+pub fn render_streamed(
+    view: View,
+    head: Vec<View>,
+    bare: bool,
+    id: &mut dyn FnMut() -> String,
+) -> Streamed {
+    streamed(render_state(view, head, bare, Some(id), None))
+}
+
+/// Like [`render_streamed`], for the content of one late part. When `content`
+/// panics while it is written, `error` takes its place.
+#[cfg(not(target_arch = "wasm32"))]
+#[doc(hidden)]
+pub fn render_part(
+    content: View,
+    error: Option<Box<View>>,
+    bare: bool,
+    id: &mut dyn FnMut() -> String,
+) -> Streamed {
+    streamed(render_state(
+        content,
+        Vec::new(),
+        bare,
+        Some(id),
+        Some(error),
+    ))
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn streamed((rendered, boundaries): (Rendered, Boundaries<'_>)) -> Streamed {
+    Streamed {
+        rendered,
+        waiting: boundaries.waiting,
+        wrappers: boundaries.wrappers,
+        dropped: boundaries.dropped,
+        messages: boundaries.messages,
+    }
+}
+
+/// What the renderer holds for the boundaries.
+#[derive(Default)]
+struct Boundaries<'a> {
+    /// `None` without a server: a fallback then has no ID.
+    id: Option<&'a mut dyn FnMut() -> String>,
+    #[cfg(not(target_arch = "wasm32"))]
+    waiting: Vec<Boundary>,
+    wrappers: usize,
+    dropped: usize,
+    #[cfg(not(target_arch = "wasm32"))]
+    messages: Vec<String>,
+    in_fallback: bool,
+    in_head: bool,
+}
+
+fn render_state<'a>(
+    view: View,
+    head: Vec<View>,
+    bare_islands: bool,
+    id: Option<&'a mut dyn FnMut() -> String>,
+    // `Some` when `view` is the content of a boundary, with its `error`.
+    part: Option<Option<Box<View>>>,
+) -> (Rendered, Boundaries<'a>) {
     weave_reactive::with_shared_scope(|| {
         let mut items = Vec::new();
         head::flatten(head, &mut items);
@@ -69,21 +172,31 @@ fn render_document(view: View, head: Vec<View>, bare_islands: bool) -> Rendered 
             bare_islands,
             prev_was_text: false,
             allow_markers: true,
+            boundaries: Boundaries {
+                id,
+                ..Boundaries::default()
+            },
             rendered: Rendered {
                 html: String::new(),
                 islands: 0,
                 scripts: Vec::new(),
                 styles: Vec::new(),
                 head_end: None,
+                body_end: None,
             },
         };
-        write(view, &mut state, Text::Escaped);
-        state.rendered
+        match part {
+            #[cfg(not(target_arch = "wasm32"))]
+            Some(error) => write_content(view, error, &mut state, Text::Escaped),
+            _ => write(view, &mut state, Text::Escaped),
+        }
+        (state.rendered, state.boundaries)
     })
 }
 
 /// What the renderer holds while it writes.
-struct State {
+struct State<'a> {
+    boundaries: Boundaries<'a>,
     rendered: Rendered,
     /// The attributes for the first `<html>` element. `None` after it.
     html_attrs: Option<Vec<(Cow<'static, str>, AttrValue)>>,
@@ -110,8 +223,10 @@ enum Text {
     Script,
 }
 
-fn write(view: View, state: &mut State, text: Text) {
+fn write(view: View, state: &mut State<'_>, text: Text) {
     match view {
+        #[cfg(not(target_arch = "wasm32"))]
+        View::Suspense(node) => write_boundary(node, state, text),
         View::Empty | View::Head(_) => {}
         View::Text(content) => {
             if state.in_island && state.allow_markers && state.prev_was_text {
@@ -259,7 +374,147 @@ fn write_text(content: &str, out: &mut Rendered, text: Text) {
     }
 }
 
-fn write_element(mut element: Element, state: &mut State) {
+#[cfg(not(target_arch = "wasm32"))]
+fn write_boundary(node: crate::suspense::SuspenseView, state: &mut State<'_>, text: Text) {
+    use crate::suspense::State as Content;
+
+    if state.in_island
+        || state.boundaries.in_fallback
+        || state.boundaries.in_head
+        || !state.allow_markers
+    {
+        // No wrapper: inside an island the browser writes only the fallback.
+        match node.state {
+            Content::Waiting { fallback, .. } => {
+                if !state.boundaries.in_fallback {
+                    state.boundaries.dropped += 1;
+                }
+                write(*fallback, state, text);
+            }
+            Content::Ready { content, .. } => write(*content, state, text),
+        }
+        return;
+    }
+    state.boundaries.wrappers += 1;
+    state.prev_was_text = false;
+    let id = match &node.state {
+        Content::Waiting { .. } => state.boundaries.id.as_mut().map(|id| id()),
+        Content::Ready { .. } => None,
+    };
+    let html = &mut state.rendered.html;
+    html.push_str("<weave-suspense");
+    if !state.bare_islands {
+        html.push_str(" style=\"display:contents\"");
+    }
+    if let Some(id) = &id {
+        html.push_str(" data-weave-id=\"");
+        escape::attr(id, html);
+        html.push_str("\" aria-busy=\"true\"");
+    }
+    html.push('>');
+    match node.state {
+        Content::Waiting {
+            fallback,
+            future,
+            error,
+        } => {
+            state.boundaries.in_fallback = true;
+            write(*fallback, state, text);
+            state.boundaries.in_fallback = false;
+            if let Some(id) = id {
+                state
+                    .boundaries
+                    .waiting
+                    .push(Boundary { id, future, error });
+            }
+        }
+        Content::Ready { content, error } => write_content(*content, error, state, text),
+    }
+    state.rendered.html.push_str("</weave-suspense>");
+    state.prev_was_text = false;
+}
+
+/// What the renderer had before the content of a boundary.
+#[cfg(not(target_arch = "wasm32"))]
+struct Mark {
+    html: usize,
+    islands: usize,
+    scripts: usize,
+    styles: usize,
+    head_end: Option<usize>,
+    body_end: Option<usize>,
+    wrappers: usize,
+    waiting: usize,
+    dropped: usize,
+    in_island: bool,
+    in_head: bool,
+    in_fallback: bool,
+    prev_was_text: bool,
+    allow_markers: bool,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl State<'_> {
+    fn mark(&self) -> Mark {
+        Mark {
+            html: self.rendered.html.len(),
+            islands: self.rendered.islands,
+            scripts: self.rendered.scripts.len(),
+            styles: self.rendered.styles.len(),
+            head_end: self.rendered.head_end,
+            body_end: self.rendered.body_end,
+            wrappers: self.boundaries.wrappers,
+            waiting: self.boundaries.waiting.len(),
+            dropped: self.boundaries.dropped,
+            in_island: self.in_island,
+            in_head: self.boundaries.in_head,
+            in_fallback: self.boundaries.in_fallback,
+            prev_was_text: self.prev_was_text,
+            allow_markers: self.allow_markers,
+        }
+    }
+
+    /// Takes back what was written after `mark`.
+    fn rewind(&mut self, mark: &Mark) {
+        self.rendered.html.truncate(mark.html);
+        self.rendered.islands = mark.islands;
+        self.rendered.scripts.truncate(mark.scripts);
+        self.rendered.styles.truncate(mark.styles);
+        self.rendered.head_end = mark.head_end;
+        self.rendered.body_end = mark.body_end;
+        self.boundaries.wrappers = mark.wrappers;
+        self.boundaries.waiting.truncate(mark.waiting);
+        self.boundaries.dropped = mark.dropped;
+        self.in_island = mark.in_island;
+        self.boundaries.in_head = mark.in_head;
+        self.boundaries.in_fallback = mark.in_fallback;
+        self.prev_was_text = mark.prev_was_text;
+        self.allow_markers = mark.allow_markers;
+    }
+}
+
+/// Writes the content of a boundary. When it panics, `error` takes its place,
+/// and the built-in text when that panics too.
+#[cfg(not(target_arch = "wasm32"))]
+fn write_content(content: View, mut error: Option<Box<View>>, state: &mut State<'_>, text: Text) {
+    let mark = state.mark();
+    if catch_unwind(AssertUnwindSafe(|| write(content, state, text))).is_ok() {
+        return;
+    }
+    state.rewind(&mark);
+    let reason = "it panicked while it was written".to_owned();
+    let (view, messages) = content_of(&mut error, Err(reason));
+    state.boundaries.messages.extend(messages);
+    // Nothing waits for a boundary in this view, so it shows its fallback.
+    state.boundaries.in_fallback = true;
+    if catch_unwind(AssertUnwindSafe(|| write(view, state, text))).is_err() {
+        state.rewind(&mark);
+        write(FAILED.into_view(), state, text);
+    }
+    state.boundaries.in_fallback = mark.in_fallback;
+}
+
+fn write_element(mut element: Element, state: &mut State<'_>) {
     if !escape::is_name(&element.tag) {
         return;
     }
@@ -330,9 +585,12 @@ fn write_element(mut element: Element, state: &mut State) {
     }
     state.prev_was_text = false;
     let start = state.rendered.html.len();
+    let in_head = state.boundaries.in_head;
+    state.boundaries.in_head |= tag.eq_ignore_ascii_case("head");
     for child in element.children {
         write(child, state, text);
     }
+    state.boundaries.in_head = in_head;
     state.allow_markers = prev_allow;
     state.prev_was_text = false;
     let out = &mut state.rendered;
@@ -356,6 +614,9 @@ fn write_element(mut element: Element, state: &mut State) {
     }
     if first_head {
         state.rendered.head_end = Some(state.rendered.html.len());
+    }
+    if tag.eq_ignore_ascii_case("body") {
+        state.rendered.body_end = Some(state.rendered.html.len());
     }
     state.rendered.html.push_str("</");
     state.rendered.html.push_str(&tag);

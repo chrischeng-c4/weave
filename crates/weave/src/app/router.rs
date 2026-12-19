@@ -11,7 +11,7 @@ use std::sync::Arc;
 use tower_http::compression::CompressionLayer;
 
 use super::request::{accept, page_request, params_of, respond_server_fn};
-use super::response::{not_found, respond};
+use super::response::{Asked, not_found, respond};
 use super::{App, Layout, Route, Shared, deadline};
 use crate::page::Form;
 use crate::server_fn::ServerFnRoute;
@@ -48,6 +48,7 @@ impl App {
             public_dir: self.public_dir,
             base_path: self.base_path.clone(),
             enhance_forms: self.enhance_forms,
+            streaming: self.streaming,
             dev: self.dev.clone(),
             site: self.site,
             security: Arc::clone(&security),
@@ -97,6 +98,7 @@ impl App {
                       uri: Uri,
                       headers: HeaderMap,
                       request: Request| {
+                    let head = request.method() == Method::HEAD;
                     let request = page_request(
                         &uri,
                         params_of(&params),
@@ -113,7 +115,8 @@ impl App {
                     );
                     async move {
                         let deadline = deadline(shared.timeout);
-                        respond(&handler, request, &layouts, &shared, deadline, false).await
+                        let method = Asked { head, post: false };
+                        respond(&handler, request, &layouts, &shared, deadline, method).await
                     }
                 }
             });
@@ -141,7 +144,11 @@ impl App {
                             let request = page_request(
                                 &uri, params, query, headers, &shared, extensions, form,
                             );
-                            respond(&action, request, &layouts, &shared, deadline, true).await
+                            let method = Asked {
+                                head: false,
+                                post: true,
+                            };
+                            respond(&action, request, &layouts, &shared, deadline, method).await
                         }
                     },
                 );
@@ -170,6 +177,7 @@ impl App {
                         {
                             return file;
                         }
+                        let head = method == Method::HEAD;
                         let request = page_request(
                             &uri,
                             HashMap::new(),
@@ -179,7 +187,7 @@ impl App {
                             request.into_parts().0.extensions,
                             Form::default(),
                         );
-                        not_found(request, &shared, deadline(shared.timeout)).await
+                        not_found(request, &shared, deadline(shared.timeout), head).await
                     }
                 },
             );

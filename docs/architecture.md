@@ -8,7 +8,7 @@ Weave renders pages on the server. Only islands run in the browser.
 | Crate | Responsibility |
 |---|---|
 | `weave` | The crate an app depends on. It re-exports the other crates and holds the server: `App` (including `base_path`, `base_path_nested`, `server_fn`, `enhance_forms`), `PageRequest`, `PageResult`, `ServerFnError`, `ServerFnRoute`, `serve`, the SEO types `Site`, `Metadata`, `Sitemap`, `SitemapIndex` and `Robots`, the function `escape_json_ld`, `Security` and `Csp`, and `Cookie`. |
-| `weave-view` | The `View` tree (including `Show` and `For`), HTML escaping and `render`. For `wasm32` it performs true hydration on server-rendered DOM nodes and mounts islands. |
+| `weave-view` | The `View` tree (including `Show`, `For` and `Suspense`), HTML escaping and `render`. For `wasm32` it performs true hydration on server-rendered DOM nodes and mounts islands. |
 | `weave-reactive` | Signals, memos, effects, panic-safe nested `batch`, scopes and cross-island `shared_signal`. It has no dependency and runs on one thread; `ReadSignal` and `WriteSignal` are `!Send + !Sync`. |
 | `weave-macros` | The macros `view!`, `#[component]`, `#[island]` and `#[server]`. |
 | `weave-build` | The library for an app's `build.rs`. It reads `src/routes`, `src/islands`, `src/server` and `#[server]` items and writes `weave_app.rs`. |
@@ -132,6 +132,15 @@ The examples are `examples/hello` (the smallest app), `examples/guide` (layouts 
 8. With a content security policy, the server adds the header with the hash of each inline script and `<style>` of the document. `Rendered` gives the text of the ones that the view wrote.
 9. When `App::base_path` or `App::base_path_nested` is set, the server prefixes emitted `/_weave/` asset URLs, dev event URLs, `PageResult::Redirect` targets, `Site` URLs, and injects `<meta name="weave-base-path">` so `#[server]` calls from islands target `{base_path}/_weave/fn/<name>` ([ADR 0010](adr/0010-base-path.md), [ADR 0011](adr/0011-server-functions-and-progressive-forms.md)). With `base_path_nested`, the server also nests the router under the prefix.
 
+A view with `<Suspense>` goes another way after step 4 ([ADR 0018](adr/0018-streaming-suspense.md)):
+
+1. The server polls the future of each boundary one time. A boundary that is ready gets its content in the tree.
+2. When none waits, the page is one document, as above.
+3. Otherwise the server renders the page with the fallbacks, builds the policy, and sends the document up to `</body>`. A HEAD request ends here.
+4. A task of the answer runs the futures. For each one that finishes, it renders the content into a `<weave-part>` with its script and puts it into a queue. The body of the response sends the queue, then the `<noscript>` style and `</body></html>`. The task does not wait for the client. When the client goes away, the body is dropped, which stops the task and the futures.
+
+`App::streaming(false)` waits for all futures before step 2.
+
 A path without a page goes this way:
 
 1. `/_weave/<file>` and `/_weave/<hash>/<file>` are files of the browser package: the plain names in `weave dev`, the hash folder after `weave build`.
@@ -209,6 +218,10 @@ The state of a replaced island starts again from the props of the answer. A `sha
 A page without an island did not load the browser package. When the answer has an island, the form script adds the loader script of the answer. So a page with an enhanced form, in an app that has islands, allows that script and `'wasm-unsafe-eval'` in its policy. It loads nothing before the swap. [ADR 0011](adr/0011-server-functions-and-progressive-forms.md) gives the reasons.
 
 Islands that an app mounts with `mount_islands_with_handles` belong to the app. A swap does not unmount or mount them.
+
+## Parts of a streamed page
+
+The script of a part moves the nodes of `<weave-part>` into the `<weave-suspense>` with the same ID and fires the two swap events, so the islands follow as after a form swap. `mount_islands` does not mount an island inside a `<weave-part>`. The form script does the same move in the parsed answer before the swap.
 
 ## Browser tests
 

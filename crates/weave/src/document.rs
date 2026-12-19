@@ -12,6 +12,49 @@ pub(crate) const ERROR: &str = "<!DOCTYPE html><html><head><meta charset=\"utf-8
 /// The layout of `<weave-island>` when it has no `style` attribute.
 const ISLAND_STYLE: &str = "weave-island{display:contents}";
 
+/// The layout of `<weave-suspense>` when it has no `style` attribute.
+const SUSPENSE_STYLE: &str = "weave-suspense{display:contents}";
+
+/// Without JavaScript, at the end of a streamed page: the fallbacks that wait
+/// are hidden and the parts are shown.
+pub(crate) const NO_SCRIPT_STYLE: &str = "weave-suspense[data-weave-id]{display:none!important}\
+     weave-part{display:contents!important}";
+
+/// Moves the nodes of the part before it into its boundary. The text is the
+/// same for each part, so the policy has one hash for it (ADR 0018).
+pub(crate) const PART_SCRIPT: &str = concat!(
+    "(()=>{",
+    "const s=document.currentScript,p=s.previousElementSibling;",
+    "s.remove();",
+    "if(p?.localName!==\"weave-part\")return;",
+    "const b=document.querySelector(`weave-suspense[data-weave-id=\"${p.dataset.weaveId}\"]`);",
+    "if(b){",
+    "const e=(n,t)=>n.dispatchEvent(new Event(t,{bubbles:true}));",
+    "e(p,\"weave:before-swap\");e(b,\"weave:before-swap\");",
+    "b.removeAttribute(\"data-weave-id\");",
+    "b.removeAttribute(\"aria-busy\");",
+    "b.replaceChildren(...p.childNodes);",
+    "e(b,\"weave:after-swap\");",
+    "const l=p.dataset.weaveLoader;",
+    "if(l&&!window.__weaveLoader){",
+    "window.__weaveLoader=1;",
+    "const m=document.createElement(\"script\");",
+    "m.type=\"module\";m.textContent=l;document.body.append(m);",
+    "}",
+    "}",
+    "p.remove();",
+    "})();"
+);
+
+/// The boundaries of a rendered page.
+#[derive(Clone, Copy)]
+pub(crate) struct Boundaries {
+    /// It has a `<weave-suspense>`.
+    pub(crate) wrappers: bool,
+    /// Some of them wait, so the page streams.
+    pub(crate) waiting: bool,
+}
+
 /// A complete HTML document, and what its content security policy needs.
 pub(crate) struct Document {
     pub(crate) html: String,
@@ -21,11 +64,18 @@ pub(crate) struct Document {
     pub(crate) styles: Vec<String>,
     /// Whether the document loads the browser package, which is WebAssembly.
     pub(crate) wasm: bool,
+    /// Where the parts of a page that streams go: before its `</body>`.
+    pub(crate) end: usize,
 }
 
 /// Add the loader for the islands in this document. An enhanced form can
 /// also bring the first island to a page, so the policy must allow that
 /// loader before the form submits. Development mode adds a reload script.
+///
+/// A page that streams has the form script also without a form, because a
+/// part can bring one. Its loader has `async`, so the islands start before the
+/// last part. When it has no island yet, the loader is not in the page: it is
+/// the second value, for the first part that has one.
 ///
 /// With `bare_islands` the document was rendered without the `style` attribute
 /// of the islands, so it gets the rule for them. The answer to a form does not
@@ -40,9 +90,11 @@ pub(crate) fn page(
     enhance_forms: bool,
     islands: bool,
     bare_islands: bool,
-) -> Document {
-    let form = enhance_forms && forms::has_post_form(&rendered.html);
-    let wanted = rendered.islands > 0 || (form && islands);
+    boundaries: Boundaries,
+) -> (Document, Option<String>) {
+    let streams = boundaries.waiting;
+    let form = enhance_forms && (streams || forms::has_post_form(&rendered.html));
+    let wanted = rendered.islands > 0 || ((form || streams) && islands);
     let loader = package
         .filter(|package| wanted && is_package_name(package))
         .map(|package| {
@@ -51,10 +103,12 @@ pub(crate) fn page(
             )
         });
     let wasm = loader.is_some();
+    let late_loader = loader.clone().filter(|_| streams && rendered.islands == 0);
+    let early = if streams { " async" } else { "" };
     let mut tags: String = loader
         .iter()
         .filter(|_| rendered.islands > 0)
-        .map(|code| format!("<script type=\"module\">{code}</script>"))
+        .map(|code| format!("<script type=\"module\"{early}>{code}</script>"))
         .collect();
     let mut scripts = rendered.scripts;
     scripts.extend(loader);
@@ -68,23 +122,60 @@ pub(crate) fn page(
         tags.push_str(&format!("<script>{code}</script>"));
         scripts.push(code);
     }
+    if streams {
+        scripts.push(PART_SCRIPT.to_owned());
+    }
     let mut body = rendered.html;
     let mut styles = rendered.styles;
-    if bare_islands && wanted {
+    let length = body.len();
+    if bare_islands {
         // Without a `<head>`, the parser puts an early `<style>` into it.
         let at = rendered.head_end.unwrap_or(0);
-        body.insert_str(at, &format!("<style>{ISLAND_STYLE}</style>"));
-        styles.push(ISLAND_STYLE.to_owned());
+        let rules = [
+            (boundaries.wrappers, SUSPENSE_STYLE),
+            (wanted, ISLAND_STYLE),
+        ];
+        for (needed, rule) in rules {
+            if needed {
+                body.insert_str(at, &format!("<style>{rule}</style>"));
+                styles.push(rule.to_owned());
+            }
+        }
+    }
+    if streams {
+        styles.push(NO_SCRIPT_STYLE.to_owned());
     }
     let mut html = String::with_capacity(body.len() + tags.len() + 15);
     html.push_str("<!DOCTYPE html>");
-    insert(&mut html, &body, &tags);
-    Document {
+    // A page that streams is cut at the `</body>` element, not at a text that
+    // looks like its end tag. The other pages keep the bytes that they had.
+    let end = if streams {
+        // The rules above move `</body>` when they are before it.
+        let rules_at = rendered.head_end.unwrap_or(0);
+        let at = rendered.body_end.map_or(body.len(), |at| {
+            if rules_at < at {
+                at + body.len() - length
+            } else {
+                at
+            }
+        });
+        html.push_str(&body[..at]);
+        html.push_str(&tags);
+        let end = html.len();
+        html.push_str(&body[at..]);
+        end
+    } else {
+        insert(&mut html, &body, &tags);
+        html.len()
+    };
+    let document = Document {
+        end,
         html,
         scripts,
         styles,
         wasm,
-    }
+    };
+    (document, late_loader)
 }
 
 /// A built-in page, with the reload script in the development mode.
@@ -97,6 +188,7 @@ pub(crate) fn plain(document: &str, dev: Option<&str>, base_path: &str) -> Docum
     let mut html = String::with_capacity(document.len() + tag.len());
     insert(&mut html, document, &tag);
     Document {
+        end: html.len(),
         html,
         scripts: code.into_iter().collect(),
         styles: Vec::new(),

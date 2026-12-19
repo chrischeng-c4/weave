@@ -12,6 +12,7 @@ mod head;
 mod into_view;
 mod island;
 mod render;
+mod suspense;
 mod view;
 
 pub use control::{
@@ -24,5 +25,12 @@ pub use event::Event;
 pub use head::{Head, HeadProps, take_head};
 pub use into_view::{IntoAttr, IntoView};
 pub use island::{IslandEntry, island, island_from_json};
+#[cfg(not(target_arch = "wasm32"))]
+#[doc(hidden)]
+pub use render::{Boundary, Streamed, render_part, render_streamed};
 pub use render::{Rendered, render, render_with_head, render_with_head_bare_islands};
+#[cfg(not(target_arch = "wasm32"))]
+#[doc(hidden)]
+pub use suspense::{ContentFuture, SuspenseView, boundaries, content_of};
+pub use suspense::{IntoContent, Suspense, SuspenseContent, SuspenseProps, SuspenseSlot};
 pub use view::{AttrValue, DomElement, Element, View, el};

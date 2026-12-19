@@ -175,6 +175,24 @@ fn component(element: &NodeElement<rstml::Infallible>, path: &ExprPath) -> Resul
         let content = fragment(&content);
         fields.push(quote!(#children: #content));
     }
+    // `error` of `<Suspense>` is the only argument that a tag can leave out.
+    let names: Vec<String> = path
+        .path
+        .segments
+        .iter()
+        .map(|segment| segment.ident.to_string())
+        .collect();
+    // A component of the app with this name has another path.
+    if matches!(
+        names.iter().map(String::as_str).collect::<Vec<_>>()[..],
+        ["Suspense"] | ["weave", "Suspense"]
+    ) && !element
+        .attributes()
+        .iter()
+        .any(|one| keyed(one).is_ok_and(|one| one.key.to_string() == "error"))
+    {
+        fields.push(quote!(error: ::core::default::Default::default()));
+    }
     Ok(quote!(#path(#props_path { #(#fields),* })))
 }
 
