@@ -72,6 +72,15 @@ jobs:
         run: python3 scripts/check-downstream.py
       - run: cargo check -p hello --lib --target wasm32-unknown-unknown --no-default-features --features hydrate --locked
       - run: cargo run --locked -p weave-cli -- build --manifest-path examples/hello/Cargo.toml
+      # wasm-opt of a fixed version, checked by its hash (ADR 0017).
+      - name: Install binaryen 133
+        run: |
+          curl --fail --silent --show-error --location --retry 3 -o "$RUNNER_TEMP/binaryen.tar.gz" \
+            https://github.com/WebAssembly/binaryen/releases/download/version_133/binaryen-version_133-x86_64-linux.tar.gz
+          echo "2dc9c7813f5375db93d96ead4b78222fcc3e2677bbb832297af4797782a37489  $RUNNER_TEMP/binaryen.tar.gz" | sha256sum -c
+          tar -xzf "$RUNNER_TEMP/binaryen.tar.gz" -C "$RUNNER_TEMP"
+          echo "$RUNNER_TEMP/binaryen-version_133/bin" >> "$GITHUB_PATH"
+      - run: cargo run --locked -p weave-cli -- build --release --wasm-opt require --manifest-path examples/hello/Cargo.toml
       - run: cargo check -p guide --lib --target wasm32-unknown-unknown --no-default-features --features hydrate --locked
       - run: cargo run --locked -p weave-cli -- build --manifest-path examples/guide/Cargo.toml
       - run: cargo check -p firebase --lib --target wasm32-unknown-unknown --no-default-features --features hydrate --locked
@@ -100,6 +109,14 @@ jobs:
           shared-key: weave-browser
       # Fails when the image has no browser there.
       - run: '"$WEAVE_CHROMIUM" --version'
+      # wasm-opt of a fixed version, checked by its hash (ADR 0017).
+      - name: Install binaryen 133
+        run: |
+          curl --fail --silent --show-error --location --retry 3 -o "$RUNNER_TEMP/binaryen.tar.gz" \
+            https://github.com/WebAssembly/binaryen/releases/download/version_133/binaryen-version_133-x86_64-linux.tar.gz
+          echo "2dc9c7813f5375db93d96ead4b78222fcc3e2677bbb832297af4797782a37489  $RUNNER_TEMP/binaryen.tar.gz" | sha256sum -c
+          tar -xzf "$RUNNER_TEMP/binaryen.tar.gz" -C "$RUNNER_TEMP"
+          echo "$RUNNER_TEMP/binaryen-version_133/bin" >> "$GITHUB_PATH"
       - run: python3 scripts/check-browser.py
 
   gate:

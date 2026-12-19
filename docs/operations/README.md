@@ -21,7 +21,7 @@ The server reads the manifest of the package folder when it starts. After a new 
 
 ## Browser tests
 
-The tests that drive a browser are ignored by `cargo test`. Run them with a Chromium or a Google Chrome that is installed on the machine:
+The tests that drive a browser are ignored by `cargo test`. Run them with a Chromium or a Google Chrome that is installed on the machine. One of them also needs `wasm-opt` of [binaryen](https://github.com/WebAssembly/binaryen) in `PATH`:
 
 ```bash
 rustup target add wasm32-unknown-unknown
