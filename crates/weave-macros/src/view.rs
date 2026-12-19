@@ -175,6 +175,15 @@ fn component(element: &NodeElement<rstml::Infallible>, path: &ExprPath) -> Resul
         let content = fragment(&content);
         fields.push(quote!(#children: #content));
     }
+    // `error` of `<Suspense>` is the only argument that a tag can leave out.
+    if path.path.is_ident("Suspense")
+        && !element
+            .attributes()
+            .iter()
+            .any(|one| keyed(one).is_ok_and(|one| one.key.to_string() == "error"))
+    {
+        fields.push(quote!(error: ::core::default::Default::default()));
+    }
     Ok(quote!(#path(#props_path { #(#fields),* })))
 }
 

@@ -1,6 +1,6 @@
 //! Execute page handlers, apply layouts and construct success or error responses.
 
-use super::{Handler, Layout, Shared};
+use super::{Handler, Layout, Shared, stream};
 use crate::document::{self, Document};
 use crate::metadata::Metadata;
 use crate::page::{Outcome, PageRequest, PageResult};
@@ -14,6 +14,7 @@ use axum::http::{HeaderMap, HeaderValue, StatusCode};
 use axum::response::{Html, IntoResponse, Response};
 use futures_util::FutureExt;
 use std::panic::AssertUnwindSafe;
+use std::sync::Arc;
 use tokio::time::Instant;
 use weave_view::{View, el};
 
@@ -39,19 +40,45 @@ async fn run(handler: &Handler, request: PageRequest, deadline: Option<Instant>)
     }
 }
 
+/// What the response depends on, beside the page.
+#[derive(Clone, Copy)]
+pub(super) struct Asked {
+    /// The method is HEAD: nobody reads the parts.
+    pub(super) head: bool,
+    /// The answer to a form post: see [`App::action`].
+    pub(super) post: bool,
+}
+
+/// A document, and the boundaries that it still waits for.
+struct Page {
+    document: Document,
+    parts: Option<stream::Parts>,
+}
+
+impl From<Document> for Page {
+    fn from(document: Document) -> Self {
+        Self {
+            document,
+            parts: None,
+        }
+    }
+}
+
 /// `layouts` go from the outside to the inside, so the last one wraps first.
 ///
 /// The `Head` items are taken after each step, so their order does not depend
 /// on the place of `Head` in a layout: the outer layout is first, then the
 /// metadata and then the page. The last item of a kind wins, so the metadata
 /// wins over the layouts, and a `Head` of the page wins over the metadata.
-fn html(
+async fn html(
     mut view: View,
     layouts: &[Layout],
     meta: Option<&Metadata>,
     path: &str,
     shared: &Shared,
-) -> Document {
+    deadline: Option<Instant>,
+    head_only: bool,
+) -> Page {
     let page = weave_view::take_head(&mut view);
     let mut steps = Vec::with_capacity(layouts.len());
     for layout in layouts.iter().rev() {
@@ -71,16 +98,19 @@ fn html(
         head.extend(meta.head(shared.site.as_ref(), &shared.base_path, path));
     }
     head.extend(page);
-    let bare_islands = shared.security.strict_style_attributes();
-    let rendered = if bare_islands {
-        weave_view::render_with_head_bare_islands(view, head)
-    } else {
-        weave_view::render_with_head(view, head)
-    };
+    // A HEAD request never waits for a part.
+    let wait = !shared.streaming && !head_only;
+    stream::settle(&mut view, wait, deadline, path).await;
+    let bare = shared.security.strict_style_attributes();
+    let mut ids = stream::ids();
+    let streamed = weave_view::render_streamed(view, head, bare, &mut ids);
+    stream::report_dropped(streamed.dropped, path);
+    let rendered = streamed.rendered;
     if meta.is_some() && !rendered.html.contains("</head>") {
         eprintln!("weave: {path}: the document has no <head>, so the metadata is not written");
     }
-    document::page(
+    let streams = !streamed.waiting.is_empty();
+    let (document, late_loader) = document::page(
         rendered,
         shared.package.as_deref(),
         &shared.package_folder,
@@ -88,18 +118,27 @@ fn html(
         &shared.base_path,
         shared.enhance_forms,
         shared.islands,
-        bare_islands,
-    )
+        bare,
+        document::Boundaries {
+            wrappers: streamed.wrappers > 0,
+            waiting: streams,
+        },
+    );
+    if !streams {
+        return document.into();
+    }
+    let parts = stream::Parts::new(streamed.waiting, ids, &document, late_loader, path)
+        .limits(deadline, bare);
+    Page {
+        document,
+        parts: Some(parts),
+    }
 }
 
 /// The response for a document: its content security policy, then the headers
 /// of the page. A page that sets a policy header gets no policy of weave.
-fn answer(
-    status: StatusCode,
-    document: Document,
-    headers: &HeaderMap,
-    shared: &Shared,
-) -> Response {
+fn answer(status: StatusCode, page: Page, headers: &HeaderMap, shared: &Shared) -> Response {
+    let Page { document, parts } = page;
     let own = headers.contains_key(CONTENT_SECURITY_POLICY)
         || headers.contains_key(CONTENT_SECURITY_POLICY_REPORT_ONLY);
     let policy = if own {
@@ -107,27 +146,35 @@ fn answer(
     } else {
         shared.security.policy(&document)
     };
-    let mut response = (status, Html(document.html)).into_response();
+    let mut response = match parts {
+        None => (status, Html(document.html)).into_response(),
+        Some(parts) => {
+            let blocked = (!own).then(|| Arc::clone(&shared.security));
+            (status, Html(parts.body(document.html, blocked))).into_response()
+        }
+    };
     if let Some((name, value)) = policy {
         response.headers_mut().insert(name, value);
     }
     with(response, headers)
 }
 
-/// `action` is true for the answer to a form post: see [`App::action`].
 pub(super) async fn respond(
     handler: &Handler,
     request: PageRequest,
     layouts: &[Layout],
     shared: &Shared,
     deadline: Option<Instant>,
-    action: bool,
+    asked: Asked,
 ) -> Response {
+    let Asked { head, post: action } = asked;
     let again = request.clone();
     let (outcome, headers, meta) = run(handler, request, deadline).await.into_parts();
     match outcome {
         Outcome::View(view, status) => {
-            let page = html(view, layouts, meta.as_deref(), &again.path, shared);
+            let path = &again.path;
+            let meta = meta.as_deref();
+            let page = html(view, layouts, meta, path, shared, deadline, head).await;
             let status = status.unwrap_or(StatusCode::OK);
             let mut response = answer(status, page, &headers, shared);
             if action {
@@ -147,7 +194,7 @@ pub(super) async fn respond(
             // A `location` header of the page would replace the checked target.
             if headers.contains_key(LOCATION) {
                 let error = "a redirect cannot also set the `location` header";
-                return failed(again, error, shared, deadline).await;
+                return failed(again, error, shared, deadline, head).await;
             }
             // A browser sends the post again after 308, so an action never gives it.
             let kind = match kind {
@@ -156,7 +203,7 @@ pub(super) async fn respond(
             };
             match redirect::response(&target, external, kind, &shared.base_path) {
                 Ok(response) => with(response, &headers),
-                Err(error) => failed(again, &error, shared, deadline).await,
+                Err(error) => failed(again, &error, shared, deadline, head).await,
             }
         }
         // A route with a parameter at the root, for example `/{city}`, also
@@ -169,9 +216,9 @@ pub(super) async fn respond(
             {
                 return file;
             }
-            with(not_found(again, shared, deadline).await, &headers)
+            with(not_found(again, shared, deadline, head).await, &headers)
         }
-        Outcome::Error(error) => failed(again, &error, shared, deadline).await,
+        Outcome::Error(error) => failed(again, &error, shared, deadline, head).await,
     }
 }
 
@@ -198,6 +245,7 @@ async fn special(
     status: StatusCode,
     shared: &Shared,
     deadline: Option<Instant>,
+    head: bool,
 ) -> Option<Response> {
     let path = request.path.clone();
     let (outcome, headers, meta) = run(handler?, request, deadline).await.into_parts();
@@ -210,7 +258,8 @@ async fn special(
         _ => return None,
     };
     let layouts: Vec<Layout> = shared.layout.into_iter().collect();
-    let page = html(view, &layouts, meta.as_deref(), &path, shared);
+    let meta = meta.as_deref();
+    let page = html(view, &layouts, meta, &path, shared, deadline, head).await;
     Some(answer(status, page, &headers, shared))
 }
 
@@ -218,10 +267,11 @@ pub(super) async fn not_found(
     request: PageRequest,
     shared: &Shared,
     deadline: Option<Instant>,
+    head: bool,
 ) -> Response {
     let status = StatusCode::NOT_FOUND;
     let page = shared.not_found.as_ref();
-    match special(page, request, status, shared, deadline).await {
+    match special(page, request, status, shared, deadline, head).await {
         Some(page) => page,
         None => {
             let page = document::plain(
@@ -229,7 +279,7 @@ pub(super) async fn not_found(
                 shared.dev.as_deref(),
                 &shared.base_path,
             );
-            answer(status, page, &HeaderMap::new(), shared)
+            answer(status, page.into(), &HeaderMap::new(), shared)
         }
     }
 }
@@ -241,15 +291,16 @@ async fn failed(
     error: &str,
     shared: &Shared,
     deadline: Option<Instant>,
+    head: bool,
 ) -> Response {
     eprintln!("weave: {}: {error}", request.path);
     let status = StatusCode::INTERNAL_SERVER_ERROR;
     let page = shared.error.as_ref();
-    match special(page, request, status, shared, deadline).await {
+    match special(page, request, status, shared, deadline, head).await {
         Some(page) => page,
         None => {
             let page = document::plain(document::ERROR, shared.dev.as_deref(), &shared.base_path);
-            answer(status, page, &HeaderMap::new(), shared)
+            answer(status, page.into(), &HeaderMap::new(), shared)
         }
     }
 }

@@ -66,6 +66,13 @@ fn take(view: &mut View, found: &mut Vec<View>) {
         }
         #[cfg(target_arch = "wasm32")]
         View::Show(_) | View::For(_) => {}
+        // A `Head` of the content is removed when the content arrives.
+        #[cfg(not(target_arch = "wasm32"))]
+        View::Suspense(node) => {
+            if let crate::suspense::State::Waiting { fallback, .. } = &mut node.state {
+                take(fallback, found);
+            }
+        }
         View::Empty | View::Text(_) | View::Dynamic(_) | View::Island(_) => {}
     }
 }

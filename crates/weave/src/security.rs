@@ -227,6 +227,16 @@ impl Security {
         Some((name, HeaderValue::from_str(&value).ok()?))
     }
 
+    /// Whether the policy of the app blocks an inline text of this directive
+    /// that has no hash in it.
+    pub(crate) fn blocks_inline(&self, directive: &str) -> bool {
+        self.csp.as_ref().is_some_and(|csp| {
+            !csp.sources_of(directive, self.frames_restricted)
+                .iter()
+                .any(|value| value == "'unsafe-inline'")
+        })
+    }
+
     /// Adds the headers that the response does not have.
     pub(crate) fn apply(&self, headers: &mut HeaderMap) {
         if self.basics {

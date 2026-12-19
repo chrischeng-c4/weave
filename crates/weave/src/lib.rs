@@ -74,7 +74,8 @@ pub use weave_reactive::{
 pub use weave_view::{
     AttrValue, Condition, DomElement, Element, Event, For, ForChildren, ForEach, ForKey, ForProps,
     ForView, Head, HeadProps, IntoAttr, IntoView, IslandEntry, Rendered, Show, ShowFallback,
-    ShowProps, ShowView, View, el, render, show,
+    ShowProps, ShowView, Suspense, SuspenseContent, SuspenseProps, SuspenseSlot, View, el, render,
+    show,
 };
 #[cfg(target_arch = "wasm32")]
 pub use weave_view::{Mounted, mount_islands_with_handles, mount_owned};

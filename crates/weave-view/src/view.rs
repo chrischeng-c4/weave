@@ -43,6 +43,10 @@ pub enum View {
     Show(ShowView),
     /// Keyed reactive list rendering. [`crate::For`] makes it.
     For(ForView),
+    /// A part that waits for data. [`crate::Suspense`] makes it. In the
+    /// browser there is no such node.
+    #[cfg(not(target_arch = "wasm32"))]
+    Suspense(crate::suspense::SuspenseView),
 }
 
 /// The value of an attribute.

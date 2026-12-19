@@ -59,6 +59,70 @@ pub fn render_with_head_bare_islands(view: View, head: Vec<View>) -> Rendered {
 }
 
 fn render_document(view: View, head: Vec<View>, bare_islands: bool) -> Rendered {
+    render_state(view, head, bare_islands, None).0
+}
+
+/// A boundary whose content is not ready: the page has its fallback.
+#[cfg(not(target_arch = "wasm32"))]
+#[doc(hidden)]
+pub struct Boundary {
+    /// The `data-weave-id` of its `<weave-suspense>`.
+    pub id: String,
+    pub future: crate::suspense::ContentFuture,
+    pub error: Option<Box<View>>,
+}
+
+/// The result of [`render_streamed`].
+#[cfg(not(target_arch = "wasm32"))]
+#[doc(hidden)]
+pub struct Streamed {
+    pub rendered: Rendered,
+    pub waiting: Vec<Boundary>,
+    /// The number of `<weave-suspense>` elements.
+    pub wrappers: usize,
+    /// The number of boundaries at a place that holds none.
+    pub dropped: usize,
+}
+
+/// Like [`render_with_head`], and gives the boundaries that wait. `id` makes
+/// the ID of each one. With `bare`, islands and boundaries have no `style`
+/// attribute.
+#[cfg(not(target_arch = "wasm32"))]
+#[doc(hidden)]
+pub fn render_streamed(
+    view: View,
+    head: Vec<View>,
+    bare: bool,
+    id: &mut dyn FnMut() -> String,
+) -> Streamed {
+    let (rendered, boundaries) = render_state(view, head, bare, Some(id));
+    Streamed {
+        rendered,
+        waiting: boundaries.waiting,
+        wrappers: boundaries.wrappers,
+        dropped: boundaries.dropped,
+    }
+}
+
+/// What the renderer holds for the boundaries.
+#[derive(Default)]
+struct Boundaries<'a> {
+    /// `None` without a server: a fallback then has no ID.
+    id: Option<&'a mut dyn FnMut() -> String>,
+    #[cfg(not(target_arch = "wasm32"))]
+    waiting: Vec<Boundary>,
+    wrappers: usize,
+    dropped: usize,
+    in_fallback: bool,
+    in_head: bool,
+}
+
+fn render_state<'a>(
+    view: View,
+    head: Vec<View>,
+    bare_islands: bool,
+    id: Option<&'a mut dyn FnMut() -> String>,
+) -> (Rendered, Boundaries<'a>) {
     weave_reactive::with_shared_scope(|| {
         let mut items = Vec::new();
         head::flatten(head, &mut items);
@@ -69,6 +133,10 @@ fn render_document(view: View, head: Vec<View>, bare_islands: bool) -> Rendered 
             bare_islands,
             prev_was_text: false,
             allow_markers: true,
+            boundaries: Boundaries {
+                id,
+                ..Boundaries::default()
+            },
             rendered: Rendered {
                 html: String::new(),
                 islands: 0,
@@ -78,12 +146,13 @@ fn render_document(view: View, head: Vec<View>, bare_islands: bool) -> Rendered 
             },
         };
         write(view, &mut state, Text::Escaped);
-        state.rendered
+        (state.rendered, state.boundaries)
     })
 }
 
 /// What the renderer holds while it writes.
-struct State {
+struct State<'a> {
+    boundaries: Boundaries<'a>,
     rendered: Rendered,
     /// The attributes for the first `<html>` element. `None` after it.
     html_attrs: Option<Vec<(Cow<'static, str>, AttrValue)>>,
@@ -110,8 +179,10 @@ enum Text {
     Script,
 }
 
-fn write(view: View, state: &mut State, text: Text) {
+fn write(view: View, state: &mut State<'_>, text: Text) {
     match view {
+        #[cfg(not(target_arch = "wasm32"))]
+        View::Suspense(node) => write_boundary(node, state, text),
         View::Empty | View::Head(_) => {}
         View::Text(content) => {
             if state.in_island && state.allow_markers && state.prev_was_text {
@@ -259,7 +330,67 @@ fn write_text(content: &str, out: &mut Rendered, text: Text) {
     }
 }
 
-fn write_element(mut element: Element, state: &mut State) {
+#[cfg(not(target_arch = "wasm32"))]
+fn write_boundary(node: crate::suspense::SuspenseView, state: &mut State<'_>, text: Text) {
+    use crate::suspense::State as Content;
+
+    if state.in_island
+        || state.boundaries.in_fallback
+        || state.boundaries.in_head
+        || !state.allow_markers
+    {
+        // No wrapper: inside an island the browser writes only the fallback.
+        match node.state {
+            Content::Waiting { fallback, .. } => {
+                if !state.boundaries.in_fallback {
+                    state.boundaries.dropped += 1;
+                }
+                write(*fallback, state, text);
+            }
+            Content::Ready(content) => write(*content, state, text),
+        }
+        return;
+    }
+    state.boundaries.wrappers += 1;
+    state.prev_was_text = false;
+    let id = match &node.state {
+        Content::Waiting { .. } => state.boundaries.id.as_mut().map(|id| id()),
+        Content::Ready(_) => None,
+    };
+    let html = &mut state.rendered.html;
+    html.push_str("<weave-suspense");
+    if !state.bare_islands {
+        html.push_str(" style=\"display:contents\"");
+    }
+    if let Some(id) = &id {
+        html.push_str(" data-weave-id=\"");
+        escape::attr(id, html);
+        html.push('"');
+    }
+    html.push('>');
+    match node.state {
+        Content::Waiting {
+            fallback,
+            future,
+            error,
+        } => {
+            state.boundaries.in_fallback = true;
+            write(*fallback, state, text);
+            state.boundaries.in_fallback = false;
+            if let Some(id) = id {
+                state
+                    .boundaries
+                    .waiting
+                    .push(Boundary { id, future, error });
+            }
+        }
+        Content::Ready(content) => write(*content, state, text),
+    }
+    state.rendered.html.push_str("</weave-suspense>");
+    state.prev_was_text = false;
+}
+
+fn write_element(mut element: Element, state: &mut State<'_>) {
     if !escape::is_name(&element.tag) {
         return;
     }
@@ -330,9 +461,12 @@ fn write_element(mut element: Element, state: &mut State) {
     }
     state.prev_was_text = false;
     let start = state.rendered.html.len();
+    let in_head = state.boundaries.in_head;
+    state.boundaries.in_head |= tag.eq_ignore_ascii_case("head");
     for child in element.children {
         write(child, state, text);
     }
+    state.boundaries.in_head = in_head;
     state.allow_markers = prev_allow;
     state.prev_was_text = false;
     let out = &mut state.rendered;
