@@ -48,7 +48,7 @@ pub(crate) fn build(project: &Project, mode: Mode) -> Result<()> {
     let out = project.package_dir();
     if let Mode::Dev = mode {
         // A server must not use the package of an older build.
-        remove_manifest(&out)?;
+        drop(remove_manifest(&out)?);
     }
 
     // 1. The library for the browser: only the islands.
@@ -67,9 +67,11 @@ pub(crate) fn build(project: &Project, mode: Mode) -> Result<()> {
     let package = project.package();
     match mode {
         Mode::Dev => {
-            std::fs::create_dir_all(&out)
-                .with_context(|| format!("cannot make {}", out.display()))?;
+            // A build can have published while Cargo ran.
+            let lock = remove_manifest(&out)?;
             bindgen(project, &out)?;
+            // Not while Cargo runs, and not while the server of `dev` runs.
+            drop(lock);
             run(cargo_build(project), "the server")
         }
         Mode::Release(wasm_opt) => {

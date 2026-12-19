@@ -1,7 +1,7 @@
 //! The browser package of `weave build`: a folder whose name is the hash of its
 //! content, and the manifest that names it (ADR 0017).
 
-use std::fs;
+use std::fs::{self, File, TryLockError};
 use std::io::{ErrorKind, Write as _};
 use std::path::{Path, PathBuf};
 
@@ -12,16 +12,44 @@ use sha2::{Digest as _, Sha256};
 const MANIFEST: &str = "weave-manifest.json";
 /// The staging folders. Their names start with `.`, so the server sends none.
 const STAGING: &str = ".staging-";
+/// The file that a build locks while it writes into the package folder.
+const LOCK: &str = ".weave-lock";
 const HASH_LENGTH: usize = 16;
 
-/// Removes the manifest, so that the server uses the plain names.
-pub(crate) fn remove_manifest(pkg: &Path) -> Result<()> {
+/// Makes the package folder and locks it, so that one build at a time writes
+/// into it. It waits for another build. The lock ends when the file is
+/// dropped, and the system ends it when the process ends.
+fn lock(pkg: &Path) -> Result<File> {
+    fs::create_dir_all(pkg).with_context(|| format!("cannot make {}", pkg.display()))?;
+    let path = pkg.join(LOCK);
+    let cannot_lock = || format!("cannot lock {}", path.display());
+    let file = File::options()
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(&path)
+        .with_context(cannot_lock)?;
+    match file.try_lock() {
+        Ok(()) => {}
+        Err(TryLockError::WouldBlock) => {
+            eprintln!("weave: waiting for another build of {}", pkg.display());
+            file.lock().with_context(cannot_lock)?;
+        }
+        Err(TryLockError::Error(error)) => return Err(error).with_context(cannot_lock),
+    }
+    Ok(file)
+}
+
+/// Removes the manifest, so that the server uses the plain names. The folder
+/// stays locked until the result is dropped.
+pub(crate) fn remove_manifest(pkg: &Path) -> Result<File> {
+    let lock = lock(pkg)?;
     let manifest = pkg.join(MANIFEST);
     match fs::remove_file(&manifest) {
-        Err(error) if !matches!(error.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory) => {
+        Err(error) if error.kind() != ErrorKind::NotFound => {
             Err(error).with_context(|| format!("cannot remove {}", manifest.display()))
         }
-        _ => Ok(()),
+        _ => Ok(lock),
     }
 }
 
@@ -29,14 +57,16 @@ pub(crate) fn remove_manifest(pkg: &Path) -> Result<()> {
 pub(crate) struct Staging {
     pkg: PathBuf,
     dir: PathBuf,
+    /// Held until the package is published or the build fails.
+    _lock: File,
 }
 
 impl Staging {
     /// An empty staging folder in the package folder `pkg`. Removes what a
     /// build that was stopped left.
     pub(crate) fn new(pkg: PathBuf) -> Result<Self> {
+        let lock = lock(&pkg)?;
         let cannot_make = || format!("cannot make {}", pkg.display());
-        fs::create_dir_all(&pkg).with_context(cannot_make)?;
         for entry in fs::read_dir(&pkg).with_context(cannot_make)?.flatten() {
             if entry.file_name().to_string_lossy().starts_with(STAGING) {
                 remove(&entry.path())?;
@@ -44,7 +74,11 @@ impl Staging {
         }
         let dir = pkg.join(format!("{STAGING}{}", std::process::id()));
         fs::create_dir(&dir).with_context(cannot_make)?;
-        Ok(Self { pkg, dir })
+        Ok(Self {
+            pkg,
+            dir,
+            _lock: lock,
+        })
     }
 
     pub(crate) fn dir(&self) -> &Path {
