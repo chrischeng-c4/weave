@@ -47,19 +47,26 @@ scrollbar. A table or a tab strip can scroll inside its own bounds.
 The document itself must have no horizontal overflow. The drawer,
 navigation links and the current form state must survive resizing.
 
-## Upgrading to the next release
+## Upgrading to v0.7.0
 
-No code change is needed. Check these points, see [ADR 0016](../adr/0016-file-uploads.md).
+Most apps need no code change. Check these points first, then read the new features. See [ADR 0011](../adr/0011-server-functions-and-progressive-forms.md) and [ADR 0016](../adr/0016-file-uploads.md).
 
-- **The address follows an enhanced post.** When a form or a button posts to another route and the answer has no redirect, the address is now that route, as without JavaScript. Up to v0.6.0 the old address stayed. A form without an `action` in that answer then posts to the new route. Back and forward load an address with GET, so redirect with 303 after a post to a route that has no GET. See [ADR 0011](../adr/0011-server-functions-and-progressive-forms.md), decision 15.
-- **Each action now takes `multipart/form-data`.** Up to v0.6.0 it answered 415. A route with its own answer for uploads in `App::merge` does not change.
 - **A multipart form is now enhanced.** The form script sends it with `fetch` and expects HTML, also when it posts to another route of your app, for example a route of `App::merge`. Put `data-weave-reload` on the form to keep the full page load.
 - **A download or another answer that is not HTML.** For an enhanced multipart form, the script then loads that address again with GET, so the answer to the post is lost. Put `data-weave-reload` on such a form.
 - **The script gives up after 60 seconds.** Also put `data-weave-reload` on a form whose upload can take longer.
+- **The form script changed, so its hash changed.** Weave writes the hash into the policy that it sets. A page that sets its own `content-security-policy` header must allow the hash of the new form script in `script-src`. The hash is the SHA-256 of the script text on a page with an enhanced form. Do not copy a value from an older release.
 - **A urlencoded form has at most 10,000 fields.** More give 413.
 - **The script now follows the pressed button.** `formaction`, `formmethod`, `formenctype` and `formtarget` win over the form. Up to v0.6.0 the script did not read them.
+- **The address follows an enhanced post.** When a form or a button posts to another route and the answer has no redirect, the address is now that route, as without JavaScript. Up to v0.6.0 the old address stayed. A form without an `action` in that answer then posts to the new route. Back and forward load an address with GET, so redirect with 303 after a post to a route that has no GET. See [ADR 0011](../adr/0011-server-functions-and-progressive-forms.md), decision 15.
 - **A urlencoded form with a file input now sends the file name with JavaScript on**, as it does with JavaScript off.
-- **The form script changed.** Weave writes the new hash into its own policy. A page that sets its own `content-security-policy` header must allow the new hash.
+
+New in v0.7.0:
+
+- **Each action takes `multipart/form-data`.** Up to v0.6.0 it answered 415. A route with its own answer for uploads in `App::merge` does not change.
+- **`PageRequest::file` and `PageRequest::files` give the uploaded files.** An `UploadedFile` gives `file_name()`, `content_type()` and `bytes()`. `form` and `form_all` still give only text fields.
+- **`App::file_limit` and `App::part_limit` limit an upload.** `file_limit` limits one file, and it has no limit at the start. `part_limit` limits the files and fields of one form, and it is 1000 at the start. Over a limit gives 413. The body is held in memory and counts against `App::body_limit` (1 MiB at the start), so raise it for large files. A longer upload also needs a longer `App::timeout`. See [ADR 0016](../adr/0016-file-uploads.md) for the rest.
+
+The Surface URL and revision did not change in v0.7.0. Keep the values you have from v0.6.0 in your `Cargo.toml`.
 
 ## Upgrading to v0.6.0
 
