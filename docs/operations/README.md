@@ -53,6 +53,11 @@ No code change is needed. Check these points, see [ADR 0016](../adr/0016-file-up
 
 - **Each action now takes `multipart/form-data`.** Up to v0.6.0 it answered 415. A route with its own answer for uploads in `App::merge` does not change.
 - **A multipart form is now enhanced.** The form script sends it with `fetch` and expects HTML, also when it posts to another route of your app, for example a route of `App::merge`. Put `data-weave-reload` on the form to keep the full page load.
+- **A download or another answer that is not HTML.** For an enhanced multipart form, the script then loads that address again with GET, so the answer to the post is lost. Put `data-weave-reload` on such a form.
+- **The script gives up after 60 seconds.** Also put `data-weave-reload` on a form whose upload can take longer.
+- **A urlencoded form has at most 10,000 fields.** More give 413.
+- **The script now follows the pressed button.** `formaction`, `formmethod`, `formenctype` and `formtarget` win over the form. Up to v0.6.0 the script did not read them.
+- **A urlencoded form with a file input now sends the file name with JavaScript on**, as it does with JavaScript off.
 - **The form script changed.** Weave writes the new hash into its own policy. A page that sets its own `content-security-policy` header must allow the new hash.
 
 ## Upgrading to v0.6.0

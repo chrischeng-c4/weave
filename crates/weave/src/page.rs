@@ -41,7 +41,8 @@ pub(crate) struct Form {
 /// # Nothing here is checked
 ///
 /// The name and the type are what the client sent. **Do not use the name as a
-/// path**: it can hold `/`, `\`, `..`, a TAB and any character of Unicode.
+/// path**: it can hold `/`, `\`, `..`, a TAB (the only ASCII control character
+/// that gets through) and characters of Unicode such as direction marks.
 /// Escape it before you write it to a log. The type can be any text: check the
 /// bytes.
 ///

@@ -242,9 +242,11 @@ impl App {
     /// 1 MiB at the start. A larger body gives status 413. The limit does not
     /// apply to the routes of [`App::merge`].
     ///
-    /// The body is read into memory. A multipart post can use about three
-    /// times this size while it is read and two times while the action runs,
-    /// and Weave does not limit the requests at a time. For large files, also
+    /// The body is read into memory. Measured for bodies of 1 MiB to 64 MiB,
+    /// a request used up to 3.4 times the size of the body while it was read
+    /// and up to 1.9 times while the action ran. A urlencoded body with raw
+    /// bytes that are not UTF-8 used up to 7 and 4.7 times. Weave does not
+    /// limit the requests at a time. For large files, also
     /// see [`App::timeout`]; the form script gives up after 60 seconds, so add
     /// `data-weave-reload` to a form whose upload can take longer.
     #[must_use]

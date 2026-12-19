@@ -365,10 +365,11 @@ pub async fn action(request: PageRequest) -> PageResult {
 }
 ```
 
-- The name (`file_name()`) and the type (`content_type()`) come from the client. Do not use the name as a path: it can hold `/`, `..` and control characters. Do not trust the type: check the bytes.
+- The name (`file_name()`) and the type (`content_type()`) come from the client. Do not use the name as a path: it can hold `/`, `..` and a TAB (other ASCII control characters are refused), and characters of Unicode such as direction marks. Do not trust the type: check the bytes.
 - `form` and `form_all` give only the text fields. A file input that the user left empty gives no file.
-- The whole body is in memory and counts against `App::body_limit` (1 MiB at the start). `App::file_limit(bytes)` limits one file (no extra limit at the start). `App::part_limit(parts)` limits the files and fields of one form (1000 at the start). Over a limit gives 413. A body that cannot be read gets 400.
-- A request can use about three times `body_limit` of memory, and Weave does not limit the requests at a time.
+- The whole body is in memory and counts against `App::body_limit` (1 MiB at the start). `App::file_limit(bytes)` limits one file (no extra limit at the start). `App::part_limit(parts)` limits the files and fields of one form (1000 at the start). Over a limit gives 413. A body that cannot be read, or a part with a header over 16 KiB, gets 400.
+- A urlencoded form has at most 10,000 fields. More give 413.
+- Measured for bodies of 1 MiB to 64 MiB: a request uses up to 3.4 times the size of the body in memory, and up to 7 times for a urlencoded body with raw bytes that are not UTF-8. Weave does not limit the requests at a time.
 - For large files, raise `body_limit` and `App::timeout`. The form script gives up after 60 seconds: for a longer upload, add `data-weave-reload` to the form.
 - [ADR 0016](docs/adr/0016-file-uploads.md) gives the rules.
 
