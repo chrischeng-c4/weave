@@ -4,6 +4,7 @@ use std::sync::{Arc, RwLock};
 use std::time::{Duration, Instant};
 
 use jsonwebtoken::jwk::{Jwk, JwkSet};
+use tokio::runtime::Handle;
 use tokio::sync::watch;
 
 /// Where Google publishes the public keys of App Check.
@@ -24,9 +25,8 @@ const AUTH_FRESH: Duration = Duration::from_secs(60 * 60);
 const MIN_MAX_AGE: Duration = Duration::from_secs(5 * 60);
 const MAX_MAX_AGE: Duration = FRESH;
 
-/// How long after it came a Firebase Auth key set can be used, when no new one
-/// can be had.
-const AUTH_LIMIT: Duration = Duration::from_secs(24 * 60 * 60);
+/// How long after it came a key set can be used, when no new one can be had.
+const LIMIT: Duration = Duration::from_secs(24 * 60 * 60);
 
 /// The pause between two requests for the key set while a usable set is
 /// known, and the longest pause without one. An unknown `kid` in a token cannot
@@ -43,6 +43,11 @@ const TIMEOUT: Duration = Duration::from_secs(10);
 /// How long after the start of a request a token with a known key waits for the
 /// new set. After that the old key is used.
 const GRACE: Duration = Duration::from_secs(2);
+
+/// How long a token without a usable known key waits for a request: a little
+/// more than [`TIMEOUT`]. It ends the wait when the task of the request makes
+/// no progress.
+const WAIT: Duration = Duration::from_secs(TIMEOUT.as_secs() + 1);
 
 /// The largest answer of a key server that is read. The sets of Google have a
 /// few kilobytes.
@@ -118,7 +123,7 @@ impl Keys {
             name: "App Check",
             fresh: FRESH,
             uses_max_age: false,
-            limit: Duration::MAX,
+            limit: LIMIT,
         })
     }
 
@@ -128,7 +133,7 @@ impl Keys {
             name: "Firebase Auth",
             fresh: AUTH_FRESH,
             uses_max_age: true,
-            limit: AUTH_LIMIT,
+            limit: LIMIT,
         })
     }
 
@@ -172,6 +177,9 @@ impl Keys {
     /// the old key is returned. It is also returned when the request fails, and
     /// when no request can start yet.
     ///
+    /// Without a known key, the wait ends after 11 seconds. Outside a tokio
+    /// runtime nothing is requested or awaited.
+    ///
     /// The request runs in a task of its own. On a platform that limits the CPU
     /// after a response, a request that takes more than 2 seconds can stay
     /// unfinished, and the old keys then stay in use, up to their limit.
@@ -199,13 +207,12 @@ impl Keys {
             return self.look(kid).0;
         };
         let answer = running.answer.wait_for(Option::is_some);
-        let answer = if found.is_some() {
-            let left = GRACE.saturating_sub(running.started.elapsed());
-            tokio::time::timeout(left, answer).await.ok()
+        let wait = if found.is_some() {
+            GRACE.saturating_sub(running.started.elapsed())
         } else {
-            Some(answer.await)
+            WAIT
         };
-        match answer {
+        match tokio::time::timeout(wait, answer).await.ok() {
             Some(Ok(set)) => set.as_ref().and_then(|set| set.find(kid)).cloned(),
             // The request failed or takes too long.
             _ => self.look(kid).0,
@@ -213,12 +220,14 @@ impl Keys {
     }
 
     /// The request that runs, or a new one. `None` when the last request is too
-    /// recent. Both happen under one lock, so no caller can miss a request that
+    /// recent, and outside a tokio runtime. Both happen under one lock, so no caller can miss a request that
     /// another one starts.
     ///
     /// The request is a task of its own: it finishes also when its callers go
     /// away.
     fn join_or_start(&self, client: &reqwest::Client) -> Option<Running> {
+        // Before the lock: a panic under it would poison the cache.
+        let runtime = Handle::try_current().ok()?;
         let mut state = self.state.write().ok()?;
         // A closed channel is left by a task that did not end normally.
         if let Some(running) = &state.running
@@ -239,7 +248,7 @@ impl Keys {
         let shared = Arc::clone(&self.state);
         let limit = self.source.limit;
         let (name, uses_max_age) = (self.source.name, self.source.uses_max_age);
-        tokio::spawn(async move {
+        runtime.spawn(async move {
             let answer = fetch(request).await;
             // The next pause starts now: a caller that waited for a failed
             // request does not start another one.
