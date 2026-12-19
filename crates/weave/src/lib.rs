@@ -48,7 +48,7 @@ pub use base_path::{join_base_path, normalize_base_path};
 #[cfg(feature = "ssr")]
 pub use cookie::{Cookie, SameSite};
 #[cfg(feature = "ssr")]
-pub use metadata::Metadata;
+pub use metadata::{Metadata, escape_json_ld};
 #[cfg(feature = "ssr")]
 pub use page::{PageRequest, PageResult};
 #[cfg(not(feature = "ssr"))]
@@ -65,7 +65,7 @@ pub use server_fn::ServerFnRoute;
 #[cfg(feature = "ssr")]
 pub use site::{Site, SiteError};
 #[cfg(feature = "ssr")]
-pub use sitemap::{Sitemap, SitemapEntry};
+pub use sitemap::{Sitemap, SitemapEntry, SitemapIndex};
 pub use weave_macros::{component, island, server, view};
 pub use weave_reactive::{
     ReadSignal, Scope, WriteSignal, batch, effect, memo, on_cleanup, reset_shared_signals, scope,

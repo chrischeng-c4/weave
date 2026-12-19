@@ -141,6 +141,7 @@ These items are not in this roadmap:
 SEO support is in the crate `weave`. It was done ahead of the versions above.
 
 Done: `Site`, the metadata of a page, `/sitemap.xml`, `/robots.txt`, a switch that stops the listing of a whole site, permanent redirects, and redirects that stay on the site.
+Also done: the Open Graph locale and image details, the `SitemapIndex` builder, `robots.txt` groups for more than one user agent, and a redirect with `no-store` and `noindex` (`PageResult::tracking_redirect`).
 [ADR 0004](adr/0004-seo.md) gives the design.
 
 Not done:

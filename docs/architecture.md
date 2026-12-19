@@ -7,7 +7,7 @@ Weave renders pages on the server. Only islands run in the browser.
 
 | Crate | Responsibility |
 |---|---|
-| `weave` | The crate an app depends on. It re-exports the other crates and holds the server: `App` (including `base_path`, `base_path_nested`, `server_fn`, `enhance_forms`), `PageRequest`, `PageResult`, `ServerFnError`, `ServerFnRoute`, `serve`, the SEO types `Site`, `Metadata`, `Sitemap` and `Robots`, `Security` and `Csp`, and `Cookie`. |
+| `weave` | The crate an app depends on. It re-exports the other crates and holds the server: `App` (including `base_path`, `base_path_nested`, `server_fn`, `enhance_forms`), `PageRequest`, `PageResult`, `ServerFnError`, `ServerFnRoute`, `serve`, the SEO types `Site`, `Metadata`, `Sitemap`, `SitemapIndex` and `Robots`, the function `escape_json_ld`, `Security` and `Csp`, and `Cookie`. |
 | `weave-view` | The `View` tree (including `Show` and `For`), HTML escaping and `render`. For `wasm32` it performs true hydration on server-rendered DOM nodes and mounts islands. |
 | `weave-reactive` | Signals, memos, effects, panic-safe nested `batch`, scopes and cross-island `shared_signal`. It has no dependency and runs on one thread; `ReadSignal` and `WriteSignal` are `!Send + !Sync`. |
 | `weave-macros` | The macros `view!`, `#[component]`, `#[island]` and `#[server]`. |
@@ -122,7 +122,7 @@ The examples are `examples/hello` (the smallest app), `examples/guide` (layouts 
    A redirect of the site takes only a path, and an external redirect only an `http` or `https` URL. Another target is an error.
 3. The layouts wrap the view, from the folder of the page out to the root.
 4. After the page and after each layout, the server takes the `Head` nodes out of the tree. Their order is: the root layout, the inner layouts, the page. The elements of `Metadata` come before the ones of the page.
-5. `weave_view::render_with_head` walks the tree and writes HTML. Text and attribute values are escaped. At the `<head>` element it adds the `Head` items. The last item of a kind replaces the earlier ones, so the page wins over the metadata and the layouts. A document without `<head>` cannot hold the metadata, and the server says so on the standard error stream.
+5. `weave_view::render_with_head` walks the tree and writes HTML. Text and attribute values are escaped. At the `<head>` element it adds the `Head` items. The last item of a kind replaces the earlier ones, so the page wins over the metadata and the layouts. The exception is `og:locale:alternate`, which is kept by its language. A document without `<head>` cannot hold the metadata, and the server says so on the standard error stream.
 6. At an island node the renderer opens a scope, runs the island function, writes
    `<weave-island data-name="…" data-props="…">` around its HTML, and disposes the scope.
 7. If the page has an island, the server adds one `<script type="module">` before `</body>`. When `App::enhance_forms(true)` (the default) and the page contains a standard `<form method="post">` without `data-weave-reload`, the server adds a small inline form-enhancement script and hashes it in the CSP ([ADR 0011](adr/0011-server-functions-and-progressive-forms.md)). A page with no island and no enhanceable form has no script. `App::enhance_forms(false)` leaves out the form script.

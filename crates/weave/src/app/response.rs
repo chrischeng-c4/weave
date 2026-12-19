@@ -4,6 +4,7 @@ use super::{Handler, Layout, Shared};
 use crate::document::{self, Document};
 use crate::metadata::Metadata;
 use crate::page::{Outcome, PageRequest, PageResult};
+use crate::redirect::Kind;
 use crate::{assets, redirect};
 use axum::http::header::{
     CACHE_CONTROL, CONTENT_SECURITY_POLICY, CONTENT_SECURITY_POLICY_REPORT_ONLY, LOCATION,
@@ -134,7 +135,7 @@ pub(super) async fn respond(
         Outcome::Redirect {
             target,
             external,
-            permanent,
+            kind,
         } => {
             // A `location` header of the page would replace the checked target.
             if headers.contains_key(LOCATION) {
@@ -142,7 +143,11 @@ pub(super) async fn respond(
                 return failed(again, error, shared, deadline).await;
             }
             // A browser sends the post again after 308, so an action never gives it.
-            match redirect::response(&target, external, permanent && !action, &shared.base_path) {
+            let kind = match kind {
+                Kind::Permanent if action => Kind::See,
+                kind => kind,
+            };
+            match redirect::response(&target, external, kind, &shared.base_path) {
                 Ok(response) => with(response, &headers),
                 Err(error) => failed(again, &error, shared, deadline).await,
             }

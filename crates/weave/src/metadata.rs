@@ -35,6 +35,10 @@ pub struct Metadata {
     canonical: Option<String>,
     alternates: Vec<(String, String)>,
     image: Option<String>,
+    image_size: Option<(u32, u32)>,
+    image_alt: Option<String>,
+    locale: Option<String>,
+    locale_alternates: Vec<String>,
     noindex: bool,
     nofollow: bool,
     json_ld: Vec<String>,
@@ -51,6 +55,10 @@ impl Metadata {
             canonical: None,
             alternates: Vec::new(),
             image: None,
+            image_size: None,
+            image_alt: None,
+            locale: None,
+            locale_alternates: Vec::new(),
             noindex: false,
             nofollow: false,
             json_ld: Vec::new(),
@@ -95,6 +103,45 @@ impl Metadata {
         self
     }
 
+    /// The width and the height of the picture, in pixels. Weave writes them
+    /// with the [`Metadata::image`] of the page.
+    #[must_use]
+    pub fn image_size(mut self, width: u32, height: u32) -> Self {
+        self.image_size = Some((width, height));
+        self
+    }
+
+    /// The text that describes the picture. Weave writes it with the
+    /// [`Metadata::image`] of the page.
+    #[must_use]
+    pub fn image_alt(mut self, text: impl Into<String>) -> Self {
+        self.image_alt = Some(text.into());
+        self
+    }
+
+    /// The language and the region of the page, for example `zh_TW`. It is
+    /// the `og:locale`. An empty value is ignored.
+    #[must_use]
+    pub fn locale(mut self, locale: impl Into<String>) -> Self {
+        let locale = locale.into();
+        if !locale.trim().is_empty() {
+            self.locale = Some(locale);
+        }
+        self
+    }
+
+    /// Another language and region of the same page, for example `en_US`. It
+    /// is an `og:locale:alternate`. Call it for each one. An empty value is
+    /// ignored.
+    #[must_use]
+    pub fn locale_alternate(mut self, locale: impl Into<String>) -> Self {
+        let locale = locale.into();
+        if !locale.trim().is_empty() {
+            self.locale_alternates.push(locale);
+        }
+        self
+    }
+
     /// Asks search engines not to list this page.
     #[must_use]
     pub fn noindex(mut self) -> Self {
@@ -113,6 +160,7 @@ impl Metadata {
     ///
     /// `<` characters are escaped to `\u003c` so `</script>` injection is
     /// impossible while preserving valid JSON. Multiple calls are emitted in order.
+    /// The escape is [`escape_json_ld`].
     #[must_use]
     pub fn json_ld(mut self, json: impl Into<String>) -> Self {
         self.json_ld.push(json.into());
@@ -178,6 +226,12 @@ impl Metadata {
             meta("property", "og:description", description.clone());
         }
         meta("property", "og:type", "website".to_owned());
+        if let Some(locale) = &self.locale {
+            meta("property", "og:locale", locale.clone());
+        }
+        for locale in &self.locale_alternates {
+            meta("property", "og:locale:alternate", locale.clone());
+        }
         if let Some(canonical) = &canonical {
             meta("property", "og:url", canonical.clone());
         }
@@ -191,6 +245,13 @@ impl Metadata {
         };
         if let Some(image) = image {
             meta("property", "og:image", image);
+            if let Some((width, height)) = self.image_size {
+                meta("property", "og:image:width", width.to_string());
+                meta("property", "og:image:height", height.to_string());
+            }
+            if let Some(alt) = &self.image_alt {
+                meta("property", "og:image:alt", alt.clone());
+            }
         }
         meta("name", "twitter:card", card.to_owned());
 
@@ -215,7 +276,7 @@ impl Metadata {
             );
         }
         for json in &self.json_ld {
-            let escaped = json.replace('<', "\\u003c");
+            let escaped = escape_json_ld(json);
             head.push(
                 el("script")
                     .attr("type", "application/ld+json")
@@ -225,4 +286,12 @@ impl Metadata {
         }
         head
     }
+}
+
+/// Escapes a JSON text for the text of a `<script type="application/ld+json">`
+/// element: each `<` becomes `\u003c`, so the text cannot close the script.
+/// The JSON stays valid, because `<` is only allowed inside a string. Use it
+/// for any JSON-LD that an app builds itself; [`Metadata::json_ld`] uses it too.
+pub fn escape_json_ld(json: &str) -> String {
+    json.replace('<', "\\u003c")
 }
