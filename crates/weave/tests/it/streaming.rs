@@ -1084,7 +1084,9 @@ async fn a_nested_boundary_has_the_time_limit_too() {
                 })}/>
             })
         });
-    let (_, _, body) = super::send(app, "/").await;
+    // Without a limit on the nested one, the answer does not end.
+    let answer = tokio::time::timeout(Duration::from_secs(60), super::send(app, "/"));
+    let (_, _, body) = answer.await.expect("the nested boundary has a limit");
     assert!(
         body.contains(">This part could not be loaded.</weave-part>"),
         "{body}"
@@ -1330,4 +1332,197 @@ fn the_server_reports_what_fails_and_what_the_policy_blocks() {
     let nonce = run("nonce");
     assert!(nonce.contains("can block an inline <script>"), "{nonce}");
     assert!(nonce.contains("blocks an inline <style>"), "{nonce}");
+}
+
+// Where the parts go in a page with strict style attributes.
+
+fn strict() -> Security {
+    Security::new().csp(Csp::new().strict_style_attributes())
+}
+
+#[tokio::test]
+async fn a_strict_page_is_cut_before_the_end_of_its_body() {
+    let app = App::new().security(strict()).route("/", |_| async {
+        document(view! {
+            <Suspense fallback="…" content={later("part")}/>
+            <p>"the end"</p>
+        })
+    });
+    let (_, body) = whole(app, "/").await;
+    assert!(body.contains("<p>the end</p><script>"), "{body}");
+    assert!(body.ends_with("</noscript></body></html>"), "{body}");
+}
+
+#[tokio::test]
+async fn a_head_after_the_body_does_not_move_the_cut() {
+    let app = App::new().security(strict()).route("/", |_| async {
+        view! {
+            <body><Suspense fallback="…" content={later("part")}/><p>"the end"</p></body>
+            <head></head>
+        }
+    });
+    let (_, body) = whole(app, "/").await;
+    assert!(body.contains("<p>the end</p><script>"), "{body}");
+    let tail = "</noscript></body><head><style>weave-suspense{display:contents}</style></head>";
+    assert!(body.ends_with(tail), "{body}");
+}
+
+#[tokio::test]
+async fn the_parts_go_into_the_last_body() {
+    let app = App::new().route("/", |_| async {
+        view! {
+            <body><p>"one"</p></body>
+            <body><Suspense fallback="…" content={later("part")}/><p>"two"</p></body>
+        }
+    });
+    let (_, body) = whole(app, "/").await;
+    assert!(
+        body.find("<p>two</p>") < body.find("<weave-part "),
+        "{body}"
+    );
+    assert!(body.ends_with("</noscript></body>"), "{body}");
+}
+
+// What a panic takes back.
+
+#[tokio::test]
+async fn a_boundary_in_content_that_panicked_does_not_run() {
+    for late in [false, true] {
+        let gate = Gate::new();
+        let held = gate.clone();
+        let app = App::new().timeout(None).route("/", move |_| {
+            let inner = held.content("inner");
+            async move {
+                document(view! {
+                    <Suspense fallback="…" error="broke" content={async move {
+                        if late {
+                            tokio::task::yield_now().await;
+                        }
+                        view! { <Suspense fallback="…" content={inner}/> {panicking()} }
+                    }}/>
+                })
+            }
+        });
+        let (_, body) = whole(app, "/").await;
+        assert!(body.contains(">broke</weave-"), "late {late}: {body}");
+        gate.wait_for_dropped(1).await;
+    }
+}
+
+#[tokio::test]
+async fn the_policy_has_no_hash_of_text_that_a_panic_took_back() {
+    let app = App::new()
+        .security(Security::new().csp(Csp::new()))
+        .route("/", |_| async {
+            document(view! {
+                <Suspense fallback="…" error="broke" content={async {
+                    view! { <script>"gone()"</script><style>"g{}"</style> {panicking()} }
+                }}/>
+            })
+        });
+    let (answer, body) = whole(app, "/").await;
+    let policy = answer.header("content-security-policy");
+    assert!(!body.contains("gone()"), "{body}");
+    assert!(!policy.contains(&hash("gone()")), "{policy}");
+    assert!(!policy.contains(&hash("g{}")), "{policy}");
+}
+
+#[tokio::test]
+async fn a_panic_leaves_no_island_and_no_text_element_open() {
+    use boom::{Boom, BoomProps};
+
+    let app = island_app().route("/", |_| async {
+        document(view! {
+            <Suspense fallback="…" error="one" content={async { view! { <Boom/> } }}/>
+            <SwapProbe/>
+            <Suspense fallback="…" content={async { "after the island" }}/>
+            <Suspense fallback="…" error="two" content={async {
+                view! { <textarea>{panicking()}</textarea> }
+            }}/>
+            <Suspense fallback="…" content={async { "after the textarea" }}/>
+        })
+    });
+    let (_, body) = whole(app, "/").await;
+    assert!(body.contains("<weave-island "), "{body}");
+    assert!(
+        body.contains(">after the island</weave-suspense>"),
+        "{body}"
+    );
+    assert!(
+        body.contains(">after the textarea</weave-suspense>"),
+        "{body}"
+    );
+}
+
+// The work does not wait for the client.
+
+#[tokio::test]
+async fn all_parts_run_while_the_client_does_not_read() {
+    let done = Arc::new(watch::Sender::new(0));
+    let count = Arc::clone(&done);
+    let app = App::new().route("/", move |_| {
+        let part = |step: u64| {
+            let count = Arc::clone(&count);
+            async move {
+                tokio::time::sleep(Duration::from_millis(50 * step)).await;
+                count.send_modify(|count| *count += 1);
+                "part"
+            }
+        };
+        let (one, two, three, four) = (part(1), part(2), part(3), part(4));
+        async move {
+            document(view! {
+                <p>{"x".repeat(20 << 20)}</p>
+                <Suspense fallback="1" content={one}/>
+                <Suspense fallback="2" content={two}/>
+                <Suspense fallback="3" content={three}/>
+                <Suspense fallback="4" content={four}/>
+            })
+        }
+    });
+    let answer = Answer::get(start(app).await, "/", "").await;
+    let mut done = done.subscribe();
+    tokio::time::timeout(PATIENCE, done.wait_for(|count| *count == 4))
+        .await
+        .expect("all parts run")
+        .expect("the sender lives");
+    drop(answer);
+}
+
+// A future that panics when it is dropped.
+
+struct PanicsOnDrop;
+
+impl Drop for PanicsOnDrop {
+    fn drop(&mut self) {
+        panic!("secret-drop");
+    }
+}
+
+#[tokio::test]
+async fn a_future_that_panics_when_it_is_dropped_loses_no_part() {
+    for streaming in [true, false] {
+        let app = App::new()
+            .streaming(streaming)
+            .timeout(Duration::from_millis(200))
+            .route("/", |_| async {
+                document(view! {
+                    <Suspense fallback="…" error="first failed" content={async {
+                        let _bomb = PanicsOnDrop;
+                        never().await
+                    }}/>
+                    <Suspense fallback="…" error="second failed" content={never()}/>
+                })
+            });
+        let (_, body) = whole(app, "/").await;
+        assert!(
+            body.contains(">first failed</weave-"),
+            "streaming {streaming}: {body}"
+        );
+        assert!(
+            body.contains(">second failed</weave-"),
+            "streaming {streaming}: {body}"
+        );
+        assert!(!body.contains("secret"), "{body}");
+    }
 }
