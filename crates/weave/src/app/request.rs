@@ -1,7 +1,7 @@
 //! Parse request data and enforce origin, deadline and body limits for POST.
 
-use super::{Shared, deadline};
-use crate::page::PageRequest;
+use super::{Shared, deadline, multipart};
+use crate::page::{Form, PageRequest};
 use crate::server_fn::{ServerFnError, ServerFnHandler};
 use crate::site::Site;
 use axum::body::to_bytes;
@@ -23,7 +23,7 @@ pub(super) fn page_request(
     headers: HeaderMap,
     shared: &Shared,
     extensions: Extensions,
-    form: Vec<(String, String)>,
+    form: Form,
 ) -> PageRequest {
     PageRequest {
         path: uri.path().to_owned(),
@@ -62,16 +62,36 @@ fn too_large(error: &axum::Error) -> bool {
     false
 }
 
-/// Whether the `content-type` is a form: the type, without its parameters.
-fn is_form(headers: &HeaderMap) -> bool {
-    headers
-        .get(CONTENT_TYPE)
-        .and_then(|value| value.to_str().ok())
-        .and_then(|value| value.split(';').next())
-        .is_some_and(|kind| {
-            kind.trim()
-                .eq_ignore_ascii_case("application/x-www-form-urlencoded")
-        })
+/// The most fields of a urlencoded form.
+const FIELD_LIMIT: usize = 10_000;
+
+/// Whether a urlencoded body has more fields than the limit. It counts before
+/// anything is collected. An empty piece between two `&` is not a field.
+fn too_many_fields(body: &[u8]) -> bool {
+    body.split(|&byte| byte == b'&')
+        .filter(|piece| !piece.is_empty())
+        .nth(FIELD_LIMIT)
+        .is_some()
+}
+
+/// The encoding of a form post.
+enum Encoding<'a> {
+    Urlencoded,
+    /// With the whole `content-type`, which holds the boundary.
+    Multipart(&'a str),
+}
+
+/// The encoding that the `content-type` names, without its parameters.
+fn encoding(headers: &HeaderMap) -> Option<Encoding<'_>> {
+    let value = headers.get(CONTENT_TYPE)?.to_str().ok()?;
+    let kind = value.split(';').next()?.trim();
+    if kind.eq_ignore_ascii_case("application/x-www-form-urlencoded") {
+        Some(Encoding::Urlencoded)
+    } else if kind.eq_ignore_ascii_case("multipart/form-data") {
+        Some(Encoding::Multipart(value))
+    } else {
+        None
+    }
 }
 
 /// Whether the `content-type` is JSON: the type, without its parameters.
@@ -152,7 +172,7 @@ pub(super) async fn respond_server_fn(
         headers,
         shared,
         parts.extensions,
-        Vec::new(),
+        Form::default(),
     );
     let fut =
         AssertUnwindSafe(async move { handler(page_req, bytes.to_vec()).await }).catch_unwind();
@@ -195,7 +215,7 @@ pub(super) async fn accept(
     headers: &HeaderMap,
     request: Request,
     deadline: Option<Instant>,
-) -> Result<(Extensions, Vec<(String, String)>), Box<Response>> {
+) -> Result<(Extensions, Form), Box<Response>> {
     let site = shared.site.as_ref().map(Site::origin);
     if let Err(reason) = shared.security.check_origin(headers, uri, site) {
         eprintln!("weave: {}: the post is refused: {reason}", uri.path());
@@ -204,12 +224,24 @@ pub(super) async fn accept(
             "403: this post does not come from this site\n",
         ));
     }
-    if !is_form(headers) {
+    let Some(encoding) = encoding(headers) else {
         return Err(refuse(
             StatusCode::UNSUPPORTED_MEDIA_TYPE,
-            "415: the body must be application/x-www-form-urlencoded\n",
+            "415: the body must be application/x-www-form-urlencoded or multipart/form-data\n",
         ));
-    }
+    };
+    let refuse_form = |(status, text): multipart::Refusal| {
+        eprintln!(
+            "weave: {}: the post is refused: {}",
+            uri.path(),
+            text.trim_end()
+        );
+        refuse(status, text)
+    };
+    let boundary = match encoding {
+        Encoding::Urlencoded => None,
+        Encoding::Multipart(value) => Some(multipart::boundary(value).map_err(refuse_form)?),
+    };
     let (parts, body) = request.into_parts();
     let read = to_bytes(body, shared.body_limit);
     let bytes = match deadline {
@@ -231,6 +263,28 @@ pub(super) async fn accept(
             refuse(StatusCode::BAD_REQUEST, "400: the body cannot be read\n")
         }
     })?;
-    let form = form_urlencoded::parse(&bytes).into_owned().collect();
+    let form = match boundary {
+        None => {
+            if too_many_fields(&bytes) {
+                return Err(refuse_form((
+                    StatusCode::PAYLOAD_TOO_LARGE,
+                    "413: the form has too many fields\n",
+                )));
+            }
+            Form {
+                fields: form_urlencoded::parse(&bytes).into_owned().collect(),
+                files: Vec::new(),
+            }
+        }
+        // The whole body is here, so the parser never has to wait. If it
+        // would, the body is not complete.
+        Some(boundary) => multipart::parse(bytes, boundary, shared.file_limit, shared.part_limit)
+            .now_or_never()
+            .unwrap_or(Err((
+                StatusCode::BAD_REQUEST,
+                "400: the body is not valid multipart/form-data\n",
+            )))
+            .map_err(refuse_form)?,
+    };
     Ok((parts.extensions, form))
 }

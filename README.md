@@ -346,12 +346,32 @@ pub async fn action(request: PageRequest) -> PageResult {
 
 - `weave build` finds a top-level `pub async fn action` and `pub use … action`. An `action` with `#[cfg]` is an error.
 - `request.form(name)` is the first value of a field. `request.form_all(name)` has all of them.
-- The body must be `application/x-www-form-urlencoded`. Another type gets 415. A body over `App::body_limit` (1 MiB at the start) gets 413. A body that takes longer than `App::timeout` gets 408.
+- The body must be `application/x-www-form-urlencoded` or `multipart/form-data` (see **File uploads**). Another type gets 415. A body over `App::body_limit` (1 MiB at the start) gets 413. A body that takes longer than `App::timeout` gets 408.
 - A redirect of an action is always 303, so the browser loads the next page with GET. `.permanent()` does not apply.
 - A view of an action has `cache-control: no-store` unless it sets its own value. `PageResult::status(code)` gives a view another status. A code that makes no sense (1xx, 204, 205, 3xx, 600 and more) is an error.
 - `PageResult::NotFound` from an action shows the 404 page. It never sends a static file.
 - A page without an action answers a POST with 405 and the header `allow`.
 - The layouts, the content security policy and the metadata apply to the answer of an action as they do to a page.
+
+**File uploads.** Give the form `enctype="multipart/form-data"`. The action reads a file with `request.file(name)`, or all files of one name with `request.files(name)`.
+
+```rust
+pub async fn action(request: PageRequest) -> PageResult {
+    let Some(photo) = request.file("photo") else {
+        return PageResult::from(form_with_error()).status(422);
+    };
+    save(photo.bytes());
+    PageResult::Redirect("/".to_owned())
+}
+```
+
+- The name (`file_name()`) and the type (`content_type()`) come from the client. Do not use the name as a path: it can hold `/`, `..` and a TAB (other ASCII control characters are refused), and characters of Unicode such as direction marks. Do not trust the type: check the bytes.
+- `form` and `form_all` give only the text fields. A file input that the user left empty gives no file.
+- The whole body is in memory and counts against `App::body_limit` (1 MiB at the start). `App::file_limit(bytes)` limits one file (no extra limit at the start). `App::part_limit(parts)` limits the files and fields of one form (1000 at the start). Over a limit gives 413. A body that cannot be read, or a part with a header over 16 KiB, gets 400.
+- A urlencoded form has at most 10,000 fields. More give 413.
+- Measured for bodies of 1 MiB to 64 MiB: a request uses up to 3.4 times the size of the body in memory, and up to 7 times for a urlencoded body with raw bytes that are not UTF-8. Weave does not limit the requests at a time.
+- For large files, raise `body_limit` and `App::timeout`. The form script gives up after 60 seconds: for a longer upload, add `data-weave-reload` to the form.
+- [ADR 0016](docs/adr/0016-file-uploads.md) gives the rules.
 
 **State.** `app().state(value)` stores one value for each type. `request.state::<T>()` reads it in a page, an action, the 404 page and the error page. The type must be `Clone + Send + Sync + 'static`. Use an `Arc` for a database pool or a list.
 
@@ -526,7 +546,7 @@ The reasons are in [ADR 0003](docs/adr/0003-firebase-crate.md).
 - Static generation (SSG, ISR)
 - A CSS pipeline. Static files in `public/` are served as they are.
 - Sessions, signed cookies and CSRF tokens
-- Uploads: `multipart/form-data` and JSON bodies for form actions
+- JSON bodies for form actions. For uploads: streaming to the disk or to a store, and a progress bar
 - Asset names with a content hash, `cache-control` for static files, and `last-modified` (Surface assets served by `weave-surface::assets_router` carry content hashes and immutable cache headers).
 - `weave upgrade` and `weave issue`
 - For SEO: routes for more than one language, a component for JSON-LD, share images that weave makes, one form of a URL (the `/` at the end, upper case), and a command that checks the pages.
@@ -548,6 +568,7 @@ The reasons are in [ADR 0003](docs/adr/0003-firebase-crate.md).
 - [ADR 0012: true hydration, reactive control flow, and shared island state](docs/adr/0012-true-hydration-and-v04-reactivity.md)
 - [ADR 0013: Material 3 HTML bridge (`weave-surface`)](docs/adr/0013-weave-surface-bridge.md)
 - [ADR 0015: Firebase Auth ID tokens on the server](docs/adr/0015-firebase-auth.md)
+- [ADR 0016: file uploads in form actions](docs/adr/0016-file-uploads.md)
 - [Contributing](CONTRIBUTING.md)
 
 ## License

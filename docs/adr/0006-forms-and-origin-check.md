@@ -13,6 +13,7 @@ A POST that a page accepts must also be safe: another site can make a browser po
 1. **The action sits beside the page.** A route file can have `pub async fn action`. The page and the action share one URL, so a form needs no `action` attribute, and the page can show the form again with its errors.
 2. **`weave-build` finds the action with `syn`.** It sees `pub async fn action` and `pub use … action`. An action with `#[cfg]` is an error, because the generated code calls it on every build.
 3. **Only `application/x-www-form-urlencoded`.** It is what a form without a file sends. JSON and `multipart/form-data` come with the server functions and uploads.
+   Amended 2026-12-19: an action also takes `multipart/form-data` ([ADR 0016](0016-file-uploads.md)).
 4. **A redirect of an action is always 303.** A browser sends the post again after 308 and 307.
 5. **A view of an action has `no-store`.** The answer to a post is for one user at one time.
 6. **A check of the origin in place of a token.** The server follows the rules of the cross-origin protection of Go 1.25:

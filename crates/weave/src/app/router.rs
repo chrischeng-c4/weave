@@ -13,6 +13,7 @@ use tower_http::compression::CompressionLayer;
 use super::request::{accept, page_request, params_of, respond_server_fn};
 use super::response::{not_found, respond};
 use super::{App, Layout, Route, Shared, deadline};
+use crate::page::Form;
 use crate::server_fn::ServerFnRoute;
 use crate::{assets, dev};
 
@@ -44,6 +45,8 @@ impl App {
             timeout: self.timeout,
             state: Arc::new(self.state),
             body_limit: self.body_limit,
+            file_limit: self.file_limit,
+            part_limit: self.part_limit,
         });
         let mut router = Router::new();
         if let Some(build) = self.dev {
@@ -92,7 +95,7 @@ impl App {
                         headers,
                         &shared,
                         request.into_parts().0.extensions,
-                        Vec::new(),
+                        Form::default(),
                     );
                     let (handler, layouts, shared) = (
                         Arc::clone(&handler),
@@ -163,7 +166,7 @@ impl App {
                         headers,
                         &shared,
                         request.into_parts().0.extensions,
-                        Vec::new(),
+                        Form::default(),
                     );
                     not_found(request, &shared, deadline(shared.timeout)).await
                 }

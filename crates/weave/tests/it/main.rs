@@ -8,6 +8,7 @@
 mod response_edges;
 mod seo;
 mod strict_style;
+mod upload;
 
 use axum::body::Body;
 use axum::http::header::{
@@ -2029,7 +2030,8 @@ async fn a_status_that_makes_no_sense_is_an_error() {
 async fn wrong_content_type_is_415() {
     for headers in [
         vec![("content-type", "application/json")],
-        vec![("content-type", "multipart/form-data; boundary=x")],
+        vec![("content-type", "text/plain")],
+        vec![("content-type", "multipart/mixed; boundary=x")],
         vec![],
     ] {
         let (status, _, _) = post(form_app(), "/", &headers, "name=milk").await;

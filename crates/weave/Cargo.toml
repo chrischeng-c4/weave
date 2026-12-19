@@ -16,6 +16,8 @@ ssr = [
     "dep:form_urlencoded",
     "dep:futures-util",
     "dep:http-body-util",
+    "dep:memchr",
+    "dep:multer",
     "dep:percent-encoding",
     "dep:sha2",
     "dep:tokio",
@@ -36,6 +38,8 @@ base64 = { workspace = true, optional = true }
 form_urlencoded = { workspace = true, optional = true }
 futures-util = { workspace = true, optional = true }
 http-body-util = { workspace = true, optional = true }
+memchr = { workspace = true, optional = true }
+multer = { workspace = true, optional = true }
 percent-encoding = { workspace = true, optional = true }
 sha2 = { workspace = true, optional = true }
 tokio = { workspace = true, optional = true }

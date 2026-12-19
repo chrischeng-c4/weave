@@ -1,5 +1,6 @@
 //! Configure the application, its routes and shared request state.
 
+mod multipart;
 mod request;
 mod response;
 mod router;
@@ -31,6 +32,9 @@ const TIMEOUT: Duration = Duration::from_secs(30);
 
 /// How many bytes of a form post the server reads, at the start.
 const BODY_LIMIT: usize = 1024 * 1024;
+
+/// How many parts of a multipart form the server takes, at the start.
+const PART_LIMIT: usize = 1000;
 
 /// One page. Without `layouts`, the page uses the layout of the app.
 struct Route {
@@ -67,6 +71,8 @@ pub struct App {
     state: Extensions,
     middleware: Vec<Middleware>,
     body_limit: usize,
+    file_limit: Option<usize>,
+    part_limit: usize,
 }
 
 impl Default for App {
@@ -91,6 +97,8 @@ struct Shared {
     timeout: Option<Duration>,
     state: Arc<Extensions>,
     body_limit: usize,
+    file_limit: Option<usize>,
+    part_limit: usize,
 }
 
 fn folder(variable: &str, default: &str) -> PathBuf {
@@ -124,6 +132,8 @@ impl App {
             state: Extensions::new(),
             middleware: Vec::new(),
             body_limit: BODY_LIMIT,
+            file_limit: None,
+            part_limit: PART_LIMIT,
         }
     }
 
@@ -172,9 +182,11 @@ impl App {
     ///
     /// Before the action runs, the server checks where the post comes from
     /// (see [`Security::no_origin_check`]), and it reads the body. The body
-    /// must be `application/x-www-form-urlencoded`, and at most
-    /// [`App::body_limit`] bytes. The action reads the fields with
-    /// [`PageRequest::form`].
+    /// must be `application/x-www-form-urlencoded` or `multipart/form-data`,
+    /// and at most [`App::body_limit`] bytes. The action reads the fields with
+    /// [`PageRequest::form`] and the files with [`PageRequest::file`]. A
+    /// multipart body also has the limits of [`App::file_limit`] and
+    /// [`App::part_limit`].
     ///
     /// An action answers like a page, with these differences:
     ///
@@ -208,9 +220,35 @@ impl App {
         self
     }
 
+    /// Sets how many bytes one file of a `multipart/form-data` post can have.
+    /// A larger file gives status 413. There is no such limit at the start;
+    /// [`App::body_limit`] still applies.
+    #[must_use]
+    pub fn file_limit(mut self, bytes: usize) -> Self {
+        self.file_limit = Some(bytes);
+        self
+    }
+
+    /// Sets how many parts a `multipart/form-data` post can have. Each file and
+    /// each text field is a part, and so is an empty file input. It is 1000 at
+    /// the start. More parts give status 413.
+    #[must_use]
+    pub fn part_limit(mut self, parts: usize) -> Self {
+        self.part_limit = parts;
+        self
+    }
+
     /// Sets how many bytes of the body of a form post the server reads. It is
     /// 1 MiB at the start. A larger body gives status 413. The limit does not
     /// apply to the routes of [`App::merge`].
+    ///
+    /// The body is read into memory. Measured for bodies of 1 MiB to 64 MiB,
+    /// a request used up to 3.4 times the size of the body while it was read
+    /// and up to 1.9 times while the action ran. A urlencoded body with raw
+    /// bytes that are not UTF-8 used up to 7 and 4.7 times. Weave does not
+    /// limit the requests at a time. For large files, also
+    /// see [`App::timeout`]; the form script gives up after 60 seconds, so add
+    /// `data-weave-reload` to a form whose upload can take longer.
     #[must_use]
     pub fn body_limit(mut self, bytes: usize) -> Self {
         self.body_limit = bytes;

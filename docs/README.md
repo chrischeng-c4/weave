@@ -18,5 +18,7 @@
   - [ADR 0012](adr/0012-true-hydration-and-v04-reactivity.md): True hydration, reactive control flow, and shared island state
   - [ADR 0013](adr/0013-weave-surface-bridge.md): Material 3 HTML bridge (`weave-surface`)
   - [ADR 0014](adr/0014-weave-surface-dual-track-md3.md): Dual-track Material Design 3 bridge (`weave-surface` HTML + Desktop)
+  - [ADR 0015](adr/0015-firebase-auth.md): Firebase Auth ID tokens on the server
+  - [ADR 0016](adr/0016-file-uploads.md): File uploads in form actions
 - [domain/](domain/): the rules of each part of the framework.
 - [operations/](operations/): how to build and run an app.

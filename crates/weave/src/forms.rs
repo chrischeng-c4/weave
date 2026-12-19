@@ -2,7 +2,8 @@
 //!
 //! When JavaScript is off, standard HTML forms post directly to the server.
 //! With JavaScript enabled, this inline script intercepts same-origin
-//! `application/x-www-form-urlencoded` POST forms, submits them via `fetch`,
+//! `application/x-www-form-urlencoded` and `multipart/form-data` POST forms,
+//! submits them via `fetch`,
 //! follows 303 redirects, and swaps `<main>` (or `<body>` children) in place
 //! without a full page reload.
 //!
@@ -29,17 +30,22 @@ pub(crate) const SCRIPT: &str = concat!(
     "document.addEventListener(\"submit\",async e=>{",
     "const f=e.target;",
     "if(!(f instanceof HTMLFormElement)||e.defaultPrevented)return;",
-    "if((f.getAttribute(\"method\")||\"get\").toLowerCase()!==\"post\")return;",
+    // The attributes of the pressed button win, as they do for the browser.
+    "const b=e.submitter;",
+    "const own=n=>b?.getAttribute(\"form\"+n)??f.getAttribute(n)??\"\";",
+    "if(own(\"method\").toLowerCase()!==\"post\")return;",
     "if(f.hasAttribute(\"data-weave-reload\"))return;",
-    "if(f.target&&f.target!==\"_self\")return;",
-    "const enc=(f.getAttribute(\"enctype\")||\"\").toLowerCase();",
-    "if(enc&&enc!==\"application/x-www-form-urlencoded\")return;",
-    "const action=f.getAttribute(\"action\")||location.href;",
+    "const to=own(\"target\");",
+    "if(to&&to!==\"_self\")return;",
+    "const enc=own(\"enctype\").toLowerCase();",
+    // The `enctype` alone says whether files are sent, as without JavaScript.
+    "const multi=enc===\"multipart/form-data\";",
+    "if(enc&&!multi&&enc!==\"application/x-www-form-urlencoded\")return;",
+    "const action=own(\"action\")||location.href;",
     "const url=new URL(action,location.href);",
     "if(url.origin!==location.origin)return;",
     "e.preventDefault();",
     "if(busy)return;busy=true;",
-    "const b=e.submitter;",
     "const fail=s=>{",
     "f.setAttribute(\"data-weave-error\",s||\"network\");",
     "f.dispatchEvent(new CustomEvent(\"weave:error\",{bubbles:true,detail:{status:s}}));",
@@ -47,7 +53,11 @@ pub(crate) const SCRIPT: &str = concat!(
     "try{",
     "const fd=new FormData(f,b||undefined);",
     "const body=new URLSearchParams();",
-    "for(const[k,v]of fd.entries()){if(typeof v===\"string\")body.append(k,v);}",
+    // As the browser: a urlencoded form sends the name of a file.
+    "if(!multi)for(const[k,v]of fd)body.append(k,typeof v===\"string\"?v:v.name);",
+    "const h={\"accept\":\"text/html\"};",
+    // For `FormData` the browser writes the type, with its boundary.
+    "if(!multi)h[\"content-type\"]=\"application/x-www-form-urlencoded;charset=UTF-8\";",
     "f.removeAttribute(\"data-weave-error\");",
     "f.setAttribute(\"aria-busy\",\"true\");",
     "b&&b.setAttribute(\"aria-disabled\",\"true\");",
@@ -60,8 +70,8 @@ pub(crate) const SCRIPT: &str = concat!(
     "try{",
     "res=await fetch(url.href,{",
     "method:\"POST\",",
-    "headers:{\"content-type\":\"application/x-www-form-urlencoded;charset=UTF-8\",\"accept\":\"text/html\"},",
-    "body:body.toString(),",
+    "headers:h,",
+    "body:multi?fd:body.toString(),",
     "credentials:\"same-origin\",",
     "redirect:\"follow\",",
     "signal:c.signal",
@@ -121,8 +131,8 @@ pub(crate) const SCRIPT: &str = concat!(
 
 /// Whether rendered HTML contains an enhanceable `<form method="post">`.
 ///
-/// Forms with `data-weave-reload` or a non-urlencoded `enctype` (such as
-/// `multipart/form-data`) are not enhanced.
+/// Forms with `data-weave-reload` or another `enctype` than urlencoded or
+/// multipart (such as `text/plain`) are not enhanced.
 pub(crate) fn has_post_form(html: &str) -> bool {
     let lower = html.to_ascii_lowercase();
     let mut rest = lower.as_str();
@@ -157,7 +167,7 @@ fn is_enhanceable_form(attrs: &str) -> bool {
         return false;
     }
     if let Some(enctype) = attr_value(attrs, "enctype")
-        && enctype != "application/x-www-form-urlencoded"
+        && !["application/x-www-form-urlencoded", "multipart/form-data"].contains(&enctype)
     {
         return false;
     }
@@ -214,14 +224,27 @@ mod tests {
     }
 
     #[test]
-    fn skips_get_multipart_and_opt_out_forms() {
+    fn detects_multipart_post_forms() {
+        assert!(has_post_form(
+            "<form method=\"post\" enctype=\"multipart/form-data\"></form>"
+        ));
+        assert!(has_post_form(
+            "<form method=post ENCTYPE=Multipart/Form-Data></form>"
+        ));
+    }
+
+    #[test]
+    fn skips_get_text_and_opt_out_forms() {
         assert!(!has_post_form("<form><input name=\"q\"></form>"));
         assert!(!has_post_form("<form method=\"get\"></form>"));
         assert!(!has_post_form(
             "<form method=\"post\" data-weave-reload></form>"
         ));
         assert!(!has_post_form(
-            "<form method=\"post\" enctype=\"multipart/form-data\"></form>"
+            "<form method=\"post\" enctype=\"text/plain\"></form>"
+        ));
+        assert!(!has_post_form(
+            "<form method=\"post\" enctype=\"multipart/form-data\" data-weave-reload></form>"
         ));
         assert!(!has_post_form("<formatted method=\"post\"></formatted>"));
     }

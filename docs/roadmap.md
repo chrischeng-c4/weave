@@ -58,6 +58,7 @@ Scope:
 - A form posts to a Rust function and works without JavaScript. `App::enhance_forms` can update eligible forms in place. A swap replaces islands inside the affected region and preserves those outside it. See [ADR 0006](adr/0006-forms-and-origin-check.md) and [ADR 0011](adr/0011-server-functions-and-progressive-forms.md).
 - Cookies and response headers from a page. Done.
 - Middleware: `App::middleware`. Done.
+- File uploads: `multipart/form-data` in form actions, held in memory, with limits. Done after v0.6.0: see [ADR 0016](adr/0016-file-uploads.md). Not done: streaming to the disk or to a store, and a progress bar.
 - Subpath deployment: `App::base_path` and `App::base_path_nested` with `PageRequest::base_path` and `PageRequest::href`. Done.
 
 Done when:
@@ -164,7 +165,6 @@ Not done:
 
 - A nonce, and a `Csp` value for one page.
 - A time limit for reading a request in `weave::serve`, and rate limits. A proxy in front of the server gives both.
-- Limits for the size of a form body, also with v0.3.
 
 The security check of v1.0 is a separate item.
 
