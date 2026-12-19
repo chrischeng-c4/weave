@@ -9,6 +9,8 @@
 
 #[cfg(feature = "ssr")]
 mod app_check;
+#[cfg(feature = "ssr")]
+mod auth;
 mod browser;
 mod config;
 #[cfg(feature = "ssr")]
@@ -19,6 +21,8 @@ mod script;
 
 #[cfg(feature = "ssr")]
 pub use app_check::{AppCheck, AppCheckClaims, AppCheckError};
+#[cfg(feature = "ssr")]
+pub use auth::{AuthError, FirebaseAuth, FirebaseAuthClaims};
 pub use browser::{Reply, TokenError, app_check_token, get_with_app_check, spawn_local};
 pub use config::{Analytics, AppCheckProvider, Consent, Firebase, FirebaseConfig, HEADER};
 pub use script::SDK_VERSION;
