@@ -41,8 +41,11 @@ const TOPICS: &[Topic] = &[
         "build",
         "how to build and run an app",
         "# Build and run\n\n\
-- `weave build --manifest-path <app>/Cargo.toml [--release] [--locked]` builds the browser package, then the server.\n\
+- `weave build --manifest-path <app>/Cargo.toml [--release] [--locked] [--wasm-opt auto|off|require]` builds the browser package, then the server.\n\
 - The browser package is in `<target-dir>/weave/<app>/pkg/`. The server is in `<target-dir>/<profile>/<app>`.\n\
+- `weave build` puts the package into `pkg/<hash>/` and names it in `pkg/weave-manifest.json`. Deploy the whole `pkg/` folder. The files are served as `/_weave/<hash>/<app>.js` with a one-year immutable `cache-control`.\n\
+- With `--release`, `wasm-opt -Oz` of binaryen makes the `.wasm` file smaller. `auto` (default) skips it when it is missing or fails; `require` makes that an error.\n\
+- `weave dev` uses the plain names `/_weave/<app>.js`, has no manifest and does not run `wasm-opt`.\n\
 - `weave dev --manifest-path <app>/Cargo.toml` builds, then runs the server. It watches `src/`, `public/`, `Cargo.toml` and `build.rs` of the app.\n\
 - After a change `weave dev` builds again and starts the server again, and the browser loads the page again. If the build fails, the server that runs stays.\n\
 - `weave dev --watch <path>` watches one more path. `weave dev --no-watch` builds and runs one time.\n\

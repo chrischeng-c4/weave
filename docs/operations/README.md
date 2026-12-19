@@ -15,7 +15,9 @@ It watches the files of the app. After a change it builds again and starts the s
 - A `public` folder that you make while `weave dev` runs is not watched. Start `weave dev` again.
 - If you stop `weave dev` with a signal other than the interrupt of the terminal, the server process can stay. Stop it yourself.
 
-In production, start the server binary yourself. Set `WEAVE_PKG_DIR` and `WEAVE_PUBLIC_DIR`, and do not set `WEAVE_DEV_BUILD`.
+In production, start the server binary yourself. Set `WEAVE_PKG_DIR` and `WEAVE_PUBLIC_DIR`, and do not set `WEAVE_DEV_BUILD`. Deploy the whole package folder.
+
+The server reads the manifest of the package folder when it starts. After a new `weave build`, start the server again.
 
 ## Browser tests
 
@@ -46,6 +48,20 @@ The app bar actions and the snackbar must fit the space left by the
 scrollbar. A table or a tab strip can scroll inside its own bounds.
 The document itself must have no horizontal overflow. The drawer,
 navigation links and the current form state must survive resizing.
+
+## Upgrading to the next release
+
+`weave build` puts the browser package into a folder with a hash of its content. See [ADR 0017](../adr/0017-hashed-browser-package.md).
+
+- **Deploy the whole package folder,** with `weave-manifest.json` and the folders beside it. A step that copies only `<app>.js` and `<app>_bg.wasm`, for example in a `Dockerfile`, finds no such files now. Copy the folder:
+
+  ```dockerfile
+  COPY --from=build /app/target/weave/<app>/pkg /srv/pkg
+  ```
+
+- **A direct reference to `/_weave/<app>.js` or `/_weave/<app>_bg.wasm` gives 404.** Weave writes the loader script of the islands itself, so most apps have no such reference. Remove your own loader. An app that needs the plain names can run `cargo build` and wasm-bindgen itself, without a manifest.
+- **A proxy or a CDN can keep the files of a hash folder.** They have `cache-control: public, max-age=31536000, immutable`. Do not set another value for `/_weave/` at the proxy.
+- **For a smaller WebAssembly file,** install [binaryen](https://github.com/WebAssembly/binaryen) where the release is built, and pass `--wasm-opt require` there.
 
 ## Upgrading to v0.7.0
 
