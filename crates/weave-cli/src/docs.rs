@@ -95,7 +95,11 @@ const TOPICS: &[Topic] = &[
         "# Forms and data\n\n\
 - A route file can have `pub async fn action(request: PageRequest) -> impl Into<PageResult>` beside `page`. It answers the POST of a form to the same URL. A page without it answers a POST with 405.\n\
 - `request.form(\"name\")` is the first value of a field. `request.form_all(\"name\")` has all of them.\n\
-- The body must be `application/x-www-form-urlencoded` (else 415). `App::body_limit(bytes)` is 1 MiB at the start (413). A slow body gets 408.\n\
+- The body must be `application/x-www-form-urlencoded` or `multipart/form-data` (else 415). `App::body_limit(bytes)` is 1 MiB at the start (413). A slow body gets 408.\n\
+- Upload: `<form method=\"post\" enctype=\"multipart/form-data\">`. `request.file(\"name\")` and `request.files(\"name\")` give `file_name()`, `content_type()` and `bytes()`. `form` gives only text fields.\n\
+- The file name and type come from the client: never use the name as a path, and check the bytes.\n\
+- The body is held in memory. `App::file_limit(bytes)` limits one file (none at the start), `App::part_limit(parts)` limits files and fields (1000). Over a limit: 413. A body that cannot be read: 400. A request can use about three times `body_limit` of memory.\n\
+- For large files raise `body_limit` and `App::timeout`. The form script gives up after 60 seconds: add `data-weave-reload` for a longer upload.\n\
 - A redirect of an action is always 303. Redirect after a successful post. To show a form with errors, return the view with `PageResult::status(422)`.\n\
 - A view of an action has `cache-control: no-store`. `PageResult::NotFound` from an action shows the 404 page, never a file.\n\
 - `app().state(value)` and `request.state::<T>()` share a value, for example `Arc<Mutex<..>>` or a pool. The type is `Clone + Send + Sync + 'static`.\n\

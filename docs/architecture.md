@@ -142,11 +142,11 @@ The routes of `App::merge` are axum routes of the app. They are beside the pages
 A page that has an `action` also answers POST. The generated `app()` calls `App::action` for each route file with `pub async fn action`, and `weave-build` finds it with `syn`. A POST goes this way:
 
 1. The server checks where the post comes from (`Security::check_origin`). A refused post gets 403.
-2. The `content-type` must be `application/x-www-form-urlencoded`, or the answer is 415.
-3. The server reads the body with the limit of `App::body_limit` and the deadline of the request, and it parses the fields. `PageRequest::form` reads them.
+2. The `content-type` must be `application/x-www-form-urlencoded` or `multipart/form-data`, or the answer is 415.
+3. The server reads the body with the limit of `App::body_limit` and the deadline of the request, and it parses the fields and the files. `App::file_limit` and `App::part_limit` also apply to a multipart body. `PageRequest::form` reads a field, `PageRequest::file` a file ([ADR 0016](adr/0016-file-uploads.md)).
 4. The action runs like a page function and has the same layouts. A redirect is 303. A view has `cache-control: no-store` and may have a status from `PageResult::status`. "Not found" gives the 404 page and never a static file.
 
-State and request extensions are `http::Extensions` in an `Arc`, so a copy of a `PageRequest` does not copy them. `App::middleware` wraps the router after the fallback and before the layers below.
+State, request extensions, form fields and uploaded files are in an `Arc`, so a copy of a `PageRequest` does not copy them. `App::middleware` wraps the router after the fallback and before the layers below.
 
 `App::site` can add two more routes. `/sitemap.xml` collects its URLs for each request: the pages without a parameter, then the entries of the app. `/robots.txt` is a text that the server makes one time. Weave takes the public URL of the site only from `Site`, never from the request.
 

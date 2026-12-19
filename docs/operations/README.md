@@ -47,6 +47,14 @@ scrollbar. A table or a tab strip can scroll inside its own bounds.
 The document itself must have no horizontal overflow. The drawer,
 navigation links and the current form state must survive resizing.
 
+## Upgrading to the next release
+
+No code change is needed. Check these points, see [ADR 0016](../adr/0016-file-uploads.md).
+
+- **Each action now takes `multipart/form-data`.** Up to v0.6.0 it answered 415. A route with its own answer for uploads in `App::merge` does not change.
+- **A multipart form is now enhanced.** The form script sends it with `fetch` and expects HTML, also when it posts to another route of your app, for example a route of `App::merge`. Put `data-weave-reload` on the form to keep the full page load.
+- **The form script changed.** Weave writes the new hash into its own policy. A page that sets its own `content-security-policy` header must allow the new hash.
+
 ## Upgrading to v0.6.0
 
 No code change is needed for an app that uses v0.5.0, unless it turns on strict
