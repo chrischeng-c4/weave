@@ -137,7 +137,7 @@ A view with `<Suspense>` goes another way after step 4 ([ADR 0018](adr/0018-stre
 1. The server polls the future of each boundary one time. A boundary that is ready gets its content in the tree.
 2. When none waits, the page is one document, as above.
 3. Otherwise the server renders the page with the fallbacks, builds the policy, and sends the document up to `</body>`. A HEAD request ends here.
-4. The body of the response holds the futures. For each one that finishes, it renders the content and sends `<weave-part>` and its script. At the end it sends the `<noscript>` style and `</body></html>`. When the client goes away, the body is dropped and the futures stop.
+4. A task of the answer runs the futures. For each one that finishes, it renders the content into a `<weave-part>` with its script and puts it into a queue. The body of the response sends the queue, then the `<noscript>` style and `</body></html>`. The task does not wait for the client. When the client goes away, the body is dropped, which stops the task and the futures.
 
 `App::streaming(false)` waits for all futures before step 2.
 

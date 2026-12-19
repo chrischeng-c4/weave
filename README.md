@@ -444,6 +444,8 @@ pub async fn page(_request: PageRequest) -> View {
 - When all are ready at the first poll, the answer is one document. Otherwise the server sends the page with the fallbacks, then each part when it is ready. A small script moves it into its place. Without JavaScript the content is still there, at the end of the page.
 - The status, the headers, cookies, redirects and `Head` come from the page function. A `Head` inside a boundary is not written. Keep the content that search engines need outside.
 - An error, a panic or a timeout shows `error`, or a short built-in text. The reason goes to the standard error stream. `App::timeout` counts from the start of the request.
+- A late boundary runs in another task than the request. A task-local or a tracing span of `App::middleware` does not reach it: read the value in the page function and move it into the future.
+- A boundary that waits has `aria-busy="true"`. There is no live region: add one where a screen reader must announce the content.
 - `App::streaming(false)` waits for all parts and sends one document.
 - A boundary cannot stand inside an island, in `<head>`, or between a table and its cells.
 - With `Csp`, weave adds the hashes. An inline `<script>` or `<style>` that only a late part has is blocked.
