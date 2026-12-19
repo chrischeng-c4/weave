@@ -7,7 +7,7 @@ Weave renders pages on the server. Only islands run in the browser.
 
 | Crate | Responsibility |
 |---|---|
-| `weave` | The crate an app depends on. It re-exports the other crates and holds the server: `App` (including `base_path`, `base_path_nested`, `server_fn`, `enhance_forms`), `PageRequest`, `PageResult`, `ServerFnError`, `ServerFnRoute`, `serve`, the SEO types `Site`, `Metadata`, `Sitemap` and `Robots`, `Security` and `Csp`, and `Cookie`. |
+| `weave` | The crate an app depends on. It re-exports the other crates and holds the server: `App` (including `base_path`, `base_path_nested`, `server_fn`, `enhance_forms`), `PageRequest`, `PageResult`, `ServerFnError`, `ServerFnRoute`, `serve`, the SEO types `Site`, `Metadata`, `Sitemap`, `SitemapIndex` and `Robots`, the function `escape_json_ld`, `Security` and `Csp`, and `Cookie`. |
 | `weave-view` | The `View` tree (including `Show` and `For`), HTML escaping and `render`. For `wasm32` it performs true hydration on server-rendered DOM nodes and mounts islands. |
 | `weave-reactive` | Signals, memos, effects, panic-safe nested `batch`, scopes and cross-island `shared_signal`. It has no dependency and runs on one thread; `ReadSignal` and `WriteSignal` are `!Send + !Sync`. |
 | `weave-macros` | The macros `view!`, `#[component]`, `#[island]` and `#[server]`. |

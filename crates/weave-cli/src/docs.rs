@@ -58,12 +58,18 @@ const TOPICS: &[Topic] = &[
 - `Site` has `.name(..)`, `.title_template(\"%s | Example\")`, `.indexable(false)`, `.sitemap(..)` and `.robots(..)`.\n\
 - A page returns `PageResult::from(view).meta(Metadata::new(title).description(..).canonical(\"/path\"))`.\n\
 - `Metadata` also has `.alternate(language, url)`, `.image(url)`, `.noindex()`, `.nofollow()` and `.title_template(..)`.\n\
+- `Metadata` has `.locale("zh_TW")`, `.locale_alternate(..)`, `.image_size(width, height)` and `.image_alt(..)` for Open Graph. The image details need `.image(url)`.\n\
+- `escape_json_ld(json)` escapes `<` for a JSON-LD script. `.json_ld(..)` uses it.\n\
 - An element that the page writes in `<Head>` wins over the same element of the metadata.\n\
 - Without `App::site`, a metadata URL that is a path is not written.\n\
 - `Sitemap::new().static_pages().exclude(&[\"/search\"]).entries(function)` serves `/sitemap.xml`. `function` is `async fn() -> Result<Vec<SitemapEntry>, E>`.\n\
 - `Robots::new().disallow(\"/search\")` serves `/robots.txt`. Without `.robots(..)`, `public/robots.txt` is served.\n\
+- `Robots::new().disallow(..).user_agent(\"GPTBot\").disallow(\"/\")` writes a group for each crawler. The rules before `user_agent` are for `*`.\n\
+- `SitemapIndex::new().sitemap(url).sitemap_with_lastmod(url, date)` builds a sitemap index by hand. Its URLs are complete.\n\
 - `.indexable(false)` sends `x-robots-tag: noindex, nofollow` with every response. It is not access control.\n\
 - `PageResult::Redirect(path)` takes only a path of this site. `PageResult::ExternalRedirect(url)` takes an `http` or `https` URL. Both give 303, and `.permanent()` gives 308.\n\
+- `PageResult::tracking_redirect(url)` gives 302 with `cache-control: no-store` and `x-robots-tag: noindex, nofollow`. It checks the form of the URL, not the host, so do not pass text of the request.\n\
+- `PageResult::from(view).noindex()` adds `x-robots-tag: noindex, nofollow` to the response.\n\
 - The example app is `examples/guide`: see `src/site.rs`.\n",
     ),
     Topic::new(

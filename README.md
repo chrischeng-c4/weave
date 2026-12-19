@@ -208,6 +208,9 @@ pub async fn page(_request: PageRequest) -> PageResult {
 - A URL is a path of the site or a complete `http` or `https` URL. Weave completes a path with the URL of the site. Without `App::site`, it does not write a path and says so on the standard error stream.
 - The order in the `<head>` is: the layouts, the metadata, the `Head` of the page. So an element that the page writes itself wins.
 - `noindex()` and `nofollow()` write the `robots` meta element.
+- `locale("zh_TW")` writes `og:locale`, and `locale_alternate(..)` writes each `og:locale:alternate`.
+- `image_size(width, height)` and `image_alt(..)` write `og:image:width`, `og:image:height` and `og:image:alt`. Weave writes them only with an `image`.
+- `escape_json_ld(json)` escapes `<` as `\u003c`. `json_ld` uses it, and an app that builds its own structured data can call it too.
 - The 404 page and the error page can return metadata. A redirect and `PageResult::NotFound` ignore it.
 
 **Sitemap.** `/sitemap.xml` lists what you ask for:
@@ -215,9 +218,13 @@ pub async fn page(_request: PageRequest) -> PageResult {
 - `static_pages()` adds every page whose path has no parameter. Without it, no page is added.
 - `entries(function)` adds the URLs that an `async` function returns, as `SitemapEntry` values with `lastmod` and language links. The function runs for each request of the sitemap. If it fails, the status is 500 and the message goes only to the standard error stream.
 - `exclude(&[path])` leaves paths out.
+- `SitemapIndex` builds an index of sitemap files by hand: `SitemapIndex::new().sitemap(url).sitemap_with_lastmod(url, "2026-01-31")`. Each URL is a complete `http` or `https` URL. Its `IntoResponse` gives `application/xml`.
 - Above 50,000 URLs or 50 MB, `/sitemap.xml` is an index, and the URLs are in `/sitemap.xml?page=1` and the pages after it.
 
-**robots.txt.** `Site::robots` serves `/robots.txt` for every crawler, with a `Sitemap:` line when the site has a sitemap. Without it, `public/robots.txt` is served as it is.
+**robots.txt.** `Site::robots` serves `/robots.txt`, with a `Sitemap:` line when the site has a sitemap. Without it, `public/robots.txt` is served as it is.
+
+- The rules before `user_agent(..)` are for `*`, every crawler, as before.
+- `user_agent("GPTBot")` starts a group for one crawler. The rules after it go to that group, until the next `user_agent(..)`. Use a name of letters, digits, `-`, `_` or `.`. Another name is not written, and its rules are not written either.
 
 **A site that search engines must not list**, for example a test copy: `Site::indexable(false)`.
 Every response then has `x-robots-tag: noindex, nofollow`.
@@ -230,8 +237,11 @@ A `noindex` is not access control. Protect a private site with a password.
 |---|---|---|
 | `PageResult::Redirect(path)` | 303 | A path of this site |
 | `PageResult::ExternalRedirect(url)` | 303 | A complete `http` or `https` URL |
+| `PageResult::tracking_redirect(url)` | 302 | A complete `http` or `https` URL. The response has `cache-control: no-store` and `x-robots-tag: noindex, nofollow` |
 
-- `.permanent()` makes the status 308. Use it when a page has moved for good.
+- `.permanent()` makes the status 308. Use it when a page has moved for good. It does not change `tracking_redirect`.
+- `tracking_redirect` checks only the form of the URL, not its host. Do not pass text of the request to it: use it for a fixed outbound link.
+- `PageResult::noindex()` adds `x-robots-tag: noindex, nofollow` to a result that is not HTML, or a page without `Metadata`.
 - A target that breaks the rule gives the error page with the status 500. The value goes to the standard error stream.
 - Characters outside ASCII are percent-encoded.
 
