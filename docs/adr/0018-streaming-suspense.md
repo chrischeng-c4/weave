@@ -35,7 +35,7 @@ The futures do not run inside the body of the response. A client that reads slow
 
 ### Failure
 
-11. **The limit of `App::timeout` counts from the start of the request** for all boundaries. An error, a panic or a timeout shows `error`, or a short built-in text. A panic can happen in the future or while the content is written, for example in an island. Both cases are the same, whether the content was ready at once or not: what was written of the content is taken back. When the `error` view panics too, the built-in text shows. A boundary inside an `error` view that replaces content which panicked while it was written shows its fallback. The reason goes only to the standard error stream. The status stays as it was sent, and the other parts still arrive. With `App::timeout(None)` there is no limit.
+11. **The limit of `App::timeout` counts from the start of the request** for all boundaries. An error, a panic or a timeout shows `error`, or a short built-in text. A panic can happen in the future or while the content is written, for example in an island. Both cases are the same, whether the content was ready at once or not: what was written of the content is taken back. When the `error` view panics too, the built-in text shows. A boundary inside an `error` view that replaces content which panicked while it was written shows its fallback. When a boundary holds the whole `<html>` element and its content panics, the error document does not have the `Head` items of the page. The reason goes only to the standard error stream. The status stays as it was sent, and the other parts still arrive. With `App::timeout(None)` there is no limit.
 
 ### Policy, islands and forms
 

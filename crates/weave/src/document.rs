@@ -150,10 +150,15 @@ pub(crate) fn page(
     // A page that streams is cut at the `</body>` element, not at a text that
     // looks like its end tag. The other pages keep the bytes that they had.
     let end = if streams {
-        // The rules above are before `</body>`.
-        let at = rendered
-            .body_end
-            .map_or(body.len(), |at| at + body.len() - length);
+        // The rules above move `</body>` when they are before it.
+        let rules_at = rendered.head_end.unwrap_or(0);
+        let at = rendered.body_end.map_or(body.len(), |at| {
+            if rules_at < at {
+                at + body.len() - length
+            } else {
+                at
+            }
+        });
         html.push_str(&body[..at]);
         html.push_str(&tags);
         let end = html.len();

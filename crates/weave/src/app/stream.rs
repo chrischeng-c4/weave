@@ -26,16 +26,20 @@ use crate::security::{Inline, Security};
 /// Adds the time limit of the request to a future, and turns a panic into an
 /// error.
 fn guard(future: ContentFuture, deadline: Option<Instant>) -> ContentFuture {
-    let future = AssertUnwindSafe(future).catch_unwind();
-    Box::pin(async move {
-        let done = match deadline {
+    // The future is dropped inside, also after a timeout, so a panic of its
+    // drop is caught too.
+    let done = AssertUnwindSafe(async move {
+        match deadline {
             Some(deadline) => tokio::time::timeout_at(deadline, future).await,
             None => Ok(future.await),
-        };
-        match done {
+        }
+    })
+    .catch_unwind();
+    Box::pin(async move {
+        match done.await {
             Ok(Ok(outcome)) => outcome,
-            Ok(Err(_)) => Err("it panicked".to_owned()),
-            Err(_) => Err("it did not finish in time".to_owned()),
+            Ok(Err(_)) => Err("it did not finish in time".to_owned()),
+            Err(_) => Err("it panicked".to_owned()),
         }
     })
 }
