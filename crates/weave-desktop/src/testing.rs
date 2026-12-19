@@ -118,7 +118,7 @@ impl TestWake {
     }
 }
 
-// `surface::testing::FixedMetrics` (faberline/surface#159) should replace this
+// `surface::testing::FixedMetrics` (chrischeng-c4/surface#159) should replace this
 // when the pinned Surface revision has it.
 struct Cell8x16;
 

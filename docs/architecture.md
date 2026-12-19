@@ -15,7 +15,7 @@ Weave renders pages on the server. Only islands run in the browser.
 | `weave-firebase` | Firebase for an app: the script for Google Analytics and App Check, the check of App Check tokens on axum routes, and the token for islands. An app adds it by itself. |
 | `weave-surface` | Dual-track Material Design 3 (M3 Expressive) bridge to Surface across all 40 component families. Default `html` feature bridges `surface-material-html` (`WeaveHost`, `to_view`, 40-family builders, Density `0..-3`, Motion attributes, `base_path`-aware `<SurfaceStyles>`/`<SurfaceScripts>`/`theme_style`, and `ssr` `assets_router()` under `/_surface/`) with zero Canvas/Taffy/wgpu dependencies. Optional `desktop` feature (`weave_surface::desktop`) bridges `surface-material` + `weave-desktop` + `weave-reactive` with `DesktopTheme` and stateful UX controllers (`MenuState`, `ContextMenuState`, `SegmentedControl`, `BannerView`, `TooltipState`, `SnackbarQueue`, `SearchState`). See [ADR 0013](adr/0013-weave-surface-bridge.md) and [ADR 0014](adr/0014-weave-surface-dual-track-md3.md). |
 | `weave-cli` | The `weave` program: `weave build` and `weave dev`, with the file watch. |
-| `weave-desktop` | Experimental. The bridge from signals to the views of the [Surface](https://github.com/faberline/surface) component library, for a native app. See [Desktop apps](#desktop-apps). |
+| `weave-desktop` | Experimental. The bridge from signals to the views of the [Surface](https://github.com/chrischeng-c4/surface) component library, for a native app. See [Desktop apps](#desktop-apps). |
 | `weave-browser-test` | Only for tests, not published. It serves a router on a local port and drives a headless Chromium through the DevTools protocol. See [Browser tests](#browser-tests). |
 
 ## Rendering paths

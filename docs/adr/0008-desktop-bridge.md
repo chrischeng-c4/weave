@@ -4,7 +4,7 @@ Status: accepted as a prototype (2026-12-12). The hooks, the merged notices and 
 
 ## Context
 
-Weave is the framework. [Surface](https://github.com/faberline/surface) is a component library with its own app loop (`surface-app`) and native host (`surface-platform`).
+Weave is the framework. [Surface](https://github.com/chrischeng-c4/surface) is a component library with its own app loop (`surface-app`) and native host (`surface-platform`).
 Weave may depend on Surface. Surface never depends on Weave.
 
 The question for this prototype: can a native macOS app keep its state in Weave signals and draw its UI with Surface?
@@ -90,13 +90,13 @@ The old view stays usable only for a caller that drives `Runtime` itself and ign
 
 1. A value from a thread arrives only after the host takes a wake, and a test has no host. `weave_desktop::testing::Harness` is that part of a host: a wake handle that merges wakes as `WakeHandle` does, and a `Runtime<WeaveApp>` with no window. The module adds no dependency and no Cargo feature.
 2. A wait has a timeout in real time and blocks on the wake channel.
-3. Surface owns the general test driver: selectors, input, waits in virtual time and evidence (faberline/surface#159). The harness adds none of these. A test uses the methods of the runtime.
+3. Surface owns the general test driver: selectors, input, waits in virtual time and evidence (chrischeng-c4/surface#159). The harness adds none of these. A test uses the methods of the runtime.
 4. `Harness::key_stroke(&mut self, stroke: &KeyStroke, ascii: Option<&str>) -> KeyOutcome` routes a key press in the order of the native host (wrapping `Runtime::key_stroke` with an optional ASCII layout translation). The harness still does not hold a wake for a frame, read `wake_is_urgent` or close a window.
 5. `Harness::step(now_ms)` sets the clock of the runtime, draws exactly one frame, and returns whether the runtime asks for another. A test drives an animation with it, with no window and no real time.
 
 ### Surface and the workspace
 
-1. Surface is a git dependency with one revision. An app must name each Surface crate with the URL `https://github.com/faberline/surface` and the same `rev` as Weave. With another form of the URL or another revision, Cargo builds two copies of Surface, and their types do not match.
+1. Surface is a git dependency with one revision. An app must name each Surface crate with the URL `https://github.com/chrischeng-c4/surface` and the same `rev` as Weave. With another form of the URL or another revision, Cargo builds two copies of Surface, and their types do not match.
 2. At this revision, `surface-platform` requires `wasm-bindgen` `=0.2.130`, the same version as Weave. An earlier revision required `=0.2.129`, and then Cargo could not put both in one dependency graph.
    A later Surface revision can pin another version again. Check this when the revision changes.
 3. `examples/desktop` is a member of the root workspace and uses the root `Cargo.lock`. Its Surface crates come from `[workspace.dependencies]`, so the revision is set in the root `Cargo.toml` only.

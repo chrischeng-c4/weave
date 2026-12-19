@@ -4,7 +4,7 @@ Status: accepted (2026-12-14)
 
 ## Context
 
-Weave apps need a cohesive Material 3 component library that renders on the server, works with progressive enhancement, and stays aligned with the [Surface](https://github.com/faberline/surface) design system.
+Weave apps need a cohesive Material 3 component library that renders on the server, works with progressive enhancement, and stays aligned with the [Surface](https://github.com/chrischeng-c4/surface) design system.
 At the same time, `weave` and `weave-view` must remain independent of any component library, and web apps have two distinct performance profiles: content/form/admin pages that prioritize SEO and small payloads, and high-frequency interactive surfaces (canvases, editors, dense real-time tools).
 
 ## Decisions

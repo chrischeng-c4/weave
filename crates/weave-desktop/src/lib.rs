@@ -60,12 +60,12 @@
 //! # The Surface source
 //!
 //! An app uses the Surface types next to this crate. It must name each Surface
-//! crate with the git URL `https://github.com/faberline/surface` and with the
+//! crate with the git URL `https://github.com/chrischeng-c4/surface` and with the
 //! same `rev` as Weave. With another form of the URL, or another revision,
 //! Cargo builds two copies of Surface, and the types of one do not match the
 //! types of the other.
 //!
-//! [Surface]: https://github.com/faberline/surface
+//! [Surface]: https://github.com/chrischeng-c4/surface
 
 mod app;
 mod latest;
