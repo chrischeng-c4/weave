@@ -71,7 +71,12 @@ fn html(
         head.extend(meta.head(shared.site.as_ref(), &shared.base_path, path));
     }
     head.extend(page);
-    let rendered = weave_view::render_with_head(view, head);
+    let bare_islands = shared.security.strict_style_attributes();
+    let rendered = if bare_islands {
+        weave_view::render_with_head_bare_islands(view, head)
+    } else {
+        weave_view::render_with_head(view, head)
+    };
     if meta.is_some() && !rendered.html.contains("</head>") {
         eprintln!("weave: {path}: the document has no <head>, so the metadata is not written");
     }
@@ -82,6 +87,7 @@ fn html(
         &shared.base_path,
         shared.enhance_forms,
         shared.islands,
+        bare_islands,
     )
 }
 

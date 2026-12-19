@@ -26,6 +26,9 @@ pub struct Rendered {
     pub scripts: Vec<String>,
     /// The text of each `<style>`, as it is in [`Rendered::html`].
     pub styles: Vec<String>,
+    /// The byte position of the `</head>` of the first `<head>` element in
+    /// [`Rendered::html`], when there is one.
+    pub head_end: Option<usize>,
 }
 
 /// Renders a view to HTML.
@@ -45,6 +48,17 @@ pub fn render(mut view: View) -> Rendered {
 /// element. A later item of `head` wins over an earlier item of the same kind.
 /// A [`crate::Head`] that is still in `view` is not written.
 pub fn render_with_head(view: View, head: Vec<View>) -> Rendered {
+    render_document(view, head, false)
+}
+
+/// Like [`render_with_head`], but `<weave-island>` has no `style` attribute.
+/// The document then needs the CSS rule `weave-island{display:contents}`, for
+/// a content security policy that does not allow `style` attributes.
+pub fn render_with_head_bare_islands(view: View, head: Vec<View>) -> Rendered {
+    render_document(view, head, true)
+}
+
+fn render_document(view: View, head: Vec<View>, bare_islands: bool) -> Rendered {
     weave_reactive::with_shared_scope(|| {
         let mut items = Vec::new();
         head::flatten(head, &mut items);
@@ -52,6 +66,7 @@ pub fn render_with_head(view: View, head: Vec<View>) -> Rendered {
             html_attrs: Some(head::html_attrs(&mut items)),
             head: Some(items),
             in_island: false,
+            bare_islands,
             prev_was_text: false,
             allow_markers: true,
             rendered: Rendered {
@@ -59,6 +74,7 @@ pub fn render_with_head(view: View, head: Vec<View>) -> Rendered {
                 islands: 0,
                 scripts: Vec::new(),
                 styles: Vec::new(),
+                head_end: None,
             },
         };
         write(view, &mut state, Text::Escaped);
@@ -75,6 +91,8 @@ struct State {
     head: Option<Vec<View>>,
     /// True while writing inside a `<weave-island>`.
     in_island: bool,
+    /// True when `<weave-island>` gets no `style` attribute.
+    bare_islands: bool,
     /// True when the immediately preceding sibling node emitted text.
     prev_was_text: bool,
     /// False inside raw/RCDATA elements (`textarea`, `title`, `script`, `style`)
@@ -130,8 +148,11 @@ fn write(view: View, state: &mut State, text: Text) {
                 state.prev_was_text = false;
                 let out = &mut state.rendered;
                 out.islands += 1;
-                out.html
-                    .push_str("<weave-island style=\"display:contents\" data-name=\"");
+                out.html.push_str("<weave-island");
+                if !state.bare_islands {
+                    out.html.push_str(" style=\"display:contents\"");
+                }
+                out.html.push_str(" data-name=\"");
                 escape::attr(island.name, &mut out.html);
                 out.html.push_str("\" data-props=\"");
                 escape::attr(&island.props, &mut out.html);
@@ -247,9 +268,11 @@ fn write_element(mut element: Element, state: &mut State) {
     {
         head::set_attrs(&mut element, attrs);
     }
+    let mut first_head = false;
     if element.tag == "head"
         && let Some(more) = state.head.take()
     {
+        first_head = true;
         let mut items = Vec::new();
         head::flatten(std::mem::take(&mut element.children), &mut items);
         items.extend(more);
@@ -330,6 +353,9 @@ fn write_element(mut element: Element, state: &mut State) {
             Text::Raw => out.styles.push(content.to_owned()),
             _ => {}
         }
+    }
+    if first_head {
+        state.rendered.head_end = Some(state.rendered.html.len());
     }
     state.rendered.html.push_str("</");
     state.rendered.html.push_str(&tag);

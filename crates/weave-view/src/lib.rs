@@ -24,5 +24,5 @@ pub use event::Event;
 pub use head::{Head, HeadProps, take_head};
 pub use into_view::{IntoAttr, IntoView};
 pub use island::{IslandEntry, island, island_from_json};
-pub use render::{Rendered, render, render_with_head};
+pub use render::{Rendered, render, render_with_head, render_with_head_bare_islands};
 pub use view::{AttrValue, DomElement, Element, View, el};

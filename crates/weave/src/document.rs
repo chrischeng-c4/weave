@@ -9,6 +9,9 @@ pub(crate) const NOT_FOUND: &str = "<!DOCTYPE html><html><head><meta charset=\"u
 
 pub(crate) const ERROR: &str = "<!DOCTYPE html><html><head><meta charset=\"utf-8\"><title>Error</title></head><body><h1>500 Internal server error</h1></body></html>";
 
+/// The layout of `<weave-island>` when it has no `style` attribute.
+const ISLAND_STYLE: &str = "weave-island{display:contents}";
+
 /// A complete HTML document, and what its content security policy needs.
 pub(crate) struct Document {
     pub(crate) html: String,
@@ -23,6 +26,11 @@ pub(crate) struct Document {
 /// Add the loader for the islands in this document. An enhanced form can
 /// also bring the first island to a page, so the policy must allow that
 /// loader before the form submits. Development mode adds a reload script.
+///
+/// With `bare_islands` the document was rendered without the `style` attribute
+/// of the islands, so it gets the rule for them. The answer to a form does not
+/// change the head, so a page that can get an island from one has it at once.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn page(
     rendered: Rendered,
     package: Option<&str>,
@@ -30,6 +38,7 @@ pub(crate) fn page(
     base_path: &str,
     enhance_forms: bool,
     islands: bool,
+    bare_islands: bool,
 ) -> Document {
     let form = enhance_forms && forms::has_post_form(&rendered.html);
     let wanted = rendered.islands > 0 || (form && islands);
@@ -58,13 +67,21 @@ pub(crate) fn page(
         tags.push_str(&format!("<script>{code}</script>"));
         scripts.push(code);
     }
-    let mut html = String::with_capacity(rendered.html.len() + tags.len() + 15);
+    let mut body = rendered.html;
+    let mut styles = rendered.styles;
+    if bare_islands && wanted {
+        // Without a `<head>`, the parser puts an early `<style>` into it.
+        let at = rendered.head_end.unwrap_or(0);
+        body.insert_str(at, &format!("<style>{ISLAND_STYLE}</style>"));
+        styles.push(ISLAND_STYLE.to_owned());
+    }
+    let mut html = String::with_capacity(body.len() + tags.len() + 15);
     html.push_str("<!DOCTYPE html>");
-    insert(&mut html, &rendered.html, &tags);
+    insert(&mut html, &body, &tags);
     Document {
         html,
         scripts,
-        styles: rendered.styles,
+        styles,
         wasm,
     }
 }
