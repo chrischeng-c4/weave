@@ -3,6 +3,7 @@
 //! - Existing tabs, checkbox, text-field, table, snackbar, True Hydration & `#[server]` RPC
 //! - MD3 UX contracts (delegated to `md3_ux`)
 
+use weave::{App, Csp, Security};
 use weave_browser_test::{Page, TestServer};
 
 use crate::md3_ux::{
@@ -58,9 +59,24 @@ async fn verify_all_25_custom_elements_upgraded(page: &Page) {
 #[tokio::test]
 #[ignore = "needs Chromium"]
 async fn console_light_dom_components_islands_and_md3_ux_under_base_path() {
+    check_console(surface_showcase::server::server_with_base_path(
+        "/demo-platform",
+    ))
+    .await;
+}
+
+/// The Surface components need no `style` attribute.
+#[tokio::test]
+#[ignore = "needs Chromium"]
+async fn console_has_no_violation_with_strict_style_attributes() {
+    let security = Security::new().csp(Csp::new().strict_style_attributes());
+    let app = surface_showcase::server::server_with_base_path("/demo-platform").security(security);
+    check_console(app).await;
+}
+
+async fn check_console(app: App) {
     let pkg_dir = build_wasm_pkg();
-    let app =
-        surface_showcase::server::server_with_base_path("/demo-platform").package_dir(pkg_dir);
+    let app = app.package_dir(pkg_dir);
     let server = TestServer::start(app.into_router()).await;
     let page = Page::open().await;
 

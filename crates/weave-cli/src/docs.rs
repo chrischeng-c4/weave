@@ -81,7 +81,9 @@ const TOPICS: &[Topic] = &[
 - `Security::new().allow_framing()` lets other sites frame the pages. `Security::none()` sends no header.\n\
 - With `Csp`, weave adds the hash of every inline script and `<style>` that a view writes. Do not write a hash or a nonce. Do not build a script from the data of a request.\n\
 - `Csp::new().source(\"img-src\", \"https://images.example.com\")` allows one more source. `.report_only()` only reports.\n\
-- A `style` attribute is allowed. `onclick=\"…\"` and `javascript:` URLs are blocked.\n\
+- A `style` attribute is allowed. `Csp::new().strict_style_attributes()` sends `style-src-attr 'none'`: then use classes, not `style` attributes, also in islands. Islands keep their layout.\n\
+- A second policy, for example of a proxy, also applies. To keep `frame-ancestors 'none'` there, send only that directive.\n\
+- `onclick=\"…\"` and `javascript:` URLs are blocked.\n\
 - Only pages get the policy, not static files and not the routes of `App::merge`. A page with its own `content-security-policy` header gets no other.\n\
 - The page functions of a request have 30 seconds. `App::timeout(limit)` changes it, and `None` removes it.\n\
 - Put a proxy in front of a public server: weave has no limit for slow clients and no rate limit.\n\

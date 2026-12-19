@@ -7,6 +7,7 @@
 
 mod response_edges;
 mod seo;
+mod strict_style;
 
 use axum::body::Body;
 use axum::http::header::{

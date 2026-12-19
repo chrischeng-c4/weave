@@ -208,6 +208,13 @@ impl Security {
         }
     }
 
+    /// Whether the policy of the app blocks `style` attributes.
+    pub(crate) fn strict_style_attributes(&self) -> bool {
+        self.csp
+            .as_ref()
+            .is_some_and(|csp| csp.strict_style_attributes)
+    }
+
     /// The policy header for one document, when the app has a policy.
     pub(crate) fn policy(&self, document: &Document) -> Option<(HeaderName, HeaderValue)> {
         let csp = self.csp.as_ref()?;
@@ -260,7 +267,8 @@ impl Security {
 ///   `<script type="application/ld+json">` or in a `data-` attribute.
 /// - A page with islands also gets `'wasm-unsafe-eval'`. So does a page with an
 ///   enhanced form in an app with islands, because the answer can have one.
-/// - A `style` attribute is allowed. An attribute such as `onclick` and a
+/// - A `style` attribute is allowed, unless you call
+///   [`Csp::strict_style_attributes`]. An attribute such as `onclick` and a
 ///   `javascript:` URL are not.
 /// - A form that the server sends on to another site needs that site in
 ///   `form-action`.
@@ -279,6 +287,7 @@ impl Security {
 pub struct Csp {
     sources: Vec<(String, String)>,
     report_only: bool,
+    strict_style_attributes: bool,
 }
 
 impl Csp {
@@ -320,10 +329,39 @@ impl Csp {
         self
     }
 
+    /// Sends `style-src-attr 'none'`, so a `style` attribute has no effect.
+    /// It is off at the start.
+    ///
+    /// - `<weave-island>` then has no `style` attribute. A page with an island,
+    ///   or with an enhanced form that can bring one, gets
+    ///   `<style>weave-island{display:contents}</style>`, and `style-src` gets
+    ///   its hash.
+    /// - Your views must not use a `style` attribute, also not in an island:
+    ///   the browser blocks it in the HTML and in `set_attribute`. Use a
+    ///   class. `element.style` (CSSOM) is not blocked.
+    /// - A second policy, for example of a proxy, also applies. It must allow
+    ///   the page too.
+    /// - A page that sets its own policy keeps the same HTML. Its `style-src`
+    ///   must not block the rule: add
+    ///   `'sha256-HRUlEah+WO24tCq6flniPOhslQ9xIYMWX2jPA0ZVOtI='`.
+    /// - [`Csp::source`] with `style-src-attr` replaces `'none'`. For example,
+    ///   `'unsafe-inline'` allows `style` attributes again, and the island
+    ///   still has none.
+    ///
+    /// ```
+    /// let csp = weave::Csp::new().strict_style_attributes();
+    /// ```
+    #[must_use]
+    pub fn strict_style_attributes(mut self) -> Self {
+        self.strict_style_attributes = true;
+        self
+    }
+
     /// The sources that the policy of weave has for a directive.
     fn base(&self, directive: &str, frames_restricted: bool) -> Option<&'static [&'static str]> {
         Some(match directive {
             "default-src" | "script-src" | "style-src" | "base-uri" | "form-action" => &["'self'"],
+            "style-src-attr" if self.strict_style_attributes => &["'none'"],
             "style-src-attr" => &["'unsafe-inline'"],
             "img-src" => &["'self'", "data:"],
             "object-src" => &["'none'"],

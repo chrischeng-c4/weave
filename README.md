@@ -294,10 +294,19 @@ img-src 'self' data:; object-src 'none'; base-uri 'self'; form-action 'self'; fr
 - A page that sets `content-security-policy` itself gets no policy of weave. It then has no hash, so its inline scripts need their own rules.
 - The check of `source` is only for the form of a value. A value that allows too much, such as `*`, is added.
 
+**Strict style attributes.** `Csp::new().strict_style_attributes()` sends `style-src-attr 'none'`. It is off at the start.
+
+- The `<weave-island>` wrapper then has no `style` attribute. A page that has an island, or an enhanced form that can bring one, gets `<style>weave-island{display:contents}</style>`, and `style-src` gets its hash.
+- Your views must not use a `style` attribute: the browser blocks it, also in an island after hydration. Use a class. In the browser, `element.style` (CSSOM) still works.
+- A CSS rule of yours that sets `display` on the wrapper and is stronger than the type selector `weave-island`, for example `main > weave-island` or `.list > *`, now wins.
+- Let Weave own the policy. A second `content-security-policy` header, from a reverse proxy, an Axum layer or a host, also applies, and the browser enforces both. Each one must allow the page. To keep `frame-ancestors 'none'` at the proxy, send only `content-security-policy: frame-ancestors 'none'` there. To send it from Weave instead, use `Security::new().allow_framing().csp(Csp::new().source("frame-ancestors", "'none'"))`, which also drops `x-frame-options`.
+- A page that sets its own policy still gets none from Weave, and the HTML stays the same. That policy must allow the rule: add `'sha256-HRUlEah+WO24tCq6flniPOhslQ9xIYMWX2jPA0ZVOtI='` to its `style-src`.
+- The `weave-surface` components need no `style` attribute, so they work with this setting.
+
 What the policy does not allow, or does not protect:
 
 - The policy trusts every script that a view writes. Do not build the text of a script from the data of a request. Put data in `<script type="application/ld+json">` or in a `data-` attribute.
-- A `style` attribute is always allowed.
+- A `style` attribute is allowed, unless you turn on strict style attributes.
 - An attribute such as `onclick`, a `javascript:` URL, and a `<style>` that changes in an island are blocked.
 - Some browsers also block a form that the server sends on to another site. Add that site with `source("form-action", …)`.
 
