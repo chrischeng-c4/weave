@@ -17,7 +17,9 @@ It watches the files of the app. After a change it builds again and starts the s
 
 In production, start the server binary yourself. Set `WEAVE_PKG_DIR` and `WEAVE_PUBLIC_DIR`, and do not set `WEAVE_DEV_BUILD`. Deploy the whole package folder.
 
-The server reads the manifest of the package folder when it starts. After a new `weave build`, start the server again.
+The server reads the manifest of the package folder when it starts. After a new `weave build`, start the server again. Two builds into the folder of a running server remove the files that it uses: deploy into a new folder, or start the server after each build.
+
+Two builds of one app in the same target folder wait for each other.
 
 ## Sizes of the WebAssembly files
 
