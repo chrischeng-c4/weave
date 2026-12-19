@@ -47,6 +47,33 @@ scrollbar. A table or a tab strip can scroll inside its own bounds.
 The document itself must have no horizontal overflow. The drawer,
 navigation links and the current form state must survive resizing.
 
+## Upgrading to v0.4.0
+
+For an app that uses v0.3.0, do these steps in its `Cargo.toml`.
+
+1. Surface moved to `https://github.com/chrischeng-c4/surface`. For each
+   direct Surface dependency (`surface`, `surface-app`, `surface-material`,
+   `surface-material-html`, `surface-material-tokens` and `surface-platform`),
+   set the Git URL to that address and the `rev` to
+   `c9575561faa8a060fd86f18a300017014b6db0aa`. All of them must have the same
+   URL and `rev`. Copy the values from the [Weave manifest](../../Cargo.toml)
+   at v0.4.0.
+2. If the app takes Weave from Git, use `https://github.com/chrischeng-c4/weave`
+   as its URL.
+3. Rebuild the server and the browser package together, as in the upgrade to
+   v0.3.0 below.
+
+New in v0.4.0: `FirebaseAuth` in `weave-firebase` checks Firebase Auth ID
+tokens on the server. It is optional. See the
+[Firebase section of the README](../../README.md#firebase) and
+[ADR 0015](../adr/0015-firebase-auth.md).
+
+The server now fetches the App Check keys with stricter limits. It fetches
+them only over HTTPS, it does not follow redirects, and it refuses an answer
+larger than 64 KiB. When a fetch fails, the server keeps the key it already
+has. Without a key, the token is refused, and the reason goes to the
+standard error stream.
+
 ## Upgrading to v0.3.0
 
 Use the Surface v0.1.138 revision in this workspace's `Cargo.toml` for

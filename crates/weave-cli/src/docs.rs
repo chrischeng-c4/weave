@@ -100,7 +100,7 @@ const TOPICS: &[Topic] = &[
     ),
     Topic::new(
         "firebase",
-        "Google Analytics and Firebase App Check with the crate weave-firebase",
+        "Google Analytics, Firebase App Check and FirebaseAuth with the crate weave-firebase",
         "# Firebase\n\n\
 - Add the crate `weave-firebase`. The feature `ssr` of the app turns on `weave-firebase/ssr`. The crate `weave` does not depend on it.\n\
 - `Firebase::new(FirebaseConfig { api_key, project_id, app_id, measurement_id: Some(id), ..Default::default() })` holds the settings. The values are public, not secrets.\n\
@@ -113,7 +113,11 @@ const TOPICS: &[Topic] = &[
 - App Check protects API routes, not pages. A page request cannot carry the header.\n\
 - In an island, `get_with_app_check(url).await` sends a `GET` request with the token, and `app_check_token().await` gives the token. Call them inside `weave_firebase::spawn_local(async move { … })` in an event handler.\n\
 - `Firebase::app_check_debug(true)` is for your own machine. The browser writes a debug token to its console. Register it in the Firebase console. Do not put it in the repository.\n\
-- Not done: replay protection, App Check for pages, Firebase Auth, Firestore and Firebase Hosting.\n\
+- `FirebaseAuth::new(project_id)?.allow_uids([\"uid-alice\"])` checks Firebase Auth ID tokens in the header `Authorization: Bearer <token>`. `auth.protect(router)` checks each route of an axum router, and the handler reads `Extension<FirebaseAuthClaims>`. `claims.uid` is the user ID. Give the result to `App::merge`.\n\
+- `protect` covers only the routes that the router has at that time. A `.fallback()` and a route that you add after `protect` are not protected.\n\
+- A missing or bad token gets 401, and a user ID outside `allow_uids` gets 403, both with an empty body. Without `allow_uids`, every user of the project is accepted.\n\
+- `FirebaseAuth::emulator(true)?` accepts the unsigned tokens of the Auth emulator. It is for development only. It needs a project ID that starts with `demo-`. Its guards know only Cloud Run and App Engine, so turn it on only in the configuration of development.\n\
+- Not done: replay protection, App Check for pages, Firebase Auth sign-in, session cookies and revoked tokens, Firestore and Firebase Hosting.\n\
 - The example app is `examples/firebase`. It reads `FIREBASE_API_KEY`, `FIREBASE_PROJECT_ID`, `FIREBASE_APP_ID`, `FIREBASE_MEASUREMENT_ID`, `FIREBASE_PROJECT_NUMBER` and `FIREBASE_RECAPTCHA_KEY`.\n",
     ),
 ];
@@ -140,5 +144,13 @@ mod tests {
             assert!(render(topic.id(), "json").is_ok());
         }
         assert!(render("nope", "md").is_err());
+    }
+
+    #[test]
+    fn firebase_topic_describes_firebase_auth() {
+        assert!(render("firebase", "md").is_ok_and(|text| text.contains("FirebaseAuth")));
+        assert!(render("firebase", "md").is_ok_and(|text| {
+            text.contains("Not done: replay protection, App Check for pages, Firebase Auth sign-in")
+        }));
     }
 }
