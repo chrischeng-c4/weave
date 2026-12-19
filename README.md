@@ -431,7 +431,7 @@ let app = app().merge(app_check.protect(api));
 
 - A request without a valid token in the header `x-firebase-appcheck` gets the status 401, with no reason. The reason goes to the standard error stream.
 - `AppCheck::new` takes the project number, not the project ID.
-- The server gets the public keys of App Check from Google and keeps them for 6 hours.
+- The server gets the public keys of App Check from Google and keeps them for 6 hours. When the keys are old, a token waits at most 2 seconds for the new ones, as for Firebase Auth below. App Check has no limit for old keys when Google cannot be reached.
 - `AppCheck::allow_apps` accepts only the app IDs that you name.
 
 **Firebase Auth on the server.** `FirebaseAuth` checks Firebase Auth ID tokens in the header `Authorization: Bearer <token>`:
@@ -455,7 +455,8 @@ let app = app().merge(auth.protect(api));
 - Do not give access by `email` alone: check `email_verified` too.
 - `protect` covers the routes that the router has at that time. A `.fallback()` of the router, and a route that you add after `protect`, are **not** protected.
 - **A revoked token is accepted until it expires**, at most one hour and 60 seconds. This is also so for a disabled or deleted user.
-- The server keeps the public keys of Google for the time that `Cache-Control` gives, from 5 minutes to 6 hours. When Google cannot be reached, a known key stays usable until 24 hours after it came.
+- The server keeps the public keys of Google for the time that `Cache-Control` gives, from 5 minutes to 6 hours. When Google cannot be reached, a known key stays usable until 24 hours after it came. When the keys are old, a token waits for the new ones, at most until 2 seconds after the request for them started. When they come in that time, a key that Google removed is refused. Else the old keys are used. Without any usable key the token is refused, and the server tries again after 1 second, then less often, up to once a minute.
+- On a platform that limits the CPU after a response (for example Cloud Run with request-based billing), a request for the keys that takes more than 2 seconds can stay unfinished, and the old keys stay in use up to their limit. Keep the CPU on when this matters.
 - `emulator(true)` accepts the unsigned tokens of the Auth emulator, so a client can then be any user. It returns an error unless the project ID starts with `demo-`, and when a variable of Cloud Run or App Engine is set. The server says on standard error that the mode is on.
 - **These guards know only Cloud Run and App Engine.** On another host (a virtual machine, Kubernetes and so on), a server with a `demo-` ID and `emulator(true)` lets anybody be any user. Turn it on only in the configuration of development.
 - Sign-in in the browser and session cookies are not part of the crate.

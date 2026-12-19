@@ -122,6 +122,11 @@ struct Claims {
 ///
 /// It checks the signature and the claims of a token. It does not ask Firebase,
 /// so it accepts a revoked token until the token expires.
+///
+/// When the public keys are old, a check waits for the new ones, at most until
+/// 2 seconds after the request for them started. Then it uses the old keys,
+/// up to 24 hours after they came. On a platform that limits the CPU after
+/// a response, a slow request for the keys can stay unfinished.
 #[derive(Clone)]
 pub struct FirebaseAuth {
     project_id: String,

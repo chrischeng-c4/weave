@@ -34,7 +34,7 @@ The browser opens a page with a plain `GET`. It cannot add a header to that requ
 8. **Only the token decides.** No other request header turns the check on or off. A test sends such headers.
 9. **The keys are cached.** The key set comes from `https://firebaseappcheck.googleapis.com/v1/jwks` at the first check and stays for 6 hours.
    A token with an unknown `kid` starts a new request, but not more than one request in a minute.
-   When a request fails, the old keys stay in use.
+   When a request fails, the old keys stay in use. How long a token waits for new keys, and when the server tries again without keys: see decisions 9 and 10 of [ADR 0015](0015-firebase-auth.md).
 10. **The debug provider takes no token.** `Firebase::app_check_debug(true)` writes `self.FIREBASE_APPCHECK_DEBUG_TOKEN = true`.
     The browser makes a token and writes it to its console. The crate has no way to put a debug token into the HTML.
 
