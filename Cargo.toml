@@ -7,7 +7,7 @@ version = "0.3.0"
 edition = "2024"
 license = "MIT"
 authors = ["Faberline contributors"]
-repository = "https://github.com/faberline/weave"
+repository = "https://github.com/chrischeng-c4/weave"
 
 [workspace.lints.clippy]
 mod_module_files = "deny"
@@ -30,12 +30,12 @@ cli-std = { git = "https://github.com/faberline/core", tag = "v0.5.0" }
 
 # Surface, for the desktop and HTML bridges and examples. This is the only
 # place with the Surface revision: change it here.
-surface = { git = "https://github.com/faberline/surface", rev = "ea6620a88dfe060714af6343b47e3280f058e166" }
-surface-app = { git = "https://github.com/faberline/surface", rev = "ea6620a88dfe060714af6343b47e3280f058e166" }
-surface-material = { git = "https://github.com/faberline/surface", rev = "ea6620a88dfe060714af6343b47e3280f058e166" }
-surface-material-html = { git = "https://github.com/faberline/surface", rev = "ea6620a88dfe060714af6343b47e3280f058e166" }
-surface-material-tokens = { git = "https://github.com/faberline/surface", rev = "ea6620a88dfe060714af6343b47e3280f058e166" }
-surface-platform = { git = "https://github.com/faberline/surface", rev = "ea6620a88dfe060714af6343b47e3280f058e166" }
+surface = { git = "https://github.com/chrischeng-c4/surface", rev = "c9575561faa8a060fd86f18a300017014b6db0aa" }
+surface-app = { git = "https://github.com/chrischeng-c4/surface", rev = "c9575561faa8a060fd86f18a300017014b6db0aa" }
+surface-material = { git = "https://github.com/chrischeng-c4/surface", rev = "c9575561faa8a060fd86f18a300017014b6db0aa" }
+surface-material-html = { git = "https://github.com/chrischeng-c4/surface", rev = "c9575561faa8a060fd86f18a300017014b6db0aa" }
+surface-material-tokens = { git = "https://github.com/chrischeng-c4/surface", rev = "c9575561faa8a060fd86f18a300017014b6db0aa" }
+surface-platform = { git = "https://github.com/chrischeng-c4/surface", rev = "c9575561faa8a060fd86f18a300017014b6db0aa" }
 
 # Server.
 base64 = "0.23"

@@ -9,7 +9,7 @@ Weave targets two application surfaces:
 1. **Web (SSR + Islands):** server-rendered HTML with progressive enhancement and selective `wasm32` islands ([ADR 0001](0001-ssr-islands.md), [ADR 0012](0012-true-hydration-and-v04-reactivity.md)).
 2. **Desktop:** native applications keeping state in `weave-reactive` signals and rendering through `surface-app` via `weave-desktop` ([ADR 0008](0008-desktop-bridge.md)).
 
-[Surface](https://github.com/faberline/surface) now provides **40 Material Design 3 (M3 Expressive default) component families** across both HTML/Light-DOM Web Components (`surface-material-html`) and GPU Canvas (`surface-material`), backed by a single token crate (`surface-material-tokens`) defining HCT color roles, typography, shape, elevation, M3 Expressive spatial/effects springs, the two-tier Density scale (`0..-3` at `-4dp` per step), `TargetMode::Auto`, and shared 40-family metrics.
+[Surface](https://github.com/chrischeng-c4/surface) now provides **40 Material Design 3 (M3 Expressive default) component families** across both HTML/Light-DOM Web Components (`surface-material-html`) and GPU Canvas (`surface-material`), backed by a single token crate (`surface-material-tokens`) defining HCT color roles, typography, shape, elevation, M3 Expressive spatial/effects springs, the two-tier Density scale (`0..-3` at `-4dp` per step), `TargetMode::Auto`, and shared 40-family metrics.
 
 [ADR 0013](0013-weave-surface-bridge.md) introduced `weave-surface` as an HTML-only bridge covering 11 component families. That left two gaps:
 

@@ -35,7 +35,7 @@ from the current checkout.
 
 ### Compact console
 
-For [#37](https://github.com/faberline/weave/issues/37), check the console
+For [#37](https://github.com/chrischeng-c4/weave/issues/37), check the console
 at 320, 390, 768 and 1280 CSS pixels before and after resizing the same tab.
 Check both overlay scrollbars and scrollbars that reserve space.
 Compare the document's scroll width and the main region's right edge with
@@ -103,7 +103,7 @@ cargo llvm-cov --workspace --locked
 
 ### Checking behavior across state changes
 
-For [#28](https://github.com/faberline/weave/issues/28), exercise both
+For [#28](https://github.com/chrischeng-c4/weave/issues/28), exercise both
 outcomes using the same handler or controller when the input can vary at
 runtime. Check the observable result after each change. For a desktop
 view this includes the installed tree, focus and the action count. For

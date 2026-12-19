@@ -25,7 +25,7 @@ def expected_source():
     if len(sources) != 1:
         raise SystemExit(f"Expected one Surface source, found {sources}")
     source = sources.pop() or ""
-    match = re.fullmatch(r"git\+https://github\.com/faberline/surface\?rev=([0-9a-f]{40})", source)
+    match = re.fullmatch(r"git\+https://github\.com/chrischeng-c4/surface\?rev=([0-9a-f]{40})", source)
     if not match:
         raise SystemExit(f"Expected a pinned Surface Git dependency, found {source}")
     return source + "#" + match[1]

@@ -6,7 +6,7 @@ use cli_std::llm::{Format, Topic};
 
 pub(crate) const TOOL: ToolInfo = ToolInfo::new(
     "weave",
-    "faberline/weave",
+    "chrischeng-c4/weave",
     env!("WEAVE_TARGET"),
     env!("CARGO_PKG_VERSION"),
     env!("WEAVE_GIT_SHA"),

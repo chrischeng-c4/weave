@@ -8,7 +8,7 @@ Accepted
 
 ## Context
 
-A part of Weave works only in a browser: forms, scripts, the content security policy and islands. CI compiled that part and did not run it. The form that updates a part of the page ([#23](https://github.com/faberline/weave/issues/23)) has criteria that only a browser can check. Its tests must turn JavaScript off, read the console and the violations of the policy, count and hold requests, and make a request fail.
+A part of Weave works only in a browser: forms, scripts, the content security policy and islands. CI compiled that part and did not run it. The form that updates a part of the page ([#23](https://github.com/chrischeng-c4/weave/issues/23)) has criteria that only a browser can check. Its tests must turn JavaScript off, read the console and the violations of the policy, count and hold requests, and make a request fail.
 
 The owner decided on 2026-12-13 that CI gets a browser test, in Chromium only. The repository has no Node toolchain.
 
