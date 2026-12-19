@@ -18,6 +18,7 @@ mod cookie;
 mod dev;
 #[cfg(feature = "ssr")]
 mod document;
+mod event_source;
 #[cfg(feature = "ssr")]
 mod forms;
 #[cfg(feature = "ssr")]
@@ -47,6 +48,7 @@ pub use app::App;
 pub use base_path::{join_base_path, normalize_base_path};
 #[cfg(feature = "ssr")]
 pub use cookie::{Cookie, SameSite};
+pub use event_source::{EventSource, SourceEvent, SourceState, event_source};
 #[cfg(feature = "ssr")]
 pub use metadata::{Metadata, escape_json_ld};
 #[cfg(feature = "ssr")]

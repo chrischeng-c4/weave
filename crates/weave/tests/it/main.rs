@@ -5,6 +5,7 @@
 // `view_macro_has_no_lint_warnings` holds the forms that did.
 #![deny(unused_parens, unused_braces)]
 
+mod events;
 mod package;
 mod response_edges;
 mod seo;
