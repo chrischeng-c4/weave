@@ -6,8 +6,9 @@ use std::process::Command;
 use anyhow::{Context, Result, bail};
 use clap::{Args, Parser, Subcommand};
 
-use crate::bundle;
+use crate::bundle::{self, Mode};
 use crate::docs;
+use crate::optimize::WasmOpt;
 use crate::project::Project;
 use crate::watch;
 
@@ -21,7 +22,7 @@ struct Cli {
 #[derive(Subcommand)]
 enum Commands {
     /// Build the browser package and the server of an app.
-    Build(BuildArgs),
+    Build(BuildCommand),
     /// Build the app and run its server. Build again after each change.
     Dev(DevArgs),
     /// Print the documentation for agents. It works offline.
@@ -50,6 +51,15 @@ pub(crate) struct BuildArgs {
 }
 
 #[derive(Args)]
+struct BuildCommand {
+    #[command(flatten)]
+    app: BuildArgs,
+    /// Whether a release build makes the WebAssembly file smaller with `wasm-opt`.
+    #[arg(long, value_enum, default_value_t)]
+    wasm_opt: WasmOpt,
+}
+
+#[derive(Args)]
 struct DevArgs {
     #[command(flatten)]
     build: BuildArgs,
@@ -63,7 +73,7 @@ struct DevArgs {
 
 /// `weave dev --no-watch`: one build, then the server until it stops.
 fn run_once(project: &Project) -> Result<()> {
-    bundle::build(project)?;
+    bundle::build(project, Mode::Dev)?;
     let binary = project.server_binary();
     let mut command = Command::new(&binary);
     command.env("WEAVE_PKG_DIR", project.package_dir());
@@ -81,9 +91,12 @@ fn run_once(project: &Project) -> Result<()> {
 
 pub(crate) fn run() -> Result<()> {
     match Cli::parse().command {
-        Commands::Build(args) => {
-            let project = Project::load(&args)?;
-            bundle::build(&project)?;
+        Commands::Build(BuildCommand { app, wasm_opt }) => {
+            if wasm_opt == WasmOpt::Require && !app.release {
+                bail!("`--wasm-opt require` needs `--release`: a debug build is not optimized");
+            }
+            let project = Project::load(&app)?;
+            bundle::build(&project, Mode::Release(wasm_opt))?;
             println!("browser package: {}", project.package_dir().display());
             println!("server: {}", project.server_binary().display());
             println!(
@@ -131,9 +144,13 @@ mod tests {
         let Commands::Build(build) = parsed.command else {
             panic!("expected build")
         };
-        assert!(build.release);
-        assert!(build.locked);
-        assert_eq!(build.manifest_path, std::path::Path::new("a/Cargo.toml"));
+        assert!(build.app.release);
+        assert!(build.app.locked);
+        assert_eq!(
+            build.app.manifest_path,
+            std::path::Path::new("a/Cargo.toml")
+        );
+        assert_eq!(build.wasm_opt, crate::optimize::WasmOpt::Auto);
 
         let parsed = Cli::try_parse_from(["weave", "dev", "--no-watch"]).unwrap();
         let Commands::Dev(once) = parsed.command else {

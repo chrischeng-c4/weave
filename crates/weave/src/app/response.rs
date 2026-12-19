@@ -83,6 +83,7 @@ fn html(
     document::page(
         rendered,
         shared.package.as_deref(),
+        &shared.package_folder,
         shared.dev.as_deref(),
         &shared.base_path,
         shared.enhance_forms,
