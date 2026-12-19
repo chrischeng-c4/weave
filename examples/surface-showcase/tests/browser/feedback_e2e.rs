@@ -55,7 +55,9 @@ async fn feedback_acceptance_in_chromium_without_javascript() {
     .await;
     page.ensure(page.status() == Some(422), "empty submit returns 422")
         .await;
-    page.expect(
+    // The error text can show before the browser applies `autofocus`, so wait
+    // for the focus with the normal timeout instead of checking it once.
+    page.wait_for(
         "focus lands in email field on empty 422 submit",
         "document.activeElement?.id === 'feedback-email'",
     )
