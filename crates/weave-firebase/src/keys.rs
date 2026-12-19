@@ -183,6 +183,17 @@ impl Keys {
         if found.is_some() && fresh {
             return found;
         }
+        self.refresh(client, kid, found).await
+    }
+
+    /// The part of [`Keys::find`] after its first look found `found`: waits for
+    /// a new set.
+    async fn refresh(
+        &self,
+        client: &reqwest::Client,
+        kid: &str,
+        found: Option<Jwk>,
+    ) -> Option<Jwk> {
         // No request: look again, because one can have just ended.
         let Some(mut running) = self.join_or_start(client) else {
             return self.look(kid).0;
@@ -357,8 +368,10 @@ fn max_age(header: &str) -> Option<Duration> {
 
 #[cfg(test)]
 mod tests {
+    use std::pin::pin;
     use std::sync::Arc;
     use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::task::{Context, Poll, Waker};
 
     use axum::Router;
     use axum::body::Body;
@@ -429,8 +442,8 @@ mod tests {
         server.abort();
     }
 
-    #[test]
-    fn a_poisoned_cache_cannot_authorize_or_start_a_refresh() {
+    #[tokio::test]
+    async fn a_poisoned_cache_cannot_authorize_or_start_a_refresh() {
         let keys = Keys::remote_at("http://127.0.0.1/unused".into());
         let failed = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             let _writer = keys.state.write().unwrap();
@@ -566,6 +579,21 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn old_app_check_keys_stay_usable_for_24_hours_and_no_longer() {
+        let (url, hits) = key_server("", Duration::ZERO, 1).await;
+        let keys = Keys::remote_at(url);
+        assert!(keys.find("k1").await.is_some());
+        age(&keys, 24 * 3600 - 60);
+        assert!(keys.find("k1").await.is_some());
+        settle(&keys).await;
+        assert_eq!(hits.load(Ordering::SeqCst), 2);
+        age(&keys, 24 * 3600 + 60);
+        assert!(keys.find("k1").await.is_none());
+        // Also while no new request starts.
+        assert!(keys.find("k1").await.is_none());
+    }
+
+    #[tokio::test]
     async fn app_check_keys_keep_their_times() {
         let (url, hits) = key_server("max-age=600", Duration::ZERO, 1).await;
         let keys = Keys::remote_at(url);
@@ -574,8 +602,6 @@ mod tests {
         assert!(keys.find("k1").await.is_some());
         settle(&keys).await;
         assert_eq!(hits.load(Ordering::SeqCst), 1);
-        age(&keys, 30 * 24 * 3600);
-        assert!(keys.find("k1").await.is_some());
     }
 
     #[tokio::test]
@@ -1031,5 +1057,157 @@ mod tests {
         let keys = Keys::firebase_auth_at(url);
         let found = tokio::time::timeout(TIMEOUT * 3, keys.find("k1")).await;
         assert!(found.expect("the request has no time limit").is_none());
+    }
+
+    /// Puts a request that started now into the state. It gets an answer only
+    /// from the returned sender, and its channel closes when that is dropped.
+    fn pending_request(keys: &Keys) -> watch::Sender<Option<Arc<JwkSet>>> {
+        let (sender, answer) = watch::channel(None);
+        let started = Instant::now();
+        let mut state = keys.state.write().unwrap();
+        state.tried = Some(started);
+        state.running = Some(Running { started, answer });
+        sender
+    }
+
+    /// A key set with the key of this `kid`.
+    fn set_of(kid: &str) -> JwkSet {
+        serde_json::from_str(&format!(
+            r#"{{"keys":[{{"kty":"RSA","kid":"{kid}","n":"AQAB","e":"AQAB"}}]}}"#
+        ))
+        .unwrap()
+    }
+
+    /// Polls a lookup one time, with no tokio runtime.
+    fn find_outside_a_runtime(keys: &Keys, kid: &str) -> Option<Jwk> {
+        assert!(tokio::runtime::Handle::try_current().is_err());
+        let mut context = Context::from_waker(Waker::noop());
+        match pin!(keys.find(kid)).poll(&mut context) {
+            Poll::Ready(found) => found,
+            Poll::Pending => panic!("a lookup outside a runtime waited"),
+        }
+    }
+
+    #[test]
+    fn a_lookup_outside_a_runtime_refuses_an_unknown_key_and_leaves_no_request() {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let (url, hits) = runtime.block_on(key_server("", Duration::ZERO, usize::MAX));
+        let keys = Keys::remote_at(url);
+
+        assert!(find_outside_a_runtime(&keys, "k1").is_none());
+        assert!(!keys.state.is_poisoned());
+        {
+            let state = keys.state.read().unwrap();
+            assert!(state.running.is_none());
+            assert!(state.tried.is_none());
+        }
+        assert!(runtime.block_on(keys.find("k1")).is_some());
+        assert_eq!(hits.load(Ordering::SeqCst), 1);
+
+        // A usable old key still passes. An unknown one does not wait for a
+        // request that another runtime runs.
+        age(&keys, 7 * 3600);
+        assert!(find_outside_a_runtime(&keys, "k1").is_some());
+        let _request = pending_request(&keys);
+        assert!(find_outside_a_runtime(&keys, "k1").is_some());
+        assert!(find_outside_a_runtime(&keys, "k2").is_none());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn an_unknown_kid_does_not_wait_for_ever_for_a_request() {
+        for new in SOURCES {
+            let keys = new("http://127.0.0.1/unused".into());
+            let _request = pending_request(&keys);
+            let start = tokio::time::Instant::now();
+            let found = tokio::time::timeout(TIMEOUT * 3, keys.find("k1")).await;
+            assert!(found.expect("the wait has no limit").is_none());
+            let waited = start.elapsed();
+            assert!(waited > TIMEOUT, "{waited:?}");
+            assert!(waited < TIMEOUT + Duration::from_secs(2), "{waited:?}");
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn the_wait_for_an_unknown_kid_starts_when_its_lookup_starts() {
+        let keys = Keys::remote_at("http://127.0.0.1/unused".into());
+        let request = pending_request(&keys);
+        // The request has started long ago, for example before the platform
+        // stopped the CPU.
+        keys.state
+            .write()
+            .unwrap()
+            .running
+            .as_mut()
+            .unwrap()
+            .started = Instant::now() - Duration::from_secs(3600);
+        let answer = async {
+            tokio::time::sleep(Duration::from_secs(5)).await;
+            request.send_replace(Some(Arc::new(set_of("k1"))));
+        };
+        let (found, ()) = tokio::join!(keys.find("k1"), answer);
+        assert!(found.is_some());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_known_key_waits_2_seconds_from_the_start_of_the_request() {
+        for new in SOURCES {
+            let keys = new("http://127.0.0.1/unused".into());
+            {
+                let mut state = keys.state.write().unwrap();
+                state.set = Some(Arc::new(set_of("k1")));
+                state.fetched = Some(Instant::now() - Duration::from_secs(7 * 3600));
+            }
+            let _request = pending_request(&keys);
+            let start = tokio::time::Instant::now();
+            assert!(keys.find("k1").await.is_some());
+            let waited = start.elapsed();
+            assert!(waited > Duration::from_millis(1500), "{waited:?}");
+            assert!(waited < Duration::from_millis(2500), "{waited:?}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_closed_request_is_replaced_by_a_new_one() {
+        let (url, hits) = key_server("", Duration::ZERO, usize::MAX).await;
+        let keys = Keys::remote_at(url);
+        // As a task leaves it that did not end normally.
+        drop(pending_request(&keys));
+        keys.state.write().unwrap().tried = None;
+        assert!(keys.find("k1").await.is_some());
+        assert_eq!(hits.load(Ordering::SeqCst), 1);
+    }
+
+    #[tokio::test]
+    async fn the_pause_starts_when_a_failed_request_ends() {
+        for new in SOURCES {
+            let (keys, hits, mode) = loaded(new).await;
+            mode.send_replace(Mode::Hang);
+            age(&keys, 7 * 3600);
+            let lookup = tokio::spawn({
+                let keys = Arc::clone(&keys);
+                async move { keys.find("unknown").await }
+            });
+            reach(&hits, 2).await;
+            // As if the request had run for longer than the pause.
+            since_last_try(&keys, Duration::from_secs(3600));
+            mode.send_replace(Mode::Fail);
+            assert!(lookup.await.unwrap().is_none());
+            assert!(keys.find("unknown").await.is_none());
+            settle(&keys).await;
+            assert_eq!(hits.load(Ordering::SeqCst), 2);
+        }
+    }
+
+    #[tokio::test]
+    async fn a_request_that_ended_after_the_first_look_is_seen() {
+        let (keys, hits, _mode) = loaded(Keys::remote_at).await;
+        let client = keys.client.as_ref().expect("client");
+        // The first look found nothing. The set has come since, and the pause
+        // lets no new request start.
+        assert!(keys.refresh(client, "k1", None).await.is_some());
+        assert_eq!(hits.load(Ordering::SeqCst), 1);
     }
 }
