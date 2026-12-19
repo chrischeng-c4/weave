@@ -54,7 +54,9 @@ impl SourceEvent {
 ///
 /// The scope that runs [`event_source`] owns the connection: the unmount of the
 /// island closes it, and no handler runs after that. Made outside a scope, for
-/// example in an event listener, it stays until [`EventSource::close`].
+/// example in an event listener, it stays until [`EventSource::close`]. Its
+/// handlers stay also after `close`, because [`EventSource::reopen`] needs
+/// them.
 #[derive(Clone)]
 pub struct EventSource {
     state: ReadSignal<SourceState>,

@@ -50,6 +50,7 @@ const TOPICS: &[Topic] = &[
 - The unmount of the island closes the connection. `close()` closes it earlier. A page in the back/forward cache closes it too, and opens a new one (no `Last-Event-ID`) when it comes back. `feed.clone()` is the same connection, for a handler or a button.\n\
 - A path with one leading `/` gets the base path.\n\
 - Server: a route that returns `axum::response::sse::Sse`, added with `App::merge`. It must check who asks. Send keep-alive comments and an `id`. With HTTP/1.1 a browser has about six connections to one host. A proxy that buffers holds the events back.\n\
+- An app that serves itself with a graceful shutdown must end its event streams at shutdown, or the shutdown waits for them.\n\
 - Another origin needs `Csp::new().source(\"connect-src\", …)`.\n\
 - The example is `/progress` in `examples/guide`.\n",
     ),

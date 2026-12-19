@@ -24,6 +24,7 @@ let state = feed.state(); // ReadSignal<SourceState>
 4. **`state()`** is a `ReadSignal<SourceState>`: `Connecting`, `Open` or `Closed`.
    - When the connection breaks, the browser connects again by itself and sends `Last-Event-ID`. The state is `Connecting`.
    - When the server answers with an error status, with 204 or with another content type, the browser gives up for good. The state is `Closed`.
+   - When the browser does not take the URL, the state is `Closed`. Weave writes that in a later task: the island can still be hydrating, and the server wrote `Connecting`.
 5. **Weave does not try again after `Closed`.** The browser does not say which status it was, so Weave cannot tell a server that restarts from a user who is signed out. `reopen()` connects again when the app decides so.
 6. **`reopen()` makes a new connection.** It closes the old one first, so there are never two. A new connection has no `Last-Event-ID`. To continue, keep `event.id()` and close and open a source with it in the URL, or let the server send the current state first.
 7. **`close()` ends the connection.** A second call does nothing. `reopen()` opens it again.
@@ -34,7 +35,7 @@ let state = feed.state(); // ReadSignal<SourceState>
 9. **No handler runs after `close()` or after the cleanup,** also not for an event that the browser had already queued.
 10. **A handler may call `close()` and `reopen()` and may cause the unmount of its own island.** The closures that are running are freed after they return. A signal that belongs to the unmounted scope is gone then: do not write it later in the same handler.
 11. **After the cleanup the value does nothing.** `close()` and `reopen()` have no effect.
-12. **Outside a scope,** for example in an event listener, there is no cleanup. The connection stays until `close()`.
+12. **Outside a scope,** for example in an event listener, there is no cleanup. The connection stays until `close()`. The handlers stay also after `close()`, because `reopen()` needs them.
 13. **A page that the browser keeps holds no connection.** A browser keeps a page that the reader leaves, to show it again (the back/forward cache), and Chromium keeps its `EventSource` open there. With HTTP/1.1, after six such pages the next page did not load at all. So a source closes on `pagehide` when the browser keeps the page, and connects again on `pageshow`. It is a new connection, as with `reopen()`: it has no `Last-Event-ID`. A source that the app closed, or that the server refused, stays closed.
 
 ### The URL
@@ -50,6 +51,7 @@ let state = feed.state(); // ReadSignal<SourceState>
 
 - **Check who asks.** The route is an endpoint of its own. A stream lives longer than the check at its start: end it when the session ends.
 - **Use keep-alive comments,** and an `id` with `Last-Event-ID`, so that a new connection continues where the old one ended.
+- **End the streams at shutdown.** An app that serves itself with a graceful shutdown waits for each open event stream. End the streams when the shutdown starts.
 - **Count the connections.** With HTTP/1.1 a browser opens about six connections to one host, over all tabs. Use HTTP/2 at the proxy. Use one source for several islands: one island reads it and writes a `shared_signal`.
 - **Check the proxy and the platform.** A proxy that buffers holds the events back. A platform can have a time limit for a request.
 - **Allow another origin in the policy.** `connect-src` of `Csp` allows the same origin. For another one, use `Csp::new().source("connect-src", …)`.

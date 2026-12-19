@@ -114,9 +114,21 @@ impl Link {
             disposed: Cell::new(false),
         });
         if !link.connect() {
-            link.show(SourceState::Closed);
+            link.refused();
         }
         link
+    }
+
+    /// Shows `Closed` for a URL that the browser does not take, in a later
+    /// task. The island can be hydrating now, and the server wrote
+    /// `Connecting`. A cleanup before that task makes `show` do nothing.
+    fn refused(self: &Rc<Self>) {
+        let Some(window) = web_sys::window() else {
+            return;
+        };
+        let link = Rc::clone(self);
+        let later = Closure::once_into_js(move || link.show(SourceState::Closed));
+        let _ = window.set_timeout_with_callback(later.unchecked_ref());
     }
 
     /// Opens a connection. `false` when the browser does not take the URL.
@@ -184,7 +196,7 @@ impl Link {
         let wanted = self.page.borrow().is_some() && self.connection.borrow().is_none();
         if !self.disposed.get() && wanted && !self.connect() {
             self.stop();
-            self.show(SourceState::Closed);
+            self.refused();
         }
     }
 
@@ -274,13 +286,12 @@ impl Link {
             return;
         }
         self.disconnect();
-        let state = if self.connect() {
-            SourceState::Connecting
+        if self.connect() {
+            self.show(SourceState::Connecting);
         } else {
             self.stop();
-            SourceState::Closed
-        };
-        self.show(state);
+            self.refused();
+        }
     }
 
     /// The end of the scope. The handlers go too: they can hold a copy of the

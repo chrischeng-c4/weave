@@ -483,6 +483,7 @@ The server side is an axum route that returns `axum::response::sse::Sse`. Add it
 - A new connection of `reopen()` has no `Last-Event-ID`. Put the last `event.id()` in the URL of a new source, or let the server send the current state first.
 - The connection closes when the island is unmounted. `close()` closes it earlier.
 - A page that the browser keeps for the back button closes its connections, and opens new ones when it comes back. These have no `Last-Event-ID`.
+- An app that serves itself with a graceful shutdown must end its event streams when the shutdown starts, or the shutdown waits for them.
 - The route must check who asks. Send keep-alive comments. With HTTP/1.1 a browser has about six connections to one host, so use HTTP/2 at the proxy.
 - A proxy that buffers holds the events back, and a platform can limit the time of a request.
 - For another origin, allow it with `Csp::new().source("connect-src", …)`.
