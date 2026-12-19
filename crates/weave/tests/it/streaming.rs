@@ -129,7 +129,10 @@ impl Answer {
     /// The status line and the headers, in lower case names, when they are here.
     fn head(&self) -> Option<(String, usize)> {
         let end = self.raw.windows(4).position(|w| w == b"\r\n\r\n")?;
-        Some((String::from_utf8_lossy(&self.raw[..end]).into_owned(), end + 4))
+        Some((
+            String::from_utf8_lossy(&self.raw[..end]).into_owned(),
+            end + 4,
+        ))
     }
 
     fn header(&self, name: &str) -> String {
@@ -170,7 +173,7 @@ impl Answer {
                 out.get_ref().clone()
             }
             "br" => {
-                let mut out = brotli::DecompressorWriter::new(Vec::new(), 4096);
+                let mut out = brotli::DecompressorWriter::new(Vec::new(), 1 << 20);
                 out.write_all(&bytes).expect("brotli");
                 out.flush().expect("brotli");
                 out.get_ref().clone()
@@ -231,19 +234,36 @@ async fn the_frame_arrives_before_the_slow_part() {
         let first = answer.until("<footer>After</footer>").await;
         assert_eq!(answer.header("content-encoding"), encoding);
         assert_eq!(answer.header("content-length"), "", "{encoding}");
-        assert!(first.contains("<h1>Frame</h1><weave-suspense style=\"display:contents\" data-weave-id=\""), "{first}");
+        assert!(
+            first.contains(
+                "<h1>Frame</h1><weave-suspense style=\"display:contents\" data-weave-id=\""
+            ),
+            "{first}"
+        );
         assert!(first.contains(">Loading</weave-suspense>"), "{first}");
-        assert!(!first.contains("done late") && !first.contains("</body>"), "{first}");
+        assert!(
+            !first.contains("done late") && !first.contains("</body>"),
+            "{first}"
+        );
 
         gate.release();
         let (_, whole) = answer.all().await;
-        let id = whole.split("data-weave-id=\"").nth(1).unwrap().split('"').next().unwrap();
+        let id = whole
+            .split("data-weave-id=\"")
+            .nth(1)
+            .unwrap()
+            .split('"')
+            .next()
+            .unwrap();
         assert!(
             whole.contains(&format!("<weave-part hidden data-weave-id=\"{id}\"><p id=\"late\">done late</p></weave-part><script>")),
             "{whole}"
         );
         assert!(whole.contains("<noscript><style>"), "{whole}");
-        assert!(whole.ends_with("</style></noscript></body></html>"), "{whole}");
+        assert!(
+            whole.ends_with("</style></noscript></body></html>"),
+            "{whole}"
+        );
         assert_eq!(whole.matches("</body>").count(), 1, "{whole}");
     }
 }
@@ -270,7 +290,9 @@ async fn parts_arrive_in_the_order_in_which_they_finish() {
     let (_, body) = answer.all().await;
     assert!(body.find("done two") < body.find("done one"), "{body}");
     // Each part has the same script.
-    let scripts: Vec<_> = scripts(&body);
+    // The other script of the page is the form script.
+    let mut scripts = scripts(&body);
+    scripts.retain(|script| !script.contains("__weaveForms"));
     assert_eq!(scripts.len(), 2);
     assert_eq!(scripts[0], scripts[1]);
 }
@@ -303,9 +325,19 @@ fn directive<'a>(policy: &'a str, name: &str) -> &'a str {
 
 /// The answer is complete: one document with a length, and no script of a part.
 fn assert_one_document(answer: &Answer, body: &str) {
-    assert_eq!(answer.header("content-length"), body.len().to_string(), "{body}");
-    assert!(!body.contains("<weave-part") && !body.contains("data-weave-id"), "{body}");
-    assert!(!body.contains("<script") && !body.contains("<noscript"), "{body}");
+    assert_eq!(
+        answer.header("content-length"),
+        body.len().to_string(),
+        "{body}"
+    );
+    assert!(
+        !body.contains("<weave-part") && !body.contains("data-weave-id"),
+        "{body}"
+    );
+    assert!(
+        !body.contains("<script") && !body.contains("<noscript"),
+        "{body}"
+    );
 }
 
 #[tokio::test]
@@ -319,10 +351,13 @@ async fn content_that_is_ready_at_once_is_one_document() {
             })
         });
     let (answer, body) = whole(app, "/").await;
-    assert!(body.contains(
-        "<weave-suspense style=\"display:contents\"><p>now</p></weave-suspense>\
+    assert!(
+        body.contains(
+            "<weave-suspense style=\"display:contents\"><p>now</p></weave-suspense>\
          <weave-suspense style=\"display:contents\"></weave-suspense>"
-    ), "{body}");
+        ),
+        "{body}"
+    );
     assert_one_document(&answer, &body);
     let policy = answer.header("content-security-policy");
     assert!(!policy.contains("sha256"), "{policy}");
@@ -335,7 +370,9 @@ async fn late_content_can_be_empty() {
     let app = App::new().route("/", move |_| {
         let gate = held.clone();
         async move {
-            document(view! { <Suspense fallback="Loading" content={async move { gate.wait().await }}/> })
+            document(
+                view! { <Suspense fallback="Loading" content={async move { gate.wait().await }}/> },
+            )
         }
     });
     let mut answer = Answer::get(start(app).await, "/", "").await;
@@ -367,7 +404,10 @@ async fn a_part_can_hold_boundaries() {
     answer.until("outer").await;
     outer.release();
     let body = answer.until("inner waits").await;
-    assert!(body.contains("ready inside") && !body.contains("never"), "{body}");
+    assert!(
+        body.contains("ready inside") && !body.contains("never"),
+        "{body}"
+    );
     inner.release();
     let (_, body) = answer.all().await;
     assert_eq!(body.matches("<weave-part ").count(), 2, "{body}");
@@ -441,7 +481,11 @@ async fn a_failed_boundary_shows_its_error_and_keeps_the_reason_private() {
     assert!(body.contains(">broke</weave-part>"), "{body}");
     assert!(body.contains("<em>panicked</em></weave-part>"), "{body}");
     assert!(body.contains(">fine</weave-part>"), "{body}");
-    assert_eq!(body.matches("This part could not be loaded.").count(), 2, "{body}");
+    assert_eq!(
+        body.matches("This part could not be loaded.").count(),
+        2,
+        "{body}"
+    );
     assert!(!body.contains("secret"), "{body}");
     assert!(body.ends_with("</body></html>"), "{body}");
 }
@@ -504,10 +548,18 @@ async fn layouts_and_the_special_pages_have_boundaries() {
     fn app() -> App {
         App::new()
             .layout(layout_with_boundary)
-            .route("/", |_| async { view! { <p>"page"</p> } })
-            .route("/fail", |_| async { weave::PageResult::Error("x".to_owned()) })
-            .not_found(|_| async { view! { <Suspense fallback="…" content={later("lost and found")}/> } })
-            .error(|_| async { view! { <Suspense fallback="…" content={later("sorry")}/> } })
+            .route("/", |_| async {
+                view! { <p>"page"</p> }
+            })
+            .route("/fail", |_| async {
+                weave::PageResult::Error("x".to_owned())
+            })
+            .not_found(|_| async {
+                view! { <Suspense fallback="…" content={later("lost and found")}/> }
+            })
+            .error(|_| async {
+                view! { <Suspense fallback="…" content={later("sorry")}/> }
+            })
     }
     for (path, status, parts) in [
         ("/", "200", &["menu ready"][..]),
@@ -515,7 +567,13 @@ async fn layouts_and_the_special_pages_have_boundaries() {
         ("/fail", "500", &["menu ready", "sorry"]),
     ] {
         let (answer, body) = whole(app(), path).await;
-        assert!(answer.head().unwrap().0.starts_with(&format!("HTTP/1.1 {status}")));
+        assert!(
+            answer
+                .head()
+                .unwrap()
+                .0
+                .starts_with(&format!("HTTP/1.1 {status}"))
+        );
         assert_eq!(body.matches("<weave-part ").count(), parts.len(), "{body}");
         for part in parts {
             assert!(body.contains(&format!(">{part}</weave-part>")), "{body}");
@@ -529,7 +587,10 @@ async fn documents_without_a_body_and_text_like_a_body_end() {
         view! { <p><Suspense fallback="…" content={later("bare part")}/></p> }
     });
     let (_, body) = whole(app, "/bare").await;
-    assert!(body.starts_with("<!DOCTYPE html><p><weave-suspense"), "{body}");
+    assert!(
+        body.starts_with("<!DOCTYPE html><p><weave-suspense"),
+        "{body}"
+    );
     assert!(body.find("</p>") < body.find("<weave-part "), "{body}");
     assert!(body.ends_with("</noscript>"), "{body}");
 
@@ -541,8 +602,14 @@ async fn documents_without_a_body_and_text_like_a_body_end() {
         })
     });
     let (_, body) = whole(app, "/text").await;
-    assert!(body.find("<\\/body></script>") < body.find("<weave-part "), "{body}");
-    assert!(body.contains(">&lt;/body&gt;&lt;/html&gt;</weave-part>"), "{body}");
+    assert!(
+        body.find("<\\/body></script>") < body.find("<weave-part "),
+        "{body}"
+    );
+    assert!(
+        body.contains(">&lt;/body&gt;&lt;/html&gt;</weave-part>"),
+        "{body}"
+    );
     assert_eq!(body.matches("</html>").count(), 1, "{body}");
 }
 
@@ -559,11 +626,17 @@ async fn a_head_inside_a_boundary_is_not_written() {
         })
     });
     let (_, body) = whole(app, "/").await;
-    assert!(body.contains("<head><title>T</title><meta name=\"from\" content=\"page\"></head>"), "{body}");
+    assert!(
+        body.contains("<head><title>T</title><meta name=\"from\" content=\"page\"></head>"),
+        "{body}"
+    );
     for title in ["early", "late", "error"] {
         assert!(!body.contains(&format!("<title>{title}")), "{body}");
     }
-    assert!(body.contains("<p>a</p>") && body.contains("<p>b</p>"), "{body}");
+    assert!(
+        body.contains("<p>a</p>") && body.contains("<p>b</p>"),
+        "{body}"
+    );
 }
 
 #[tokio::test]
@@ -602,7 +675,15 @@ async fn each_answer_has_its_own_ids() {
         })
     };
     let address = start(app()).await;
-    let id = |body: String| body.split("data-weave-id=\"").nth(1).unwrap().split('"').next().unwrap().to_owned();
+    let id = |body: String| {
+        body.split("data-weave-id=\"")
+            .nth(1)
+            .unwrap()
+            .split('"')
+            .next()
+            .unwrap()
+            .to_owned()
+    };
     let (_, one) = Answer::get(address, "/", "").await.all().await;
     let (_, two) = Answer::get(address, "/", "").await.all().await;
     assert_ne!(id(one), id(two));
@@ -626,16 +707,28 @@ async fn the_policy_allows_what_a_streamed_page_runs() {
         let (answer, body) = whole(app, "/go").await;
         let policy = answer.header("content-security-policy");
         for script in scripts(&body) {
-            assert!(directive(&policy, "script-src").contains(&hash(&script)), "{policy}");
+            assert!(
+                directive(&policy, "script-src").contains(&hash(&script)),
+                "{policy}"
+            );
         }
         let styles = texts(&body, "style");
         assert_eq!(styles.len(), if strict { 2 } else { 1 }, "{body}");
         for style in styles {
-            assert!(directive(&policy, "style-src").contains(&hash(&style)), "{policy}");
+            assert!(
+                directive(&policy, "style-src").contains(&hash(&style)),
+                "{policy}"
+            );
         }
-        assert!(!directive(&policy, "script-src").contains("unsafe"), "{policy}");
+        assert!(
+            !directive(&policy, "script-src").contains("unsafe"),
+            "{policy}"
+        );
         if strict {
-            assert!(body.contains("<style>weave-suspense{display:contents}</style></head>"), "{body}");
+            assert!(
+                body.contains("<style>weave-suspense{display:contents}</style></head>"),
+                "{body}"
+            );
             assert!(body.contains("<weave-suspense data-weave-id="), "{body}");
         }
     }
@@ -652,7 +745,10 @@ async fn a_page_with_its_own_policy_gets_no_other() {
             .header("content-security-policy", "default-src 'none'")
         });
     let (answer, body) = whole(app, "/").await;
-    assert_eq!(answer.header("content-security-policy"), "default-src 'none'");
+    assert_eq!(
+        answer.header("content-security-policy"),
+        "default-src 'none'"
+    );
     assert!(body.contains("<weave-part "), "{body}");
 }
 
@@ -680,10 +776,13 @@ async fn an_island_in_the_first_part_gets_an_async_loader() {
     let tag = format!("<script type=\"module\" async>{}</script>", loader());
     assert!(body.contains(&tag), "{body}");
     assert!(body.find(&tag) < body.find("<weave-part "), "{body}");
-    assert_eq!(body.matches("import init").count(), 1, "{body}");
-    assert!(!body.contains("data-weave-loader"), "{body}");
+    assert_eq!(body.matches("init({module_or_path").count(), 1, "{body}");
+    assert!(!body.contains("data-weave-loader=\""), "{body}");
     let policy = answer.header("content-security-policy");
-    assert!(policy.contains(&hash(loader())) && policy.contains("'wasm-unsafe-eval'"), "{policy}");
+    assert!(
+        policy.contains(&hash(loader())) && policy.contains("'wasm-unsafe-eval'"),
+        "{policy}"
+    );
 }
 
 #[tokio::test]
@@ -694,9 +793,15 @@ async fn a_late_part_brings_the_loader_of_the_first_island() {
     let (answer, body) = whole(app, "/").await;
     assert!(!body.contains("<script type=\"module\""), "{body}");
     let escaped = loader().replace('"', "&quot;");
-    assert!(body.contains(&format!("data-weave-loader=\"{escaped}\"")), "{body}");
+    assert!(
+        body.contains(&format!("data-weave-loader=\"{escaped}\"")),
+        "{body}"
+    );
     let policy = answer.header("content-security-policy");
-    assert!(policy.contains(&hash(loader())) && policy.contains("'wasm-unsafe-eval'"), "{policy}");
+    assert!(
+        policy.contains(&hash(loader())) && policy.contains("'wasm-unsafe-eval'"),
+        "{policy}"
+    );
 }
 
 #[tokio::test]
@@ -707,7 +812,7 @@ async fn an_app_without_islands_sends_no_loader() {
             document(view! { <Suspense fallback="…" content={later("x")}/> })
         });
     let (answer, body) = whole(app, "/").await;
-    assert!(!body.contains("import init"), "{body}");
+    assert!(!body.contains("init({module_or_path"), "{body}");
     assert!(!answer.header("content-security-policy").contains("wasm"));
 }
 
@@ -754,7 +859,11 @@ async fn an_inline_script_of_a_late_part_is_not_in_the_policy() {
         });
     let (answer, body) = whole(app, "/").await;
     assert!(body.contains("<script>late()</script>"), "{body}");
-    assert!(!answer.header("content-security-policy").contains(&hash("late()")));
+    assert!(
+        !answer
+            .header("content-security-policy")
+            .contains(&hash("late()"))
+    );
 }
 
 #[test]
