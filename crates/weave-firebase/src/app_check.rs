@@ -81,7 +81,7 @@ struct Claims {
 ///
 /// When the public keys are old, a check waits for the new ones, at most until
 /// 2 seconds after the request for them started. Then it uses the old keys,
-/// with no limit for their age. On a platform that limits the CPU after
+/// up to 24 hours after they came. On a platform that limits the CPU after
 /// a response, a slow request for the keys can stay unfinished.
 #[derive(Clone)]
 pub struct AppCheck {

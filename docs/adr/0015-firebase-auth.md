@@ -36,7 +36,8 @@ A server that accepts them accepts each user ID that a client writes.
 7. **The cache of the keys.** The keys stay fresh for the `max-age` of `Cache-Control`, from 5 minutes to 6 hours, and for 1 hour without it.
    With usable keys, an unknown `kid` starts a request, but not more than one in a minute.
 8. **Old keys have a limit.** When the key server cannot be reached, a known key stays usable until 24 hours after it came. Then each token is refused.
-   A key that Google removes cannot stay in use for ever. App Check keeps its own rule ([ADR 0003](0003-firebase-crate.md)).
+   A key that Google removes cannot stay in use for ever. The limit is the same for App Check ([ADR 0003](0003-firebase-crate.md)); App Check had no limit up to v0.4.0.
+   The cost: App Check refuses each token when the key server cannot be reached for more than 24 hours.
 9. **A token waits for a new key set.** These rules hold for App Check too.
    - The key set is old, the `kid` is in it and the limit of decision 8 is not reached: a request for the set starts, or the caller joins the one that runs.
      The caller waits at most until 2 seconds after the start of that request.
@@ -45,6 +46,9 @@ A server that accepts them accepts each user ID that a client writes.
    - No request runs and the pause of one minute is not over: the token is checked with the old key at once.
    - The `kid` is not known: the caller waits for the end of the request. Without that wait, a valid token is refused after Google changes its keys.
    - No usable key set (none yet, or past the limit): the caller waits, and without a key the token is refused.
+   - A caller without a usable known key waits at most 11 seconds, a little above the time limit of 10 seconds for the request. Then the token is refused.
+     This matters when the task of the request makes no progress, for example because its runtime is not driven.
+   - A lookup outside a tokio runtime starts no request and does not wait. A usable known key is returned, and an unknown `kid` is refused.
 10. **Without a usable key set the next try comes sooner.** The pause is 1 second after the first failed request, then 2, 4, 8, 16, 32 and at most 60 seconds.
     One request runs at a time, so an outage gets at most 6 requests in its first minute and then one in a minute. A successful request starts the count again.
     Each pause starts when the last request ends. The callers that waited for a failed request do not start another one.
@@ -81,12 +85,13 @@ A server that accepts them accepts each user ID that a client writes.
 - `protect` covers the routes that the router has at that time. Its `fallback` and the routes that are added later are not protected.
 - **An old key set can delay a token by 2 seconds** ([decision 9](#decisions)). A healthy key server answers much sooner.
 - **A removed key can still pass when the server cannot get the new set in 2 seconds.** While the key server is slow or cannot be reached, the old keys stay in use.
-  `FirebaseAuth` never uses a set that came 24 hours ago or earlier. App Check has no such limit, as before.
+  `FirebaseAuth` and `AppCheck` never use a set that came 24 hours ago or earlier.
 - **Some platforms limit the CPU after a response**, for example Cloud Run with request-based billing.
   A request for the keys that takes less than 2 seconds ends while its callers still wait, so the limit does not stop it.
   A slower request goes on after the responses, and there it can make little or no progress until another request arrives.
   Tokens that arrive more than 2 seconds after its start do not wait, so they are checked with the old set.
-  A key server that is always slower than 2 seconds can leave the old set in use for a long time, on a server with few requests for ever with App Check.
+  A key server that is always slower than 2 seconds can leave the old set in use until the limit of decision 8, on a server with few requests.
+  In that time, a valid token with a new key is refused.
   Where this matters, keep the CPU on after responses (instance-based billing on Cloud Run).
 - The guards do not know every host. See decision 12.
   Take the value of `emulator` from the configuration of development only.
