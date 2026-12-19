@@ -34,11 +34,19 @@ A server that accepts them accepts each user ID that a client writes.
 6. **The request for the keys is strict.** It follows no redirect, the addresses of Google are used with HTTPS only, and an answer of more than 64 KiB is refused.
    When the HTTP client cannot be built, each token is refused. App Check uses the same request.
 7. **The cache of the keys.** The keys stay fresh for the `max-age` of `Cache-Control`, from 5 minutes to 6 hours, and for 1 hour without it.
-   An unknown `kid` starts a request, but not more than one in a minute.
+   With usable keys, an unknown `kid` starts a request, but not more than one in a minute.
 8. **Old keys have a limit.** When the key server cannot be reached, a known key stays usable until 24 hours after it came. Then each token is refused.
    A key that Google removes cannot stay in use for ever. App Check keeps its own rule ([ADR 0003](0003-firebase-crate.md)).
-9. **A request for the keys finishes when its caller goes away.** A client that closes the connection does not stop it.
-10. **Emulator mode has two guards, and both must pass.** `FirebaseAuth::emulator(true)` returns an error when:
+9. **A request does not wait for the key server when its key is known.** These rules hold for App Check too.
+   - The key set is old, the `kid` is in it and the limit of decision 8 is not reached: the server checks the token with the old key at once, and one request runs in the background.
+   - The `kid` is not known: the caller waits for the request. Without that wait, a valid token is refused after Google changes its keys.
+   - No usable key set (none yet, or past the limit): the caller waits, and without a key the token is refused.
+10. **Without a usable key set the next try comes sooner.** The pause is 1 second after the first failed request, then 2, 4, 8, 16, 32 and at most 60 seconds.
+    One request runs at a time, so an outage gets at most 6 requests in its first minute and then one in a minute. A successful request starts the count again.
+    Each pause starts when the last request ends. The callers that waited for a failed request do not start another one.
+    A request starts only when a token needs it: there is no timer.
+11. **A request for the keys finishes when its caller goes away.** A client that closes the connection does not stop it.
+12. **Emulator mode has two guards, and both must pass.** `FirebaseAuth::emulator(true)` returns an error when:
     - the project ID does not start with `demo-`, or
     - one of these variables is set:
       `K_SERVICE`, `K_REVISION`, `K_CONFIGURATION`, `CLOUD_RUN_JOB`, `CLOUD_RUN_EXECUTION`, `CLOUD_RUN_WORKER_POOL`, `CLOUD_RUN_REVISION`
@@ -50,7 +58,7 @@ A server that accepts them accepts each user ID that a client writes.
     **The guards know only these platforms.** On another host (a virtual machine, Kubernetes and so on), a server with a `demo-` ID and `emulator(true)` lets anybody be any user.
     Kubernetes is not refused (`KUBERNETES_SERVICE_HOST`): that would also stop a development cluster that uses the emulator for good reason.
     The mode is off by default. When it turns on, the server says so on standard error.
-11. **The check fails closed and says little.** A missing or bad token gives 401, and a user ID outside `allow_uids` gives 403, both with an empty body.
+13. **The check fails closed and says little.** A missing or bad token gives 401, and a user ID outside `allow_uids` gives 403, both with an empty body.
     The log has the method, the pattern of the route and the reason. It has no token, no claim and no path of the request.
 
 ## Alternatives
@@ -67,7 +75,13 @@ A server that accepts them accepts each user ID that a client writes.
 - **Each user of the project is accepted**, also an anonymous user and a user of a tenant. Use `allow_uids` or a check of your own to narrow this.
 - Do not give access by `email` alone: check `email_verified` too.
 - `protect` covers the routes that the router has at that time. Its `fallback` and the routes that are added later are not protected.
-- The guards do not know every host. See decision 10.
+- **A removed key can be used a little longer than before** ([decision 9](#decisions)).
+  - The server learns that Google removed a key only from a successful request. A request starts only when a token arrives after the set became old.
+  - The tokens that arrive before that request ends are checked with the old set. The request ends in at most 10 seconds.
+  - This is also so for the first token after a long time without tokens, when the set can be hours old.
+  - `FirebaseAuth` never uses a set that came 24 hours ago or earlier. App Check has no such limit, as before.
+  - While the key server cannot be reached, nothing changes: the old keys stay in use up to the same limits.
+- The guards do not know every host. See decision 12.
   Take the value of `emulator` from the configuration of development only.
 - Sign-in in the browser and session cookies are not done.
 - The path with a real token has no automatic test: it needs a Firebase project. The tests sign tokens with a key that they make when they run.
