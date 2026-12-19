@@ -451,10 +451,13 @@ let app = app().merge(auth.protect(api));
 ```
 
 - A missing or bad token gets the status 401, and a user ID outside `allow_uids` gets 403, both with an empty body. The reason goes to the standard error stream, without the token.
-- Without `allow_uids`, each user of the project is accepted.
-- **A revoked token is accepted until it expires**, at most one hour. This is also so for a disabled or deleted user.
+- Without `allow_uids`, each user of the project is accepted, also an anonymous user and a user of a tenant.
+- Do not give access by `email` alone: check `email_verified` too.
+- `protect` covers the routes that the router has at that time. A `.fallback()` of the router, and a route that you add after `protect`, are **not** protected.
+- **A revoked token is accepted until it expires**, at most one hour and 60 seconds. This is also so for a disabled or deleted user.
 - The server keeps the public keys of Google for the time that `Cache-Control` gives, from 5 minutes to 6 hours. When Google cannot be reached, a known key stays usable until 24 hours after it came.
-- `emulator(true)` accepts the unsigned tokens of the Auth emulator, so a client can then be any user. It returns an error unless the project ID starts with `demo-`, and on Cloud Run. The server says on standard error that the mode is on.
+- `emulator(true)` accepts the unsigned tokens of the Auth emulator, so a client can then be any user. It returns an error unless the project ID starts with `demo-`, and when a variable of Cloud Run or App Engine is set. The server says on standard error that the mode is on.
+- **These guards know only Cloud Run and App Engine.** On another host (a virtual machine, Kubernetes and so on), a server with a `demo-` ID and `emulator(true)` lets anybody be any user. Turn it on only in the configuration of development.
 - Sign-in in the browser and session cookies are not part of the crate.
 
 The reasons are in [ADR 0015](docs/adr/0015-firebase-auth.md).
