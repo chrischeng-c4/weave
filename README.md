@@ -209,6 +209,7 @@ pub async fn page(_request: PageRequest) -> PageResult {
 - The order in the `<head>` is: the layouts, the metadata, the `Head` of the page. So an element that the page writes itself wins.
 - `noindex()` and `nofollow()` write the `robots` meta element.
 - `locale("zh_TW")` writes `og:locale`, and `locale_alternate(..)` writes each `og:locale:alternate`.
+  This is the one exception to "the last element of a kind wins": each language is kept, so a layout and a page can each write one. The same language twice is written once.
 - `image_size(width, height)` and `image_alt(..)` write `og:image:width`, `og:image:height` and `og:image:alt`. Weave writes them only with an `image`.
 - `escape_json_ld(json)` escapes `<` as `\u003c`. `json_ld` uses it, and an app that builds its own structured data can call it too.
 - The 404 page and the error page can return metadata. A redirect and `PageResult::NotFound` ignore it.

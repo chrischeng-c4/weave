@@ -18,8 +18,10 @@ pub struct HeadProps {
 /// `http-equiv`, `<meta charset>`, `<link rel="canonical">` and
 /// `<link rel="alternate">` with the same `hreflang`, `type` and `media`. A
 /// `<meta property="og:locale:alternate">` is kept by its `content`, because a
-/// page has one for each language. All other elements are added. An `<html>` element in it gives its attributes to the
-/// `<html>` element of the document, for example `<html lang="de"/>`.
+/// page has one for each language. All other elements are added.
+///
+/// An `<html>` element in it gives its attributes to the `<html>` element of
+/// the document, for example `<html lang="de"/>`.
 ///
 /// The document must have a `<head>` element, usually from the root layout.
 /// Inside an island it does nothing.
