@@ -64,19 +64,28 @@ scrollbar. A table or a tab strip can scroll inside its own bounds.
 The document itself must have no horizontal overflow. The drawer,
 navigation links and the current form state must survive resizing.
 
-## Upgrading to the next release
+## Upgrading to v0.8.0
 
-`weave build` puts the browser package into a folder with a hash of its content. See [ADR 0017](../adr/0017-hashed-browser-package.md).
+`weave build` puts the browser package into a folder with a hash of its content. The changes that can need a step come first. The reasons and the rest are in [ADR 0017](../adr/0017-hashed-browser-package.md).
 
-- **Deploy the whole package folder,** with `weave-manifest.json` and the folders beside it. A step that copies only `<app>.js` and `<app>_bg.wasm`, for example in a `Dockerfile`, finds no such files now. Copy the folder:
+- **Deploy the whole package folder.** It holds `weave-manifest.json` and the hash folder beside it. A step that copies only `<app>.js` and `<app>_bg.wasm`, for example in a `Dockerfile`, finds no such files now. Copy the folder:
 
   ```dockerfile
   COPY --from=build /app/target/weave/<app>/pkg /srv/pkg
   ```
 
-- **A direct reference to `/_weave/<app>.js` or `/_weave/<app>_bg.wasm` gives 404.** Weave writes the loader script of the islands itself, so most apps have no such reference. Remove your own loader. An app that needs the plain names can run `cargo build` and wasm-bindgen itself, without a manifest.
+- **A direct reference to `/_weave/<app>.js` or `/_weave/<app>_bg.wasm` gives 404.** The files are now in `/_weave/<hash>/`. Weave writes the loader script of the islands itself, so most apps have no such reference. Remove your own loader. An app that needs the plain names can run `cargo build` and wasm-bindgen itself, without a manifest.
+- **Do not build into the folder of a running server.** A second build removes the files that the server uses, and its pages then get 404 for the package. Deploy into a new folder, or start the server again after each build. See [the consequences in ADR 0017](../adr/0017-hashed-browser-package.md#consequences).
+- **Known limit with `Csp`.** A page that has no island yet, and gets its first one from the answer to an enhanced form after the new version is deployed, blocks the new loader script. Its policy has the hash of the old one. The HTML is there, the islands do not react, and a reload fixes it. Weave does not reload the page by itself.
 - **A proxy or a CDN can keep the files of a hash folder.** They have `cache-control: public, max-age=31536000, immutable`. Do not set another value for `/_weave/` at the proxy.
-- **For a smaller WebAssembly file,** install [binaryen](https://github.com/WebAssembly/binaryen) where the release is built, and pass `--wasm-opt require` there.
+
+New in v0.8.0:
+
+- **`weave build` names the browser package by its content.** Its files are kept for a year by the browser, and `weave dev` keeps the plain names.
+- **`weave build --release` makes the WebAssembly file smaller** with `wasm-opt`, when it is in `PATH`. `--wasm-opt auto|off|require` sets what happens when it is missing. For `require`, install [binaryen](https://github.com/WebAssembly/binaryen) where the release is built.
+- **One build at a time writes into a package folder.** A second build says on the standard error stream that it waits.
+
+The Surface URL and revision did not change in v0.8.0. Keep the values you have from v0.7.0 in your `Cargo.toml`.
 
 ## Upgrading to v0.7.0
 
