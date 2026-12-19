@@ -149,6 +149,8 @@ pub fn build_wasm_pkg() -> &'static PathBuf {
         let wasm = target_dir.join("wasm32-unknown-unknown/debug/surface_showcase.wasm");
         let pkg_dir = target_dir.join("pkg");
         std::fs::create_dir_all(&pkg_dir).expect("create wasm pkg dir");
+        // A manifest of `weave build` in this folder would hide the plain names.
+        let _ = std::fs::remove_file(pkg_dir.join("weave-manifest.json"));
         Bindgen::new()
             .input_path(&wasm)
             .web(true)
