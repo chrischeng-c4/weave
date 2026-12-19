@@ -47,15 +47,34 @@ scrollbar. A table or a tab strip can scroll inside its own bounds.
 The document itself must have no horizontal overflow. The drawer,
 navigation links and the current form state must survive resizing.
 
-## Upgrading to the next release
+## Upgrading to v0.5.0
 
-`AppCheck` in `weave-firebase` now has a limit for old keys, as `FirebaseAuth`
-has. **When the server cannot reach the key server of App Check for more than
-24 hours, App Check refuses each request** with the status 401. Up to v0.4.0,
-the server kept the old keys without an end. Check that the server can reach
-`https://firebaseappcheck.googleapis.com` over HTTPS. The reason of each failed
-fetch goes to the standard error stream. See
-[ADR 0015](../adr/0015-firebase-auth.md).
+For an app that uses v0.4.0, these changes apply to `weave-firebase`. They
+only matter when the key server of Google is slow or cannot be reached. No
+change of the code is needed. See [ADR 0015](../adr/0015-firebase-auth.md),
+decisions 8 to 9.
+
+- **A token with a known key waits at most 2 seconds** for a new key set when
+  the key server is slow. Up to v0.4.0 it waited up to 10 seconds.
+- **A token whose key is not known waits at most 11 seconds.** This is the case
+  when no usable key set is known, or the key of the token is not in it. Then
+  the token is refused.
+- **App Check has a limit for old keys, as Firebase Auth has.** When the server
+  cannot reach the key server of App Check for more than 24 hours, App Check
+  refuses each request with the status 401. Up to v0.4.0, the server kept the
+  old keys without an end. Check that the server can reach
+  `https://firebaseappcheck.googleapis.com` over HTTPS. The reason of each failed
+  fetch goes to the standard error stream.
+- **On a platform that limits the CPU after a response,** keep the CPU on for
+  the server when this matters. Cloud Run with request-based billing is an
+  example. A request for the keys that takes more than 2 seconds can stay
+  unfinished after the responses. Then the old keys stay in use up to their
+  limit, and a valid token with a new key can be refused. Cloud Run with
+  instance-based billing keeps the CPU on. This applies to App Check and to
+  Firebase Auth.
+
+The Surface URL and revision did not change in v0.5.0. Keep the values of
+v0.4.0 in your `Cargo.toml`.
 
 ## Upgrading to v0.4.0
 
