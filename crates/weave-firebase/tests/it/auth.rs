@@ -352,11 +352,12 @@ fn emulator_mode_does_not_turn_on_where_cloud_run_runs() {
         }
         return;
     }
+    let auth = || FirebaseAuth::new(PROJECT).expect("verifier");
     assert_eq!(
-        verifier().emulator(true).err(),
+        auth().emulator(true).err(),
         Some(AuthError::EmulatorOnCloudRun)
     );
-    assert!(verifier().emulator(false).is_ok());
+    assert!(auth().emulator(false).is_ok());
 }
 
 #[test]
@@ -390,4 +391,28 @@ async fn the_log_has_the_reason_and_no_token_or_address() {
     call(&verifier(), path, Some(&format!("Bearer {expired}"))).await;
     let other = verifier().allow_uids(["uid-bob"]);
     call(&other, path, Some(&format!("Bearer {}", signed(&claims())))).await;
+}
+
+#[tokio::test]
+async fn a_key_that_cannot_be_read_accepts_nothing() {
+    let set = json!({ "keys": [{ "kty": "RSA", "kid": KID, "n": "!!!", "e": "AQAB" }] });
+    let auth = FirebaseAuth::with_keys(PROJECT, &set.to_string()).expect("verifier");
+    let token = signed(&claims());
+    assert_eq!(auth.verify(&token).await, Err(AuthError::MissingKey));
+}
+
+#[test]
+fn each_error_has_a_message() {
+    for error in [
+        AuthError::InvalidProjectId,
+        AuthError::KeySet,
+        AuthError::EmulatorProject,
+        AuthError::EmulatorOnCloudRun,
+        AuthError::MissingHeader,
+        AuthError::InvalidToken,
+        AuthError::ForbiddenUid,
+        AuthError::MissingKey,
+    ] {
+        assert!(!error.to_string().is_empty(), "{error:?}");
+    }
 }

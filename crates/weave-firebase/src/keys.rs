@@ -1,16 +1,32 @@
-//! The public keys of App Check, and the cache that holds them.
+//! The public keys of App Check and of Firebase Auth, and their cache.
 
-use std::sync::RwLock;
+use std::sync::{Arc, RwLock};
 use std::time::{Duration, Instant};
 
 use jsonwebtoken::jwk::{Jwk, JwkSet};
 use tokio::sync::Mutex;
 
 /// Where Google publishes the public keys of App Check.
-const URL: &str = "https://firebaseappcheck.googleapis.com/v1/jwks";
+const APP_CHECK_URL: &str = "https://firebaseappcheck.googleapis.com/v1/jwks";
 
-/// How long a key set is used before a new request. Firebase allows 6 hours.
+/// Where Google publishes the public keys of Firebase Auth ID tokens.
+const AUTH_URL: &str =
+    "https://www.googleapis.com/service_accounts/v1/jwk/securetoken@system.gserviceaccount.com";
+
+/// How long an App Check key set is used before a new request. Firebase allows
+/// 6 hours.
 const FRESH: Duration = Duration::from_secs(6 * 60 * 60);
+
+/// How long a Firebase Auth key set is fresh without a `max-age`.
+const AUTH_FRESH: Duration = Duration::from_secs(60 * 60);
+
+/// The limits of the `max-age` of a Firebase Auth key set.
+const MIN_MAX_AGE: Duration = Duration::from_secs(5 * 60);
+const MAX_MAX_AGE: Duration = FRESH;
+
+/// How long after it came a Firebase Auth key set can be used, when no new one
+/// can be had.
+const AUTH_LIMIT: Duration = Duration::from_secs(24 * 60 * 60);
 
 /// The shortest time between two requests for the key set. An unknown `kid`
 /// in a token cannot make this server send a request for each token.
@@ -25,42 +41,76 @@ struct State {
     set: Option<JwkSet>,
     /// When the key set came.
     fetched: Option<Instant>,
+    /// How long the key set is fresh. `None` for the time of the source.
+    fresh_for: Option<Duration>,
     /// When the last request started.
     tried: Option<Instant>,
+}
+
+/// Where a key set comes from, and the rules for its times.
+struct Source {
+    url: String,
+    /// The name in the log.
+    name: &'static str,
+    /// How long a key set is fresh.
+    fresh: Duration,
+    /// Whether the `max-age` of the answer replaces `fresh`.
+    uses_max_age: bool,
+    /// How old a key set can be and still be used.
+    limit: Duration,
 }
 
 /// The keys of one verifier.
 pub(crate) struct Keys {
     /// The client for the requests. `None` for a fixed key set.
     client: Option<reqwest::Client>,
-    url: String,
-    state: RwLock<State>,
+    source: Source,
+    state: Arc<RwLock<State>>,
     /// Held during a request, so one request runs at a time.
-    fetching: Mutex<()>,
+    fetching: Arc<Mutex<()>>,
 }
 
 impl Keys {
-    /// Keys that come from Google.
+    /// The keys of App Check from Google.
     pub(crate) fn remote() -> Self {
-        Self::remote_at(URL.to_owned())
+        Self::remote_at(APP_CHECK_URL.to_owned())
     }
 
-    /// Keys of Firebase Auth at another address. Not written yet.
-    #[cfg(test)]
-    fn firebase_auth_at(url: String) -> Self {
-        Self::remote_at(url)
+    /// The keys of Firebase Auth from Google.
+    pub(crate) fn firebase_auth() -> Self {
+        Self::firebase_auth_at(AUTH_URL.to_owned())
     }
 
     fn remote_at(url: String) -> Self {
+        Self::from_source(Source {
+            url,
+            name: "App Check",
+            fresh: FRESH,
+            uses_max_age: false,
+            limit: Duration::MAX,
+        })
+    }
+
+    fn firebase_auth_at(url: String) -> Self {
+        Self::from_source(Source {
+            url,
+            name: "Firebase Auth",
+            fresh: AUTH_FRESH,
+            uses_max_age: true,
+            limit: AUTH_LIMIT,
+        })
+    }
+
+    fn from_source(source: Source) -> Self {
         let client = reqwest::Client::builder()
             .timeout(TIMEOUT)
             .build()
             .unwrap_or_default();
         Self {
             client: Some(client),
-            url,
-            state: RwLock::default(),
-            fetching: Mutex::default(),
+            source,
+            state: Arc::default(),
+            fetching: Arc::default(),
         }
     }
 
@@ -68,12 +118,18 @@ impl Keys {
     pub(crate) fn fixed(set: JwkSet) -> Self {
         Self {
             client: None,
-            url: String::new(),
-            state: RwLock::new(State {
+            source: Source {
+                url: String::new(),
+                name: "fixed",
+                fresh: Duration::MAX,
+                uses_max_age: false,
+                limit: Duration::MAX,
+            },
+            state: Arc::new(RwLock::new(State {
                 set: Some(set),
                 ..State::default()
-            }),
-            fetching: Mutex::default(),
+            })),
+            fetching: Arc::default(),
         }
     }
 
@@ -89,27 +145,38 @@ impl Keys {
         }
         // The key is not known, or the key set is old. Ask for the key set,
         // one request at a time.
-        let _guard = self.fetching.lock().await;
+        let guard = Arc::clone(&self.fetching).lock_owned().await;
         let (found, fresh) = self.look(kid);
         if (found.is_some() && fresh) || !self.start_request() {
             return found;
         }
-        match fetch(client, &self.url).await {
-            Ok(set) => {
-                let key = set.find(kid).cloned();
-                if let Ok(mut state) = self.state.write() {
-                    state.set = Some(set);
-                    state.fetched = Some(Instant::now());
+        // A task of its own: the request finishes also when the caller of this
+        // function goes away. The others wait for it on the lock.
+        let request = client.get(&self.source.url);
+        let state = Arc::clone(&self.state);
+        let (name, uses_max_age) = (self.source.name, self.source.uses_max_age);
+        let kid = kid.to_owned();
+        let task = tokio::spawn(async move {
+            let _guard = guard;
+            match fetch(request).await {
+                Ok((set, max_age)) => {
+                    let key = set.find(&kid).cloned();
+                    if let Ok(mut state) = state.write() {
+                        state.set = Some(set);
+                        state.fetched = Some(Instant::now());
+                        state.fresh_for = max_age.filter(|_| uses_max_age);
+                    }
+                    key
                 }
-                key
+                Err(error) => {
+                    // An old key is better than no service. Without a key the
+                    // token is refused.
+                    eprintln!("weave-firebase: the {name} keys did not load: {error}");
+                    found
+                }
             }
-            Err(error) => {
-                // An old key is better than no service. Without a key the
-                // token is refused.
-                eprintln!("weave-firebase: the App Check keys did not load: {error}");
-                found
-            }
-        }
+        });
+        task.await.ok().flatten()
     }
 
     /// The key with this `kid`, and whether the key set is fresh.
@@ -117,9 +184,13 @@ impl Keys {
         let Ok(state) = self.state.read() else {
             return (None, false);
         };
-        let found = state.set.as_ref().and_then(|set| set.find(kid)).cloned();
-        let fresh = state.fetched.is_some_and(|at| at.elapsed() < FRESH);
-        (found, fresh)
+        let age = state.fetched.map(|at| at.elapsed());
+        // A fixed key set has no age.
+        let usable = age.is_none_or(|age| age < self.source.limit);
+        let set = state.set.as_ref().filter(|_| usable);
+        let found = set.and_then(|set| set.find(kid)).cloned();
+        let fresh_for = state.fresh_for.unwrap_or(self.source.fresh);
+        (found, age.is_some_and(|age| age < fresh_for))
     }
 
     /// Records the start of a request. `false` when the last request is too
@@ -136,14 +207,29 @@ impl Keys {
     }
 }
 
-async fn fetch(client: &reqwest::Client, url: &str) -> Result<JwkSet, reqwest::Error> {
-    client
-        .get(url)
-        .send()
-        .await?
-        .error_for_status()?
-        .json()
-        .await
+/// The key set, and the `max-age` of the answer within its limits.
+async fn fetch(
+    request: reqwest::RequestBuilder,
+) -> Result<(JwkSet, Option<Duration>), reqwest::Error> {
+    let response = request.send().await?.error_for_status()?;
+    let max_age = response
+        .headers()
+        .get(reqwest::header::CACHE_CONTROL)
+        .and_then(|value| value.to_str().ok())
+        .and_then(max_age);
+    Ok((response.json().await?, max_age))
+}
+
+/// The `max-age` of a `Cache-Control` value, within the limits.
+fn max_age(header: &str) -> Option<Duration> {
+    header.split(',').find_map(|directive| {
+        let (name, value) = directive.trim().split_once('=')?;
+        if !name.eq_ignore_ascii_case("max-age") {
+            return None;
+        }
+        let seconds = value.trim().parse().ok()?;
+        Some(Duration::from_secs(seconds).clamp(MIN_MAX_AGE, MAX_MAX_AGE))
+    })
 }
 
 #[cfg(test)]
