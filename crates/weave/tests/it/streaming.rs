@@ -877,3 +877,16 @@ fn render_writes_the_fallback_and_ready_content_without_a_server() {
         "<div><weave-suspense style=\"display:contents\">Loading</weave-suspense></div>"
     );
 }
+
+#[tokio::test]
+async fn the_guide_has_a_page_that_streams() {
+    let (_, body) = whole(super::guide(), "/slow").await;
+    assert!(
+        body.contains(">Loading the slow part…</weave-suspense>"),
+        "{body}"
+    );
+    assert!(
+        body.contains("<p>The slow part is here.</p></weave-part>"),
+        "{body}"
+    );
+}

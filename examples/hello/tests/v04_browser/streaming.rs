@@ -27,7 +27,10 @@ fn document(body: View) -> View {
 }
 
 /// The content of a boundary: `content` when the gate is open.
-fn held(gate: &Arc<WasmGate>, content: View) -> impl Future<Output = View> + Send + 'static + use<> {
+fn held(
+    gate: &Arc<WasmGate>,
+    content: View,
+) -> impl Future<Output = View> + Send + 'static + use<> {
     let gate = Arc::clone(gate);
     async move {
         gate.wait().await;
@@ -89,7 +92,8 @@ async fn islands_before_and_after_the_part(csp: Csp) {
     )
     .await;
     // The island of the first part works before the last part is here.
-    page.eval("document.getElementById('hydrate-bump').click()").await;
+    page.eval("document.getElementById('hydrate-bump').click()")
+        .await;
     page.wait_for(
         "the island reacts",
         "document.getElementById('hydrate-bump').textContent === 'Count: 1'",
@@ -98,8 +102,19 @@ async fn islands_before_and_after_the_part(csp: Csp) {
     gate.release();
     page.wait_for("the island of the part", &mounts(1)).await;
     page.wait_for("the whole document", COMPLETE).await;
-    page.expect("one mount", &format!("{} && !document.documentElement.hasAttribute('data-swap-cleanups')", mounts(1))).await;
-    page.expect("the parts are in place", &format!("{NO_PARTS} && document.getElementById('wait') === null")).await;
+    page.expect(
+        "one mount",
+        &format!(
+            "{} && !document.documentElement.hasAttribute('data-swap-cleanups')",
+            mounts(1)
+        ),
+    )
+    .await;
+    page.expect(
+        "the parts are in place",
+        &format!("{NO_PARTS} && document.getElementById('wait') === null"),
+    )
+    .await;
     page.click("#swap-count").await;
     page.wait_for(
         "the island of the part reacts",
@@ -128,17 +143,29 @@ async fn a_late_part_brings_the_first_island() {
     let part = Arc::clone(&gate);
     let app = app(Csp::new()).route("/stream", move |_| {
         let content = held(&part, view! { <SwapProbe/> });
-        async move { document(view! { <p id="frame">"…"</p><Suspense fallback="Loading" content={content}/> }) }
+        async move {
+            document(
+                view! { <p id="frame">"…"</p><Suspense fallback="Loading" content={content}/> },
+            )
+        }
     });
     let (_server, page, _wasm) = open(app, false).await;
-    page.wait_for("the frame", "document.getElementById('frame') !== null").await;
-    page.expect("no script of an island yet", "document.querySelector('script[type=module]') === null").await;
+    page.wait_for("the frame", "document.getElementById('frame') !== null")
+        .await;
+    page.expect(
+        "no script of an island yet",
+        "document.querySelector('script[type=module]') === null",
+    )
+    .await;
     gate.release();
     page.wait_for("the island", &mounts(1)).await;
     page.wait_for("the whole document", COMPLETE).await;
     page.expect(
         "one loader and one mount",
-        &format!("document.querySelectorAll('script[type=module]').length === 1 && {}", mounts(1)),
+        &format!(
+            "document.querySelectorAll('script[type=module]').length === 1 && {}",
+            mounts(1)
+        ),
     )
     .await;
     clean(&page).await;
@@ -151,10 +178,13 @@ async fn an_island_of_a_fallback_is_unmounted() {
     let part = Arc::clone(&gate);
     let app = app(Csp::new()).route("/stream", move |_| {
         let content = held(&part, view! { <p id="done">"done"</p> });
-        async move { document(view! { <Suspense fallback={view! { <SwapProbe/> }} content={content}/> }) }
+        async move {
+            document(view! { <Suspense fallback={view! { <SwapProbe/> }} content={content}/> })
+        }
     });
     let (_server, page, _wasm) = open(app, false).await;
-    page.wait_for("the island of the fallback", &mounts(1)).await;
+    page.wait_for("the island of the fallback", &mounts(1))
+        .await;
     gate.release();
     page.wait_for(
         "it is unmounted",
@@ -171,10 +201,13 @@ async fn an_island_of_a_fallback_is_unmounted() {
 async fn wasm_that_starts_after_the_move_mounts_one_time() {
     let gate = WasmGate::new(true);
     let part = Arc::clone(&gate);
-    let app = app(Csp::new()).route("/stream", move |_| {
-        let content = held(&part, view! { <SwapProbe/> });
-        async move { document(view! { <HydrateLab/><Suspense fallback="Loading" content={content}/> }) }
-    });
+    let app =
+        app(Csp::new()).route("/stream", move |_| {
+            let content = held(&part, view! { <SwapProbe/> });
+            async move {
+                document(view! { <HydrateLab/><Suspense fallback="Loading" content={content}/> })
+            }
+        });
     let (_server, page, wasm) = open(app, true).await;
     page.wait_for(
         "the part is in place before the WebAssembly",
@@ -207,8 +240,11 @@ async fn an_island_inside_a_part_that_waits_is_not_mounted() {
     let (server, page, _wasm) = open(app, false).await;
     let _ = &server;
     wait_hydrated(&page).await;
-    page.expect("not mounted", "!document.documentElement.hasAttribute('data-swap-mounts')")
-        .await;
+    page.expect(
+        "not mounted",
+        "!document.documentElement.hasAttribute('data-swap-mounts')",
+    )
+    .await;
     clean(&page).await;
 }
 
@@ -288,12 +324,16 @@ async fn forms_while_the_page_streams(own_main: bool, csp: Csp) {
             })
         });
     let (_server, page, _wasm) = open(app, false).await;
-    page.wait_for("the form", "document.getElementById('send') !== null").await;
+    page.wait_for("the form", "document.getElementById('send') !== null")
+        .await;
     page.mark_window().await;
     page.eval("document.getElementById('send').click()").await;
     page.wait_for(
         "the answer with its part",
-        &format!("document.getElementById('answered') !== null && {} && {NO_PARTS}", mounts(1)),
+        &format!(
+            "document.getElementById('answered') !== null && {} && {NO_PARTS}",
+            mounts(1)
+        ),
     )
     .await;
     // Now the part of the first answer arrives. It has no place.
@@ -301,10 +341,14 @@ async fn forms_while_the_page_streams(own_main: bool, csp: Csp) {
     page.wait_for("the whole first answer", COMPLETE).await;
     page.expect(
         "the old part is gone",
-        &format!("document.getElementById('old') === null && {NO_PARTS} && {}", mounts(1)),
+        &format!(
+            "document.getElementById('old') === null && {NO_PARTS} && {}",
+            mounts(1)
+        ),
     )
     .await;
-    page.eval("document.getElementById('swap-count').click()").await;
+    page.eval("document.getElementById('swap-count').click()")
+        .await;
     page.wait_for(
         "the island of the answer reacts",
         "document.getElementById('swap-count').textContent === 'Count: 1'",
@@ -316,7 +360,8 @@ async fn forms_while_the_page_streams(own_main: bool, csp: Csp) {
         &format!("document.getElementById('next') !== null && location.pathname === '/next' && {NO_PARTS}"),
     )
     .await;
-    page.ensure(page.window_is_marked().await, "no full page load").await;
+    page.ensure(page.window_is_marked().await, "no full page load")
+        .await;
     clean(&page).await;
 }
 
