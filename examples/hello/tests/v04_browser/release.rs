@@ -27,6 +27,9 @@ fn release_pkg_dir() -> &'static Path {
             .args(["--", "build", "--release", "--locked"])
             .args(["--wasm-opt", "require"])
             .args(["--manifest-path", "examples/hello/Cargo.toml"])
+            // The paths that the build prints would break the line of the test
+            // result, which `scripts/check-browser.py` reads.
+            .stdout(std::process::Stdio::null())
             .status()
             .expect("run weave build");
         assert!(status.success(), "weave build --release failed");
