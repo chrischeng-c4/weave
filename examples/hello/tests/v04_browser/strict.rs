@@ -1,10 +1,15 @@
 //! `Csp::strict_style_attributes`: the layout before hydration, islands and
 //! enhanced forms, without a violation of the policy.
 
-use weave::{Csp, Security};
+use hello::islands::swap::{SwapProbe, SwapProbeProps};
+use weave::{App, Csp, Security, View, view};
 use weave_browser_test::{Page, TestServer};
 
 use super::{WasmGate, hello_pkg_dir, start, wait_hydrated};
+
+fn strict() -> Security {
+    Security::new().csp(Csp::new().strict_style_attributes())
+}
 
 const RULE_APPLIES: &str = "[...document.querySelectorAll('weave-island')]\
      .every(e => !e.hasAttribute('style') && getComputedStyle(e).display === 'contents')";
@@ -14,8 +19,7 @@ async fn open(
     path: &str,
     hold_wasm: bool,
 ) -> (TestServer, Page, std::sync::Arc<WasmGate>) {
-    let security = Security::new().csp(Csp::new().strict_style_attributes());
-    let mut app = hello::app().security(security).package_dir(hello_pkg_dir());
+    let mut app = hello::app().security(strict()).package_dir(hello_pkg_dir());
     if !prefix.is_empty() {
         app = app.base_path_nested(prefix);
     }
@@ -58,28 +62,56 @@ async fn hydration(prefix: &str) {
     no_violation(&page).await;
 }
 
-/// `/swap_start` has no island. The answer to its form brings the first one.
+/// A form without an `action`, so it also works under a base path.
+fn form_page(island: Option<View>) -> View {
+    view! {
+        <html><head><title>"Start"</title></head><body>
+            <main>
+                <form method="post"><button id="send">"Send"</button></form>
+                {island}
+            </main>
+        </body></html>
+    }
+}
+
+/// The first page has no island. The answer to its form brings one.
 async fn late_island(prefix: &str) {
-    let (_server, page, _gate) = open(prefix, "/swap_start", false).await;
+    let mut app = App::new()
+        .package("hello")
+        .with_islands()
+        .package_dir(hello_pkg_dir())
+        .security(strict())
+        .route("/start", |_| async { form_page(None) })
+        .action("/start", |_| async {
+            form_page(Some(view! { <SwapProbe/> }))
+        });
+    if !prefix.is_empty() {
+        app = app.base_path_nested(prefix);
+    }
+    let (_server, page, _gate) = start(app, &format!("{prefix}/start"), false).await;
+    page.expect(
+        "no island yet",
+        "document.querySelector('weave-island, script[type=module]') === null",
+    )
+    .await;
     page.mark_window().await;
-    page.type_into("#enhanced input[name=word]", "hi").await;
-    page.click("#enhanced button").await;
+    page.click("#send").await;
     page.wait_for(
         "the swapped island",
         "document.documentElement.getAttribute('data-swap-mounts') === '1'",
     )
     .await;
+    page.expect("the layout of the swapped island", RULE_APPLIES)
+        .await;
     page.click("#swap-count").await;
     page.wait_for(
         "the swapped island reacts",
         "document.getElementById('swap-count')?.textContent === 'Count: 1'",
     )
     .await;
-    page.expect("the layout of the swapped island", RULE_APPLIES)
-        .await;
 
     // A second enhanced post swaps an island for an island.
-    page.click("#enhanced button").await;
+    page.click("#send").await;
     page.wait_for(
         "the island of the second answer",
         "document.documentElement.getAttribute('data-swap-mounts') === '2'",
