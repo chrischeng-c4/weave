@@ -35,15 +35,16 @@ let state = feed.state(); // ReadSignal<SourceState>
 10. **A handler may call `close()` and `reopen()` and may cause the unmount of its own island.** The closures that are running are freed after they return. A signal that belongs to the unmounted scope is gone then: do not write it later in the same handler.
 11. **After the cleanup the value does nothing.** `close()` and `reopen()` have no effect.
 12. **Outside a scope,** for example in an event listener, there is no cleanup. The connection stays until `close()`.
+13. **A page that the browser keeps holds no connection.** A browser keeps a page that the reader leaves, to show it again (the back/forward cache), and Chromium keeps its `EventSource` open there. With HTTP/1.1, after six such pages the next page did not load at all. So a source closes on `pagehide` when the browser keeps the page, and connects again on `pageshow`. It is a new connection, as with `reopen()`: it has no `Last-Event-ID`. A source that the app closed, or that the server refused, stays closed.
 
 ### The URL
 
-13. A path with one leading `/` gets the base path of [ADR 0010](0010-base-path.md). A `#[server]` call uses the same code. Another URL, such as `https://…`, `//host/…` or a relative path, stays as it is.
-14. The browser sends the cookies to the same origin. There is no option for credentials to another origin.
+14. A path with one leading `/` gets the base path of [ADR 0010](0010-base-path.md). A `#[server]` call uses the same code. Another URL, such as `https://…`, `//host/…` or a relative path, stays as it is.
+15. The browser sends the cookies to the same origin. There is no option for credentials to another origin.
 
 ### The server
 
-15. **There is no new API.** An app mounts a route that returns `axum::response::sse::Sse` with `App::merge`. The compression of Weave leaves event streams as they are, so each event arrives at once. `App::timeout` limits page functions, so it does not end a stream. Tests prove both over a real connection, with `base_path` and with `base_path_nested`.
+16. **There is no new API.** An app mounts a route that returns `axum::response::sse::Sse` with `App::merge`. The compression of Weave leaves event streams as they are, so each event arrives at once. `App::timeout` limits page functions, so it does not end a stream. Tests prove both over a real connection, with `base_path` and with `base_path_nested`.
 
 ## What an app must do
 

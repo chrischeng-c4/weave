@@ -47,7 +47,7 @@ const TOPICS: &[Topic] = &[
 - In an island: `let feed = event_source(\"/api/events\").on(\"message\", move |event| …);`. Import `weave::event_source`. It needs no `cfg`: on the server it opens nothing.\n\
 - `on(name, handler)` gets every event of that name, `message` for events without one. `event.data()`, `event.id()`, `event.json::<T>()`.\n\
 - `feed.state()` is a `ReadSignal<SourceState>`: `Connecting`, `Open`, `Closed`. The browser reconnects with `Last-Event-ID` after a broken connection. After an error status, 204 or another content type the state is `Closed`: call `reopen()`. A new connection of `reopen()` has no `Last-Event-ID`.\n\
-- The unmount of the island closes the connection. `close()` closes it earlier. `feed.clone()` is the same connection, for a handler or a button.\n\
+- The unmount of the island closes the connection. `close()` closes it earlier. A page in the back/forward cache closes it too, and opens a new one (no `Last-Event-ID`) when it comes back. `feed.clone()` is the same connection, for a handler or a button.\n\
 - A path with one leading `/` gets the base path.\n\
 - Server: a route that returns `axum::response::sse::Sse`, added with `App::merge`. It must check who asks. Send keep-alive comments and an `id`. With HTTP/1.1 a browser has about six connections to one host. A proxy that buffers holds the events back.\n\
 - Another origin needs `Csp::new().source(\"connect-src\", …)`.\n\

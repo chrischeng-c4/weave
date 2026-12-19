@@ -4,6 +4,11 @@
 //! connection. So a source stays until something ends the connection: `close`,
 //! a refusal of the server, or the cleanup of the scope.
 //!
+//! A browser keeps a page that the reader leaves, to show it again, and an
+//! `EventSource` of that page stays open. With HTTP/1.1 a few such pages use
+//! all connections to the host. So a source closes when its page is hidden to
+//! be kept, and connects again when the page is shown.
+//!
 //! A handler is user code and can do all of that while it runs. So no borrow
 //! of the link lasts over a call of a handler or a write of a signal, and the
 //! closures of a connection are freed in a later task.
@@ -14,7 +19,7 @@ use std::rc::Rc;
 use wasm_bindgen::JsCast;
 use wasm_bindgen::closure::Closure;
 use weave_reactive::{ReadSignal, WriteSignal};
-use web_sys::MessageEvent;
+use web_sys::{MessageEvent, PageTransitionEvent};
 
 use super::{SourceEvent, SourceState};
 
@@ -40,15 +45,42 @@ impl Connection {
 impl Drop for Connection {
     fn drop(&mut self) {
         self.source.close();
-        // One of these closures can be the one that is running.
-        let listeners = std::mem::take(&mut self.listeners);
-        let Some(window) = web_sys::window() else {
-            listeners.into_iter().for_each(Closure::forget);
-            return;
-        };
-        let later = Closure::once_into_js(move || drop(listeners));
-        let _ = window.set_timeout_with_callback(later.unchecked_ref());
+        free_later(std::mem::take(&mut self.listeners));
     }
+}
+
+/// The listeners of `pagehide` and `pageshow` on the window. They are there as
+/// long as the source wants a connection.
+struct Page {
+    window: web_sys::Window,
+    listeners: Vec<(&'static str, Listener)>,
+}
+
+impl Drop for Page {
+    fn drop(&mut self) {
+        let listeners = std::mem::take(&mut self.listeners);
+        for (name, listener) in &listeners {
+            let _ = self
+                .window
+                .remove_event_listener_with_callback(name, listener.as_ref().unchecked_ref());
+        }
+        free_later(
+            listeners
+                .into_iter()
+                .map(|(_, listener)| listener)
+                .collect(),
+        );
+    }
+}
+
+/// Frees closures in a later task: one of them can be the one that is running.
+fn free_later(listeners: Vec<Listener>) {
+    let Some(window) = web_sys::window() else {
+        listeners.into_iter().for_each(Closure::forget);
+        return;
+    };
+    let later = Closure::once_into_js(move || drop(listeners));
+    let _ = window.set_timeout_with_callback(later.unchecked_ref());
 }
 
 /// What all copies of one `EventSource` share.
@@ -58,6 +90,7 @@ pub(super) struct Link {
     set_state: WriteSignal<SourceState>,
     handlers: RefCell<Vec<(String, Handler)>>,
     connection: RefCell<Option<Connection>>,
+    page: RefCell<Option<Page>>,
     /// Goes up when a connection ends. A listener of an older one does nothing.
     generation: Cell<u64>,
     /// The scope is gone, and with it the signal of the state.
@@ -76,6 +109,7 @@ impl Link {
             set_state,
             handlers: RefCell::default(),
             connection: RefCell::default(),
+            page: RefCell::default(),
             generation: Cell::new(0),
             disposed: Cell::new(false),
         });
@@ -103,7 +137,55 @@ impl Link {
             self.listen(&mut connection, name, Rc::clone(handler));
         }
         *self.connection.borrow_mut() = Some(connection);
+        self.watch_page();
         true
+    }
+
+    fn watch_page(self: &Rc<Self>) {
+        let Some(window) = web_sys::window() else {
+            return;
+        };
+        if self.page.borrow().is_some() {
+            return;
+        }
+        let listeners = ["pagehide", "pageshow"].map(|name| {
+            let link = Rc::clone(self);
+            let listener = Listener::new(move |event: web_sys::Event| {
+                // Only a page that the browser keeps, or shows again.
+                let kept = event
+                    .dyn_ref::<PageTransitionEvent>()
+                    .is_some_and(PageTransitionEvent::persisted);
+                if kept && name == "pagehide" {
+                    link.pause();
+                } else if kept {
+                    link.resume();
+                }
+            });
+            let _ =
+                window.add_event_listener_with_callback(name, listener.as_ref().unchecked_ref());
+            (name, listener)
+        });
+        *self.page.borrow_mut() = Some(Page {
+            window,
+            listeners: listeners.into(),
+        });
+    }
+
+    /// The page is hidden. The source still wants a connection.
+    fn pause(&self) {
+        if !self.disposed.get() && self.connection.borrow().is_some() {
+            self.disconnect();
+            self.show(SourceState::Connecting);
+        }
+    }
+
+    /// The page is shown again.
+    fn resume(self: &Rc<Self>) {
+        let wanted = self.page.borrow().is_some() && self.connection.borrow().is_none();
+        if !self.disposed.get() && wanted && !self.connect() {
+            self.stop();
+            self.show(SourceState::Closed);
+        }
     }
 
     fn listen(self: &Rc<Self>, connection: &mut Connection, name: &str, handler: Handler) {
@@ -141,7 +223,7 @@ impl Link {
             _ => SourceState::Closed,
         };
         if state == SourceState::Closed {
-            self.disconnect();
+            self.stop();
         }
         self.show(state);
     }
@@ -160,6 +242,13 @@ impl Link {
         drop(old);
     }
 
+    /// Ends the connection, and wants no other one.
+    fn stop(&self) {
+        self.disconnect();
+        let page = self.page.borrow_mut().take();
+        drop(page);
+    }
+
     pub(super) fn on(self: &Rc<Self>, name: &str, handler: Handler) {
         if self.disposed.get() {
             return;
@@ -176,7 +265,7 @@ impl Link {
         if self.disposed.get() {
             return;
         }
-        self.disconnect();
+        self.stop();
         self.show(SourceState::Closed);
     }
 
@@ -188,6 +277,7 @@ impl Link {
         let state = if self.connect() {
             SourceState::Connecting
         } else {
+            self.stop();
             SourceState::Closed
         };
         self.show(state);
@@ -197,7 +287,7 @@ impl Link {
     /// source.
     pub(super) fn dispose(&self) {
         self.disposed.set(true);
-        self.disconnect();
+        self.stop();
         let handlers = std::mem::take(&mut *self.handlers.borrow_mut());
         drop(handlers);
     }
