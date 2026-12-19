@@ -36,7 +36,7 @@ const TOPICS: &[Topic] = &[
 - `App::merge(router)` adds your own axum routes. The compression applies to them.\n\
 - `<Head>…</Head>` in a page, a layout or a component puts its children into the `<head>` of the root layout. Import `weave::{Head, HeadProps}`. The page wins over a layout for `<title>`, `<meta name|property|http-equiv>`, `<base>` `<link rel=\"canonical\">` and `<link rel=\"alternate\">` with the same `hreflang`, `type` and `media`. `<html lang=\"de\"/>` inside `Head` sets the attributes of the `<html>` element.\n\
 - `src/islands/<name>.rs` has `#[island] pub fn Name(arg: T) -> View`. Only islands run in the browser.\n\
-- `<Suspense fallback=\"Loading\" content={load()} error=\"Failed\"/>` in a page or a layout streams a slow part. `load()` is an `async fn` that gives a view or a `Result` of one. Import `weave::{Suspense, SuspenseProps}`. The status, headers and `Head` come from the page function. In an island, in the fallback of another boundary, in `<head>`, in `title`, `textarea`, `script` or `style`, and between a table and its cells, a boundary writes only its fallback.\n\
+- `<Suspense fallback=\"Loading\" content={load()} error=\"Failed\"/>` in a page or a layout streams a slow part. `load()` is an `async fn` that gives a view or a `Result` of one. Import `weave::{Suspense, SuspenseProps}`. The status, headers and `Head` come from the page function. In an island, in the fallback of another boundary, in `<head>`, or in `title`, `textarea`, `script` or `style`, a boundary writes only its fallback. In `table`, `tbody`, `tr` or `select` the HTML parser moves a boundary out of the element, so put the boundary around the whole element.\n\
 - `App::timeout` counts for all boundaries from the start of the request. `App::streaming(false)` sends one document. A proxy that buffers responses blocks streaming.\n\
 - A late boundary runs in another task: move task-local values from the page function into the future.\n",
     ),
@@ -185,9 +185,9 @@ mod tests {
     #[test]
     fn app_topic_says_the_parser_moves_a_boundary_out_of_a_table() {
         assert!(render("app", "md").is_ok_and(|text| {
-            text.contains("the HTML parser moves a boundary out of `table`, `tbody`, `tr` or `select`")
-                && text.contains("around the whole element")
-                && !text.contains("between a table and its cells, a boundary writes only its fallback")
+            text.contains("In `table`, `tbody`, `tr` or `select` the HTML parser moves a boundary out of the element")
+                && text.contains("put the boundary around the whole element")
+                && !text.contains("between a table and its cells")
         }));
     }
 }
