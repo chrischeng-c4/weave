@@ -19,6 +19,17 @@ In production, start the server binary yourself. Set `WEAVE_PKG_DIR` and `WEAVE_
 
 The server reads the manifest of the package folder when it starts. After a new `weave build`, start the server again.
 
+## Sizes of the WebAssembly files
+
+A baseline for [ADR 0017](../adr/0017-hashed-browser-package.md), measured on 2026-12-19 with Rust 1.99.1 and `wasm-opt` version 133. Both columns of an app are `weave build --release` of the same commit, with `--wasm-opt off` and `--wasm-opt require`. gzip and Brotli are the bytes that the server of the app sends with its own compression.
+
+| File | Raw | gzip | Brotli |
+|---|---|---|---|
+| `todos`, not optimized | 192,531 | 54,773 | 52,235 |
+| `todos`, `wasm-opt -Oz` | 113,963 (-41%) | 45,656 (-17%) | 44,281 (-15%) |
+| `surface-showcase`, not optimized | 480,368 | 144,140 | 134,502 |
+| `surface-showcase`, `wasm-opt -Oz` | 326,825 (-32%) | 128,694 (-11%) | 121,290 (-10%) |
+
 ## Browser tests
 
 The tests that drive a browser are ignored by `cargo test`. Run them with a Chromium or a Google Chrome that is installed on the machine. One of them also needs `wasm-opt` of [binaryen](https://github.com/WebAssembly/binaryen) in `PATH`:
