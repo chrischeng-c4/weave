@@ -1,0 +1,49 @@
+== GET /
+200
+content-type: text/html; charset=utf-8
+x-content-type-options: nosniff
+referrer-policy: strict-origin-when-cross-origin
+x-frame-options: SAMEORIGIN
+vary: accept-encoding
+content-length: 378
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Hello, weave</title></head><body><nav><a href="/">Home</a> · <a href="/blog/first-post">Blog</a> · <a href="/counter">Counter</a></nav><main><h1>Hello, weave</h1><p>The server rendered this page. It has no JavaScript.</p></main></body></html>
+== GET /counter
+200
+content-type: text/html; charset=utf-8
+content-security-policy: default-src 'self'; script-src 'self' 'sha256-9QCfvvXy8BXWLDxoKUlwVzEC7DHzwLkxcV97RbhRK6g=' 'wasm-unsafe-eval'; style-src 'self'; style-src-attr 'unsafe-inline'; img-src 'self' data:; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'self'
+x-content-type-options: nosniff
+referrer-policy: strict-origin-when-cross-origin
+x-frame-options: SAMEORIGIN
+vary: accept-encoding
+content-length: 640
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Hello, weave</title></head><body><nav><a href="/">Home</a> · <a href="/blog/first-post">Blog</a> · <a href="/counter">Counter</a></nav><main><h1>Counter</h1><p>Only the button below runs in the browser.</p><weave-island style="display:contents" data-name="Counter" data-props="{&quot;initial&quot;:3}"><button id="counter">Count: <!--weave:t-->3</button></weave-island></main><script type="module">import init from "/_weave/hello.js";init({module_or_path:"/_weave/hello_bg.wasm"});</script></body></html>
+== GET /counter
+200
+content-type: text/html; charset=utf-8
+content-security-policy: default-src 'self'; script-src 'self' 'sha256-9QCfvvXy8BXWLDxoKUlwVzEC7DHzwLkxcV97RbhRK6g=' 'wasm-unsafe-eval'; style-src 'self' 'sha256-HRUlEah+WO24tCq6flniPOhslQ9xIYMWX2jPA0ZVOtI='; style-src-attr 'none'; img-src 'self' data:; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'self'
+x-content-type-options: nosniff
+referrer-policy: strict-origin-when-cross-origin
+x-frame-options: SAMEORIGIN
+vary: accept-encoding
+content-length: 660
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Hello, weave</title><style>weave-island{display:contents}</style></head><body><nav><a href="/">Home</a> · <a href="/blog/first-post">Blog</a> · <a href="/counter">Counter</a></nav><main><h1>Counter</h1><p>Only the button below runs in the browser.</p><weave-island data-name="Counter" data-props="{&quot;initial&quot;:3}"><button id="counter">Count: <!--weave:t-->3</button></weave-island></main><script type="module">import init from "/_weave/hello.js";init({module_or_path:"/_weave/hello_bg.wasm"});</script></body></html>
+== HEAD /counter
+200
+content-type: text/html; charset=utf-8
+content-security-policy: default-src 'self'; script-src 'self' 'sha256-9QCfvvXy8BXWLDxoKUlwVzEC7DHzwLkxcV97RbhRK6g=' 'wasm-unsafe-eval'; style-src 'self'; style-src-attr 'unsafe-inline'; img-src 'self' data:; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'self'
+x-content-type-options: nosniff
+referrer-policy: strict-origin-when-cross-origin
+x-frame-options: SAMEORIGIN
+vary: accept-encoding
+content-length: 640
+
+== GET /missing
+404
+content-type: text/html; charset=utf-8
+content-security-policy: default-src 'self'; script-src 'self'; style-src 'self'; style-src-attr 'unsafe-inline'; img-src 'self' data:; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'self'
+x-content-type-options: nosniff
+referrer-policy: strict-origin-when-cross-origin
+x-frame-options: SAMEORIGIN
+vary: accept-encoding
+content-length: 122
+<!DOCTYPE html><html><head><meta charset="utf-8"><title>Not found</title></head><body><h1>404 Not found</h1></body></html>
