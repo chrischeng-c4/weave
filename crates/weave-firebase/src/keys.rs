@@ -4,7 +4,8 @@ use std::sync::{Arc, RwLock};
 use std::time::{Duration, Instant};
 
 use jsonwebtoken::jwk::{Jwk, JwkSet};
-use tokio::sync::Mutex;
+use tokio::sync::{Mutex, OwnedMutexGuard};
+use tokio::task::JoinHandle;
 
 /// Where Google publishes the public keys of App Check.
 const APP_CHECK_URL: &str = "https://firebaseappcheck.googleapis.com/v1/jwks";
@@ -28,9 +29,14 @@ const MAX_MAX_AGE: Duration = FRESH;
 /// can be had.
 const AUTH_LIMIT: Duration = Duration::from_secs(24 * 60 * 60);
 
-/// The shortest time between two requests for the key set. An unknown `kid`
-/// in a token cannot make this server send a request for each token.
+/// The pause between two requests for the key set while a usable set is
+/// known, and the longest pause without one. An unknown `kid` in a token cannot
+/// make this server send a request for each token.
 const PAUSE: Duration = Duration::from_secs(60);
+
+/// The pause after the first failed request while no usable key set is known.
+/// Each further failure doubles it, up to [`PAUSE`].
+const FIRST_PAUSE: Duration = Duration::from_secs(1);
 
 /// How long one request for the key set can take.
 const TIMEOUT: Duration = Duration::from_secs(10);
@@ -47,8 +53,10 @@ struct State {
     fetched: Option<Instant>,
     /// How long the key set is fresh. `None` for the time of the source.
     fresh_for: Option<Duration>,
-    /// When the last request started.
+    /// When the last request started or, after its end, ended.
     tried: Option<Instant>,
+    /// The failed requests since the last one that succeeded.
+    failures: u32,
 }
 
 /// Where a key set comes from, and the rules for its times.
@@ -147,48 +155,76 @@ impl Keys {
 
     /// The key with this `kid`. `None` when no key matches or no key is
     /// known: the caller refuses the token.
+    ///
+    /// A known key is returned at once, also from an old set that is still
+    /// usable. An unknown one waits for the key server.
     pub(crate) async fn find(&self, kid: &str) -> Option<Jwk> {
         let Some(client) = &self.client else {
             return self.look(kid).0;
         };
         let (found, fresh) = self.look(kid);
-        if found.is_some() && fresh {
+        if found.is_some() {
+            // When a request runs already, it brings the new set.
+            if !fresh
+                && let Ok(guard) = Arc::clone(&self.fetching).try_lock_owned()
+                && self.start_request()
+            {
+                self.request(client, guard, kid);
+            }
             return found;
         }
-        // The key is not known, or the key set is old. Ask for the key set,
-        // one request at a time.
+        // Wait for the request that runs, or start one.
         let guard = Arc::clone(&self.fetching).lock_owned().await;
-        let (found, fresh) = self.look(kid);
-        if (found.is_some() && fresh) || !self.start_request() {
+        let (found, _) = self.look(kid);
+        if found.is_some() || !self.start_request() {
             return found;
         }
-        // A task of its own: the request finishes also when the caller of this
-        // function goes away. The others wait for it on the lock.
+        self.request(client, guard, kid).await.ok().flatten()
+    }
+
+    /// Asks for the key set in a task of its own: the request finishes also
+    /// when the caller goes away. `guard` is held until its end, and the others
+    /// wait for it on the lock. The result of the task is the key with this
+    /// `kid` in the new set.
+    fn request(
+        &self,
+        client: &reqwest::Client,
+        guard: OwnedMutexGuard<()>,
+        kid: &str,
+    ) -> JoinHandle<Option<Jwk>> {
         let request = client.get(&self.source.url);
         let state = Arc::clone(&self.state);
         let (name, uses_max_age) = (self.source.name, self.source.uses_max_age);
         let kid = kid.to_owned();
-        let task = tokio::spawn(async move {
+        tokio::spawn(async move {
             let _guard = guard;
-            match fetch(request).await {
+            let answer = fetch(request).await;
+            // The next pause starts now: a caller that waited for a failed
+            // request does not start another one.
+            let ended = Instant::now();
+            match answer {
                 Ok((set, max_age)) => {
                     let key = set.find(&kid).cloned();
                     if let Ok(mut state) = state.write() {
                         state.set = Some(set);
-                        state.fetched = Some(Instant::now());
+                        state.fetched = Some(ended);
                         state.fresh_for = max_age.filter(|_| uses_max_age);
+                        state.tried = Some(ended);
+                        state.failures = 0;
                     }
                     key
                 }
                 Err(error) => {
-                    // An old key is better than no service. Without a key the
-                    // token is refused.
+                    // The old set stays. Without a key the token is refused.
                     eprintln!("weave-firebase: the {name} keys did not load: {error}");
-                    found
+                    if let Ok(mut state) = state.write() {
+                        state.tried = Some(ended);
+                        state.failures = state.failures.saturating_add(1);
+                    }
+                    None
                 }
             }
-        });
-        task.await.ok().flatten()
+        })
     }
 
     /// The key with this `kid`, and whether the key set is fresh.
@@ -197,12 +233,18 @@ impl Keys {
             return (None, false);
         };
         let age = state.fetched.map(|at| at.elapsed());
-        // A fixed key set has no age.
-        let usable = age.is_none_or(|age| age < self.source.limit);
-        let set = state.set.as_ref().filter(|_| usable);
+        let set = self.usable(&state);
         let found = set.and_then(|set| set.find(kid)).cloned();
         let fresh_for = state.fresh_for.unwrap_or(self.source.fresh);
         (found, age.is_some_and(|age| age < fresh_for))
+    }
+
+    /// The key set, when it is not older than the limit of its source.
+    fn usable<'a>(&self, state: &'a State) -> Option<&'a JwkSet> {
+        // A fixed key set has no age.
+        let age = state.fetched.map(|at| at.elapsed());
+        let usable = age.is_none_or(|age| age < self.source.limit);
+        state.set.as_ref().filter(|_| usable)
     }
 
     /// Records the start of a request. `false` when the last request is too
@@ -211,7 +253,14 @@ impl Keys {
         let Ok(mut state) = self.state.write() else {
             return false;
         };
-        if state.tried.is_some_and(|at| at.elapsed() < PAUSE) {
+        let pause = if self.usable(&state).is_some() {
+            PAUSE
+        } else {
+            // 6 doublings are more than `PAUSE`.
+            let doublings = state.failures.saturating_sub(1).min(6);
+            (FIRST_PAUSE * (1 << doublings)).min(PAUSE)
+        };
+        if state.tried.is_some_and(|at| at.elapsed() < pause) {
             return false;
         }
         state.tried = Some(Instant::now());
