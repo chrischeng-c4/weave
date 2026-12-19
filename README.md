@@ -329,7 +329,7 @@ The reasons are in [ADR 0005](docs/adr/0005-security-headers.md).
 
 A page can answer a form post, keep state, read and write cookies, and sit behind your own middleware. None of it needs JavaScript.
 
-**A form action.** Put `pub async fn action(request: PageRequest)` beside `page` in a route file. The page and its action share one URL. A form with `method="post"` and no `action` attribute posts to the page that shows it.
+**A form action.** Put `pub async fn action(request: PageRequest)` beside `page` in a route file. The page and its action share one URL. A form with `method="post"` and no `action` attribute posts to the page that shows it. After a post to another route, the address is that route, with and without the [form script](#forms-and-data).
 
 ```rust
 pub async fn action(request: PageRequest) -> PageResult {
@@ -406,7 +406,7 @@ islands in the replaced region and mounts the new ones. An island outside
 that region keeps its state. If a response introduces the first island,
 Weave loads the browser package without resubmitting the form.
 
-**Sending, errors and focus.** While a post is on its way, the form has `aria-busy="true"` and the pressed button `aria-disabled="true"`. When the server cannot be reached, gives no answer within 60 seconds, or answers with another status than 2xx or 422, the typed text stays, the form gets `data-weave-error` (`network` or the status) and fires `weave:error`, and you can send it again. The body of such an answer is not shown, so style `form[data-weave-error]`, or the user sees no message. After an update, the focus goes to the first `aria-invalid="true"` field, else to the first field of the form, or to the heading of another page. A message needs only CSS:
+**Sending, errors and focus.** While a post is on its way, the form has `aria-busy="true"` and the pressed button `aria-disabled="true"`. When the server cannot be reached, gives no answer within 60 seconds, or answers with another status than 2xx or 422, the typed text stays, the form gets `data-weave-error` (`network` or the status) and fires `weave:error`, and you can send it again. The body of such an answer is not shown, so style `form[data-weave-error]`, or the user sees no message. After an update, the focus goes to the first `aria-invalid="true"` field, else to the first field of the form, or to the heading of another page. The address changes as it does without JavaScript: to the route that the form posted to, or to the one that a redirect led to. A message needs only CSS:
 
 ```css
 form .offline { display: none; }

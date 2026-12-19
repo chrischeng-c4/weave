@@ -31,7 +31,7 @@ Two gaps remained:
 7. **On by default, zero-JS fallback preserved.** `App::enhance_forms(true)` is the default. With JavaScript off, standard `<form method="post">` submits directly to the page `action` as before.
 8. **Emitted only when needed and CSP-hashed.** The server scans rendered HTML for an enhanceable `<form method="post">` (skipping `GET` forms, other encodings than urlencoded and `multipart/form-data`, and forms with `data-weave-reload`). Only when one is present does the server emit the small inline enhancement script, and `Csp` hashes it automatically like every other inline script.
 9. **In-place updates for 303 and 422.** When JavaScript is on, the script intercepts same-origin POST forms of the types `application/x-www-form-urlencoded` and `multipart/form-data` (amended 2026-12-19, [ADR 0016](0016-file-uploads.md); the `form…` attributes of the pressed button win), prevents concurrent double submits, and posts with `fetch(..., { credentials: "same-origin", redirect: "follow" })`.
-   - For an HTML response (including a followed 303 redirect or a 422 validation view), it parses the HTML with `DOMParser`, updates `document.title`, pushes the redirected URL with `history.pushState` when same-origin, and swaps `<main>` (or `<body>` children, stripping scripts) in place without a full page reload.
+   - For an HTML response (including a followed 303 redirect or a 422 validation view), it parses the HTML with `DOMParser`, updates `document.title`, updates the address (decision 15), and swaps `<main>` (or `<body>` children, stripping scripts) in place without a full page reload.
    - `popstate` reloads the page so Back/Forward stays consistent.
    - Islands follow the swap (amended 2026-12-18, [issue 38](https://github.com/chrischeng-c4/weave/issues/38)). The script fires `weave:before-swap` and `weave:after-swap`; the islands of the old region are unmounted and the ones of the new region are mounted. See [architecture](../architecture.md#islands-after-a-form-swap).
    - An answer can bring the first island to a page. The POST is already sent then, so a full navigation would post again or read a one-time flash twice. The script loads the browser package instead. For this, a page with an enhanced form in an app with islands has the hash of the loader and `'wasm-unsafe-eval'` in its `script-src`.
@@ -44,7 +44,11 @@ Two gaps remained:
 13. **Error state.** When the server cannot be reached, or the answer has another status, nothing is swapped, so the typed text stays. The script sets `data-weave-error` on the form (`network` or the status number) and fires `weave:error` on it. The event bubbles and has `detail.status` (0 for `network`). The attribute is removed when the next post starts. The script never posts again by itself. An app can show a message with CSS alone, so it needs no script and no change of its policy.
 
     A post that has no complete answer after 60 seconds is aborted with an `AbortController` and ends in the same state, with `network` (amended 2026-12-18, [issue 48](https://github.com/chrischeng-c4/weave/issues/48)). Without a limit, a connection that hangs blocks every enhanced form of the page. The limit is longer than two times `App::timeout` (30 s), because a followed redirect has a second server deadline. It has no setting.
-14. **Focus.** After a swap the focus goes to the first element of the new region with `aria-invalid="true"` or `autofocus`. Without one, unless a redirect led to another path, it goes to the first field of the form at the same position as the submitted one. Otherwise it goes to the `<h1>` of the new region, or to the region, which get `tabindex="-1"`. The focus does not move when the user moved it outside the replaced region, or when the form is outside it.
+14. **Focus.** After a swap the focus goes to the first element of the new region with `aria-invalid="true"` or `autofocus`. Without one, unless the path of the address changed (decision 15), it goes to the first field of the form at the same position as the submitted one. Otherwise it goes to the `<h1>` of the new region, or to the region, which get `tabindex="-1"`. The focus does not move when the user moved it outside the replaced region, or when the form is outside it.
+
+### The address (amended 2026-12-19, [issue 80](https://github.com/chrischeng-c4/weave/issues/80))
+
+15. **The address is the one that a browser without JavaScript shows.** For a swapped answer without a redirect, it is the address that the form posted to: the `action` of the form or the `formaction` of the pressed button, with its query and fragment, or the address of the page when that attribute is absent or empty. After a followed redirect, it is the address that the redirect led to, as before. The script adds a history entry with `history.pushState` only when the address changes, and it does this before `weave:before-swap`, so the islands and the new content see it. An answer that is not swapped does not change the address. This applies to 2xx and 422.
 
 ## Alternatives
 
@@ -54,6 +58,7 @@ Two gaps remained:
 
 ## Consequences
 
+- Back and forward load the address again with GET. A route that answers only POST, for example one of `App::merge`, then shows its GET answer (405), while a browser without JavaScript asks to send the form again. Redirect with 303 after such a post.
 - `#[server]` functions cannot be generic and cannot return streaming responses or set custom `Set-Cookie` headers directly (use a form `action` or an `App::merge` route when cookie mutation is required).
 - Swapping `<main>` replaces DOM nodes inside `<main>` on form submission. An island inside `<main>` starts again after a swap. Place an island outside `<main>` when its state must stay.
 - A `<main>` inside an island is not supported: the script would replace DOM that the island owns.

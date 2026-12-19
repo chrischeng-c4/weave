@@ -51,6 +51,7 @@ navigation links and the current form state must survive resizing.
 
 No code change is needed. Check these points, see [ADR 0016](../adr/0016-file-uploads.md).
 
+- **The address follows an enhanced post.** When a form or a button posts to another route and the answer has no redirect, the address is now that route, as without JavaScript. Up to v0.6.0 the old address stayed. A form without an `action` in that answer then posts to the new route. Back and forward load an address with GET, so redirect with 303 after a post to a route that has no GET. See [ADR 0011](../adr/0011-server-functions-and-progressive-forms.md), decision 15.
 - **Each action now takes `multipart/form-data`.** Up to v0.6.0 it answered 415. A route with its own answer for uploads in `App::merge` does not change.
 - **A multipart form is now enhanced.** The form script sends it with `fetch` and expects HTML, also when it posts to another route of your app, for example a route of `App::merge`. Put `data-weave-reload` on the form to keep the full page load.
 - **A download or another answer that is not HTML.** For an enhanced multipart form, the script then loads that address again with GET, so the answer to the post is lost. Put `data-weave-reload` on such a form.
