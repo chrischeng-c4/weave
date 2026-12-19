@@ -456,9 +456,12 @@ async fn under_a_prefix(router: Router, hub: &Hub) {
     state(&page, "Open").await;
     stream.send("data: here\n\n");
     log(&page, "message id= data=\"here\";").await;
-    page.expect(
+    let asked = page.requests();
+    page.ensure(
+        asked
+            .iter()
+            .any(|request| request.url.ends_with("/app/feed")),
         "the request below the prefix",
-        "performance.getEntriesByType('resource').some(e => e.name.endsWith('/app/feed'))",
     )
     .await;
     clean(&page, &[]).await;

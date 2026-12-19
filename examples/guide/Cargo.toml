@@ -18,13 +18,15 @@ required-features = ["ssr"]
 [features]
 default = ["ssr"]
 # The server build.
-ssr = ["weave/ssr", "dep:tokio"]
+ssr = ["weave/ssr", "dep:axum", "dep:futures-util", "dep:tokio"]
 # The browser build: `--no-default-features --features hydrate --lib`, target wasm32.
 hydrate = ["weave/hydrate"]
 
 [dependencies]
 weave = { workspace = true }
 tokio = { workspace = true, optional = true }
+axum = { workspace = true, optional = true }
+futures-util = { workspace = true, optional = true }
 
 # The canvas island draws through the DOM node of its hook. Browser only.
 [target.'cfg(target_arch = "wasm32")'.dependencies]

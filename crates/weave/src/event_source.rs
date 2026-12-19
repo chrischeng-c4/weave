@@ -1,5 +1,8 @@
 //! `event_source`: server-sent events in an island (ADR 0019).
 
+#[cfg(target_arch = "wasm32")]
+mod browser;
+
 use serde::de::DeserializeOwned;
 use weave_reactive::{ReadSignal, signal};
 
@@ -48,23 +51,62 @@ impl SourceEvent {
 
 /// A connection to an event stream. [`event_source`] makes it. A clone is the
 /// same connection.
+///
+/// The scope that runs [`event_source`] owns the connection: the unmount of the
+/// island closes it, and no handler runs after that. Made outside a scope, for
+/// example in an event listener, it stays until [`EventSource::close`].
 #[derive(Clone)]
 pub struct EventSource {
     state: ReadSignal<SourceState>,
+    #[cfg(target_arch = "wasm32")]
+    link: std::rc::Rc<browser::Link>,
 }
 
-/// Opens an event stream in the browser. On the server it opens nothing.
+/// Opens the event stream of `path` in the browser. On the server it opens
+/// nothing: the state stays [`SourceState::Connecting`] and no handler runs.
+///
+/// A path with one leading `/` gets the base path of the app, as a `#[server]`
+/// call does. Another URL stays as it is.
+///
+/// ```
+/// use weave::{event_source, signal};
+///
+/// let (lines, set_lines) = signal(Vec::<String>::new());
+/// let feed = event_source("/api/jobs/7/events").on("message", move |event| {
+///     set_lines.update(|lines| lines.push(event.data().to_owned()));
+/// });
+/// let state = feed.state();
+/// # let _ = (lines, state);
+/// ```
 pub fn event_source(path: &str) -> EventSource {
-    let _ = path;
-    let (state, _) = signal(SourceState::Connecting);
-    EventSource { state }
+    let (state, set_state) = signal(SourceState::Connecting);
+    #[cfg(target_arch = "wasm32")]
+    {
+        let link = browser::Link::new(crate::base_path::in_browser(path), state, set_state);
+        let owned = std::rc::Rc::clone(&link);
+        weave_reactive::on_cleanup(move || owned.dispose());
+        EventSource { state, link }
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        let _ = (path, set_state);
+        EventSource { state }
+    }
 }
 
 impl EventSource {
-    /// Calls `handler` for every event of this name. An event without a name
-    /// is `message`.
+    /// Calls `handler` for each event of this name from now on. An event
+    /// without a name is `message`.
+    ///
+    /// The handler can call [`EventSource::close`] and [`EventSource::reopen`],
+    /// and can cause the unmount of its own island. The signals of that island
+    /// are then gone: do not write them later in the same handler.
     #[allow(clippy::must_use_candidate, clippy::return_self_not_must_use)]
     pub fn on(self, name: &str, handler: impl FnMut(SourceEvent) + 'static) -> Self {
+        #[cfg(target_arch = "wasm32")]
+        self.link
+            .on(name, std::rc::Rc::new(std::cell::RefCell::new(handler)));
+        #[cfg(not(target_arch = "wasm32"))]
         let _ = (name, handler);
         self
     }
@@ -75,11 +117,21 @@ impl EventSource {
     }
 
     /// Ends the connection. A second call does nothing.
-    pub fn close(&self) {}
+    pub fn close(&self) {
+        #[cfg(target_arch = "wasm32")]
+        self.link.close();
+    }
 
-    /// Closes the connection, when there is one, and opens a new one. A new
-    /// connection does not send `Last-Event-ID`.
-    pub fn reopen(&self) {}
+    /// Closes the connection, when there is one, and opens a new one.
+    ///
+    /// A new connection does not send `Last-Event-ID`. To continue where the
+    /// old one ended, keep [`SourceEvent::id`] and put it in the URL of a new
+    /// source, or let the server send the current state first. After the
+    /// unmount this does nothing.
+    pub fn reopen(&self) {
+        #[cfg(target_arch = "wasm32")]
+        self.link.reopen();
+    }
 }
 
 #[cfg(all(test, not(target_arch = "wasm32")))]

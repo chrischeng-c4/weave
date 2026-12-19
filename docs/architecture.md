@@ -94,7 +94,7 @@ my-app/
   public/style.css                                                               → /style.css
 ```
 
-The examples are `examples/hello` (the smallest app), `examples/guide` (layouts in folders, a catch-all route, static files, the special pages and a component), `examples/todos` (progressive forms and `#[server]` functions), `examples/firebase` (`weave-firebase`), and `examples/surface-showcase` (`weave-surface` `html`/`ssr` track with `/feedback` zero-JS acceptance page, `/console`, all 40 MD3 families, live Density `0..-3` and M3 Expressive/Standard motion switchers, and Chromium E2E UX tests). The integration tests of `weave` send requests to `hello`, `guide`, and `todos`.
+The examples are `examples/hello` (the smallest app), `examples/guide` (layouts in folders, a catch-all route, static files, the special pages and a component), `examples/todos` (progressive forms and `#[server]` functions), `examples/firebase` (`weave-firebase`), `examples/events` (only the browser tests of `event_source`), and `examples/surface-showcase` (`weave-surface` `html`/`ssr` track with `/feedback` zero-JS acceptance page, `/console`, all 40 MD3 families, live Density `0..-3` and M3 Expressive/Standard motion switchers, and Chromium E2E UX tests). The integration tests of `weave` send requests to `hello`, `guide`, and `todos`.
 
 ## Build time
 

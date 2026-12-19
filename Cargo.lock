@@ -1416,6 +1416,8 @@ checksum = "36119f3a540b086b4e436bb2b588cf98a68863470e0e880f4d0842f112a3183a"
 name = "guide"
 version = "0.9.0"
 dependencies = [
+ "axum",
+ "futures-util",
  "tokio",
  "wasm-bindgen",
  "weave",

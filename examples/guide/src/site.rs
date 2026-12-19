@@ -17,7 +17,15 @@ pub fn site() -> Site {
         .sitemap(
             Sitemap::new()
                 .static_pages()
-                .exclude(&["/canvas", "/controls", "/fail", "/old", "/search", "/slow"])
+                .exclude(&[
+                    "/canvas",
+                    "/controls",
+                    "/fail",
+                    "/old",
+                    "/progress",
+                    "/search",
+                    "/slow",
+                ])
                 .entries(docs),
         )
         .robots(Robots::new().disallow("/search"))
