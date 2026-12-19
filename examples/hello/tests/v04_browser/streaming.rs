@@ -59,9 +59,12 @@ async fn clean(page: &Page) {
         &format!("no violation: {:?}", page.violations()),
     )
     .await;
+    // Chromium also logs the status 422 of an answer to a form.
+    let mut console = page.console();
+    console.retain(|line| !line.contains("status of 422"));
     page.ensure(
-        page.console().is_empty(),
-        &format!("no console message: {:?}", page.console()),
+        console.is_empty(),
+        &format!("no console message: {console:?}"),
     )
     .await;
 }
