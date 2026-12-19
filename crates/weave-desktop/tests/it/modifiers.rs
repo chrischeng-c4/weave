@@ -79,7 +79,12 @@ fn a_modifier_change_without_pointer_movement_updates_the_view() {
         shift: true,
         ..meta
     };
-    assert!(harness.runtime_mut().dispatch_modifiers(meta_shift).unwrap());
+    assert!(
+        harness
+            .runtime_mut()
+            .dispatch_modifiers(meta_shift)
+            .unwrap()
+    );
     harness.draw();
     assert_eq!(shown(harness.runtime()), "shift+meta");
 
