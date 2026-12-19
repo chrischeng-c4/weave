@@ -68,17 +68,13 @@ navigation links and the current form state must survive resizing.
 
 No code change is needed.
 
+- **`weave dev` no longer stops loading pages.** With HTTP/1.1, the seventh page that you opened one after the other did not load, because each page that the browser kept still held the connection of the reload script. The reload script now closes it and connects again when you go back ([ADR 0002](../adr/0002-dev-reload.md), decision 9). Production does not change. The hash of the reload script in the policy of `Csp` changes with it, and Weave writes it for you. A page that sets its own `content-security-policy` header in development must allow the new hash in `script-src`.
+
 New:
 
 - **`event_source` shows events of the server in an island** ([ADR 0019](../adr/0019-server-sent-events.md)). If your app has a function or a type of its own with the name `event_source`, `EventSource`, `SourceEvent` or `SourceState`, and also imports `weave::*`, your own item wins.
 - **A proxy that buffers responses holds the events back.** For nginx, set `proxy_buffering off` for the routes of event streams.
 - **A platform can end a long request.** The browser then connects again. Send an `id` with each event, so that the server can continue where it was.
-
-## Upgrading to the next release
-
-No code change is needed.
-
-- **`weave dev` no longer stops loading pages.** With HTTP/1.1, the seventh page that you opened one after the other did not load, because each page that the browser kept still held the connection of the reload script. The reload script now closes it and connects again when you go back ([ADR 0002](../adr/0002-dev-reload.md), decision 9). Production does not change. Its hash in the policy of `Csp` changes with it, and Weave writes it for you. A page that sets its own `content-security-policy` header in development must allow the new hash in `script-src`.
 
 ## Upgrading to v0.9.0
 
