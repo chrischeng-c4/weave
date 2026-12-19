@@ -30,6 +30,10 @@ fn record(log: WriteSignal<String>, what: &'static str) -> impl FnMut(SourceEven
     }
 }
 
+fn record_gone(log: WriteSignal<String>) -> impl FnMut(SourceEvent) + 'static {
+    record(log, "after-cleanup")
+}
+
 /// The part that owns the source. `show` builds it in a scope of its own.
 fn source(url: &str, log: WriteSignal<String>, set_shown: WriteSignal<bool>) -> View {
     let feed = event_source(url)
@@ -45,6 +49,7 @@ fn source(url: &str, log: WriteSignal<String>, set_shown: WriteSignal<bool>) -> 
     let close = feed.clone();
     let reopen = feed.clone();
     let add = feed.clone();
+    let gone = feed.clone();
     let feed = feed
         .on("close", {
             let mut record = record(log, "close");
@@ -68,6 +73,10 @@ fn source(url: &str, log: WriteSignal<String>, set_shown: WriteSignal<bool>) -> 
             move |event| {
                 set_shown.set(false);
                 record(event);
+                // The cleanup ran: these do nothing.
+                gone.close();
+                gone.reopen();
+                let _ = gone.clone().on("late", record_gone(log));
             }
         })
         .on("unmount", record(log, "after-unmount"))

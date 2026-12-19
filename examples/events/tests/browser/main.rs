@@ -485,6 +485,34 @@ async fn a_closed_source_stays_closed_when_the_page_comes_back() {
     clean(&page, &[]).await;
 }
 
+#[tokio::test]
+#[ignore = "needs Chromium"]
+async fn a_refused_source_stays_closed_when_the_page_comes_back() {
+    let hits = Arc::new(AtomicUsize::new(0));
+    let count = Arc::clone(&hits);
+    let routes = Router::new().route(
+        "/refused",
+        get(move || {
+            count.fetch_add(1, Ordering::SeqCst);
+            async { StatusCode::UNAUTHORIZED }
+        }),
+    );
+    let (_server, page) = open(app("/refused", routes).into_router(), "/lab").await;
+    state(&page, "Closed").await;
+    page.mark_window().await;
+    page.eval("location.assign('about:blank')").await;
+    page.wait_for("the other page", "location.href === 'about:blank'")
+        .await;
+    page.eval("history.back()").await;
+    page.wait_for("the kept page", "document.getElementById('state')")
+        .await;
+    page.ensure(page.window_is_marked().await, "the kept page")
+        .await;
+    state(&page, "Closed").await;
+    assert_eq!(hits.load(Ordering::SeqCst), 1);
+    clean(&page, &["Failed to load resource", "EventSource"]).await;
+}
+
 /// The server does not answer: the source stays `Connecting`, and the unmount
 /// ends the request.
 #[tokio::test]
