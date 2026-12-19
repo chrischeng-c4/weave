@@ -1,0 +1,770 @@
+//! Streaming SSR with `<Suspense>` (ADR 0018), over real TCP connections.
+//!
+//! A gate says when the content of a boundary is ready, so no test depends on
+//! how long a sleep takes.
+
+use std::io::Write as _;
+use std::net::SocketAddr;
+use std::sync::Arc;
+use std::time::Duration;
+
+use base64::Engine as _;
+use base64::engine::general_purpose::STANDARD;
+use hello::islands::swap::{SwapProbe, SwapProbeProps};
+use sha2::{Digest as _, Sha256};
+use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+use tokio::net::{TcpListener, TcpStream};
+use tokio::sync::watch;
+use weave::{App, Csp, Head, HeadProps, Security, Suspense, SuspenseProps, View, view};
+
+/// How long a test waits for something that must happen.
+const PATIENCE: Duration = Duration::from_secs(10);
+
+/// Holds the content of boundaries until the test opens it, and counts the
+/// futures that were started and the ones that were dropped.
+#[derive(Clone)]
+struct Gate {
+    open: Arc<watch::Sender<bool>>,
+    started: Arc<watch::Sender<usize>>,
+    dropped: Arc<watch::Sender<usize>>,
+}
+
+struct OnDrop(Arc<watch::Sender<usize>>);
+
+impl Drop for OnDrop {
+    fn drop(&mut self) {
+        self.0.send_modify(|count| *count += 1);
+    }
+}
+
+impl Gate {
+    fn new() -> Self {
+        Self {
+            open: Arc::new(watch::Sender::new(false)),
+            started: Arc::new(watch::Sender::new(0)),
+            dropped: Arc::new(watch::Sender::new(0)),
+        }
+    }
+
+    fn release(&self) {
+        self.open.send_replace(true);
+    }
+
+    /// The content: `<p id="{id}">done {id}</p>` when the gate is open.
+    fn content(&self, id: &'static str) -> impl Future<Output = View> + Send + 'static + use<> {
+        let gate = self.clone();
+        async move {
+            gate.wait().await;
+            view! { <p id=id>"done "{id}</p> }
+        }
+    }
+
+    async fn wait(&self) {
+        let _dropped = OnDrop(Arc::clone(&self.dropped));
+        self.started.send_modify(|count| *count += 1);
+        let mut open = self.open.subscribe();
+        open.wait_for(|open| *open).await.expect("the gate lives");
+    }
+
+    async fn wait_for_dropped(&self, count: usize) {
+        let mut dropped = self.dropped.subscribe();
+        tokio::time::timeout(PATIENCE, dropped.wait_for(|now| *now >= count))
+            .await
+            .expect("the futures are dropped")
+            .expect("the gate lives");
+    }
+}
+
+async fn start(app: App) -> SocketAddr {
+    let listener = TcpListener::bind("127.0.0.1:0").await.expect("a port");
+    let address = listener.local_addr().expect("an address");
+    let router = app.into_router();
+    tokio::spawn(async move { axum::serve(listener, router).await.expect("serves") });
+    address
+}
+
+/// One HTTP/1.1 exchange that is read piece by piece.
+struct Answer {
+    stream: TcpStream,
+    raw: Vec<u8>,
+}
+
+impl Answer {
+    async fn request(address: SocketAddr, head: &str) -> Self {
+        let mut stream = TcpStream::connect(address).await.expect("connects");
+        stream
+            .write_all(format!("{head}connection: close\r\n\r\n").as_bytes())
+            .await
+            .expect("sends");
+        Self {
+            stream,
+            raw: Vec::new(),
+        }
+    }
+
+    async fn get(address: SocketAddr, path: &str, encoding: &str) -> Self {
+        let accept = if encoding.is_empty() {
+            String::new()
+        } else {
+            format!("accept-encoding: {encoding}\r\n")
+        };
+        Self::request(
+            address,
+            &format!("GET {path} HTTP/1.1\r\nhost: test\r\n{accept}"),
+        )
+        .await
+    }
+
+    /// Reads once. `false` at the end of the connection.
+    async fn read(&mut self) -> bool {
+        let mut buffer = [0; 4096];
+        let count = tokio::time::timeout(PATIENCE, self.stream.read(&mut buffer))
+            .await
+            .unwrap_or_else(|_| panic!("no more bytes arrive; so far:\n{}", self.body()))
+            .expect("reads");
+        self.raw.extend_from_slice(&buffer[..count]);
+        count > 0
+    }
+
+    /// The status line and the headers, in lower case names, when they are here.
+    fn head(&self) -> Option<(String, usize)> {
+        let end = self.raw.windows(4).position(|w| w == b"\r\n\r\n")?;
+        Some((String::from_utf8_lossy(&self.raw[..end]).into_owned(), end + 4))
+    }
+
+    fn header(&self, name: &str) -> String {
+        let (head, _) = self.head().expect("the headers are here");
+        head.lines()
+            .filter_map(|line| line.split_once(": "))
+            .find(|(key, _)| key.eq_ignore_ascii_case(name))
+            .map_or_else(String::new, |(_, value)| value.to_owned())
+    }
+
+    /// The body that is here now, without chunks and without compression.
+    fn body(&self) -> String {
+        let Some((_, start)) = self.head() else {
+            return String::new();
+        };
+        let mut rest = &self.raw[start..];
+        let mut bytes = Vec::new();
+        if self.header("transfer-encoding") == "chunked" {
+            while let Some(line) = rest.windows(2).position(|w| w == b"\r\n") {
+                let size = std::str::from_utf8(&rest[..line]).expect("a chunk size");
+                let size = usize::from_str_radix(size, 16).expect("a hex size");
+                rest = &rest[line + 2..];
+                if size == 0 || rest.len() < size + 2 {
+                    bytes.extend_from_slice(&rest[..size.min(rest.len())]);
+                    break;
+                }
+                bytes.extend_from_slice(&rest[..size]);
+                rest = &rest[size + 2..];
+            }
+        } else {
+            bytes.extend_from_slice(rest);
+        }
+        let bytes = match self.header("content-encoding").as_str() {
+            "gzip" => {
+                let mut out = flate2::write::GzDecoder::new(Vec::new());
+                out.write_all(&bytes).expect("gzip");
+                out.flush().expect("gzip");
+                out.get_ref().clone()
+            }
+            "br" => {
+                let mut out = brotli::DecompressorWriter::new(Vec::new(), 4096);
+                out.write_all(&bytes).expect("brotli");
+                out.flush().expect("brotli");
+                out.get_ref().clone()
+            }
+            _ => bytes,
+        };
+        String::from_utf8_lossy(&bytes).into_owned()
+    }
+
+    /// Reads until the body holds `needle`.
+    async fn until(&mut self, needle: &str) -> String {
+        loop {
+            let body = self.body();
+            if body.contains(needle) {
+                return body;
+            }
+            assert!(self.read().await, "the end without {needle:?}:\n{body}");
+        }
+    }
+
+    /// The whole body.
+    async fn all(mut self) -> (Self, String) {
+        while self.read().await {}
+        let body = self.body();
+        (self, body)
+    }
+}
+
+async fn whole(app: App, path: &str) -> (Answer, String) {
+    Answer::get(start(app).await, path, "").await.all().await
+}
+
+fn document(body: View) -> View {
+    view! { <html><head><title>"T"</title></head><body>{body}</body></html> }
+}
+
+/// `/` with one boundary that waits for the gate, in the middle of the page.
+fn slow(gate: &Gate) -> App {
+    let gate = gate.clone();
+    App::new().route("/", move |_| {
+        let content = gate.content("late");
+        async move {
+            document(view! {
+                <h1>"Frame"</h1>
+                <Suspense fallback="Loading" content={content}/>
+                <footer>"After"</footer>
+            })
+        }
+    })
+}
+
+#[tokio::test]
+async fn the_frame_arrives_before_the_slow_part() {
+    for encoding in ["", "gzip", "br"] {
+        let gate = Gate::new();
+        let address = start(slow(&gate)).await;
+        let mut answer = Answer::get(address, "/", encoding).await;
+        let first = answer.until("<footer>After</footer>").await;
+        assert_eq!(answer.header("content-encoding"), encoding);
+        assert_eq!(answer.header("content-length"), "", "{encoding}");
+        assert!(first.contains("<h1>Frame</h1><weave-suspense style=\"display:contents\" data-weave-id=\""), "{first}");
+        assert!(first.contains(">Loading</weave-suspense>"), "{first}");
+        assert!(!first.contains("done late") && !first.contains("</body>"), "{first}");
+
+        gate.release();
+        let (_, whole) = answer.all().await;
+        let id = whole.split("data-weave-id=\"").nth(1).unwrap().split('"').next().unwrap();
+        assert!(
+            whole.contains(&format!("<weave-part hidden data-weave-id=\"{id}\"><p id=\"late\">done late</p></weave-part><script>")),
+            "{whole}"
+        );
+        assert!(whole.contains("<noscript><style>"), "{whole}");
+        assert!(whole.ends_with("</style></noscript></body></html>"), "{whole}");
+        assert_eq!(whole.matches("</body>").count(), 1, "{whole}");
+    }
+}
+
+#[tokio::test]
+async fn parts_arrive_in_the_order_in_which_they_finish() {
+    let (one, two) = (Gate::new(), Gate::new());
+    let gates = (one.clone(), two.clone());
+    let app = App::new().route("/", move |_| {
+        let (a, b) = (gates.0.content("one"), gates.1.content("two"));
+        async move {
+            document(view! {
+                <Suspense fallback="1" content={a}/>
+                <Suspense fallback="2" content={b}/>
+            })
+        }
+    });
+    let mut answer = Answer::get(start(app).await, "/", "").await;
+    answer.until(">2</weave-suspense>").await;
+    two.release();
+    let body = answer.until("done two").await;
+    assert!(!body.contains("done one"), "{body}");
+    one.release();
+    let (_, body) = answer.all().await;
+    assert!(body.find("done two") < body.find("done one"), "{body}");
+    // Each part has the same script.
+    let scripts: Vec<_> = scripts(&body);
+    assert_eq!(scripts.len(), 2);
+    assert_eq!(scripts[0], scripts[1]);
+}
+
+/// The text of each inline `<script>` of a body.
+fn scripts(body: &str) -> Vec<String> {
+    texts(body, "script")
+}
+
+fn texts(body: &str, tag: &str) -> Vec<String> {
+    body.split(&format!("<{tag}"))
+        .skip(1)
+        .filter_map(|rest| {
+            let rest = &rest[rest.find('>')? + 1..];
+            Some(rest[..rest.find(&format!("</{tag}>"))?].to_owned())
+        })
+        .collect()
+}
+
+fn hash(text: &str) -> String {
+    format!("'sha256-{}'", STANDARD.encode(Sha256::digest(text)))
+}
+
+fn directive<'a>(policy: &'a str, name: &str) -> &'a str {
+    policy
+        .split("; ")
+        .find(|part| part.split(' ').next() == Some(name))
+        .unwrap_or_default()
+}
+
+/// The answer is complete: one document with a length, and no script of a part.
+fn assert_one_document(answer: &Answer, body: &str) {
+    assert_eq!(answer.header("content-length"), body.len().to_string(), "{body}");
+    assert!(!body.contains("<weave-part") && !body.contains("data-weave-id"), "{body}");
+    assert!(!body.contains("<script") && !body.contains("<noscript"), "{body}");
+}
+
+#[tokio::test]
+async fn content_that_is_ready_at_once_is_one_document() {
+    let app = App::new()
+        .security(Security::new().csp(Csp::new()))
+        .route("/", |_| async {
+            document(view! {
+                <Suspense fallback="Loading" content={async { view! { <p>"now"</p> } }}/>
+                <Suspense fallback="Loading" content={async {}}/>
+            })
+        });
+    let (answer, body) = whole(app, "/").await;
+    assert!(body.contains(
+        "<weave-suspense style=\"display:contents\"><p>now</p></weave-suspense>\
+         <weave-suspense style=\"display:contents\"></weave-suspense>"
+    ), "{body}");
+    assert_one_document(&answer, &body);
+    let policy = answer.header("content-security-policy");
+    assert!(!policy.contains("sha256"), "{policy}");
+}
+
+#[tokio::test]
+async fn late_content_can_be_empty() {
+    let gate = Gate::new();
+    let held = gate.clone();
+    let app = App::new().route("/", move |_| {
+        let gate = held.clone();
+        async move {
+            document(view! { <Suspense fallback="Loading" content={async move { gate.wait().await }}/> })
+        }
+    });
+    let mut answer = Answer::get(start(app).await, "/", "").await;
+    answer.until("Loading").await;
+    gate.release();
+    let (_, body) = answer.all().await;
+    assert!(body.contains("\"></weave-part><script>"), "{body}");
+}
+
+#[tokio::test]
+async fn a_part_can_hold_boundaries() {
+    let (outer, inner) = (Gate::new(), Gate::new());
+    let gates = (outer.clone(), inner.clone());
+    let app = App::new().route("/", move |_| {
+        let (outer, inner) = (gates.0.clone(), gates.1.content("inner"));
+        async move {
+            document(view! {
+                <Suspense fallback="outer" content={async move {
+                    outer.wait().await;
+                    view! {
+                        <Suspense fallback="never" content={async { "ready inside" }}/>
+                        <Suspense fallback="inner waits" content={inner}/>
+                    }
+                }}/>
+            })
+        }
+    });
+    let mut answer = Answer::get(start(app).await, "/", "").await;
+    answer.until("outer").await;
+    outer.release();
+    let body = answer.until("inner waits").await;
+    assert!(body.contains("ready inside") && !body.contains("never"), "{body}");
+    inner.release();
+    let (_, body) = answer.all().await;
+    assert_eq!(body.matches("<weave-part ").count(), 2, "{body}");
+    assert!(body.find("inner waits") < body.find("done inner"), "{body}");
+}
+
+#[tokio::test]
+async fn many_boundaries_all_arrive() {
+    let gate = Gate::new();
+    let held = gate.clone();
+    let app = App::new().route("/", move |_| {
+        let gate = held.clone();
+        async move {
+            let list: Vec<View> = (0..100)
+                .map(|n| {
+                    let gate = gate.clone();
+                    view! {
+                        <Suspense fallback="-" content={async move {
+                            gate.wait().await;
+                            format!("item {n};")
+                        }}/>
+                    }
+                })
+                .collect();
+            document(view! { <div>{list}</div> })
+        }
+    });
+    let mut answer = Answer::get(start(app).await, "/", "br").await;
+    answer.until("</div>").await;
+    gate.release();
+    let (_, body) = answer.all().await;
+    for n in 0..100 {
+        assert!(body.contains(&format!("item {n};")), "{n}");
+    }
+}
+
+/// Waits one poll, so the content arrives as a part.
+async fn later<T>(value: T) -> T {
+    tokio::task::yield_now().await;
+    value
+}
+
+async fn fails() -> Result<View, String> {
+    later(Err("secret-reason".to_owned())).await
+}
+
+async fn panics() -> View {
+    later(()).await;
+    panic!("secret-panic")
+}
+
+async fn never() -> View {
+    std::future::pending().await
+}
+
+#[tokio::test]
+async fn a_failed_boundary_shows_its_error_and_keeps_the_reason_private() {
+    let app = App::new()
+        .timeout(Duration::from_millis(300))
+        .route("/", |_| async {
+            document(view! {
+                <Suspense fallback="a" content={fails()} error="broke"/>
+                <Suspense fallback="b" content={panics()} error={view! { <em>"panicked"</em> }}/>
+                <Suspense fallback="c" content={never()}/>
+                <Suspense fallback="d" content={async { Err::<View, _>("secret-early") }}/>
+                <Suspense fallback="e" content={later("fine")}/>
+            })
+        });
+    let (answer, body) = whole(app, "/").await;
+    assert!(answer.head().unwrap().0.starts_with("HTTP/1.1 200"));
+    assert!(body.contains(">broke</weave-part>"), "{body}");
+    assert!(body.contains("<em>panicked</em></weave-part>"), "{body}");
+    assert!(body.contains(">fine</weave-part>"), "{body}");
+    assert_eq!(body.matches("This part could not be loaded.").count(), 2, "{body}");
+    assert!(!body.contains("secret"), "{body}");
+    assert!(body.ends_with("</body></html>"), "{body}");
+}
+
+#[tokio::test]
+async fn without_a_time_limit_a_boundary_waits() {
+    let gate = Gate::new();
+    let address = start(slow(&gate).timeout(None)).await;
+    let mut answer = Answer::get(address, "/", "").await;
+    answer.until("Loading").await;
+    gate.release();
+    let (_, body) = answer.all().await;
+    assert!(body.contains("done late"), "{body}");
+}
+
+#[tokio::test]
+async fn without_streaming_the_answer_is_one_document() {
+    let gate = Gate::new();
+    let address = start(slow(&gate).streaming(false)).await;
+    let answer = Answer::get(address, "/", "").await;
+    let mut started = gate.started.subscribe();
+    started.wait_for(|count| *count == 1).await.unwrap();
+    gate.release();
+    let (answer, body) = answer.all().await;
+    assert!(body.contains("<weave-suspense style=\"display:contents\"><p id=\"late\">done late</p></weave-suspense><footer>"), "{body}");
+    assert_one_document(&answer, &body);
+}
+
+#[tokio::test]
+async fn a_head_request_and_a_client_that_leaves_stop_the_work() {
+    for streaming in [true, false] {
+        let gate = Gate::new();
+        let address = start(slow(&gate).timeout(None).streaming(streaming)).await;
+        let answer = Answer::request(address, "HEAD / HTTP/1.1\r\nhost: test\r\n").await;
+        let (answer, body) = answer.all().await;
+        assert!(answer.head().unwrap().0.starts_with("HTTP/1.1 200"));
+        assert_eq!(body, "");
+        assert_eq!(answer.header("content-length"), "");
+        gate.wait_for_dropped(1).await;
+    }
+    for encoding in ["", "gzip"] {
+        let gate = Gate::new();
+        let address = start(slow(&gate).timeout(None)).await;
+        let mut answer = Answer::get(address, "/", encoding).await;
+        answer.until("Loading").await;
+        drop(answer);
+        gate.wait_for_dropped(1).await;
+    }
+}
+
+fn layout_with_boundary(page: View) -> View {
+    document(view! {
+        <nav><Suspense fallback="menu…" content={later("menu ready")}/></nav>
+        <main>{page}</main>
+    })
+}
+
+#[tokio::test]
+async fn layouts_and_the_special_pages_have_boundaries() {
+    fn app() -> App {
+        App::new()
+            .layout(layout_with_boundary)
+            .route("/", |_| async { view! { <p>"page"</p> } })
+            .route("/fail", |_| async { weave::PageResult::Error("x".to_owned()) })
+            .not_found(|_| async { view! { <Suspense fallback="…" content={later("lost and found")}/> } })
+            .error(|_| async { view! { <Suspense fallback="…" content={later("sorry")}/> } })
+    }
+    for (path, status, parts) in [
+        ("/", "200", &["menu ready"][..]),
+        ("/nope", "404", &["menu ready", "lost and found"]),
+        ("/fail", "500", &["menu ready", "sorry"]),
+    ] {
+        let (answer, body) = whole(app(), path).await;
+        assert!(answer.head().unwrap().0.starts_with(&format!("HTTP/1.1 {status}")));
+        assert_eq!(body.matches("<weave-part ").count(), parts.len(), "{body}");
+        for part in parts {
+            assert!(body.contains(&format!(">{part}</weave-part>")), "{body}");
+        }
+    }
+}
+
+#[tokio::test]
+async fn documents_without_a_body_and_text_like_a_body_end() {
+    let app = App::new().route("/bare", |_| async {
+        view! { <p><Suspense fallback="…" content={later("bare part")}/></p> }
+    });
+    let (_, body) = whole(app, "/bare").await;
+    assert!(body.starts_with("<!DOCTYPE html><p><weave-suspense"), "{body}");
+    assert!(body.find("</p>") < body.find("<weave-part "), "{body}");
+    assert!(body.ends_with("</noscript>"), "{body}");
+
+    let app = App::new().route("/text", |_| async {
+        document(view! {
+            <p title="</body>">"</body>"</p>
+            <Suspense fallback="</body>" content={later("</body></html>")}/>
+            <script type="application/json">"</body>"</script>
+        })
+    });
+    let (_, body) = whole(app, "/text").await;
+    assert!(body.find("<\\/body></script>") < body.find("<weave-part "), "{body}");
+    assert!(body.contains(">&lt;/body&gt;&lt;/html&gt;</weave-part>"), "{body}");
+    assert_eq!(body.matches("</html>").count(), 1, "{body}");
+}
+
+#[tokio::test]
+async fn a_head_inside_a_boundary_is_not_written() {
+    let app = App::new().route("/", |_| async {
+        document(view! {
+            <Head><meta name="from" content="page"/></Head>
+            <Suspense fallback="…" content={async {
+                view! { <Head><title>"early"</title></Head><p>"a"</p> }
+            }}/>
+            <Suspense fallback="…" content={later(view! { <Head><title>"late"</title></Head><p>"b"</p> })}/>
+            <Suspense fallback="…" content={fails()} error={view! { <Head><title>"error"</title></Head> }}/>
+        })
+    });
+    let (_, body) = whole(app, "/").await;
+    assert!(body.contains("<head><title>T</title><meta name=\"from\" content=\"page\"></head>"), "{body}");
+    for title in ["early", "late", "error"] {
+        assert!(!body.contains(&format!("<title>{title}")), "{body}");
+    }
+    assert!(body.contains("<p>a</p>") && body.contains("<p>b</p>"), "{body}");
+}
+
+#[tokio::test]
+async fn some_places_hold_no_boundary() {
+    let gate = Gate::new();
+    let held = gate.clone();
+    let app = App::new().route("/", move |_| {
+        let gate = held.clone();
+        async move {
+            let (a, b, c) = (gate.content("a"), gate.content("b"), gate.content("c"));
+            view! {
+                <html>
+                    <head><Suspense fallback={view! { <meta name="x"/> }} content={a}/></head>
+                    <body>
+                        <textarea><Suspense fallback="typed" content={b}/></textarea>
+                        <Suspense fallback={view! { <Suspense fallback="in fallback" content={c}/> }} content={later("x")}/>
+                    </body>
+                </html>
+            }
+        }
+    });
+    let (_, body) = whole(app, "/").await;
+    assert!(body.contains("<head><meta name=\"x\"></head>"), "{body}");
+    assert!(body.contains("<textarea>typed</textarea>"), "{body}");
+    assert!(body.contains(">in fallback</weave-suspense>"), "{body}");
+    assert_eq!(*gate.started.borrow(), 0);
+}
+
+#[tokio::test]
+async fn each_answer_has_its_own_ids() {
+    let gate = Gate::new();
+    gate.release();
+    let app = || {
+        App::new().route("/", |_| async {
+            document(view! { <Suspense fallback="…" content={later("x")}/> })
+        })
+    };
+    let address = start(app()).await;
+    let id = |body: String| body.split("data-weave-id=\"").nth(1).unwrap().split('"').next().unwrap().to_owned();
+    let (_, one) = Answer::get(address, "/", "").await.all().await;
+    let (_, two) = Answer::get(address, "/", "").await.all().await;
+    assert_ne!(id(one), id(two));
+}
+
+#[tokio::test]
+async fn the_policy_allows_what_a_streamed_page_runs() {
+    for strict in [false, true] {
+        let csp = if strict {
+            Csp::new().strict_style_attributes()
+        } else {
+            Csp::new()
+        };
+        let gate = Gate::new();
+        gate.release();
+        let app = slow(&Gate::new())
+            .security(Security::new().csp(csp))
+            .route("/go", |_| async {
+                document(view! { <Suspense fallback="…" content={later("x")}/> })
+            });
+        let (answer, body) = whole(app, "/go").await;
+        let policy = answer.header("content-security-policy");
+        for script in scripts(&body) {
+            assert!(directive(&policy, "script-src").contains(&hash(&script)), "{policy}");
+        }
+        let styles = texts(&body, "style");
+        assert_eq!(styles.len(), if strict { 2 } else { 1 }, "{body}");
+        for style in styles {
+            assert!(directive(&policy, "style-src").contains(&hash(&style)), "{policy}");
+        }
+        assert!(!directive(&policy, "script-src").contains("unsafe"), "{policy}");
+        if strict {
+            assert!(body.contains("<style>weave-suspense{display:contents}</style></head>"), "{body}");
+            assert!(body.contains("<weave-suspense data-weave-id="), "{body}");
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_page_with_its_own_policy_gets_no_other() {
+    let app = App::new()
+        .security(Security::new().csp(Csp::new()))
+        .route("/", |_| async {
+            weave::PageResult::from(document(view! {
+                <Suspense fallback="…" content={later("x")}/>
+            }))
+            .header("content-security-policy", "default-src 'none'")
+        });
+    let (answer, body) = whole(app, "/").await;
+    assert_eq!(answer.header("content-security-policy"), "default-src 'none'");
+    assert!(body.contains("<weave-part "), "{body}");
+}
+
+fn island_app() -> App {
+    App::new()
+        .package("hello")
+        .with_islands()
+        .security(Security::new().csp(Csp::new()))
+        .base_path("/team")
+}
+
+fn loader() -> &'static str {
+    "import init from \"/team/_weave/hello.js\";init({module_or_path:\"/team/_weave/hello_bg.wasm\"});"
+}
+
+#[tokio::test]
+async fn an_island_in_the_first_part_gets_an_async_loader() {
+    let app = island_app().route("/", |_| async {
+        document(view! {
+            <SwapProbe/>
+            <Suspense fallback="…" content={later(view! { <SwapProbe/> })}/>
+        })
+    });
+    let (answer, body) = whole(app, "/").await;
+    let tag = format!("<script type=\"module\" async>{}</script>", loader());
+    assert!(body.contains(&tag), "{body}");
+    assert!(body.find(&tag) < body.find("<weave-part "), "{body}");
+    assert_eq!(body.matches("import init").count(), 1, "{body}");
+    assert!(!body.contains("data-weave-loader"), "{body}");
+    let policy = answer.header("content-security-policy");
+    assert!(policy.contains(&hash(loader())) && policy.contains("'wasm-unsafe-eval'"), "{policy}");
+}
+
+#[tokio::test]
+async fn a_late_part_brings_the_loader_of_the_first_island() {
+    let app = island_app().route("/", |_| async {
+        document(view! { <Suspense fallback="…" content={later(view! { <SwapProbe/> })}/> })
+    });
+    let (answer, body) = whole(app, "/").await;
+    assert!(!body.contains("<script type=\"module\""), "{body}");
+    let escaped = loader().replace('"', "&quot;");
+    assert!(body.contains(&format!("data-weave-loader=\"{escaped}\"")), "{body}");
+    let policy = answer.header("content-security-policy");
+    assert!(policy.contains(&hash(loader())) && policy.contains("'wasm-unsafe-eval'"), "{policy}");
+}
+
+#[tokio::test]
+async fn an_app_without_islands_sends_no_loader() {
+    let app = App::new()
+        .security(Security::new().csp(Csp::new()))
+        .route("/", |_| async {
+            document(view! { <Suspense fallback="…" content={later("x")}/> })
+        });
+    let (answer, body) = whole(app, "/").await;
+    assert!(!body.contains("import init"), "{body}");
+    assert!(!answer.header("content-security-policy").contains("wasm"));
+}
+
+#[tokio::test]
+async fn a_page_that_streams_has_the_form_script_unless_it_is_off() {
+    for enhance in [true, false] {
+        let app = App::new().enhance_forms(enhance).route("/", |_| async {
+            document(view! {
+                <Suspense fallback="…" content={later(view! { <form method="post"></form> })}/>
+            })
+        });
+        let (_, body) = whole(app, "/").await;
+        let shell = &body[..body.find("<weave-part ").unwrap()];
+        assert_eq!(shell.contains("__weaveForms"), enhance, "{body}");
+    }
+}
+
+#[tokio::test]
+async fn an_answer_to_a_post_streams_too() {
+    let app = App::new()
+        .route("/", |_| async { View::Empty })
+        .action("/", |_| async {
+            weave::PageResult::from(document(view! {
+                <Suspense fallback="…" content={later("checked")}/>
+            }))
+            .status(422)
+        });
+    let request = "POST / HTTP/1.1\r\nhost: test\r\n\
+                   content-type: application/x-www-form-urlencoded\r\ncontent-length: 0\r\n";
+    let (answer, body) = Answer::request(start(app).await, request).await.all().await;
+    assert!(answer.head().unwrap().0.starts_with("HTTP/1.1 422"));
+    assert_eq!(answer.header("cache-control"), "no-store");
+    assert!(body.contains(">checked</weave-part>"), "{body}");
+}
+
+#[tokio::test]
+async fn an_inline_script_of_a_late_part_is_not_in_the_policy() {
+    let app = App::new()
+        .security(Security::new().csp(Csp::new()))
+        .route("/", |_| async {
+            document(view! {
+                <Suspense fallback="…" content={later(view! { <script>"late()"</script> })}/>
+            })
+        });
+    let (answer, body) = whole(app, "/").await;
+    assert!(body.contains("<script>late()</script>"), "{body}");
+    assert!(!answer.header("content-security-policy").contains(&hash("late()")));
+}
+
+#[test]
+fn render_writes_the_fallback_and_ready_content_without_a_server() {
+    let html = weave::render(view! {
+        <div><Suspense fallback="Loading" content={async { "unused" }}/></div>
+    })
+    .html;
+    assert_eq!(
+        html,
+        "<div><weave-suspense style=\"display:contents\">Loading</weave-suspense></div>"
+    );
+}

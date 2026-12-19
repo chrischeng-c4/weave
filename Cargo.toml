@@ -77,6 +77,8 @@ clap = { version = "4", features = ["derive"] }
 notify = "9"
 
 # Tests.
+brotli = "9"
+flate2 = "1"
 rsa = "0.10"
 tokio-tungstenite = "0.30"
 trybuild = "1"

@@ -60,10 +60,13 @@ web-sys = { workspace = true, features = [
 ] }
 
 [dev-dependencies]
+# Only to read a compressed stream part by part in the tests. Both are locked already.
+brotli = { workspace = true }
+flate2 = { workspace = true }
 guide = { path = "../../examples/guide" }
 hello = { path = "../../examples/hello" }
 http-body-util = { workspace = true }
-tokio = { workspace = true }
+tokio = { workspace = true, features = ["io-util", "sync"] }
 todos = { path = "../../examples/todos" }
 tower = { workspace = true }
 trybuild = { workspace = true }
