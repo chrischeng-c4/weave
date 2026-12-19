@@ -192,3 +192,27 @@ fn clean(pkg: &Path, package: &str, keep: &[Option<&String>]) -> Result<()> {
     }
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use std::fs;
+
+    use super::hash;
+
+    /// The same bytes under another path are another package.
+    #[test]
+    fn the_hash_has_the_paths_of_the_files() {
+        let base = std::env::temp_dir().join(format!("weave-hash-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+        let of = |case: &str, file: &str| {
+            let dir = base.join(case);
+            fs::create_dir_all(dir.join("snippets")).unwrap();
+            fs::write(dir.join(file), "same").unwrap();
+            hash(&dir).unwrap()
+        };
+        assert_eq!(of("one", "a.js"), of("again", "a.js"));
+        assert_ne!(of("one", "a.js"), of("name", "b.js"));
+        assert_ne!(of("one", "a.js"), of("folder", "snippets/a.js"));
+        fs::remove_dir_all(&base).unwrap();
+    }
+}

@@ -2,9 +2,10 @@
 #![cfg(unix)]
 
 use std::fs;
+use std::io::{BufRead as _, BufReader};
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Stdio};
 
 struct Demo(PathBuf);
 
@@ -274,6 +275,7 @@ impl Demo {
         let mut names: Vec<_> = fs::read_dir(self.pkg())
             .unwrap()
             .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+            .filter(|name| name != ".weave-lock")
             .collect();
         names.sort();
         names
@@ -442,7 +444,8 @@ fn wasm_opt_makes_the_release_file_with_the_named_features() {
 
 #[test]
 fn a_missing_or_failing_wasm_opt_is_an_error_only_when_it_is_required() {
-    // Not there, fails after it wrote a part, or succeeds without a file.
+    // Not there, fails after it wrote a part, or succeeds without a file or
+    // with a file that is not WebAssembly.
     let cases = [
         ("none", None),
         (
@@ -450,6 +453,10 @@ fn a_missing_or_failing_wasm_opt_is_an_error_only_when_it_is_required() {
             Some("#!/bin/sh\nfor out; do :; done\necho part > \"$out\"\nexit 1\n"),
         ),
         ("silent", Some("#!/bin/sh\nexit 0\n")),
+        (
+            "garbage",
+            Some("#!/bin/sh\nfor out; do :; done\necho nonsense > \"$out\"\n"),
+        ),
     ];
     for (case, script) in cases {
         let demo = Demo::release(case);
@@ -477,4 +484,81 @@ fn require_needs_a_release_build_and_dev_has_no_wasm_opt_flag() {
     assert!(!ok && error.contains("--release"), "{error}");
     let (ok, error) = demo.run(&["dev", "--no-watch", "--wasm-opt", "off"]);
     assert!(!ok && error.contains("--wasm-opt"), "{error}");
+}
+
+/// Every file and folder below `dir` with its content, sorted.
+fn snapshot(dir: &Path) -> Vec<(PathBuf, Vec<u8>)> {
+    let mut found = Vec::new();
+    for entry in fs::read_dir(dir).unwrap() {
+        let path = entry.unwrap().path();
+        if path.file_name().is_some_and(|name| name == ".weave-lock") {
+            continue;
+        }
+        if path.is_dir() {
+            found.extend(snapshot(&path));
+            found.push((path, Vec::new()));
+        } else {
+            let content = fs::read(&path).unwrap();
+            found.push((path, content));
+        }
+    }
+    found.sort();
+    found
+}
+
+#[test]
+fn a_build_waits_while_another_one_holds_the_package_folder() {
+    for (case, args) in [
+        ("lock-build", &["build", "--release"][..]),
+        ("lock-dev", &["dev", "--no-watch"][..]),
+    ] {
+        let demo = Demo::release(case);
+        demo.wasm_opt(WASM_OPT);
+        executable(&demo.server(), "#!/bin/sh\nexit 0\n");
+        demo.build(&[]);
+        // What another build has at this time.
+        fs::create_dir(demo.pkg().join(".staging-1")).unwrap();
+        fs::write(demo.pkg().join(".staging-1/demo_page.js"), "half").unwrap();
+        fs::write(demo.pkg().join("demo_page.js"), "plain").unwrap();
+        let other = fs::File::options()
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(demo.pkg().join(".weave-lock"))
+            .unwrap();
+        other.lock().unwrap();
+        let before = snapshot(&demo.pkg());
+        fs::write(demo.0.join("marker"), "two").unwrap();
+
+        let mut child = demo
+            .command()
+            .env("PATH", demo.0.join("bin"))
+            .args(args)
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut lines = BufReader::new(child.stderr.take().unwrap()).lines();
+        let waits = lines
+            .by_ref()
+            .map(Result::unwrap)
+            .any(|line| line.contains("waiting for another build"));
+        assert!(waits, "{case}: it ended without waiting");
+        assert!(child.try_wait().unwrap().is_none(), "{case}");
+        assert_eq!(snapshot(&demo.pkg()), before, "{case}");
+
+        other.unlock().unwrap();
+        let rest: Vec<_> = lines.map(Result::unwrap).collect();
+        assert!(child.wait().unwrap().success(), "{case}: {rest:?}");
+        assert!(!demo.pkg().join(".staging-1").exists() || case == "lock-dev");
+    }
+}
+
+#[test]
+fn a_lock_file_that_a_stopped_build_left_blocks_nothing() {
+    let demo = Demo::release("stale-lock");
+    fs::create_dir_all(demo.pkg()).unwrap();
+    fs::write(demo.pkg().join(".weave-lock"), "1234").unwrap();
+    let error = demo.build(&[]);
+    assert!(!error.contains("waiting"), "{error}");
+    assert!(demo.pkg().join("weave-manifest.json").is_file());
 }
