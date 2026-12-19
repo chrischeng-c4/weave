@@ -102,16 +102,17 @@ impl Keys {
     }
 
     fn from_source(source: Source) -> Self {
-        let client = reqwest::Client::builder()
-            .timeout(TIMEOUT)
-            .build()
-            .unwrap_or_default();
         Self {
-            client: Some(client),
+            client: client(reqwest::Client::builder().timeout(TIMEOUT)),
             source,
             state: Arc::default(),
             fetching: Arc::default(),
         }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn url(&self) -> &str {
+        &self.source.url
     }
 
     /// A fixed key set. It never uses the network.
@@ -207,6 +208,11 @@ impl Keys {
     }
 }
 
+/// The HTTP client for the keys.
+fn client(builder: reqwest::ClientBuilder) -> Option<reqwest::Client> {
+    Some(builder.build().unwrap_or_default())
+}
+
 /// The key set, and the `max-age` of the answer within its limits.
 async fn fetch(
     request: reqwest::RequestBuilder,
@@ -238,6 +244,7 @@ mod tests {
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     use axum::Router;
+    use axum::body::Body;
     use axum::http::StatusCode;
     use axum::routing::get;
     use tokio::net::TcpListener;
@@ -477,5 +484,98 @@ mod tests {
         assert!(gone.is_err());
         assert!(keys.find("k1").await.is_some());
         assert_eq!(hits.load(Ordering::SeqCst), 1);
+    }
+
+    /// Serves `router` on a local port. The result is its address.
+    async fn serve(router: Router) -> String {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = format!("http://{}", listener.local_addr().unwrap());
+        tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+        address
+    }
+
+    #[tokio::test]
+    async fn a_key_that_google_removes_is_gone_after_the_next_request() {
+        let hits = Arc::new(AtomicUsize::new(0));
+        let router = Router::new().route(
+            "/jwks",
+            get(move || {
+                let kid = if hits.fetch_add(1, Ordering::SeqCst) == 0 {
+                    "k1"
+                } else {
+                    "k2"
+                };
+                let body =
+                    format!(r#"{{"keys":[{{"kty":"RSA","kid":"{kid}","n":"AQAB","e":"AQAB"}}]}}"#);
+                async move { ([("cache-control", "max-age=600")], body) }
+            }),
+        );
+        let keys = Keys::firebase_auth_at(format!("{}/jwks", serve(router).await));
+        assert!(keys.find("k1").await.is_some());
+        age(&keys, 601);
+        assert!(keys.find("k1").await.is_none());
+        assert!(keys.find("k2").await.is_some());
+    }
+
+    #[tokio::test]
+    async fn a_redirect_is_not_followed() {
+        let router = Router::new()
+            .route(
+                "/jwks",
+                get(|| async { (StatusCode::FOUND, [("location", "/other")]) }),
+            )
+            .route(
+                "/other",
+                get(|| async { r#"{"keys":[{"kty":"RSA","kid":"k1","n":"AQAB","e":"AQAB"}]}"# }),
+            );
+        let url = format!("{}/jwks", serve(router).await);
+        assert!(
+            Keys::firebase_auth_at(url.clone())
+                .find("k1")
+                .await
+                .is_none()
+        );
+        assert!(Keys::remote_at(url).find("k1").await.is_none());
+    }
+
+    #[tokio::test]
+    async fn the_clients_of_google_refuse_plain_http() {
+        let router = Router::new().route("/jwks", get(|| async { "{}" }));
+        let url = format!("{}/jwks", serve(router).await);
+        for keys in [Keys::remote(), Keys::firebase_auth()] {
+            let client = keys.client.expect("client");
+            assert!(client.get(&url).send().await.is_err());
+        }
+    }
+
+    #[tokio::test]
+    async fn an_answer_that_is_too_large_is_refused() {
+        // With and without a `content-length`.
+        for chunked in [false, true] {
+            let router = Router::new().route(
+                "/jwks",
+                get(move || async move {
+                    let set = format!(
+                        r#"{{"keys":[{{"kty":"RSA","kid":"k1","n":"AQAB","e":"AQAB"}}]}}{}"#,
+                        " ".repeat(64 * 1024)
+                    );
+                    if chunked {
+                        let stream = futures_util::stream::iter([Ok::<_, std::io::Error>(set)]);
+                        Body::from_stream(stream)
+                    } else {
+                        Body::from(set)
+                    }
+                }),
+            );
+            let url = format!("{}/jwks", serve(router).await);
+            let found = Keys::firebase_auth_at(url).find("k1").await;
+            assert!(found.is_none(), "chunked: {chunked}");
+        }
+    }
+
+    #[test]
+    fn a_client_that_cannot_be_built_is_not_replaced() {
+        // A line feed is not allowed in a header, so the build fails.
+        assert!(client(reqwest::Client::builder().user_agent("\n")).is_none());
     }
 }

@@ -46,8 +46,9 @@ pub enum AuthError {
     KeySet,
     /// Emulator mode asks for a project ID that starts with `demo-`.
     EmulatorProject,
-    /// Emulator mode does not turn on where Cloud Run runs the process.
-    EmulatorOnCloudRun,
+    /// Emulator mode does not turn on where Cloud Run or App Engine runs the
+    /// process.
+    EmulatorOnManagedPlatform,
     /// The request has no `Authorization: Bearer <token>` header.
     MissingHeader,
     /// The token is malformed or expired, or its algorithm, signature or
@@ -65,7 +66,9 @@ impl fmt::Display for AuthError {
             Self::InvalidProjectId => "the Firebase project ID is invalid",
             Self::KeySet => "the key set is not a JSON Web Key Set",
             Self::EmulatorProject => "emulator mode needs a project ID that starts with demo-",
-            Self::EmulatorOnCloudRun => "emulator mode does not turn on where Cloud Run runs",
+            Self::EmulatorOnManagedPlatform => {
+                "emulator mode does not turn on on Cloud Run or App Engine"
+            }
             Self::MissingHeader => "the request has no Bearer token",
             Self::InvalidToken => "the Firebase Auth token is invalid",
             Self::ForbiddenUid => "the user ID is not allowed",
@@ -180,7 +183,7 @@ impl FirebaseAuth {
     /// # Errors
     ///
     /// With `true`: [`AuthError::EmulatorProject`] when the project ID does not
-    /// start with `demo-`, and [`AuthError::EmulatorOnCloudRun`] when the
+    /// start with `demo-`, and [`AuthError::EmulatorOnManagedPlatform`] when the
     /// process has a variable that Cloud Run sets. `false` is never an error.
     pub fn emulator(mut self, enabled: bool) -> Result<Self, AuthError> {
         if enabled {
@@ -192,7 +195,7 @@ impl FirebaseAuth {
                 .iter()
                 .any(|name| std::env::var_os(name).is_some())
             {
-                return Err(AuthError::EmulatorOnCloudRun);
+                return Err(AuthError::EmulatorOnManagedPlatform);
             }
             eprintln!(
                 "weave-firebase: WARNING: Firebase Auth emulator mode is on for {}. \
@@ -344,4 +347,18 @@ fn refuse(request: &Request, error: AuthError) -> Response {
         _ => StatusCode::UNAUTHORIZED,
     }
     .into_response()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::FirebaseAuth;
+
+    #[test]
+    fn a_new_verifier_asks_google_for_the_keys_of_firebase_auth() {
+        let auth = FirebaseAuth::new("demo-weave").expect("verifier");
+        assert_eq!(
+            auth.keys.url(),
+            "https://www.googleapis.com/service_accounts/v1/jwk/securetoken@system.gserviceaccount.com"
+        );
+    }
 }

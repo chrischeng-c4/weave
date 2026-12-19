@@ -23,8 +23,8 @@ const PROJECT: &str = "demo-weave";
 const KID: &str = "auth-key";
 const UID: &str = "uid-alice";
 
-/// The variables that Cloud Run sets for services, jobs and worker pools.
-const CLOUD_RUN: [&str; 7] = [
+/// The variables of Cloud Run (services, jobs, worker pools) and App Engine.
+const MANAGED: [&str; 9] = [
     "K_SERVICE",
     "K_REVISION",
     "K_CONFIGURATION",
@@ -32,6 +32,8 @@ const CLOUD_RUN: [&str; 7] = [
     "CLOUD_RUN_EXECUTION",
     "CLOUD_RUN_WORKER_POOL",
     "CLOUD_RUN_REVISION",
+    "GAE_SERVICE",
+    "GAE_ENV",
 ];
 
 /// Set in a child process of a test.
@@ -139,7 +141,7 @@ async fn call(auth: &FirebaseAuth, path: &str, value: Option<&str>) -> (StatusCo
 fn run_child(test: &str, env: &[(&str, &str)]) -> String {
     let mut command = Command::new(std::env::current_exe().expect("test binary"));
     command.args(["--exact", test, "--nocapture", "--test-threads=1"]);
-    for name in CLOUD_RUN {
+    for name in MANAGED {
         command.env_remove(name);
     }
     command.env(CHILD, "1").envs(env.iter().copied());
@@ -342,11 +344,11 @@ async fn emulator_mode_accepts_unsigned_tokens_and_checks_their_claims() {
 }
 
 #[test]
-fn emulator_mode_does_not_turn_on_where_cloud_run_runs() {
+fn emulator_mode_does_not_turn_on_on_a_managed_platform() {
     if !is_child() {
-        for name in CLOUD_RUN {
+        for name in MANAGED {
             run_child(
-                "auth::emulator_mode_does_not_turn_on_where_cloud_run_runs",
+                "auth::emulator_mode_does_not_turn_on_on_a_managed_platform",
                 &[(name, "value")],
             );
         }
@@ -355,7 +357,7 @@ fn emulator_mode_does_not_turn_on_where_cloud_run_runs() {
     let auth = || FirebaseAuth::new(PROJECT).expect("verifier");
     assert_eq!(
         auth().emulator(true).err(),
-        Some(AuthError::EmulatorOnCloudRun)
+        Some(AuthError::EmulatorOnManagedPlatform)
     );
     assert!(auth().emulator(false).is_ok());
 }
@@ -407,12 +409,88 @@ fn each_error_has_a_message() {
         AuthError::InvalidProjectId,
         AuthError::KeySet,
         AuthError::EmulatorProject,
-        AuthError::EmulatorOnCloudRun,
+        AuthError::EmulatorOnManagedPlatform,
         AuthError::MissingHeader,
         AuthError::InvalidToken,
         AuthError::ForbiddenUid,
         AuthError::MissingKey,
     ] {
         assert!(!error.to_string().is_empty(), "{error:?}");
+    }
+}
+
+#[tokio::test]
+async fn an_expired_token_has_60_seconds_of_leeway() {
+    let now = get_current_timestamp();
+    let late = signed(&with("exp", json!(now - 30)));
+    assert_eq!(
+        verifier().verify(&late).await.map(|c| c.uid),
+        Ok(UID.to_owned())
+    );
+    let too_late = signed(&with("exp", json!(now - 90)));
+    assert_eq!(
+        verifier().verify(&too_late).await,
+        Err(AuthError::InvalidToken)
+    );
+}
+
+#[tokio::test]
+async fn emulator_mode_accepts_no_other_algorithm_and_no_wrong_key() {
+    if !is_child() {
+        run_child(
+            "auth::emulator_mode_accepts_no_other_algorithm_and_no_wrong_key",
+            &[],
+        );
+        return;
+    }
+    let auth = verifier().emulator(true).expect("demo project");
+    let payload = URL_SAFE_NO_PAD.encode(claims().to_string());
+    for alg in ["None", "NONE", "nOnE", "HS256", "RS256"] {
+        let header = json!({ "alg": alg, "typ": "JWT", "kid": KID });
+        let header = URL_SAFE_NO_PAD.encode(header.to_string());
+        let token = format!("{header}.{payload}.");
+        assert_eq!(
+            auth.verify(&token).await,
+            Err(AuthError::InvalidToken),
+            "{alg}"
+        );
+    }
+    let wrong_key = encode(&header(), &claims(), &new_key().private).expect("token");
+    assert_eq!(auth.verify(&wrong_key).await, Err(AuthError::InvalidToken));
+}
+
+#[tokio::test]
+async fn turning_emulator_mode_off_refuses_unsigned_tokens_again() {
+    if !is_child() {
+        run_child(
+            "auth::turning_emulator_mode_off_refuses_unsigned_tokens_again",
+            &[],
+        );
+        return;
+    }
+    let on = verifier().emulator(true).expect("demo project");
+    let token = unsigned(&claims());
+    assert!(on.verify(&token).await.is_ok());
+    let off = on.emulator(false).expect("off is always allowed");
+    assert_eq!(off.verify(&token).await, Err(AuthError::InvalidToken));
+}
+
+/// The behavior of `Router::route_layer`, which the documentation warns about.
+#[tokio::test]
+async fn protect_does_not_cover_a_fallback_or_a_later_route() {
+    let router = Router::new()
+        .route("/before", get(|| async { "before" }))
+        .fallback(|| async { "fallback" });
+    let router = verifier()
+        .protect(router)
+        .route("/after", get(|| async { "after" }));
+    for (path, status) in [
+        ("/before", StatusCode::UNAUTHORIZED),
+        ("/after", StatusCode::OK),
+        ("/nowhere", StatusCode::OK),
+    ] {
+        let request = Request::builder().uri(path).body(Body::empty());
+        let response = router.clone().oneshot(request.expect("request")).await;
+        assert_eq!(response.expect("response").status(), status, "{path}");
     }
 }
