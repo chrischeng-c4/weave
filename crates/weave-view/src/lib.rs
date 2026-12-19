@@ -27,7 +27,7 @@ pub use into_view::{IntoAttr, IntoView};
 pub use island::{IslandEntry, island, island_from_json};
 #[cfg(not(target_arch = "wasm32"))]
 #[doc(hidden)]
-pub use render::{Boundary, Streamed, render_streamed};
+pub use render::{Boundary, Streamed, render_part, render_streamed};
 pub use render::{Rendered, render, render_with_head, render_with_head_bare_islands};
 #[cfg(not(target_arch = "wasm32"))]
 #[doc(hidden)]

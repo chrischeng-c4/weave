@@ -533,6 +533,12 @@ async fn every_kind_of_boundary_arrives_in_a_page_and_in_a_form_answer() {
         &format!("{FOUR} && {NO_PARTS}"),
     )
     .await;
+    page.expect(
+        "the boundaries of the answer have no box",
+        "[...document.querySelectorAll('main weave-suspense')]\
+         .every(e => getComputedStyle(e).display === 'contents')",
+    )
+    .await;
     clean(&page).await;
     page.goto(&server.url("/kinds")).await;
     page.expect("the boundaries of a page", &format!("{FOUR} && {NO_PARTS}"))

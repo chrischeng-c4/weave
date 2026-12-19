@@ -32,6 +32,7 @@ pub(crate) const PART_SCRIPT: &str = concat!(
     "const e=(n,t)=>n.dispatchEvent(new Event(t,{bubbles:true}));",
     "e(p,\"weave:before-swap\");e(b,\"weave:before-swap\");",
     "b.removeAttribute(\"data-weave-id\");",
+    "b.removeAttribute(\"aria-busy\");",
     "b.replaceChildren(...p.childNodes);",
     "e(b,\"weave:after-swap\");",
     "const l=p.dataset.weaveLoader;",
@@ -63,6 +64,8 @@ pub(crate) struct Document {
     pub(crate) styles: Vec<String>,
     /// Whether the document loads the browser package, which is WebAssembly.
     pub(crate) wasm: bool,
+    /// Where the parts of a page that streams go: before its `</body>`.
+    pub(crate) end: usize,
 }
 
 /// Add the loader for the islands in this document. An enhanced form can
@@ -124,6 +127,7 @@ pub(crate) fn page(
     }
     let mut body = rendered.html;
     let mut styles = rendered.styles;
+    let length = body.len();
     if bare_islands {
         // Without a `<head>`, the parser puts an early `<style>` into it.
         let at = rendered.head_end.unwrap_or(0);
@@ -143,8 +147,24 @@ pub(crate) fn page(
     }
     let mut html = String::with_capacity(body.len() + tags.len() + 15);
     html.push_str("<!DOCTYPE html>");
-    insert(&mut html, &body, &tags);
+    // A page that streams is cut at the `</body>` element, not at a text that
+    // looks like its end tag. The other pages keep the bytes that they had.
+    let end = if streams {
+        // The rules above are before `</body>`.
+        let at = rendered
+            .body_end
+            .map_or(body.len(), |at| at + body.len() - length);
+        html.push_str(&body[..at]);
+        html.push_str(&tags);
+        let end = html.len();
+        html.push_str(&body[at..]);
+        end
+    } else {
+        insert(&mut html, &body, &tags);
+        html.len()
+    };
     let document = Document {
+        end,
         html,
         scripts,
         styles,
@@ -163,6 +183,7 @@ pub(crate) fn plain(document: &str, dev: Option<&str>, base_path: &str) -> Docum
     let mut html = String::with_capacity(document.len() + tag.len());
     insert(&mut html, document, &tag);
     Document {
+        end: html.len(),
         html,
         scripts: code.into_iter().collect(),
         styles: Vec::new(),

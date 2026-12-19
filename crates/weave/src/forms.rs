@@ -97,6 +97,7 @@ pub(crate) const SCRIPT: &str = concat!(
     "for(const p of doc.querySelectorAll(\"weave-part\")){",
     "const s=doc.querySelector(`[data-weave-id=\"${p.dataset.weaveId}\"]`);",
     "s.removeAttribute(\"data-weave-id\");",
+    "s.ariaBusy=null;",
     "s.replaceChildren(...p.childNodes);",
     "p.remove();",
     "}",

@@ -105,6 +105,7 @@ async fn html(
     let mut ids = stream::ids();
     let streamed = weave_view::render_streamed(view, head, bare, &mut ids);
     stream::report_dropped(streamed.dropped, path);
+    stream::report(&streamed.messages, path);
     let rendered = streamed.rendered;
     if meta.is_some() && !rendered.html.contains("</head>") {
         eprintln!("weave: {path}: the document has no <head>, so the metadata is not written");
@@ -150,7 +151,11 @@ fn answer(status: StatusCode, page: Page, headers: &HeaderMap, shared: &Shared) 
         None => (status, Html(document.html)).into_response(),
         Some(parts) => {
             let blocked = (!own).then(|| Arc::clone(&shared.security));
-            (status, Html(parts.body(document.html, blocked))).into_response()
+            (
+                status,
+                Html(parts.body(document.html, document.end, blocked)),
+            )
+                .into_response()
         }
     };
     if let Some((name, value)) = policy {

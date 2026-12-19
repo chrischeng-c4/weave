@@ -5,7 +5,7 @@ use std::collections::HashSet;
 use std::convert::Infallible;
 use std::future::{Future, poll_fn};
 use std::hash::{BuildHasher, RandomState};
-use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::panic::AssertUnwindSafe;
 use std::pin::Pin;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, LazyLock};
@@ -15,11 +15,13 @@ use axum::body::{Body, Bytes};
 use futures_util::future::join_all;
 use futures_util::stream::{self, FuturesUnordered};
 use futures_util::{FutureExt, StreamExt};
+use tokio::sync::mpsc;
+use tokio::task::JoinSet;
 use tokio::time::Instant;
 use weave_view::{Boundary, ContentFuture, View, content_of};
 
 use crate::document::{Document, NO_SCRIPT_STYLE, PART_SCRIPT};
-use crate::security::Security;
+use crate::security::{Inline, Security};
 
 /// Adds the time limit of the request to a future, and turns a panic into an
 /// error.
@@ -38,7 +40,7 @@ fn guard(future: ContentFuture, deadline: Option<Instant>) -> ContentFuture {
     })
 }
 
-fn report(messages: &[String], path: &str) {
+pub(super) fn report(messages: &[String], path: &str) {
     for message in messages {
         eprintln!("weave: {path}: {message}");
     }
@@ -164,19 +166,36 @@ impl Parts {
         self
     }
 
-    /// The body: the page up to `</body>`, then each part when it is ready,
-    /// then the rest. Dropping it drops the futures.
-    pub(super) fn body(mut self, mut html: String, security: Option<Arc<Security>>) -> Body {
+    /// The body: the page up to `end`, where `</body>` is, then each part when
+    /// it is ready, then the rest.
+    ///
+    /// The boundaries run in a task of their own, so a client that does not
+    /// read does not stop them. Dropping the body stops the task.
+    pub(super) fn body(
+        mut self,
+        mut html: String,
+        end: usize,
+        security: Option<Arc<Security>>,
+    ) -> Body {
         self.security = security;
-        let mut tail = html.split_off(html.rfind("</body>").unwrap_or(html.len()));
+        let mut tail = html.split_off(end);
         tail.insert_str(
             0,
             &format!("<noscript><style>{NO_SCRIPT_STYLE}</style></noscript>"),
         );
-        let parts = stream::unfold(self, |mut parts| async move {
-            let finished = parts.running.next().await?;
-            let part = parts.part(finished).await;
-            Some((part, parts))
+        let (sender, receiver) = mpsc::unbounded_channel();
+        // A `JoinSet` stops its task when it is dropped.
+        let mut work = JoinSet::new();
+        work.spawn(async move {
+            while let Some(finished) = self.running.next().await {
+                if sender.send(self.part(finished).await).is_err() {
+                    break;
+                }
+            }
+        });
+        let parts = stream::unfold((receiver, work), |(mut receiver, work)| async move {
+            let part = receiver.recv().await?;
+            Some((part, (receiver, work)))
         });
         let chunks = stream::once(std::future::ready(html))
             .chain(parts)
@@ -196,16 +215,8 @@ impl Parts {
         let (mut view, messages) = content_of(&mut error, outcome);
         report(&messages, &self.path);
         settle(&mut view, false, self.deadline, &self.path).await;
-        let (bare, ids) = (self.bare, &mut self.ids);
-        let written = catch_unwind(AssertUnwindSafe(|| {
-            weave_view::render_streamed(view, Vec::new(), bare, ids)
-        }));
-        let streamed = written.unwrap_or_else(|_| {
-            let outcome = Err("it panicked while it was written".to_owned());
-            let (view, messages) = content_of(&mut error, outcome);
-            report(&messages, &self.path);
-            weave_view::render_streamed(view, Vec::new(), bare, &mut self.ids)
-        });
+        let streamed = weave_view::render_part(view, error, self.bare, &mut self.ids);
+        report(&streamed.messages, &self.path);
         report_dropped(streamed.dropped, &self.path);
         self.report_blocked(&streamed.rendered);
         self.running.extend(streamed.waiting.into_iter().map(run));
@@ -230,17 +241,23 @@ impl Parts {
             return;
         };
         for (texts, directive, tag) in [
-            (&rendered.scripts, "script-src", "script"),
-            (&rendered.styles, "style-src", "style"),
+            (&rendered.scripts, "script-src-elem", "script"),
+            (&rendered.styles, "style-src-elem", "style"),
         ] {
-            if texts.iter().any(|text| !self.allowed.contains(text))
-                && security.blocks_inline(directive)
-            {
-                eprintln!(
-                    "weave: {}: the content security policy blocks an inline <{tag}> of a late part",
-                    self.path
-                );
-            }
+            let worst = texts
+                .iter()
+                .filter(|text| !self.allowed.contains(*text))
+                .map(|text| security.inline(directive, text))
+                .max();
+            let verb = match worst {
+                Some(Inline::Blocked) => "blocks",
+                Some(Inline::Unsure) => "can block",
+                Some(Inline::Allowed) | None => continue,
+            };
+            eprintln!(
+                "weave: {}: the content security policy {verb} an inline <{tag}> of a late part",
+                self.path
+            );
         }
     }
 }

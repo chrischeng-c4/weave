@@ -21,7 +21,7 @@ pub type ContentFuture = Pin<Box<dyn Future<Output = Result<View, String>> + Sen
 
 /// The text of a failed boundary without an `error` view.
 #[cfg(not(target_arch = "wasm32"))]
-const FAILED: &str = "This part could not be loaded.";
+pub(crate) const FAILED: &str = "This part could not be loaded.";
 
 /// What the future of `content` gives: a view, or a `Result` of a view and an
 /// error.
@@ -158,7 +158,11 @@ pub(crate) enum State {
         future: ContentFuture,
         error: Option<Box<View>>,
     },
-    Ready(Box<View>),
+    Ready {
+        content: Box<View>,
+        /// The `error` view, when `content` is not it.
+        error: Option<Box<View>>,
+    },
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -168,7 +172,7 @@ impl SuspenseView {
     pub fn future_mut(&mut self) -> Option<&mut ContentFuture> {
         match &mut self.state {
             State::Waiting { future, .. } => Some(future),
-            State::Ready(_) => None,
+            State::Ready { .. } => None,
         }
     }
 
@@ -177,7 +181,7 @@ impl SuspenseView {
     pub fn content_mut(&mut self) -> Option<&mut View> {
         match &mut self.state {
             State::Waiting { .. } => None,
-            State::Ready(content) => Some(content),
+            State::Ready { content, .. } => Some(content),
         }
     }
 
@@ -189,7 +193,10 @@ impl SuspenseView {
             return Vec::new();
         };
         let (content, messages) = content_of(error, outcome);
-        self.state = State::Ready(Box::new(content));
+        self.state = State::Ready {
+            content: Box::new(content),
+            error: error.take(),
+        };
         messages
     }
 }
