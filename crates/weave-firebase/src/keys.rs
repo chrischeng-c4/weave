@@ -35,6 +35,10 @@ const PAUSE: Duration = Duration::from_secs(60);
 /// How long one request for the key set can take.
 const TIMEOUT: Duration = Duration::from_secs(10);
 
+/// The largest answer of a key server that is read. The sets of Google have a
+/// few kilobytes.
+const MAX_ANSWER: usize = 64 * 1024;
+
 /// The key set and the times of the requests.
 #[derive(Default)]
 struct State {
@@ -73,12 +77,19 @@ pub(crate) struct Keys {
 impl Keys {
     /// The keys of App Check from Google.
     pub(crate) fn remote() -> Self {
-        Self::remote_at(APP_CHECK_URL.to_owned())
+        Self::remote_at(APP_CHECK_URL.to_owned()).https_only()
     }
 
     /// The keys of Firebase Auth from Google.
     pub(crate) fn firebase_auth() -> Self {
-        Self::firebase_auth_at(AUTH_URL.to_owned())
+        Self::firebase_auth_at(AUTH_URL.to_owned()).https_only()
+    }
+
+    /// Refuses plain HTTP. The addresses of Google use it; a local test server
+    /// does not.
+    fn https_only(mut self) -> Self {
+        self.client = client(builder().https_only(true));
+        self
     }
 
     fn remote_at(url: String) -> Self {
@@ -103,7 +114,7 @@ impl Keys {
 
     fn from_source(source: Source) -> Self {
         Self {
-            client: client(reqwest::Client::builder().timeout(TIMEOUT)),
+            client: client(builder()),
             source,
             state: Arc::default(),
             fetching: Arc::default(),
@@ -208,22 +219,46 @@ impl Keys {
     }
 }
 
-/// The HTTP client for the keys.
+/// The settings of the HTTP client for the keys.
+fn builder() -> reqwest::ClientBuilder {
+    reqwest::Client::builder()
+        .timeout(TIMEOUT)
+        .redirect(reqwest::redirect::Policy::none())
+}
+
+/// The HTTP client for the keys. `None` when it cannot be built: a client
+/// without these settings does not replace it, and each token is refused.
 fn client(builder: reqwest::ClientBuilder) -> Option<reqwest::Client> {
-    Some(builder.build().unwrap_or_default())
+    builder
+        .build()
+        .inspect_err(|error| {
+            eprintln!("weave-firebase: the client for the keys did not start: {error}");
+        })
+        .ok()
 }
 
 /// The key set, and the `max-age` of the answer within its limits.
-async fn fetch(
-    request: reqwest::RequestBuilder,
-) -> Result<(JwkSet, Option<Duration>), reqwest::Error> {
-    let response = request.send().await?.error_for_status()?;
+async fn fetch(request: reqwest::RequestBuilder) -> Result<(JwkSet, Option<Duration>), String> {
+    let text = |error: reqwest::Error| error.to_string();
+    let mut response = request.send().await.map_err(text)?;
+    // Also a redirect: the client does not follow it.
+    if !response.status().is_success() {
+        return Err(format!("the status is {}", response.status()));
+    }
     let max_age = response
         .headers()
         .get(reqwest::header::CACHE_CONTROL)
         .and_then(|value| value.to_str().ok())
         .and_then(max_age);
-    Ok((response.json().await?, max_age))
+    let mut body = Vec::new();
+    while let Some(chunk) = response.chunk().await.map_err(text)? {
+        if body.len() + chunk.len() > MAX_ANSWER {
+            return Err("the answer is too large".to_owned());
+        }
+        body.extend_from_slice(&chunk);
+    }
+    let set = serde_json::from_slice(&body).map_err(|error| error.to_string())?;
+    Ok((set, max_age))
 }
 
 /// The `max-age` of a `Cache-Control` value, within the limits.

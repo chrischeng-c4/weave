@@ -25,8 +25,9 @@ const LEEWAY: u64 = 60;
 /// The longest user ID of Firebase Auth, in characters.
 const MAX_UID: usize = 128;
 
-/// The variables that Cloud Run sets for services, jobs and worker pools.
-const CLOUD_RUN: [&str; 7] = [
+/// The variables that Cloud Run (services, jobs, worker pools) and App Engine
+/// set. Emulator mode does not turn on when one of them is there.
+const MANAGED: [&str; 9] = [
     "K_SERVICE",
     "K_REVISION",
     "K_CONFIGURATION",
@@ -34,6 +35,8 @@ const CLOUD_RUN: [&str; 7] = [
     "CLOUD_RUN_EXECUTION",
     "CLOUD_RUN_WORKER_POOL",
     "CLOUD_RUN_REVISION",
+    "GAE_SERVICE",
+    "GAE_ENV",
 ];
 
 /// Why a Firebase Auth token, or a setting of [`FirebaseAuth`], is refused.
@@ -180,21 +183,24 @@ impl FirebaseAuth {
     /// the claims and [`Self::allow_uids`]. Turning the mode on writes a
     /// warning to the standard error stream.
     ///
+    /// **The guards know only Cloud Run and App Engine.** On another host (a
+    /// virtual machine, Kubernetes and so on), a server with a `demo-` project
+    /// ID and `emulator(true)` lets anybody be any user. Turn the mode on only
+    /// in the configuration of development.
+    ///
     /// # Errors
     ///
     /// With `true`: [`AuthError::EmulatorProject`] when the project ID does not
     /// start with `demo-`, and [`AuthError::EmulatorOnManagedPlatform`] when the
-    /// process has a variable that Cloud Run sets. `false` is never an error.
+    /// process has a variable that Cloud Run or App Engine sets. `false` is never
+    /// an error.
     pub fn emulator(mut self, enabled: bool) -> Result<Self, AuthError> {
         if enabled {
             let demo = self.project_id.strip_prefix("demo-");
             if demo.is_none_or(str::is_empty) {
                 return Err(AuthError::EmulatorProject);
             }
-            if CLOUD_RUN
-                .iter()
-                .any(|name| std::env::var_os(name).is_some())
-            {
+            if MANAGED.iter().any(|name| std::env::var_os(name).is_some()) {
                 return Err(AuthError::EmulatorOnManagedPlatform);
             }
             eprintln!(
@@ -279,6 +285,9 @@ impl FirebaseAuth {
     ///
     /// Protect API routes, not pages: the browser cannot send a header when it
     /// opens a page.
+    ///
+    /// Only the routes that `router` has now are protected. Its
+    /// `Router::fallback`, and a route that is added to the result, are **not**.
     ///
     /// # Panics
     ///
