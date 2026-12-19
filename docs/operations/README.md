@@ -32,6 +32,8 @@ A baseline for [ADR 0017](../adr/0017-hashed-browser-package.md), measured on 20
 | `surface-showcase`, not optimized | 480,368 | 144,140 | 134,502 |
 | `surface-showcase`, `wasm-opt -Oz` | 326,825 (-32%) | 128,694 (-11%) | 121,290 (-10%) |
 
+`todos` has no island, so none of its pages loads its `.wasm` file: its two rows show only what `wasm-opt` does to a file. The file of `surface-showcase` is one that a page downloads.
+
 ## Browser tests
 
 The tests that drive a browser are ignored by `cargo test`. Run them with a Chromium or a Google Chrome that is installed on the machine. One of them also needs `wasm-opt` of [binaryen](https://github.com/WebAssembly/binaryen) in `PATH`:
