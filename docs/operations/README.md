@@ -47,6 +47,37 @@ scrollbar. A table or a tab strip can scroll inside its own bounds.
 The document itself must have no horizontal overflow. The drawer,
 navigation links and the current form state must survive resizing.
 
+## Upgrading to v0.6.0
+
+No code change is needed for an app that uses v0.5.0, unless it turns on strict
+style attributes.
+
+- **Each `og:locale:alternate` that an app writes is kept.** Up to v0.5.0, when a
+  layout and a page each wrote one, the later one replaced the other. Now each
+  language is in the `<head>` once. The same language written twice is still one
+  element. Check the `<head>` of a page that has more than one language.
+- **Strict style attributes are new and opt-in.** `Csp::strict_style_attributes()`
+  is off at the start, so nothing changes until an app calls it. Before you turn
+  it on, check these four things. Start with `report_only()`, which sends
+  `content-security-policy-report-only`: the browser reports what it would block
+  and blocks nothing.
+  1. Your views have no `style` attribute, and an island does not set one with
+     `set_attribute("style", …)`. The browser blocks them under this policy, also
+     after hydration. Use a class. A value that changes can use `element.style`,
+     which the policy does not check.
+  2. No rule of yours sets `display` on `weave-island` with more force than a
+     type selector. A selector such as `main > weave-island` or `.list > *` now
+     wins over the layout rule. Up to v0.5.0 the inline style won.
+  3. A page that sets its own `content-security-policy` header gets no policy from
+     Weave. Its `style-src` must allow
+     `'sha256-HRUlEah+WO24tCq6flniPOhslQ9xIYMWX2jPA0ZVOtI='`.
+  4. A second policy, from a reverse proxy, an Axum layer or the host, also
+     applies, and each one must allow the page. To keep `frame-ancestors 'none'`
+     at the proxy, send only that directive.
+
+The Surface URL and revision did not change in v0.6.0. Keep the values you have
+from v0.5.0 in your `Cargo.toml`.
+
 ## Upgrading to v0.5.0
 
 For an app that uses v0.4.0, these changes apply to `weave-firebase`. They
