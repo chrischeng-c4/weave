@@ -560,6 +560,17 @@ async fn space_after_a_boundary_is_not_a_header() {
     assert_eq!(log.title.as_deref(), Some("t"));
 }
 
+/// A boundary ends a part only after a line break.
+#[tokio::test]
+async fn a_boundary_without_a_line_break_is_the_data_of_a_file() {
+    let data = format!("a--{BOUNDARY}b\n--{BOUNDARY}\r--{BOUNDARY}");
+    let mut body = Vec::new();
+    file(&mut body, "doc", "a", "text/plain", data.as_bytes());
+    let (status, log) = run(end(body)).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(log.one.expect("a file").bytes, data.as_bytes());
+}
+
 /// The names of the text fields and the files that the action saw.
 async fn names(disposition: &str) -> (StatusCode, String) {
     let log = Shared::default();
