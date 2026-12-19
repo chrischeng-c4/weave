@@ -6,6 +6,7 @@ use axum::body::Bytes;
 use axum::http::StatusCode;
 use axum::http::header::CONTENT_DISPOSITION;
 use futures_util::stream;
+use memchr::memmem::{self, Finder};
 use multer::{Field, Multipart};
 
 use crate::page::{Form, UploadedFile};
@@ -18,6 +19,10 @@ const INVALID: Refusal = (
     StatusCode::BAD_REQUEST,
     "400: the body is not valid multipart/form-data\n",
 );
+
+/// The most bytes of the header block of one part, with its empty line. multer
+/// has no such limit, and it keeps several copies of what a header holds.
+const HEADER_LIMIT: usize = 16 * 1024;
 
 /// The boundary of a `content-type`, of 1 to 70 bytes as RFC 2046 says.
 pub(super) fn boundary(content_type: &str) -> Result<String, Refusal> {
@@ -35,11 +40,18 @@ pub(super) async fn parse(
     file_limit: Option<usize>,
     part_limit: usize,
 ) -> Result<Form, Refusal> {
+    let delimiter = format!("\r\n--{boundary}");
+    let mut headers = Headers::new(body.clone(), &delimiter);
     let body = stream::once(std::future::ready(Ok::<_, Infallible>(body)));
     let mut parts = Multipart::new(body, boundary);
     let mut form = Form::default();
     let mut count = 0;
-    while let Some(field) = parts.next_field().await.map_err(|_| INVALID)? {
+    loop {
+        // Before multer reads the headers of the next part.
+        headers.check_next()?;
+        let Some(field) = parts.next_field().await.map_err(|_| INVALID)? else {
+            break;
+        };
         if count == part_limit {
             return Err((
                 StatusCode::PAYLOAD_TOO_LARGE,
@@ -47,13 +59,7 @@ pub(super) async fn parse(
             ));
         }
         count += 1;
-        let name = field.name().ok_or(INVALID)?.to_owned();
-        let file_name = field.file_name().map(str::to_owned);
-        // multer gives no file name when it cannot read one. Such a part must
-        // not count as a text field.
-        if file_name.is_none() && has_file_name(&field) {
-            return Err(INVALID);
-        }
+        let (name, file_name) = disposition(&field)?;
         let content_type = field
             .headers()
             .get(axum::http::header::CONTENT_TYPE)
@@ -100,23 +106,118 @@ async fn read(mut field: Field<'_>, limit: Option<usize>) -> Result<Bytes, Refus
     })
 }
 
-/// Whether the `content-disposition` of a part has a `filename` parameter,
-/// outside a quoted value.
-fn has_file_name(field: &Field<'_>) -> bool {
-    let Some(value) = field.headers().get(CONTENT_DISPOSITION) else {
-        return false;
-    };
-    let mut quoted = false;
-    value
-        .as_bytes()
-        .split(|&byte| {
-            quoted ^= byte == b'"';
-            byte == b';' && !quoted
-        })
-        .any(|parameter| {
-            let parameter = parameter.trim_ascii_start();
-            parameter
-                .get(..8)
-                .is_some_and(|name| name.eq_ignore_ascii_case(b"filename"))
-        })
+/// The header blocks of a body, found the way multer finds them. It reads the
+/// body one time.
+struct Headers<'a> {
+    body: Bytes,
+    /// Where the search goes on.
+    at: usize,
+    /// `\r\n--boundary`, which ends the data of a part.
+    delimiter: Finder<'a>,
+    first: bool,
+}
+
+impl<'a> Headers<'a> {
+    fn new(body: Bytes, delimiter: &'a str) -> Self {
+        Self {
+            body,
+            at: 0,
+            delimiter: Finder::new(delimiter),
+            first: true,
+        }
+    }
+
+    /// Checks the size of the header block of the next part, if there is one.
+    fn check_next(&mut self) -> Result<(), Refusal> {
+        let rest = &self.body[self.at..];
+        // The first boundary can be at the start of the body, without the
+        // line break, and it can follow a preamble.
+        let found = if std::mem::take(&mut self.first) {
+            let boundary = &self.delimiter.needle()[2..];
+            memmem::find(rest, boundary).map(|start| start + boundary.len())
+        } else {
+            self.delimiter
+                .find(rest)
+                .map(|start| start + self.delimiter.needle().len())
+        };
+        let mut rest = &rest[found.ok_or(INVALID)?..];
+        if rest.starts_with(b"--") {
+            return Ok(());
+        }
+        while let [b' ' | b'\t', after @ ..] = rest {
+            rest = after;
+        }
+        let rest = rest.strip_prefix(b"\r\n").ok_or(INVALID)?;
+        let block = &rest[..rest.len().min(HEADER_LIMIT)];
+        let length = memmem::find(block, b"\r\n\r\n").ok_or(INVALID)? + 4;
+        self.at = self.body.len() - rest.len() + length;
+        Ok(())
+    }
+}
+
+/// The `name` and the `filename` of a part. multer searches the header for
+/// them, also inside quoted values. So the header is read again with its
+/// quotes, and a part that the two read differently is refused.
+fn disposition(field: &Field<'_>) -> Result<(String, Option<String>), Refusal> {
+    let (name, file_name) = field
+        .headers()
+        .get(CONTENT_DISPOSITION)
+        .and_then(|value| parameters(value.as_bytes()))
+        .ok_or(INVALID)?;
+    match name {
+        Some(name)
+            if field.name() == Some(name.as_str()) && field.file_name() == file_name.as_deref() =>
+        {
+            Ok((name, file_name))
+        }
+        _ => Err(INVALID),
+    }
+}
+
+/// `None` when a quoted value does not end, when `name` or `filename` is there
+/// twice, when one of them is not UTF-8, and for `filename*`.
+fn parameters(value: &[u8]) -> Option<(Option<String>, Option<String>)> {
+    let (mut name, mut file_name) = (None, None);
+    // The first piece is the type, `form-data`.
+    let mut rest = value;
+    while let Some(end) = rest.iter().position(|&byte| byte == b';' || byte == b'=') {
+        let (key, after) = (rest[..end].trim_ascii(), &rest[end + 1..]);
+        if rest[end] == b';' {
+            rest = after;
+            continue;
+        }
+        let after = after.trim_ascii_start();
+        let (content, next) = if let Some(quoted) = after.strip_prefix(b"\"") {
+            // As multer: a quote after `\` does not end the value.
+            let end = (0..quoted.len())
+                .find(|&i| quoted[i] == b'"' && (i == 0 || quoted[i - 1] != b'\\'))?;
+            let next = quoted[end + 1..].trim_ascii_start();
+            if !next.is_empty() && !next.starts_with(b";") {
+                return None;
+            }
+            (&quoted[..end], next)
+        } else {
+            let end = after.iter().position(|&byte| byte == b';');
+            let end = end.unwrap_or(after.len());
+            (after[..end].trim_ascii_end(), &after[end..])
+        };
+        let slot = if key.eq_ignore_ascii_case(b"name") {
+            Some(&mut name)
+        } else if key.eq_ignore_ascii_case(b"filename") {
+            Some(&mut file_name)
+        } else if key.eq_ignore_ascii_case(b"filename*") {
+            return None;
+        } else {
+            None
+        };
+        if let Some(slot) = slot {
+            let content = std::str::from_utf8(content).ok()?.replace("\\\"", "\"");
+            if slot.replace(content).is_some() {
+                return None;
+            }
+        }
+        // Past the `;`.
+        rest = next.get(1..).unwrap_or_default();
+    }
+    Some((name, file_name))
 }

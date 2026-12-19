@@ -62,6 +62,18 @@ fn too_large(error: &axum::Error) -> bool {
     false
 }
 
+/// The most fields of a urlencoded form.
+const FIELD_LIMIT: usize = 10_000;
+
+/// Whether a urlencoded body has more fields than the limit. It counts before
+/// anything is collected. An empty piece between two `&` is not a field.
+fn too_many_fields(body: &[u8]) -> bool {
+    body.split(|&byte| byte == b'&')
+        .filter(|piece| !piece.is_empty())
+        .nth(FIELD_LIMIT)
+        .is_some()
+}
+
 /// The encoding of a form post.
 enum Encoding<'a> {
     Urlencoded,
@@ -218,7 +230,7 @@ pub(super) async fn accept(
             "415: the body must be application/x-www-form-urlencoded or multipart/form-data\n",
         ));
     };
-    let refuse_multipart = |(status, text): multipart::Refusal| {
+    let refuse_form = |(status, text): multipart::Refusal| {
         eprintln!(
             "weave: {}: the post is refused: {}",
             uri.path(),
@@ -228,7 +240,7 @@ pub(super) async fn accept(
     };
     let boundary = match encoding {
         Encoding::Urlencoded => None,
-        Encoding::Multipart(value) => Some(multipart::boundary(value).map_err(refuse_multipart)?),
+        Encoding::Multipart(value) => Some(multipart::boundary(value).map_err(refuse_form)?),
     };
     let (parts, body) = request.into_parts();
     let read = to_bytes(body, shared.body_limit);
@@ -252,10 +264,18 @@ pub(super) async fn accept(
         }
     })?;
     let form = match boundary {
-        None => Form {
-            fields: form_urlencoded::parse(&bytes).into_owned().collect(),
-            files: Vec::new(),
-        },
+        None => {
+            if too_many_fields(&bytes) {
+                return Err(refuse_form((
+                    StatusCode::PAYLOAD_TOO_LARGE,
+                    "413: the form has too many fields\n",
+                )));
+            }
+            Form {
+                fields: form_urlencoded::parse(&bytes).into_owned().collect(),
+                files: Vec::new(),
+            }
+        }
         // The whole body is here, so the parser never has to wait. If it
         // would, the body is not complete.
         Some(boundary) => multipart::parse(bytes, boundary, shared.file_limit, shared.part_limit)
@@ -264,7 +284,7 @@ pub(super) async fn accept(
                 StatusCode::BAD_REQUEST,
                 "400: the body is not valid multipart/form-data\n",
             )))
-            .map_err(refuse_multipart)?,
+            .map_err(refuse_form)?,
     };
     Ok((parts.extensions, form))
 }
