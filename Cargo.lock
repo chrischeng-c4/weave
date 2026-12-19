@@ -714,7 +714,7 @@ dependencies = [
 [[package]]
 name = "cosmic-text"
 version = "0.12.1"
-source = "git+https://github.com/faberline/surface?rev=a34c5ca7d7be3576bfa43f552c81978bea9609bd#a34c5ca7d7be3576bfa43f552c81978bea9609bd"
+source = "git+https://github.com/chrischeng-c4/surface?rev=13cd13614b983f19f32ea645799da668effaa591#13cd13614b983f19f32ea645799da668effaa591"
 dependencies = [
  "bitflags 2.13.2",
  "fontdb",
@@ -1300,9 +1300,9 @@ dependencies = [
 [[package]]
 name = "glyphon"
 version = "0.8.0"
-source = "git+https://github.com/faberline/surface?rev=a34c5ca7d7be3576bfa43f552c81978bea9609bd#a34c5ca7d7be3576bfa43f552c81978bea9609bd"
+source = "git+https://github.com/chrischeng-c4/surface?rev=13cd13614b983f19f32ea645799da668effaa591#13cd13614b983f19f32ea645799da668effaa591"
 dependencies = [
- "cosmic-text 0.12.1 (git+https://github.com/faberline/surface?rev=a34c5ca7d7be3576bfa43f552c81978bea9609bd)",
+ "cosmic-text 0.12.1 (git+https://github.com/chrischeng-c4/surface?rev=13cd13614b983f19f32ea645799da668effaa591)",
  "etagere",
  "glyphon 0.8.0 (registry+https://github.com/rust-lang/crates.io-index)",
  "lru",
@@ -3482,7 +3482,7 @@ checksum = "13c2bddecc57b384dee18652358fb23172facb8a2c51ccc10d74c157bdea3292"
 [[package]]
 name = "surface"
 version = "0.1.136"
-source = "git+https://github.com/faberline/surface?rev=a34c5ca7d7be3576bfa43f552c81978bea9609bd#a34c5ca7d7be3576bfa43f552c81978bea9609bd"
+source = "git+https://github.com/chrischeng-c4/surface?rev=13cd13614b983f19f32ea645799da668effaa591#13cd13614b983f19f32ea645799da668effaa591"
 dependencies = [
  "serde",
  "taffy",
@@ -3492,7 +3492,7 @@ dependencies = [
 [[package]]
 name = "surface-app"
 version = "0.1.136"
-source = "git+https://github.com/faberline/surface?rev=a34c5ca7d7be3576bfa43f552c81978bea9609bd#a34c5ca7d7be3576bfa43f552c81978bea9609bd"
+source = "git+https://github.com/chrischeng-c4/surface?rev=13cd13614b983f19f32ea645799da668effaa591#13cd13614b983f19f32ea645799da668effaa591"
 dependencies = [
  "serde",
  "serde_json",
@@ -3504,7 +3504,7 @@ dependencies = [
 [[package]]
 name = "surface-material"
 version = "0.1.136"
-source = "git+https://github.com/faberline/surface?rev=a34c5ca7d7be3576bfa43f552c81978bea9609bd#a34c5ca7d7be3576bfa43f552c81978bea9609bd"
+source = "git+https://github.com/chrischeng-c4/surface?rev=13cd13614b983f19f32ea645799da668effaa591#13cd13614b983f19f32ea645799da668effaa591"
 dependencies = [
  "material-colors",
  "surface",
@@ -3515,7 +3515,7 @@ dependencies = [
 [[package]]
 name = "surface-platform"
 version = "0.1.136"
-source = "git+https://github.com/faberline/surface?rev=a34c5ca7d7be3576bfa43f552c81978bea9609bd#a34c5ca7d7be3576bfa43f552c81978bea9609bd"
+source = "git+https://github.com/chrischeng-c4/surface?rev=13cd13614b983f19f32ea645799da668effaa591#13cd13614b983f19f32ea645799da668effaa591"
 dependencies = [
  "arboard",
  "block2 0.6.2",
@@ -3538,10 +3538,10 @@ dependencies = [
 [[package]]
 name = "surface-wgpu"
 version = "0.1.136"
-source = "git+https://github.com/faberline/surface?rev=a34c5ca7d7be3576bfa43f552c81978bea9609bd#a34c5ca7d7be3576bfa43f552c81978bea9609bd"
+source = "git+https://github.com/chrischeng-c4/surface?rev=13cd13614b983f19f32ea645799da668effaa591#13cd13614b983f19f32ea645799da668effaa591"
 dependencies = [
  "bytemuck",
- "glyphon 0.8.0 (git+https://github.com/faberline/surface?rev=a34c5ca7d7be3576bfa43f552c81978bea9609bd)",
+ "glyphon 0.8.0 (git+https://github.com/chrischeng-c4/surface?rev=13cd13614b983f19f32ea645799da668effaa591)",
  "surface",
  "thiserror 2.0.21",
  "unicode-segmentation",

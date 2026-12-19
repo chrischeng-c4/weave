@@ -28,10 +28,10 @@ cli-std = { git = "https://github.com/faberline/core", tag = "v0.5.0" }
 
 # Surface, for the desktop bridge and the desktop example. This is the only
 # place with the Surface revision: change it here.
-surface = { git = "https://github.com/faberline/surface", rev = "a34c5ca7d7be3576bfa43f552c81978bea9609bd" }
-surface-app = { git = "https://github.com/faberline/surface", rev = "a34c5ca7d7be3576bfa43f552c81978bea9609bd" }
-surface-material = { git = "https://github.com/faberline/surface", rev = "a34c5ca7d7be3576bfa43f552c81978bea9609bd" }
-surface-platform = { git = "https://github.com/faberline/surface", rev = "a34c5ca7d7be3576bfa43f552c81978bea9609bd" }
+surface = { git = "https://github.com/chrischeng-c4/surface", rev = "13cd13614b983f19f32ea645799da668effaa591" }
+surface-app = { git = "https://github.com/chrischeng-c4/surface", rev = "13cd13614b983f19f32ea645799da668effaa591" }
+surface-material = { git = "https://github.com/chrischeng-c4/surface", rev = "13cd13614b983f19f32ea645799da668effaa591" }
+surface-platform = { git = "https://github.com/chrischeng-c4/surface", rev = "13cd13614b983f19f32ea645799da668effaa591" }
 
 # Server.
 base64 = "0.23"
