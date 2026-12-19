@@ -37,7 +37,7 @@ A form action took only `application/x-www-form-urlencoded` ([ADR 0006](0006-for
 
   | Body | While it is read and parsed | While the action runs |
   |---|---|---|
-  | multipart | 2.0 to 3.1 | 0.6 to 1.9 |
+  | multipart | 2.0 to 3.1 | 0.6 to 2.1 |
   | urlencoded | 2.0 to 3.4 | 0.3 to 1.8 |
   | urlencoded with raw bytes that are not UTF-8 (a browser does not send them) | up to 7 | up to 4.7 |
 
@@ -46,6 +46,6 @@ A form action took only `application/x-www-form-urlencoded` ([ADR 0006](0006-for
 - **Large files.** Raise `App::body_limit`. The server gives a request `App::timeout` (30 seconds) for the body and the action. The form script gives up after 60 seconds and has no setting. For an upload that can take longer, raise `App::timeout` and put `data-weave-reload` on the form.
 - **The name of a file is not safe.** It can hold a path, `..`, a TAB (the only ASCII control character that gets through) and characters of Unicode such as direction marks. Do not use it as a path, and escape it in a log. The `content-type` can be any text; check the bytes.
 - **Names are as the browser sends them.** A browser writes `"`, a carriage return and a line feed in a field name or a file name as `%22`, `%0D` and `%0A`. Weave does not decode them, because it cannot tell them from the same text that the user wrote. A urlencoded form has no such change.
-- **Some names are refused.** multer refuses a header of a part with a control character other than TAB, and a file name that ends with `\` or is not UTF-8 cannot be read. Weave answers 400. It also answers 400 for a file input whose field name holds `filename` after a space or a `;`, and for a text field whose name holds `; filename=`. Do not end the name of a field with `\`.
+- **Some names are refused.** multer refuses a header of a part with a control character other than TAB, and a file name that ends with `\` or is not UTF-8 cannot be read. Weave answers 400. It also answers 400 for a file input whose field name holds `filename` after a space or a `;`. For a text field, a space or a `;` directly before `filename=` in its name is enough for 400. A field name that ends with `\` can be read wrong without an error, so do not end the name of a field with `\`.
 - A multipart form that posts to another route of the app is now enhanced, as a urlencoded form is. `data-weave-reload` turns it off. It is also needed when the answer is not HTML, for example a download: the script then loads that address again with GET.
 - There is no progress bar.
