@@ -6,7 +6,7 @@ use std::rc::Rc;
 use serde::{Deserialize, Serialize};
 use weave_view::{
     For, ForProps, Head, HeadProps, IntoView, Show, ShowProps, View, el, island, island_from_json,
-    render, render_with_head, show,
+    render, render_with_head, render_with_head_bare_islands, show,
 };
 
 fn html(view: impl IntoView) -> String {
@@ -645,4 +645,29 @@ fn consecutive_server_renders_build_only_the_chosen_branch_and_escape_its_text()
         );
     }
     assert_eq!((yes.get(), no.get()), (2, 1));
+}
+
+#[test]
+fn bare_islands_have_no_style_attribute() {
+    let inner = island("Inner", (), |()| el("em").child("in").into_view());
+    let outer = island("Outer", (), |()| el("div").into_view());
+    let view = el("html")
+        .child(el("head"))
+        .child(el("body").child(outer).child(inner));
+    let rendered = render_with_head_bare_islands(view.into_view(), Vec::new());
+    assert_eq!(rendered.islands, 2);
+    assert!(!rendered.html.contains("style="), "{}", rendered.html);
+    assert!(
+        rendered
+            .html
+            .contains("<weave-island data-name=\"Outer\" data-props="),
+        "{}",
+        rendered.html
+    );
+    assert_eq!(rendered.head_end, rendered.html.find("</head>"));
+}
+
+#[test]
+fn a_document_without_a_head_has_no_head_end() {
+    assert_eq!(render(el("p").into_view()).head_end, None);
 }

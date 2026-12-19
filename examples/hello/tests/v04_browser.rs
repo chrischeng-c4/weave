@@ -12,6 +12,8 @@
 
 #[path = "v04_browser/forms.rs"]
 mod forms;
+#[path = "v04_browser/strict.rs"]
+mod strict;
 
 use std::path::PathBuf;
 use std::process::Command;
@@ -118,11 +120,16 @@ impl WasmGate {
 }
 
 async fn start_v04(hold_wasm: bool) -> (TestServer, Page, Arc<WasmGate>) {
-    let pkg_dir = hello_pkg_dir();
+    let app = hello::app().package_dir(hello_pkg_dir());
+    start(app, "/v04", hold_wasm).await
+}
+
+/// Serves `app` and opens `path`. With `hold_wasm`, the WASM file waits for
+/// the gate.
+async fn start(app: weave::App, path: &str, hold_wasm: bool) -> (TestServer, Page, Arc<WasmGate>) {
     let gate = WasmGate::new(!hold_wasm);
     let gate_mw = Arc::clone(&gate);
-    let router = hello::app()
-        .package_dir(&pkg_dir)
+    let router = app
         .into_router()
         .layer(middleware::from_fn(move |req: Request, next: Next| {
             let gate = Arc::clone(&gate_mw);
@@ -139,7 +146,7 @@ async fn start_v04(hold_wasm: bool) -> (TestServer, Page, Arc<WasmGate>) {
         }));
     let server = TestServer::start(router).await;
     let page = Page::open().await;
-    page.goto(&server.url("/v04")).await;
+    page.goto(&server.url(path)).await;
     (server, page, gate)
 }
 
