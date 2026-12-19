@@ -1,6 +1,6 @@
 [package]
 name = "weave-firebase"
-description = "Firebase for a weave app: Google Analytics and App Check."
+description = "Firebase for a weave app: Google Analytics, App Check and Auth."
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -9,17 +9,18 @@ repository.workspace = true
 
 [features]
 default = []
-# The server half: the check of App Check tokens on axum routes.
-ssr = ["dep:axum", "dep:jsonwebtoken", "dep:reqwest", "dep:tokio"]
+# The server half: the check of App Check and Auth tokens on axum routes.
+ssr = ["dep:axum", "dep:base64", "dep:jsonwebtoken", "dep:reqwest", "dep:tokio"]
 
 [dependencies]
+base64 = { workspace = true, optional = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 weave-view = { workspace = true }
-axum = { workspace = true, optional = true }
+axum = { workspace = true, optional = true, features = ["matched-path"] }
 jsonwebtoken = { workspace = true, optional = true }
 reqwest = { workspace = true, optional = true }
-tokio = { workspace = true, optional = true, features = ["sync"] }
+tokio = { workspace = true, optional = true, features = ["rt", "sync"] }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 js-sys = { workspace = true }
@@ -29,6 +30,7 @@ wasm-bindgen-futures = { workspace = true }
 [dev-dependencies]
 axum = { workspace = true }
 base64 = { workspace = true }
+futures-util = { workspace = true }
 http-body-util = { workspace = true }
 jsonwebtoken = { workspace = true }
 rsa = { workspace = true }

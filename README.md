@@ -388,7 +388,7 @@ The crate `weave-surface` bridges Surface's `surface-material-html` and `surface
 
 ## Firebase
 
-The crate `weave-firebase` adds Google Analytics and Firebase App Check to an app. The crate `weave` does not depend on it.
+The crate `weave-firebase` adds Google Analytics, Firebase App Check and the check of Firebase Auth ID tokens to an app. The crate `weave` does not depend on it.
 The example is [`examples/firebase`](examples/firebase).
 
 Add `weave-firebase` to the dependencies of the app, and `weave-firebase/ssr` to its feature `ssr`. Copy both from the `Cargo.toml` of the example.
@@ -433,6 +433,34 @@ let app = app().merge(app_check.protect(api));
 - `AppCheck::new` takes the project number, not the project ID.
 - The server gets the public keys of App Check from Google and keeps them for 6 hours.
 - `AppCheck::allow_apps` accepts only the app IDs that you name.
+
+**Firebase Auth on the server.** `FirebaseAuth` checks Firebase Auth ID tokens in the header `Authorization: Bearer <token>`:
+
+```rust
+use axum::{Extension, Router, routing::get};
+use weave_firebase::{FirebaseAuth, FirebaseAuthClaims};
+
+async fn me(Extension(claims): Extension<FirebaseAuthClaims>) -> String {
+    claims.uid
+}
+
+// `emulator` is true only in the configuration of development.
+let auth = FirebaseAuth::new(project_id)?.emulator(emulator)?.allow_uids(["uid-alice"]);
+let api = Router::new().route("/api/me", get(me));
+let app = app().merge(auth.protect(api));
+```
+
+- A missing or bad token gets the status 401, and a user ID outside `allow_uids` gets 403, both with an empty body. The reason goes to the standard error stream, without the token.
+- Without `allow_uids`, each user of the project is accepted, also an anonymous user and a user of a tenant.
+- Do not give access by `email` alone: check `email_verified` too.
+- `protect` covers the routes that the router has at that time. A `.fallback()` of the router, and a route that you add after `protect`, are **not** protected.
+- **A revoked token is accepted until it expires**, at most one hour and 60 seconds. This is also so for a disabled or deleted user.
+- The server keeps the public keys of Google for the time that `Cache-Control` gives, from 5 minutes to 6 hours. When Google cannot be reached, a known key stays usable until 24 hours after it came.
+- `emulator(true)` accepts the unsigned tokens of the Auth emulator, so a client can then be any user. It returns an error unless the project ID starts with `demo-`, and when a variable of Cloud Run or App Engine is set. The server says on standard error that the mode is on.
+- **These guards know only Cloud Run and App Engine.** On another host (a virtual machine, Kubernetes and so on), a server with a `demo-` ID and `emulator(true)` lets anybody be any user. Turn it on only in the configuration of development.
+- Sign-in in the browser and session cookies are not part of the crate.
+
+The reasons are in [ADR 0015](docs/adr/0015-firebase-auth.md).
 
 **App Check in an island.**
 
@@ -482,7 +510,7 @@ The reasons are in [ADR 0003](docs/adr/0003-firebase-crate.md).
 - `weave upgrade` and `weave issue`
 - For SEO: routes for more than one language, a component for JSON-LD, share images that weave makes, one form of a URL (the `/` at the end, upper case), and a command that checks the pages.
 - For security: a nonce, a `Csp` value for one page, a limit for the time that a client takes to send a request, rate limits, and a check for the origin of the routes of `App::merge`.
-- In `weave-firebase`: replay protection for App Check tokens, App Check for pages, Firebase Auth, Firestore and Firebase Hosting.
+- In `weave-firebase`: replay protection for App Check tokens, App Check for pages, Firebase Auth sign-in, session cookies and revoked tokens, Firestore and Firebase Hosting.
 
 ## Documents
 
@@ -498,6 +526,7 @@ The reasons are in [ADR 0003](docs/adr/0003-firebase-crate.md).
 - [ADR 0011: server functions and progressive form enhancement](docs/adr/0011-server-functions-and-progressive-forms.md)
 - [ADR 0012: true hydration, reactive control flow, and shared island state](docs/adr/0012-true-hydration-and-v04-reactivity.md)
 - [ADR 0013: Material 3 HTML bridge (`weave-surface`)](docs/adr/0013-weave-surface-bridge.md)
+- [ADR 0015: Firebase Auth ID tokens on the server](docs/adr/0015-firebase-auth.md)
 - [Contributing](CONTRIBUTING.md)
 
 ## License

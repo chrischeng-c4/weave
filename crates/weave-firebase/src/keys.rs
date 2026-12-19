@@ -1,16 +1,32 @@
-//! The public keys of App Check, and the cache that holds them.
+//! The public keys of App Check and of Firebase Auth, and their cache.
 
-use std::sync::RwLock;
+use std::sync::{Arc, RwLock};
 use std::time::{Duration, Instant};
 
 use jsonwebtoken::jwk::{Jwk, JwkSet};
 use tokio::sync::Mutex;
 
 /// Where Google publishes the public keys of App Check.
-const URL: &str = "https://firebaseappcheck.googleapis.com/v1/jwks";
+const APP_CHECK_URL: &str = "https://firebaseappcheck.googleapis.com/v1/jwks";
 
-/// How long a key set is used before a new request. Firebase allows 6 hours.
+/// Where Google publishes the public keys of Firebase Auth ID tokens.
+const AUTH_URL: &str =
+    "https://www.googleapis.com/service_accounts/v1/jwk/securetoken@system.gserviceaccount.com";
+
+/// How long an App Check key set is used before a new request. Firebase allows
+/// 6 hours.
 const FRESH: Duration = Duration::from_secs(6 * 60 * 60);
+
+/// How long a Firebase Auth key set is fresh without a `max-age`.
+const AUTH_FRESH: Duration = Duration::from_secs(60 * 60);
+
+/// The limits of the `max-age` of a Firebase Auth key set.
+const MIN_MAX_AGE: Duration = Duration::from_secs(5 * 60);
+const MAX_MAX_AGE: Duration = FRESH;
+
+/// How long after it came a Firebase Auth key set can be used, when no new one
+/// can be had.
+const AUTH_LIMIT: Duration = Duration::from_secs(24 * 60 * 60);
 
 /// The shortest time between two requests for the key set. An unknown `kid`
 /// in a token cannot make this server send a request for each token.
@@ -19,55 +35,113 @@ const PAUSE: Duration = Duration::from_secs(60);
 /// How long one request for the key set can take.
 const TIMEOUT: Duration = Duration::from_secs(10);
 
+/// The largest answer of a key server that is read. The sets of Google have a
+/// few kilobytes.
+const MAX_ANSWER: usize = 64 * 1024;
+
 /// The key set and the times of the requests.
 #[derive(Default)]
 struct State {
     set: Option<JwkSet>,
     /// When the key set came.
     fetched: Option<Instant>,
+    /// How long the key set is fresh. `None` for the time of the source.
+    fresh_for: Option<Duration>,
     /// When the last request started.
     tried: Option<Instant>,
+}
+
+/// Where a key set comes from, and the rules for its times.
+struct Source {
+    url: String,
+    /// The name in the log.
+    name: &'static str,
+    /// How long a key set is fresh.
+    fresh: Duration,
+    /// Whether the `max-age` of the answer replaces `fresh`.
+    uses_max_age: bool,
+    /// How old a key set can be and still be used.
+    limit: Duration,
 }
 
 /// The keys of one verifier.
 pub(crate) struct Keys {
     /// The client for the requests. `None` for a fixed key set.
     client: Option<reqwest::Client>,
-    url: String,
-    state: RwLock<State>,
+    source: Source,
+    state: Arc<RwLock<State>>,
     /// Held during a request, so one request runs at a time.
-    fetching: Mutex<()>,
+    fetching: Arc<Mutex<()>>,
 }
 
 impl Keys {
-    /// Keys that come from Google.
+    /// The keys of App Check from Google.
     pub(crate) fn remote() -> Self {
-        Self::remote_at(URL.to_owned())
+        Self::remote_at(APP_CHECK_URL.to_owned()).https_only()
+    }
+
+    /// The keys of Firebase Auth from Google.
+    pub(crate) fn firebase_auth() -> Self {
+        Self::firebase_auth_at(AUTH_URL.to_owned()).https_only()
+    }
+
+    /// Refuses plain HTTP. The addresses of Google use it; a local test server
+    /// does not.
+    fn https_only(mut self) -> Self {
+        self.client = client(builder().https_only(true));
+        self
     }
 
     fn remote_at(url: String) -> Self {
-        let client = reqwest::Client::builder()
-            .timeout(TIMEOUT)
-            .build()
-            .unwrap_or_default();
-        Self {
-            client: Some(client),
+        Self::from_source(Source {
             url,
-            state: RwLock::default(),
-            fetching: Mutex::default(),
+            name: "App Check",
+            fresh: FRESH,
+            uses_max_age: false,
+            limit: Duration::MAX,
+        })
+    }
+
+    fn firebase_auth_at(url: String) -> Self {
+        Self::from_source(Source {
+            url,
+            name: "Firebase Auth",
+            fresh: AUTH_FRESH,
+            uses_max_age: true,
+            limit: AUTH_LIMIT,
+        })
+    }
+
+    fn from_source(source: Source) -> Self {
+        Self {
+            client: client(builder()),
+            source,
+            state: Arc::default(),
+            fetching: Arc::default(),
         }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn url(&self) -> &str {
+        &self.source.url
     }
 
     /// A fixed key set. It never uses the network.
     pub(crate) fn fixed(set: JwkSet) -> Self {
         Self {
             client: None,
-            url: String::new(),
-            state: RwLock::new(State {
+            source: Source {
+                url: String::new(),
+                name: "fixed",
+                fresh: Duration::MAX,
+                uses_max_age: false,
+                limit: Duration::MAX,
+            },
+            state: Arc::new(RwLock::new(State {
                 set: Some(set),
                 ..State::default()
-            }),
-            fetching: Mutex::default(),
+            })),
+            fetching: Arc::default(),
         }
     }
 
@@ -83,27 +157,38 @@ impl Keys {
         }
         // The key is not known, or the key set is old. Ask for the key set,
         // one request at a time.
-        let _guard = self.fetching.lock().await;
+        let guard = Arc::clone(&self.fetching).lock_owned().await;
         let (found, fresh) = self.look(kid);
         if (found.is_some() && fresh) || !self.start_request() {
             return found;
         }
-        match fetch(client, &self.url).await {
-            Ok(set) => {
-                let key = set.find(kid).cloned();
-                if let Ok(mut state) = self.state.write() {
-                    state.set = Some(set);
-                    state.fetched = Some(Instant::now());
+        // A task of its own: the request finishes also when the caller of this
+        // function goes away. The others wait for it on the lock.
+        let request = client.get(&self.source.url);
+        let state = Arc::clone(&self.state);
+        let (name, uses_max_age) = (self.source.name, self.source.uses_max_age);
+        let kid = kid.to_owned();
+        let task = tokio::spawn(async move {
+            let _guard = guard;
+            match fetch(request).await {
+                Ok((set, max_age)) => {
+                    let key = set.find(&kid).cloned();
+                    if let Ok(mut state) = state.write() {
+                        state.set = Some(set);
+                        state.fetched = Some(Instant::now());
+                        state.fresh_for = max_age.filter(|_| uses_max_age);
+                    }
+                    key
                 }
-                key
+                Err(error) => {
+                    // An old key is better than no service. Without a key the
+                    // token is refused.
+                    eprintln!("weave-firebase: the {name} keys did not load: {error}");
+                    found
+                }
             }
-            Err(error) => {
-                // An old key is better than no service. Without a key the
-                // token is refused.
-                eprintln!("weave-firebase: the App Check keys did not load: {error}");
-                found
-            }
-        }
+        });
+        task.await.ok().flatten()
     }
 
     /// The key with this `kid`, and whether the key set is fresh.
@@ -111,9 +196,13 @@ impl Keys {
         let Ok(state) = self.state.read() else {
             return (None, false);
         };
-        let found = state.set.as_ref().and_then(|set| set.find(kid)).cloned();
-        let fresh = state.fetched.is_some_and(|at| at.elapsed() < FRESH);
-        (found, fresh)
+        let age = state.fetched.map(|at| at.elapsed());
+        // A fixed key set has no age.
+        let usable = age.is_none_or(|age| age < self.source.limit);
+        let set = state.set.as_ref().filter(|_| usable);
+        let found = set.and_then(|set| set.find(kid)).cloned();
+        let fresh_for = state.fresh_for.unwrap_or(self.source.fresh);
+        (found, age.is_some_and(|age| age < fresh_for))
     }
 
     /// Records the start of a request. `false` when the last request is too
@@ -130,14 +219,58 @@ impl Keys {
     }
 }
 
-async fn fetch(client: &reqwest::Client, url: &str) -> Result<JwkSet, reqwest::Error> {
-    client
-        .get(url)
-        .send()
-        .await?
-        .error_for_status()?
-        .json()
-        .await
+/// The settings of the HTTP client for the keys.
+fn builder() -> reqwest::ClientBuilder {
+    reqwest::Client::builder()
+        .timeout(TIMEOUT)
+        .redirect(reqwest::redirect::Policy::none())
+}
+
+/// The HTTP client for the keys. `None` when it cannot be built: a client
+/// without these settings does not replace it, and each token is refused.
+fn client(builder: reqwest::ClientBuilder) -> Option<reqwest::Client> {
+    builder
+        .build()
+        .inspect_err(|error| {
+            eprintln!("weave-firebase: the client for the keys did not start: {error}");
+        })
+        .ok()
+}
+
+/// The key set, and the `max-age` of the answer within its limits.
+async fn fetch(request: reqwest::RequestBuilder) -> Result<(JwkSet, Option<Duration>), String> {
+    let text = |error: reqwest::Error| error.to_string();
+    let mut response = request.send().await.map_err(text)?;
+    // Also a redirect: the client does not follow it.
+    if !response.status().is_success() {
+        return Err(format!("the status is {}", response.status()));
+    }
+    let max_age = response
+        .headers()
+        .get(reqwest::header::CACHE_CONTROL)
+        .and_then(|value| value.to_str().ok())
+        .and_then(max_age);
+    let mut body = Vec::new();
+    while let Some(chunk) = response.chunk().await.map_err(text)? {
+        if body.len() + chunk.len() > MAX_ANSWER {
+            return Err("the answer is too large".to_owned());
+        }
+        body.extend_from_slice(&chunk);
+    }
+    let set = serde_json::from_slice(&body).map_err(|error| error.to_string())?;
+    Ok((set, max_age))
+}
+
+/// The `max-age` of a `Cache-Control` value, within the limits.
+fn max_age(header: &str) -> Option<Duration> {
+    header.split(',').find_map(|directive| {
+        let (name, value) = directive.trim().split_once('=')?;
+        if !name.eq_ignore_ascii_case("max-age") {
+            return None;
+        }
+        let seconds = value.trim().parse().ok()?;
+        Some(Duration::from_secs(seconds).clamp(MIN_MAX_AGE, MAX_MAX_AGE))
+    })
 }
 
 #[cfg(test)]
@@ -146,6 +279,7 @@ mod tests {
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     use axum::Router;
+    use axum::body::Body;
     use axum::http::StatusCode;
     use axum::routing::get;
     use tokio::net::TcpListener;
@@ -263,5 +397,220 @@ mod tests {
         let state = keys.state.read().unwrap();
         assert!(state.tried.is_none());
         assert!(state.fetched.is_none());
+    }
+
+    /// A key server on a local port. Request `n` (from 0) gets `answer(n)`.
+    /// The result is the URL and the number of requests.
+    async fn key_server(
+        cache_control: &'static str,
+        delay: Duration,
+        answers: usize,
+    ) -> (String, Arc<AtomicUsize>) {
+        let hits = Arc::new(AtomicUsize::new(0));
+        let count = Arc::clone(&hits);
+        let router = Router::new().route(
+            "/jwks",
+            get(move || {
+                let n = count.fetch_add(1, Ordering::SeqCst);
+                async move {
+                    tokio::time::sleep(delay).await;
+                    let status = if n < answers {
+                        StatusCode::OK
+                    } else {
+                        StatusCode::SERVICE_UNAVAILABLE
+                    };
+                    let body = r#"{"keys":[{"kty":"RSA","kid":"k1","n":"AQAB","e":"AQAB"}]}"#;
+                    (status, [("cache-control", cache_control)], body)
+                }
+            }),
+        );
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/jwks", listener.local_addr().unwrap());
+        tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+        (url, hits)
+    }
+
+    /// Makes the key set and the last request this old.
+    fn age(keys: &Keys, seconds: u64) {
+        let past = Instant::now() - Duration::from_secs(seconds);
+        let mut state = keys.state.write().unwrap();
+        state.fetched = Some(past);
+        state.tried = Some(past);
+    }
+
+    #[tokio::test]
+    async fn auth_keys_are_fresh_for_max_age_within_limits() {
+        // The header, a time at which the keys are fresh, and one at which
+        // they are old.
+        for (header, fresh, old) in [
+            ("public, max-age=600, must-revalidate", 590, 610),
+            ("MAX-AGE=1", 290, 310),
+            ("max-age=999999", 21_590, 21_610),
+            ("no-cache", 3_590, 3_610),
+            ("max-age=soon", 3_590, 3_610),
+        ] {
+            let (url, hits) = key_server(header, Duration::ZERO, usize::MAX).await;
+            let keys = Keys::firebase_auth_at(url);
+            assert!(keys.find("k1").await.is_some());
+            age(&keys, fresh);
+            assert!(keys.find("k1").await.is_some());
+            assert_eq!(hits.load(Ordering::SeqCst), 1, "{header} at {fresh}");
+            age(&keys, old);
+            assert!(keys.find("k1").await.is_some());
+            assert_eq!(hits.load(Ordering::SeqCst), 2, "{header} at {old}");
+        }
+    }
+
+    #[tokio::test]
+    async fn old_auth_keys_stay_usable_for_24_hours_and_no_longer() {
+        let (url, _) = key_server("max-age=600", Duration::ZERO, 1).await;
+        let keys = Keys::firebase_auth_at(url);
+        assert!(keys.find("k1").await.is_some());
+        age(&keys, 24 * 3600 - 60);
+        assert!(keys.find("k1").await.is_some());
+        age(&keys, 24 * 3600 + 60);
+        assert!(keys.find("k1").await.is_none());
+        // Also while no new request starts.
+        assert!(keys.find("k1").await.is_none());
+    }
+
+    #[tokio::test]
+    async fn app_check_keys_keep_their_times() {
+        let (url, hits) = key_server("max-age=600", Duration::ZERO, 1).await;
+        let keys = Keys::remote_at(url);
+        assert!(keys.find("k1").await.is_some());
+        age(&keys, 6 * 3600 - 60);
+        assert!(keys.find("k1").await.is_some());
+        assert_eq!(hits.load(Ordering::SeqCst), 1);
+        age(&keys, 30 * 24 * 3600);
+        assert!(keys.find("k1").await.is_some());
+    }
+
+    #[tokio::test]
+    async fn many_unknown_kids_make_one_request() {
+        let (url, hits) = key_server("", Duration::from_millis(50), usize::MAX).await;
+        let keys = Arc::new(Keys::firebase_auth_at(url));
+        let tasks: Vec<_> = (0..100)
+            .map(|n| {
+                let keys = Arc::clone(&keys);
+                tokio::spawn(async move { keys.find(&format!("unknown-{n}")).await })
+            })
+            .collect();
+        for task in tasks {
+            assert!(task.await.unwrap().is_none());
+        }
+        assert!(keys.find("unknown").await.is_none());
+        assert_eq!(hits.load(Ordering::SeqCst), 1);
+    }
+
+    #[tokio::test]
+    async fn no_key_server_means_no_key() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/jwks", listener.local_addr().unwrap());
+        drop(listener);
+        assert!(Keys::firebase_auth_at(url).find("k1").await.is_none());
+    }
+
+    #[tokio::test]
+    async fn a_request_finishes_when_its_caller_goes_away() {
+        let (url, hits) = key_server("", Duration::from_millis(300), usize::MAX).await;
+        let keys = Keys::firebase_auth_at(url);
+        let gone = tokio::time::timeout(Duration::from_millis(100), keys.find("k1")).await;
+        assert!(gone.is_err());
+        assert!(keys.find("k1").await.is_some());
+        assert_eq!(hits.load(Ordering::SeqCst), 1);
+    }
+
+    /// Serves `router` on a local port. The result is its address.
+    async fn serve(router: Router) -> String {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = format!("http://{}", listener.local_addr().unwrap());
+        tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+        address
+    }
+
+    #[tokio::test]
+    async fn a_key_that_google_removes_is_gone_after_the_next_request() {
+        let hits = Arc::new(AtomicUsize::new(0));
+        let router = Router::new().route(
+            "/jwks",
+            get(move || {
+                let kid = if hits.fetch_add(1, Ordering::SeqCst) == 0 {
+                    "k1"
+                } else {
+                    "k2"
+                };
+                let body =
+                    format!(r#"{{"keys":[{{"kty":"RSA","kid":"{kid}","n":"AQAB","e":"AQAB"}}]}}"#);
+                async move { ([("cache-control", "max-age=600")], body) }
+            }),
+        );
+        let keys = Keys::firebase_auth_at(format!("{}/jwks", serve(router).await));
+        assert!(keys.find("k1").await.is_some());
+        age(&keys, 601);
+        assert!(keys.find("k1").await.is_none());
+        assert!(keys.find("k2").await.is_some());
+    }
+
+    #[tokio::test]
+    async fn a_redirect_is_not_followed() {
+        let router = Router::new()
+            .route(
+                "/jwks",
+                get(|| async { (StatusCode::FOUND, [("location", "/other")]) }),
+            )
+            .route(
+                "/other",
+                get(|| async { r#"{"keys":[{"kty":"RSA","kid":"k1","n":"AQAB","e":"AQAB"}]}"# }),
+            );
+        let url = format!("{}/jwks", serve(router).await);
+        assert!(
+            Keys::firebase_auth_at(url.clone())
+                .find("k1")
+                .await
+                .is_none()
+        );
+        assert!(Keys::remote_at(url).find("k1").await.is_none());
+    }
+
+    #[tokio::test]
+    async fn the_clients_of_google_refuse_plain_http() {
+        let router = Router::new().route("/jwks", get(|| async { "{}" }));
+        let url = format!("{}/jwks", serve(router).await);
+        for keys in [Keys::remote(), Keys::firebase_auth()] {
+            let client = keys.client.expect("client");
+            assert!(client.get(&url).send().await.is_err());
+        }
+    }
+
+    #[tokio::test]
+    async fn an_answer_that_is_too_large_is_refused() {
+        // With and without a `content-length`.
+        for chunked in [false, true] {
+            let router = Router::new().route(
+                "/jwks",
+                get(move || async move {
+                    let set = format!(
+                        r#"{{"keys":[{{"kty":"RSA","kid":"k1","n":"AQAB","e":"AQAB"}}]}}{}"#,
+                        " ".repeat(64 * 1024)
+                    );
+                    if chunked {
+                        let stream = futures_util::stream::iter([Ok::<_, std::io::Error>(set)]);
+                        Body::from_stream(stream)
+                    } else {
+                        Body::from(set)
+                    }
+                }),
+            );
+            let url = format!("{}/jwks", serve(router).await);
+            let found = Keys::firebase_auth_at(url).find("k1").await;
+            assert!(found.is_none(), "chunked: {chunked}");
+        }
+    }
+
+    #[test]
+    fn a_client_that_cannot_be_built_is_not_replaced() {
+        // A line feed is not allowed in a header, so the build fails.
+        assert!(client(reqwest::Client::builder().user_agent("\n")).is_none());
     }
 }

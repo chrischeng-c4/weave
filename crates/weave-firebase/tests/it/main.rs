@@ -1,5 +1,7 @@
 //! Integration tests of `weave-firebase`. They do not use the network.
 
+mod auth;
+
 use std::sync::OnceLock;
 
 use axum::body::Body;
