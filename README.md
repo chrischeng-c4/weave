@@ -447,8 +447,9 @@ pub async fn page(_request: PageRequest) -> View {
 - A late boundary runs in another task than the request. A task-local or a tracing span of `App::middleware` does not reach it: read the value in the page function and move it into the future.
 - A boundary that waits has `aria-busy="true"`. There is no live region: add one where a screen reader must announce the content.
 - `App::streaming(false)` waits for all parts and sends one document.
-- A boundary cannot stand inside an island, in `<head>`, or between a table and its cells.
-- With `Csp`, weave adds the hashes. An inline `<script>` or `<style>` that only a late part has is blocked.
+- In an island, in the fallback of another boundary, in `<head>`, or in `title`, `textarea`, `script` or `style`, a boundary writes only its fallback.
+- In `table`, `tbody`, `tr` or `select` the HTML parser moves a boundary out of the element. Put the boundary around the whole element.
+- With `Csp`, weave adds the hashes. An inline `<script>` or `<style>` that only a late part has is blocked, unless the first part has the same text. The server reports it.
 - A reverse proxy that buffers responses holds back the whole page. Turn the buffering off.
 
 The rules are in [ADR 0018](docs/adr/0018-streaming-suspense.md). The example is `/slow` in `examples/guide`.

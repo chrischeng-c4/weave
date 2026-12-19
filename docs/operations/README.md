@@ -64,18 +64,29 @@ scrollbar. A table or a tab strip can scroll inside its own bounds.
 The document itself must have no horizontal overflow. The drawer,
 navigation links and the current form state must survive resizing.
 
-## Upgrading to the next release
+## Upgrading to v0.9.0
 
-No code change is needed, unless your code has a `match` on `View` or a component with the name `Suspense`. See [ADR 0018](../adr/0018-streaming-suspense.md).
+No code change is needed, unless your code has a `match` on `View` or a component with the name `Suspense`. The reasons and the rules are in [ADR 0018](../adr/0018-streaming-suspense.md).
 
 - **The form script changed, so its hash changed.** Weave writes the hash into the policy that it sets. A page that sets its own `content-security-policy` header must allow the hash of the new form script in `script-src`. Do not copy a value from an older release.
 - **`View` has one more variant, `View::Suspense`.** It exists on the server only. A `match` on `View` without a `_` arm needs a new arm.
 - **A component of your own with the name `Suspense` fails to compile** when its tag has no `error` argument, with the message that its props have no field `error`. `view!` adds that argument to each tag `<Suspense>`. Write the tag with its path, for example `<components::Suspense/>`, or give the component another name.
 - **A reverse proxy that buffers responses blocks streaming.** The page then arrives in one piece when the last part is ready. This matters only for a page with `<Suspense>`. For nginx, set `proxy_buffering off` for such pages. Check a CDN the same way.
 
-New:
+New in v0.9.0:
 
 - **`<Suspense>` streams a slow part of a page.** `App::streaming(false)` turns the streaming off.
+
+Known limits:
+
+- **A late boundary runs outside `App::middleware`.** A task-local value or a tracing span does not reach it. Read the value in the page function and move it into the future.
+- **An error in a late part cannot change the status.** The status of a streamed page is the one of the page function, so a search engine sees 200.
+- **A screen reader does not announce a late part.** There is no live region. Add one where the app needs it.
+- **A form that JavaScript sends waits for the whole answer,** so its parts do not show one by one.
+- **A late inline `<script>` or `<style>` can be blocked by `Csp`.** It is allowed only when the first part has the same text. The server reports it.
+- **Not in this release:** loading data in islands, streaming in the order of the document, and preload hints.
+
+The Surface URL and revision did not change in v0.9.0. Keep the values you have from v0.8.0 in your `Cargo.toml`.
 
 ## Upgrading to v0.8.0
 
