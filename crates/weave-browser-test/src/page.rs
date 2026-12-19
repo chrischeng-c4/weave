@@ -267,6 +267,25 @@ impl Page {
             .await;
     }
 
+    /// Chooses files in a file input, as the file dialog does. The paths are
+    /// absolute. It works also after [`Page::disable_javascript`].
+    pub async fn set_files(&self, selector: &str, paths: &[std::path::PathBuf]) {
+        let found = self
+            .command(
+                "Runtime.evaluate",
+                json!({ "expression": format!("document.querySelector({})", literal(selector)) }),
+            )
+            .await;
+        let Some(object) = found["result"]["objectId"].as_str() else {
+            panic!("no element `{selector}`\n{}", self.describe().await);
+        };
+        self.command(
+            "DOM.setFileInputFiles",
+            json!({ "objectId": object, "files": paths }),
+        )
+        .await;
+    }
+
     /// Waits until the condition is true. `what` names it in the failure.
     pub async fn wait_for(&self, what: &str, condition: &str) {
         let end = Instant::now() + self.timeout;

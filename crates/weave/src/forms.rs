@@ -214,14 +214,27 @@ mod tests {
     }
 
     #[test]
-    fn skips_get_multipart_and_opt_out_forms() {
+    fn detects_multipart_post_forms() {
+        assert!(has_post_form(
+            "<form method=\"post\" enctype=\"multipart/form-data\"></form>"
+        ));
+        assert!(has_post_form(
+            "<form method=post ENCTYPE=Multipart/Form-Data></form>"
+        ));
+    }
+
+    #[test]
+    fn skips_get_text_and_opt_out_forms() {
         assert!(!has_post_form("<form><input name=\"q\"></form>"));
         assert!(!has_post_form("<form method=\"get\"></form>"));
         assert!(!has_post_form(
             "<form method=\"post\" data-weave-reload></form>"
         ));
         assert!(!has_post_form(
-            "<form method=\"post\" enctype=\"multipart/form-data\"></form>"
+            "<form method=\"post\" enctype=\"text/plain\"></form>"
+        ));
+        assert!(!has_post_form(
+            "<form method=\"post\" enctype=\"multipart/form-data\" data-weave-reload></form>"
         ));
         assert!(!has_post_form("<formatted method=\"post\"></formatted>"));
     }
