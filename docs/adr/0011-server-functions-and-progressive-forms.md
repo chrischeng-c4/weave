@@ -58,6 +58,7 @@ Two gaps remained:
 
 ## Consequences
 
+- An answer with `<Suspense>` can arrive in parts. The script reads the complete answer and puts the parts in their places before the swap ([ADR 0018](0018-streaming-suspense.md)).
 - Back and forward load the address again with GET. A route that answers only POST, for example one of `App::merge`, then shows its GET answer (405), while a browser without JavaScript asks to send the form again. Redirect with 303 after such a post.
 - `#[server]` functions cannot be generic and cannot return streaming responses or set custom `Set-Cookie` headers directly (use a form `action` or an `App::merge` route when cookie mutation is required).
 - Swapping `<main>` replaces DOM nodes inside `<main>` on form submission. An island inside `<main>` starts again after a swap. Place an island outside `<main>` when its state must stay.

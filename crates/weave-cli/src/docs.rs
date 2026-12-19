@@ -35,7 +35,9 @@ const TOPICS: &[Topic] = &[
 - The server compresses responses with Brotli or gzip when the request accepts it. `App::compression(false)` turns it off.\n\
 - `App::merge(router)` adds your own axum routes. The compression applies to them.\n\
 - `<Head>…</Head>` in a page, a layout or a component puts its children into the `<head>` of the root layout. Import `weave::{Head, HeadProps}`. The page wins over a layout for `<title>`, `<meta name|property|http-equiv>`, `<base>` `<link rel=\"canonical\">` and `<link rel=\"alternate\">` with the same `hreflang`, `type` and `media`. `<html lang=\"de\"/>` inside `Head` sets the attributes of the `<html>` element.\n\
-- `src/islands/<name>.rs` has `#[island] pub fn Name(arg: T) -> View`. Only islands run in the browser.\n",
+- `src/islands/<name>.rs` has `#[island] pub fn Name(arg: T) -> View`. Only islands run in the browser.\n\
+- `<Suspense fallback=\"Loading\" content={load()} error=\"Failed\"/>` in a page or a layout streams a slow part. `load()` is an `async fn` that gives a view or a `Result` of one. Import `weave::{Suspense, SuspenseProps}`. The status, headers and `Head` come from the page function. No boundary works inside an island, in `<head>` or between a table and its cells.\n\
+- `App::timeout` counts for all boundaries from the start of the request. `App::streaming(false)` sends one document. A proxy that buffers responses blocks streaming.\n",
     ),
     Topic::new(
         "build",

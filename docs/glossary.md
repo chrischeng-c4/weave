@@ -32,3 +32,7 @@
 | Package folder | The folder that holds the `.wasm` file and its JavaScript loader. The server serves it below `/_weave/`. |
 | Hash folder | The folder below the package folder whose name is the hash of its content. `weave build` puts the browser package there. |
 | Manifest | The file `weave-manifest.json` in the package folder. It names the hash folder that the server uses. |
+| Boundary | A `<Suspense>` in a view. It shows its fallback until its content is ready. |
+| Fallback | The view that a boundary shows while its content loads. |
+| Part | The HTML of one boundary that the server sends after the first part of the page. |
+| Streaming | Sending the page before all its data is ready, and each part when it is. |

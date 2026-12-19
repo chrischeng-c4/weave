@@ -64,6 +64,18 @@ scrollbar. A table or a tab strip can scroll inside its own bounds.
 The document itself must have no horizontal overflow. The drawer,
 navigation links and the current form state must survive resizing.
 
+## Upgrading to the next release
+
+No code change is needed, unless your code has a `match` on `View`. See [ADR 0018](../adr/0018-streaming-suspense.md).
+
+- **The form script changed, so its hash changed.** Weave writes the hash into the policy that it sets. A page that sets its own `content-security-policy` header must allow the hash of the new form script in `script-src`. Do not copy a value from an older release.
+- **`View` has one more variant, `View::Suspense`.** It exists on the server only. A `match` on `View` without a `_` arm needs a new arm.
+- **A reverse proxy that buffers responses blocks streaming.** The page then arrives in one piece when the last part is ready. This matters only for a page with `<Suspense>`. For nginx, set `proxy_buffering off` for such pages. Check a CDN the same way.
+
+New:
+
+- **`<Suspense>` streams a slow part of a page.** `App::streaming(false)` turns the streaming off.
+
 ## Upgrading to v0.8.0
 
 `weave build` puts the browser package into a folder with a hash of its content. The changes that can need a step come first. The reasons and the rest are in [ADR 0017](../adr/0017-hashed-browser-package.md).
