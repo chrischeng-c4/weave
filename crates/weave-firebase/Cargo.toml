@@ -34,7 +34,7 @@ futures-util = { workspace = true }
 http-body-util = { workspace = true }
 jsonwebtoken = { workspace = true }
 rsa = { workspace = true }
-tokio = { workspace = true }
+tokio = { workspace = true, features = ["test-util"] }
 tower = { workspace = true }
 weave = { workspace = true, features = ["ssr"] }
 weave-firebase = { path = ".", features = ["ssr"] }
