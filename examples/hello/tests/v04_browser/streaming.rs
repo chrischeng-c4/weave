@@ -70,7 +70,7 @@ async fn clean(page: &Page) {
 }
 
 /// The boundary is where the content is, and it has the layout of its place.
-const NO_PARTS: &str = "document.querySelector('weave-part, weave-suspense[data-weave-id]') === null \
+const NO_PARTS: &str = "document.querySelector('weave-part, weave-suspense[data-weave-id], [aria-busy]') === null \
      && [...document.querySelectorAll('weave-suspense')]\
         .every(e => getComputedStyle(e).display === 'contents')";
 
@@ -378,4 +378,164 @@ async fn forms_swap_main_while_the_page_streams() {
 #[ignore = "needs Chromium"]
 async fn forms_swap_the_body_while_the_page_streams() {
     forms_while_the_page_streams(false, Csp::new().strict_style_attributes()).await;
+}
+
+const ONE_LOADER: &str = "document.querySelectorAll('script[type=module]').length === 1";
+
+#[tokio::test]
+#[ignore = "needs Chromium"]
+async fn many_late_islands_load_the_webassembly_one_time() {
+    let (first, second) = (WasmGate::new(false), WasmGate::new(false));
+    let gates = (Arc::clone(&first), Arc::clone(&second));
+    let app = app(Csp::new()).route("/stream", move |_| {
+        let one = held(&gates.0, view! { <SwapProbe/> });
+        let two = held(&gates.1, view! { <SwapProbe/> });
+        async move {
+            document(view! {
+                <Suspense fallback="1" content={one}/>
+                <Suspense fallback="2" content={two}/>
+            })
+        }
+    });
+    let (_server, page, _wasm) = open(app, false).await;
+    page.wait_for(
+        "the frame",
+        "document.querySelector('weave-suspense') !== null",
+    )
+    .await;
+    page.eval(
+        "window.__moves = []; document.addEventListener('weave:before-swap', \
+         e => window.__moves.push(e.target.localName))",
+    )
+    .await;
+    first.release();
+    page.wait_for("the first island", &mounts(1)).await;
+    second.release();
+    page.wait_for("the second island", &mounts(2)).await;
+    page.wait_for("the whole document", COMPLETE).await;
+    page.expect("one loader", &format!("{ONE_LOADER} && {}", mounts(2)))
+        .await;
+    page.expect(
+        "each move says so on the part and on the boundary",
+        "window.__moves.join() === 'weave-part,weave-suspense,weave-part,weave-suspense'",
+    )
+    .await;
+    clean(&page).await;
+}
+
+/// The answer to a form brings the first island while a part outside `<main>`
+/// still waits, and that part has an island too.
+#[tokio::test]
+#[ignore = "needs Chromium"]
+async fn a_form_answer_and_a_late_part_load_the_webassembly_one_time() {
+    let gate = WasmGate::new(false);
+    let part = Arc::clone(&gate);
+    let app = app(Csp::new())
+        .route("/stream", move |_| {
+            let content = held(&part, view! { <SwapProbe/> });
+            async move {
+                view! {
+                    <html><head><title>"Stream"</title></head><body>
+                        <main>{form()}</main>
+                        <aside><Suspense fallback="Loading" content={content}/></aside>
+                    </body></html>
+                }
+            }
+        })
+        .action("/stream", |_| async {
+            PageResult::from(document(view! { <SwapProbe/> })).status(422)
+        });
+    let (_server, page, _wasm) = open(app, false).await;
+    page.wait_for(
+        "the form",
+        "document.querySelector('aside weave-suspense') !== null",
+    )
+    .await;
+    page.eval("document.getElementById('send').click()").await;
+    page.wait_for("the island of the answer", &mounts(1)).await;
+    gate.release();
+    page.wait_for("the island of the part", &mounts(2)).await;
+    page.wait_for("the whole document", COMPLETE).await;
+    page.expect("one loader", &format!("{ONE_LOADER} && {}", mounts(2)))
+        .await;
+    clean(&page).await;
+}
+
+#[tokio::test]
+#[ignore = "needs Chromium"]
+async fn a_form_answer_does_not_load_the_webassembly_again() {
+    let app = app(Csp::new())
+        .route("/stream", |_| async {
+            document(view! {
+                {form()}
+                <SwapProbe/>
+                <Suspense fallback="Loading" content={async {
+                    tokio::task::yield_now().await;
+                    "part"
+                }}/>
+            })
+        })
+        .action("/stream", |_| async {
+            PageResult::from(document(
+                view! { <p id="answered">"answered"</p><SwapProbe/> },
+            ))
+            .status(422)
+        });
+    let (_server, page, _wasm) = open(app, false).await;
+    page.wait_for("the island", &mounts(1)).await;
+    page.wait_for("the whole document", COMPLETE).await;
+    page.click("#send").await;
+    page.wait_for("the island of the answer", &mounts(2)).await;
+    page.expect("one loader", &format!("{ONE_LOADER} && {}", mounts(2)))
+        .await;
+    clean(&page).await;
+}
+
+/// Boundaries that are ready, late, nested and failed.
+fn four_kinds() -> View {
+    view! {
+        <Suspense fallback="…" content={async { view! { <p id="ready">"ready"</p> } }}/>
+        <Suspense fallback="…" content={async {
+            tokio::task::yield_now().await;
+            view! {
+                <p id="late">"late"</p>
+                <Suspense fallback="…" content={async {
+                    tokio::task::yield_now().await;
+                    view! { <p id="nested">"nested"</p> }
+                }}/>
+            }
+        }}/>
+        <Suspense fallback="…" content={async {
+            tokio::task::yield_now().await;
+            Err::<View, _>("no data")
+        }} error={view! { <p id="failed">"failed"</p> }}/>
+    }
+}
+
+const FOUR: &str = "['ready', 'late', 'nested', 'failed'].every(id => \
+     document.querySelector(`main weave-suspense #${id}`) !== null)";
+
+#[tokio::test]
+#[ignore = "needs Chromium"]
+async fn every_kind_of_boundary_arrives_in_a_page_and_in_a_form_answer() {
+    // The first page has no boundary, so it has no rule for them: the form
+    // script gives the ones of the answer their layout.
+    let app = app(Csp::new().strict_style_attributes())
+        .route("/stream", |_| async { document(form()) })
+        .action("/stream", |_| async {
+            PageResult::from(document(view! { {form()} {four_kinds()} })).status(422)
+        })
+        .route("/kinds", |_| async { document(four_kinds()) });
+    let (server, page, _wasm) = start(app, "/stream", false).await;
+    page.click("#send").await;
+    page.wait_for(
+        "the boundaries of the answer",
+        &format!("{FOUR} && {NO_PARTS}"),
+    )
+    .await;
+    clean(&page).await;
+    page.goto(&server.url("/kinds")).await;
+    page.expect("the boundaries of a page", &format!("{FOUR} && {NO_PARTS}"))
+        .await;
+    clean(&page).await;
 }

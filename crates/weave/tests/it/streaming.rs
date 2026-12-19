@@ -117,7 +117,7 @@ impl Answer {
 
     /// Reads once. `false` at the end of the connection.
     async fn read(&mut self) -> bool {
-        let mut buffer = [0; 4096];
+        let mut buffer = vec![0; 1 << 16];
         let count = tokio::time::timeout(PATIENCE, self.stream.read(&mut buffer))
             .await
             .unwrap_or_else(|_| panic!("no more bytes arrive; so far:\n{}", self.body()))
@@ -889,4 +889,445 @@ async fn the_guide_has_a_page_that_streams() {
         body.contains("<p>The slow part is here.</p></weave-part>"),
         "{body}"
     );
+}
+
+// Where the work runs: a client that reads slowly does not stop it.
+
+/// A page whose first part is too large for the buffers of a connection, so a
+/// client that does not read holds back the body.
+fn large<C>(content: impl Fn() -> C + Send + Sync + 'static) -> App
+where
+    C: Future + Send + 'static,
+    C::Output: weave::IntoView,
+{
+    App::new().route("/", move |_| {
+        let content = content();
+        async move {
+            document(view! {
+                <p>{"x".repeat(20 << 20)}</p>
+                <Suspense fallback="Loading" content={content}/>
+            })
+        }
+    })
+}
+
+#[tokio::test]
+async fn a_client_that_stops_reading_does_not_stop_the_time_limit() {
+    let gate = Gate::new();
+    let held = gate.clone();
+    let app = large(move || held.content("never")).timeout(Duration::from_millis(300));
+    let answer = Answer::get(start(app).await, "/", "").await;
+    gate.wait_for_dropped(1).await;
+    drop(answer);
+}
+
+#[tokio::test]
+async fn a_slow_reader_does_not_make_good_content_too_late() {
+    let gate = Gate::new();
+    gate.release();
+    let finished = Arc::new(watch::Sender::new(false));
+    let (held, done) = (gate.clone(), Arc::clone(&finished));
+    let app = large(move || {
+        let (gate, done) = (held.clone(), Arc::clone(&done));
+        async move {
+            gate.wait().await;
+            // A second step, after the first poll of the boundary.
+            tokio::time::sleep(Duration::from_millis(20)).await;
+            done.send_replace(true);
+            "made in time"
+        }
+    })
+    .timeout(Duration::from_secs(2));
+    let answer = Answer::get(start(app).await, "/", "").await;
+    let mut finished = finished.subscribe();
+    tokio::time::timeout(PATIENCE, finished.wait_for(|done| *done))
+        .await
+        .expect("the content is made while the client does not read")
+        .expect("the sender lives");
+    // The limit passes before the client reads.
+    tokio::time::sleep(Duration::from_millis(2200)).await;
+    let (_, body) = answer.all().await;
+    assert!(body.contains(">made in time</weave-part>"));
+    assert!(!body.contains("could not be loaded"));
+}
+
+#[tokio::test]
+async fn a_nested_boundary_starts_while_the_client_does_not_read() {
+    let (outer, inner) = (Gate::new(), Gate::new());
+    let gates = (outer.clone(), inner.clone());
+    let app = large(move || {
+        let (outer, inner) = (gates.0.clone(), gates.1.content("inner"));
+        async move {
+            outer.wait().await;
+            view! { <Suspense fallback="inner waits" content={inner}/> }
+        }
+    })
+    .timeout(None);
+    let mut answer = Answer::get(start(app).await, "/", "").await;
+    // The answer has begun, so the outer boundary waited at its first poll.
+    answer.read().await;
+    outer.release();
+    let mut started = inner.started.subscribe();
+    tokio::time::timeout(PATIENCE, started.wait_for(|count| *count == 1))
+        .await
+        .expect("the nested boundary starts")
+        .expect("the gate lives");
+    drop(answer);
+    inner.wait_for_dropped(1).await;
+}
+
+// A panic while the content is written.
+
+mod boom {
+    #![allow(dead_code)]
+    use weave::{View, island};
+
+    #[island]
+    pub fn Boom() -> View {
+        panic!("secret-island")
+    }
+}
+
+fn panicking() -> View {
+    View::Dynamic(Box::new(|| panic!("secret-render")))
+}
+
+/// Content that writes something, then panics.
+fn broken() -> View {
+    view! { <p>"partial"</p> {panicking()} }
+}
+
+#[tokio::test]
+async fn a_panic_while_content_is_written_shows_the_error_of_its_boundary() {
+    use boom::{Boom, BoomProps};
+
+    for streaming in [true, false] {
+        for late in [true, false] {
+            let app = App::new()
+                .package("hello")
+                .with_islands()
+                .streaming(streaming)
+                .route("/", move |_| async move {
+                    let content = move |view: View| async move {
+                        if late {
+                            tokio::task::yield_now().await;
+                        }
+                        view
+                    };
+                    document(view! {
+                        <Suspense fallback="1" content={content(broken())} error="broke"/>
+                        <Suspense fallback="2" content={content(broken())}/>
+                        <Suspense fallback="3" content={content(broken())} error={panicking()}/>
+                        <Suspense fallback="4" content={content(view! { <Boom/> })} error="no island"/>
+                        <p>"after"</p>
+                    })
+                });
+            let (answer, body) = whole(app, "/").await;
+            let case = format!("streaming {streaming}, late {late}: {body}");
+            assert!(
+                answer.head().unwrap().0.starts_with("HTTP/1.1 200"),
+                "{case}"
+            );
+            assert!(body.contains(">broke</weave-"), "{case}");
+            assert!(body.contains(">no island</weave-"), "{case}");
+            assert_eq!(
+                body.matches("This part could not be loaded.").count(),
+                2,
+                "{case}"
+            );
+            assert!(
+                body.contains("<p>after</p>") && body.ends_with("</body></html>"),
+                "{case}"
+            );
+            assert!(
+                !body.contains("partial") && !body.contains("secret"),
+                "{case}"
+            );
+            assert!(
+                !body.contains("<weave-island") && !body.contains("import init from \"/"),
+                "{case}"
+            );
+        }
+    }
+}
+
+// The time limit.
+
+#[tokio::test(start_paused = true)]
+async fn the_time_limit_counts_from_the_start_of_the_request() {
+    let app = App::new()
+        .timeout(Duration::from_secs(10))
+        .route("/", |_| async {
+            tokio::time::sleep(Duration::from_secs(8)).await;
+            document(view! {
+                <Suspense fallback="…" content={async {
+                    tokio::time::sleep(Duration::from_secs(4)).await;
+                    "after the limit"
+                }}/>
+            })
+        });
+    let (_, _, body) = super::send(app, "/").await;
+    assert!(
+        body.contains(">This part could not be loaded.</weave-part>"),
+        "{body}"
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_nested_boundary_has_the_time_limit_too() {
+    let app = App::new()
+        .timeout(Duration::from_secs(10))
+        .route("/", |_| async {
+            document(view! {
+                <Suspense fallback="outer" content={later(view! {
+                    <Suspense fallback="inner" content={never()}/>
+                })}/>
+            })
+        });
+    let (_, _, body) = super::send(app, "/").await;
+    assert!(
+        body.contains(">This part could not be loaded.</weave-part>"),
+        "{body}"
+    );
+}
+
+#[tokio::test]
+async fn without_streaming_the_boundaries_run_at_the_same_time() {
+    let app = App::new()
+        .streaming(false)
+        .timeout(Duration::from_secs(5))
+        .route("/", |_| async {
+            let both = Arc::new(tokio::sync::Barrier::new(2));
+            let meet = move |text: &'static str| {
+                let both = Arc::clone(&both);
+                async move {
+                    both.wait().await;
+                    text
+                }
+            };
+            document(view! {
+                <Suspense fallback="…" content={meet("first")}/>
+                <Suspense fallback="…" content={meet("second")}/>
+            })
+        });
+    let (_, body) = whole(app, "/").await;
+    assert!(
+        body.contains(">first</weave-suspense>") && body.contains(">second</weave-suspense>"),
+        "{body}"
+    );
+}
+
+// Strict style attributes, `Head`, HEAD and the places of a document.
+
+#[tokio::test]
+async fn strict_styles_hold_in_late_parts_and_in_a_ready_page() {
+    let strict = || Security::new().csp(Csp::new().strict_style_attributes());
+    let app = island_app().security(strict()).route("/", |_| async {
+        document(view! {
+            <Suspense fallback="…" content={later(view! {
+                <SwapProbe/>
+                <Suspense fallback="inner" content={later("x")}/>
+            })}/>
+        })
+    });
+    let (_, body) = whole(app, "/").await;
+    let parts = &body[body.find("<weave-part ").unwrap()..];
+    assert!(
+        parts.contains("<weave-island data-name=")
+            && parts.contains("<weave-suspense data-weave-id="),
+        "{body}"
+    );
+    assert!(!parts.contains("style=\"display:contents\""), "{body}");
+
+    let app = App::new().security(strict()).route("/", |_| async {
+        document(view! { <Suspense fallback="…" content={async { "ready" }}/> })
+    });
+    let (answer, body) = whole(app, "/").await;
+    assert!(
+        body.contains("<style>weave-suspense{display:contents}</style></head>"),
+        "{body}"
+    );
+    assert!(
+        body.contains("<weave-suspense>ready</weave-suspense>"),
+        "{body}"
+    );
+    let policy = answer.header("content-security-policy");
+    assert!(directive(&policy, "style-src").contains(&hash("weave-suspense{display:contents}")));
+}
+
+#[tokio::test]
+async fn a_head_in_a_fallback_is_written() {
+    let app = App::new().route("/", |_| async {
+        document(view! {
+            <Suspense fallback={view! { <Head><meta name="from" content="fallback"/></Head>"…" }}
+                content={later("x")}/>
+        })
+    });
+    let (_, body) = whole(app, "/").await;
+    assert!(
+        body.contains("<meta name=\"from\" content=\"fallback\"></head>"),
+        "{body}"
+    );
+}
+
+#[tokio::test]
+async fn a_head_request_for_a_missing_page_does_not_wait() {
+    let gate = Gate::new();
+    let held = gate.clone();
+    let app = App::new()
+        .streaming(false)
+        .timeout(None)
+        .route("/", |_| async { weave::PageResult::NotFound })
+        .not_found(move |_| {
+            let content = held.content("never");
+            async move { document(view! { <Suspense fallback="…" content={content}/> }) }
+        });
+    let answer = Answer::request(start(app).await, "HEAD / HTTP/1.1\r\nhost: test\r\n").await;
+    let (answer, _) = answer.all().await;
+    assert!(answer.head().unwrap().0.starts_with("HTTP/1.1 404"));
+    gate.wait_for_dropped(1).await;
+}
+
+#[tokio::test]
+async fn a_body_end_inside_a_style_is_not_the_end_of_the_body() {
+    let app = App::new().route("/", |_| async {
+        view! {
+            <style>"/* </body> */"</style>
+            <p><Suspense fallback="…" content={later("part")}/></p>
+        }
+    });
+    let (_, body) = whole(app, "/").await;
+    assert!(
+        body.starts_with("<!DOCTYPE html><style>/* </body> */</style><p>"),
+        "{body}"
+    );
+    assert!(body.find("</p>") < body.find("<weave-part "), "{body}");
+}
+
+mod mine {
+    use weave::{View, view};
+
+    pub struct SuspenseProps {
+        pub title: &'static str,
+    }
+
+    #[allow(non_snake_case)]
+    pub fn Suspense(props: SuspenseProps) -> View {
+        view! { <h1>{props.title}</h1> }
+    }
+}
+
+#[tokio::test]
+async fn the_tag_can_have_the_path_of_weave_and_an_app_keeps_its_own() {
+    let app = App::new().route("/", |_| async {
+        document(view! {
+            <weave::Suspense fallback="…" content={later("by path")}/>
+            <mine::Suspense title="mine"/>
+        })
+    });
+    let (_, body) = whole(app, "/").await;
+    assert!(
+        body.contains(">by path</weave-part>") && body.contains("<h1>mine</h1>"),
+        "{body}"
+    );
+}
+
+#[tokio::test]
+async fn a_boundary_that_waits_is_busy() {
+    let gate = Gate::new();
+    let app = slow(&gate).route("/ready", |_| async {
+        document(view! { <Suspense fallback="…" content={async { "ready" }}/> })
+    });
+    let address = start(app).await;
+    let mut answer = Answer::get(address, "/", "").await;
+    let shell = answer.until("Loading</weave-suspense>").await;
+    assert!(
+        shell.contains("\" aria-busy=\"true\">Loading</weave-suspense>"),
+        "{shell}"
+    );
+    let (_, ready) = Answer::get(address, "/ready", "").await.all().await;
+    assert!(!ready.contains("aria-busy"), "{ready}");
+}
+
+// What goes to the standard error stream.
+
+async fn reported(case: &str) {
+    let security = Security::new();
+    let csp = Csp::new();
+    let csp = match case {
+        "report-only" => csp.report_only(),
+        "hash" => csp
+            .source("script-src", &hash("late()"))
+            .source("style-src", &hash("p{}")),
+        "elem" => csp
+            .source("script-src-elem", "'unsafe-inline'")
+            .source("style-src-elem", "'unsafe-inline'"),
+        "nonce" => csp.source("script-src", "'nonce-abc'"),
+        _ => csp,
+    };
+    let own = case == "own";
+    let app = App::new()
+        .security(security.csp(csp))
+        .route("/", move |_| async move {
+            let page = document(view! {
+                <Suspense fallback="…" content={later(view! {
+                    <script>"late()"</script><style>"p{}"</style>
+                })}/>
+                <Suspense fallback="…" content={fails()}/>
+                <Suspense fallback="…" content={async { broken() }}/>
+                <Suspense fallback="…" content={async {
+                    view! { <Head><title>"no"</title></Head> }
+                }}/>
+                <textarea><Suspense fallback="…" content={async { "x" }}/></textarea>
+            });
+            let page = weave::PageResult::from(page);
+            if own {
+                page.header("content-security-policy", "default-src 'none'")
+            } else {
+                page
+            }
+        });
+    whole(app, "/").await;
+}
+
+#[test]
+fn the_server_reports_what_fails_and_what_the_policy_blocks() {
+    const CHILD: &str = "WEAVE_STREAM_TEST_CHILD";
+    if let Some(case) = std::env::var_os(CHILD) {
+        tokio::runtime::Runtime::new()
+            .expect("a runtime")
+            .block_on(reported(case.to_str().expect("a case")));
+        return;
+    }
+    let run = |case: &str| {
+        let out = std::process::Command::new(std::env::current_exe().expect("the test program"))
+            .env(CHILD, case)
+            .args([
+                "--exact",
+                "streaming::the_server_reports_what_fails_and_what_the_policy_blocks",
+                "--nocapture",
+            ])
+            .output()
+            .expect("the test program runs");
+        assert!(out.status.success(), "{out:?}");
+        String::from_utf8_lossy(&out.stderr).into_owned()
+    };
+    let plain = run("plain");
+    for text in [
+        "blocks an inline <script>",
+        "blocks an inline <style>",
+        "a part failed: secret-reason",
+        "a part failed: it panicked while it was written",
+        "a `Head` inside `<Suspense>` is not written",
+        "shows only its fallback",
+    ] {
+        assert!(plain.contains(text), "{text}: {plain}");
+    }
+    for case in ["report-only", "hash", "elem", "own"] {
+        let error = run(case);
+        assert!(!error.contains("an inline <"), "{case}: {error}");
+    }
+    let nonce = run("nonce");
+    assert!(nonce.contains("can block an inline <script>"), "{nonce}");
+    assert!(nonce.contains("blocks an inline <style>"), "{nonce}");
 }

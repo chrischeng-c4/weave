@@ -66,7 +66,7 @@ flate2 = { workspace = true }
 guide = { path = "../../examples/guide" }
 hello = { path = "../../examples/hello" }
 http-body-util = { workspace = true }
-tokio = { workspace = true, features = ["io-util", "sync"] }
+tokio = { workspace = true, features = ["io-util", "sync", "test-util"] }
 todos = { path = "../../examples/todos" }
 tower = { workspace = true }
 trybuild = { workspace = true }
