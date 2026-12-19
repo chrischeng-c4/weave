@@ -6,7 +6,7 @@
 
 use serde::Deserialize;
 use weave::{
-    SourceEvent, View, WriteSignal, event_source, island, show, signal, view,
+    SourceEvent, View, WriteSignal, effect, event_source, island, show, signal, view,
 };
 
 #[derive(Deserialize)]
@@ -35,7 +35,12 @@ fn record_gone(log: WriteSignal<String>) -> impl FnMut(SourceEvent) + 'static {
 }
 
 /// The part that owns the source. `show` builds it in a scope of its own.
-fn source(url: &str, log: WriteSignal<String>, set_shown: WriteSignal<bool>) -> View {
+fn source(
+    url: &str,
+    log: WriteSignal<String>,
+    history: WriteSignal<String>,
+    set_shown: WriteSignal<bool>,
+) -> View {
     let feed = event_source(url)
         .on("message", record(log, "message"))
         .on("named", record(log, "named"))
@@ -92,6 +97,8 @@ fn source(url: &str, log: WriteSignal<String>, set_shown: WriteSignal<bool>) -> 
             let _ = add.clone().on("late", record(log, "late"));
         });
     let state = feed.state();
+    // One line for each time that an effect of the state runs.
+    effect(move || line(history, format!("{:?}", state.get())));
     let (close, reopen) = (feed.clone(), feed);
     view! {
         <div id="source">
@@ -125,6 +132,7 @@ fn fire_before_swap() {
 #[island]
 pub fn Lab(url: String, outside: String) -> View {
     let (log, set_log) = signal(String::new());
+    let (history, set_history) = signal(String::new());
     let (shown, set_shown) = signal(true);
     view! {
         <section id="lab">
@@ -138,10 +146,11 @@ pub fn Lab(url: String, outside: String) -> View {
             </button>
             {show(
                 move || shown.get(),
-                move || source(&url, set_log, set_shown),
+                move || source(&url, set_log, set_history, set_shown),
                 view! { <p id="hidden">"No source"</p> },
             )}
             <pre id="log">{log}</pre>
+            <pre id="history">{history}</pre>
         </section>
     }
 }

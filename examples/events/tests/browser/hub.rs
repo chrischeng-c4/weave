@@ -6,6 +6,7 @@ use std::time::Duration;
 
 use axum::Router;
 use axum::body::Body;
+use axum::extract::RawQuery;
 use axum::http::{HeaderMap, header};
 use axum::routing::get;
 use tokio::sync::{mpsc, watch};
@@ -15,6 +16,8 @@ const PATIENCE: Duration = Duration::from_secs(10);
 /// One request for the stream.
 pub struct Connection {
     send: Mutex<Option<mpsc::UnboundedSender<String>>>,
+    /// The query of the request, or `""`.
+    pub query: String,
     /// The header `Last-Event-ID` of the request.
     pub last_event_id: Option<String>,
     closed: watch::Receiver<bool>,
@@ -67,18 +70,19 @@ impl Hub {
         let hub = self.clone();
         Router::new().route(
             path,
-            get(move |headers: HeaderMap| {
-                let body = hub.accept(&headers);
+            get(move |RawQuery(query): RawQuery, headers: HeaderMap| {
+                let body = hub.accept(query.unwrap_or_default(), &headers);
                 async move { ([(header::CONTENT_TYPE, "text/event-stream")], body) }
             }),
         )
     }
 
-    fn accept(&self, headers: &HeaderMap) -> Body {
+    fn accept(&self, query: String, headers: &HeaderMap) -> Body {
         let (send, mut receive) = mpsc::unbounded_channel::<String>();
         let (dropped, closed) = watch::channel(false);
         let connection = Arc::new(Connection {
             send: Mutex::new(Some(send)),
+            query,
             last_event_id: headers
                 .get("last-event-id")
                 .map(|id| id.to_str().expect("text").to_owned()),
@@ -105,6 +109,20 @@ impl Hub {
             .iter()
             .filter(|one| !one.is_closed())
             .count()
+    }
+
+    /// The connection with this query, when the request is here.
+    pub async fn with_query(&self, query: &str) -> Arc<Connection> {
+        let mut all = self.0.subscribe();
+        let all = tokio::time::timeout(
+            PATIENCE,
+            all.wait_for(|all| all.iter().any(|one| one.query == query)),
+        )
+        .await
+        .unwrap_or_else(|_| panic!("no connection with the query {query}"))
+        .expect("the hub lives");
+        let found = all.iter().find(|one| one.query == query);
+        Arc::clone(found.expect("it is there"))
     }
 
     /// The connection number `index`, from 0, when the request is here.

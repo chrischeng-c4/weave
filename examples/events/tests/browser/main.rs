@@ -15,7 +15,10 @@ use std::sync::{Arc, OnceLock};
 use axum::Router;
 use axum::http::{StatusCode, header};
 use axum::routing::get;
+use events::islands::channels::{Channels, ChannelsProps};
 use events::islands::lab::{Lab, LabProps};
+use events::islands::rows::{Rows, RowsProps};
+use events::islands::status::{Status, StatusProps};
 use hub::Hub;
 use weave::{App, Csp, PageResult, Security, Suspense, SuspenseProps, View, view};
 use weave_browser_test::{Page, TestServer};
@@ -85,6 +88,18 @@ async fn log(page: &Page, lines: &str) {
         &format!(
             "document.getElementById('log')?.textContent === {}",
             text(lines)
+        ),
+    )
+    .await;
+}
+
+/// Waits for exactly these states that an effect of `state()` saw.
+async fn history(page: &Page, states: &str) {
+    page.wait_for(
+        "the states",
+        &format!(
+            "document.getElementById('history')?.textContent === {}",
+            text(states)
         ),
     )
     .await;
@@ -443,6 +458,7 @@ async fn a_page_that_comes_back_connects_again() {
     let (_server, page, hub) = start().await;
     let first = hub.nth(0).await;
     state(&page, "Open").await;
+    history(&page, "Connecting;Open;").await;
     first.send("data: before\n\n");
     log(&page, "message id= data=\"before\";").await;
     page.mark_window().await;
@@ -453,6 +469,7 @@ async fn a_page_that_comes_back_connects_again() {
     state(&page, "Open").await;
     page.ensure(page.window_is_marked().await, "the kept page")
         .await;
+    history(&page, "Connecting;Open;Connecting;Open;").await;
     second.send("data: after\n\n");
     log(
         &page,
@@ -579,4 +596,158 @@ async fn a_path_gets_the_nested_base_path() {
     let hub = Hub::new();
     let app = app("/feed", hub.router("/feed")).base_path_nested("/app");
     under_a_prefix(app.into_router(), &hub).await;
+}
+
+#[tokio::test]
+#[ignore = "needs Chromium"]
+async fn a_state_that_does_not_change_runs_no_effect() {
+    let (_server, page, hub) = start().await;
+    hub.nth(0).await;
+    state(&page, "Open").await;
+    page.click("#close").await;
+    page.click("#close").await;
+    state(&page, "Closed").await;
+    history(&page, "Connecting;Open;Closed;").await;
+    clean(&page, &[]).await;
+}
+
+/// The page `/island` with `body`, and a `Hub` at `/feed`.
+async fn start_with(body: fn() -> View) -> (TestServer, Page, Hub) {
+    let hub = Hub::new();
+    let app = app("/feed", hub.router("/feed"))
+        .route("/island", move |_| async move { document(body()) });
+    let (server, page) = open(app.into_router(), "/island").await;
+    (server, page, hub)
+}
+
+#[tokio::test]
+#[ignore = "needs Chromium"]
+async fn an_effect_that_runs_again_replaces_its_source() {
+    let (_server, page, hub) = start_with(|| view! { <Channels url="/feed".to_owned()/> }).await;
+    let mut before = hub.with_query("channel=0").await;
+    for number in 1..4 {
+        page.click("#next").await;
+        before.closed().await;
+        before = hub.with_query(&format!("channel={number}")).await;
+        assert_eq!(hub.live(), 1);
+    }
+    before.send("data: last\n\n");
+    log(&page, "3:last;").await;
+    clean(&page, &[]).await;
+}
+
+#[tokio::test]
+#[ignore = "needs Chromium"]
+async fn a_removed_item_closes_only_its_source() {
+    let (_server, page, hub) = start_with(|| view! { <Rows url="/feed".to_owned()/> }).await;
+    let first = hub.with_query("row=1").await;
+    let second = hub.with_query("row=2").await;
+    let third = hub.with_query("row=3").await;
+    page.click("#remove").await;
+    second.closed().await;
+    first.send("data: one\n\n");
+    third.send("data: three\n\n");
+    page.wait_for(
+        "the other rows",
+        "document.getElementById('row-1').textContent === 'one' \
+         && document.getElementById('row-3').textContent === 'three' \
+         && !document.getElementById('row-2')",
+    )
+    .await;
+    assert_eq!((hub.count(), hub.live()), (3, 2));
+    clean(&page, &[]).await;
+}
+
+/// The browser does not take this URL, so the source fails when the island
+/// makes it.
+const BAD_URL: &str = "http://[";
+
+/// The state is `Closed` in the end, and the hydration kept the nodes of the
+/// server, which wrote `Connecting`.
+#[tokio::test]
+#[ignore = "needs Chromium"]
+async fn a_url_that_the_browser_refuses_hydrates_and_then_is_closed() {
+    let release = tokio::sync::watch::Sender::new(false);
+    let gate = release.clone();
+    let app = app("/feed", Router::new()).route("/island", |_| async {
+        document(view! { <Status url=BAD_URL.to_owned() act=String::new()/> })
+    });
+    let router = app.into_router().layer(axum::middleware::from_fn(
+        move |request: axum::extract::Request, next: axum::middleware::Next| {
+            let mut open = gate.subscribe();
+            async move {
+                if request.uri().path().ends_with(".wasm") {
+                    open.wait_for(|open| *open).await.expect("the gate lives");
+                }
+                next.run(request).await
+            }
+        },
+    ));
+    let router = router.route("/favicon.ico", get(|| async { StatusCode::NO_CONTENT }));
+    let server = TestServer::start(router).await;
+    let page = Page::open().await;
+    // The module script waits for the file, so the load event does not.
+    page.goto(&server.url("/island")).await;
+    page.expect(
+        "the server wrote Connecting",
+        "document.getElementById('text').className === 'Connecting' \
+         && document.getElementById('waiting')",
+    )
+    .await;
+    page.eval(
+        "window.__part = document.getElementById('part'); \
+         window.__text = document.getElementById('text')",
+    )
+    .await;
+    release.send_replace(true);
+    page.wait_for(
+        "the refusal",
+        "document.getElementById('text').textContent === 'Closed' \
+         && document.getElementById('text').className === 'Closed' \
+         && document.getElementById('gave-up') && !document.getElementById('waiting')",
+    )
+    .await;
+    page.expect(
+        "the nodes of the server",
+        "document.getElementById('part') === window.__part \
+         && document.getElementById('text') === window.__text",
+    )
+    .await;
+    clean(&page, &[]).await;
+}
+
+/// The hook runs before the refusal is written.
+async fn refused_and(act: &str, shows: &str) {
+    let act = act.to_owned();
+    let app = app("/feed", Router::new()).route("/island", move |_| {
+        let act = act.clone();
+        async move { document(view! { <Status url=BAD_URL.to_owned() act=act/> }) }
+    });
+    let (_server, page) = open(app.into_router(), "/island").await;
+    page.wait_for("the end", shows).await;
+    // A later task than the one of the refusal.
+    page.eval("new Promise(done => setTimeout(done))").await;
+    page.expect("the same after the refusal", shows).await;
+    clean(&page, &[]).await;
+}
+
+const CLOSED: &str = "document.getElementById('text')?.textContent === 'Closed' \
+     && document.getElementById('gave-up')";
+
+#[tokio::test]
+#[ignore = "needs Chromium"]
+async fn a_refused_source_can_be_closed_at_once() {
+    refused_and("close", CLOSED).await;
+}
+
+#[tokio::test]
+#[ignore = "needs Chromium"]
+async fn a_refused_source_can_be_opened_again_at_once() {
+    refused_and("reopen", CLOSED).await;
+}
+
+#[tokio::test]
+#[ignore = "needs Chromium"]
+async fn a_refused_source_can_be_unmounted_at_once() {
+    refused_and("unmount", "document.getElementById('hidden')").await;
 }

@@ -83,12 +83,18 @@ pub(crate) fn in_browser(path: &str) -> String {
         })
         .and_then(|element| element.get_attribute("content"))
         .unwrap_or_default();
-    join(base_path.trim().trim_end_matches('/'), path)
+    from_meta(&base_path, path)
+}
+
+/// `path` with the content of `<meta name="weave-base-path">` before it.
+#[cfg(any(test, target_arch = "wasm32"))]
+fn from_meta(content: &str, path: &str) -> String {
+    join(content.trim().trim_end_matches('/'), path)
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{join, normalize};
+    use super::{from_meta, join, normalize};
 
     #[test]
     fn normalizes_prefixes() {
@@ -100,6 +106,17 @@ mod tests {
         assert_eq!(normalize("/app/"), "/app");
         assert_eq!(normalize("/a/b/"), "/a/b");
         assert_eq!(normalize("  /spec-platform/  "), "/spec-platform");
+    }
+
+    #[test]
+    fn reads_the_content_of_the_meta_element() {
+        assert_eq!(from_meta("/app", "/feed"), "/app/feed");
+        assert_eq!(from_meta("  /app  ", "/feed"), "/app/feed");
+        assert_eq!(from_meta("/app/", "/feed"), "/app/feed");
+        assert_eq!(from_meta(" /app/ ", "/feed"), "/app/feed");
+        assert_eq!(from_meta("", "/feed"), "/feed");
+        assert_eq!(from_meta("/", "/feed"), "/feed");
+        assert_eq!(from_meta("/app", "relative"), "relative");
     }
 
     #[test]
