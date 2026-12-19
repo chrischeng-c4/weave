@@ -172,4 +172,13 @@ mod tests {
             text.contains("Not done: replay protection, App Check for pages, Firebase Auth sign-in")
         }));
     }
+
+    #[test]
+    fn app_topic_lists_where_a_boundary_writes_only_its_fallback() {
+        assert!(render("app", "md").is_ok_and(|text| {
+            text.contains("in the fallback of another boundary")
+                && text.contains("writes only its fallback")
+                && text.contains("`title`, `textarea`, `script` or `style`")
+        }));
+    }
 }
