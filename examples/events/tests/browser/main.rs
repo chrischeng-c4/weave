@@ -4,6 +4,7 @@
 //! Run with:
 //! `CARGO_TARGET_DIR=/tmp/cargo-target/weave cargo test -p events -- --include-ignored`
 
+mod dev;
 mod hub;
 #[path = "../common/pkg.rs"]
 mod pkg;

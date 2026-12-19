@@ -22,6 +22,7 @@ An app is a compiled program: the server and the browser package both come from 
    Without it a page without an island has no script, as ADR 0001 says.
 8. **A change of a static file only starts the server again.** The server reads the files of `public/` for each request, so there is nothing to build.
    The new build number makes the browser load the page again.
+9. **A page that the browser keeps holds no connection.** A browser keeps a page that the reader leaves, to show it again (the back/forward cache), and Chromium keeps its `EventSource` open there. With HTTP/1.1, after six such pages the next page did not load. So on `pagehide`, when the browser keeps the page, the script closes the stream and cancels a retry that waits. On `pageshow` it connects again. The first event of the new stream is the build, so a page that was away during a new build loads again. [ADR 0019](0019-server-sent-events.md), decision 13, does the same for `event_source`.
 
 ## Alternatives
 
