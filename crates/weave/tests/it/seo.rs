@@ -5,8 +5,8 @@ use axum::http::header::{CACHE_CONTROL, LOCATION};
 use axum::http::{HeaderName, StatusCode};
 use axum::response::IntoResponse;
 use weave::{
-    App, Head, HeadProps, Metadata, PageRequest, PageResult, Robots, SitemapIndex, escape_json_ld,
-    view,
+    App, Head, HeadProps, Metadata, PageRequest, PageResult, Robots, Sitemap, SitemapEntry,
+    SitemapIndex, escape_json_ld, view,
 };
 
 use super::{get_from, send, site, text};
@@ -370,4 +370,62 @@ async fn locale_alternates_are_kept_by_language() {
     let (_, body) = get_from(app, "/").await;
     assert_eq!(body.matches("content=\"en_US\"").count(), 1, "{body}");
     assert_eq!(body.matches("content=\"ja_JP\"").count(), 1, "{body}");
+}
+
+#[test]
+fn sitemap_index_encodes_the_location_once() {
+    let index = SitemapIndex::new()
+        .sitemap("https://example.com/台北 a.xml")
+        .sitemap("https://example.com/%E5%8F%B0%E5%8C%97.xml")
+        .sitemap("https://example.com/a?x=1&y=2");
+    let xml = index.to_xml();
+    assert!(
+        xml.contains("<loc>https://example.com/%E5%8F%B0%E5%8C%97%20a.xml</loc>"),
+        "{xml}"
+    );
+    // Text that is already encoded does not change: no `%25`.
+    assert!(
+        xml.contains("<loc>https://example.com/%E5%8F%B0%E5%8C%97.xml</loc>"),
+        "{xml}"
+    );
+    assert!(!xml.contains("%25"), "{xml}");
+    // The query is escaped for XML after it is encoded.
+    assert!(
+        xml.contains("<loc>https://example.com/a?x=1&amp;y=2</loc>"),
+        "{xml}"
+    );
+}
+
+#[test]
+fn sitemap_index_drops_a_lastmod_with_control_characters_and_keeps_the_loc() {
+    for date in ["2026-01-31\0", "2026-01-31\n<evil/>", "\r\n", "2026\t01"] {
+        let xml = SitemapIndex::new()
+            .sitemap_with_lastmod("https://a.example/x.xml", date)
+            .to_xml();
+        assert!(
+            xml.contains("<sitemap><loc>https://a.example/x.xml</loc></sitemap>\n"),
+            "{date:?}: {xml}"
+        );
+        assert!(!xml.contains("lastmod"), "{date:?}: {xml}");
+        assert!(!xml.contains("evil"), "{date:?}: {xml}");
+        assert!(!xml.contains('\0') && !xml.contains('\t'), "{date:?}");
+    }
+}
+
+#[tokio::test]
+async fn large_sitemap_index_output_is_unchanged() {
+    async fn many() -> Result<Vec<SitemapEntry>, String> {
+        Ok((0..50_001)
+            .map(|n| SitemapEntry::new(format!("/p/{n}")))
+            .collect())
+    }
+    let (status, body) =
+        get_from(super::listed(Sitemap::new().entries(many)), "/sitemap.xml").await;
+    assert_eq!(status, StatusCode::OK);
+    let expected = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n\
+        <sitemapindex xmlns=\"http://www.sitemaps.org/schemas/sitemap/0.9\">\n\
+        <sitemap><loc>https://example.com/sitemap.xml?page=1</loc></sitemap>\n\
+        <sitemap><loc>https://example.com/sitemap.xml?page=2</loc></sitemap>\n\
+        </sitemapindex>\n";
+    assert_eq!(body, expected);
 }
