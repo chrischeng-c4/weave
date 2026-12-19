@@ -107,19 +107,31 @@ impl SitemapIndex {
     }
 
     fn add(mut self, location: String, lastmod: Option<String>) -> Self {
-        if url::is_web(&location) {
-            self.sitemaps.push((location, lastmod));
-        } else {
+        if !url::is_web(&location) {
             eprintln!(
                 "weave: sitemap index: the URL {location:?} is not written. \
                  It must be a complete http or https URL"
             );
+            return self;
         }
+        // A date with a control character is not written, but the file is.
+        let lastmod = lastmod.filter(|date| {
+            let plain = !date.contains(|c: char| c.is_control());
+            if !plain {
+                eprintln!(
+                    "weave: sitemap index: the lastmod {date:?} of {location:?} is not written. \
+                     A date cannot hold a control character"
+                );
+            }
+            plain
+        });
+        self.sitemaps.push((url::encode(&location), lastmod));
         self
     }
 
-    /// The XML of the index, with the XML declaration. Both the text of the
-    /// URLs and the date are escaped.
+    /// The XML of the index, with the XML declaration. Each URL is percent-encoded
+    /// once, as [`crate::Metadata::canonical`] does, and then escaped for XML.
+    /// A date is escaped for XML.
     pub fn to_xml(&self) -> String {
         let mut body =
             format!("{XML}<sitemapindex xmlns=\"http://www.sitemaps.org/schemas/sitemap/0.9\">\n");
