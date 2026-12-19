@@ -357,7 +357,7 @@ async fn the_file_limit() {
     let body = |size: usize| {
         let mut body = Vec::new();
         text(&mut body, "title", "a text field is longer than the limit");
-        file(&mut body, "doc", "first", "text/plain", &vec![b'a'; 8]);
+        file(&mut body, "doc", "first", "text/plain", &[b'a'; 8]);
         file(
             &mut body,
             "doc",
@@ -503,18 +503,23 @@ async fn a_long_header_is_answered() {
 
 #[tokio::test]
 async fn a_nested_multipart_body_is_the_bytes_of_a_file() {
-    let inner = format!("--{BOUNDARY}x\r\n\r\ny\r\n--{BOUNDARY}x--");
+    let inner = "--inner\r\n\r\ny\r\n--inner--";
     let mut body = Vec::new();
     file(
         &mut body,
         "doc",
         "a",
-        "multipart/mixed; boundary=XyZ-boundary-42x",
+        "multipart/mixed; boundary=inner",
         inner.as_bytes(),
     );
     let (status, log) = run(end(body)).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(log.one.expect("a file").bytes, inner.as_bytes());
+    // Content must not hold the delimiter of the body (RFC 2046).
+    let mut body = Vec::new();
+    let cut = format!("x\r\n--{BOUNDARY}y");
+    file(&mut body, "doc", "a", "text/plain", cut.as_bytes());
+    bad(end(body)).await;
 }
 
 #[tokio::test]

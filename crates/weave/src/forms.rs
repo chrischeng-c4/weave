@@ -2,7 +2,8 @@
 //!
 //! When JavaScript is off, standard HTML forms post directly to the server.
 //! With JavaScript enabled, this inline script intercepts same-origin
-//! `application/x-www-form-urlencoded` POST forms, submits them via `fetch`,
+//! `application/x-www-form-urlencoded` and `multipart/form-data` POST forms,
+//! submits them via `fetch`,
 //! follows 303 redirects, and swaps `<main>` (or `<body>` children) in place
 //! without a full page reload.
 //!
@@ -33,7 +34,9 @@ pub(crate) const SCRIPT: &str = concat!(
     "if(f.hasAttribute(\"data-weave-reload\"))return;",
     "if(f.target&&f.target!==\"_self\")return;",
     "const enc=(f.getAttribute(\"enctype\")||\"\").toLowerCase();",
-    "if(enc&&enc!==\"application/x-www-form-urlencoded\")return;",
+    // The `enctype` alone says whether files are sent, as without JavaScript.
+    "const multi=enc===\"multipart/form-data\";",
+    "if(enc&&!multi&&enc!==\"application/x-www-form-urlencoded\")return;",
     "const action=f.getAttribute(\"action\")||location.href;",
     "const url=new URL(action,location.href);",
     "if(url.origin!==location.origin)return;",
@@ -47,7 +50,10 @@ pub(crate) const SCRIPT: &str = concat!(
     "try{",
     "const fd=new FormData(f,b||undefined);",
     "const body=new URLSearchParams();",
-    "for(const[k,v]of fd.entries()){if(typeof v===\"string\")body.append(k,v);}",
+    "if(!multi)for(const[k,v]of fd.entries()){if(typeof v===\"string\")body.append(k,v);}",
+    "const h={\"accept\":\"text/html\"};",
+    // For `FormData` the browser writes the type, with its boundary.
+    "if(!multi)h[\"content-type\"]=\"application/x-www-form-urlencoded;charset=UTF-8\";",
     "f.removeAttribute(\"data-weave-error\");",
     "f.setAttribute(\"aria-busy\",\"true\");",
     "b&&b.setAttribute(\"aria-disabled\",\"true\");",
@@ -60,8 +66,8 @@ pub(crate) const SCRIPT: &str = concat!(
     "try{",
     "res=await fetch(url.href,{",
     "method:\"POST\",",
-    "headers:{\"content-type\":\"application/x-www-form-urlencoded;charset=UTF-8\",\"accept\":\"text/html\"},",
-    "body:body.toString(),",
+    "headers:h,",
+    "body:multi?fd:body.toString(),",
     "credentials:\"same-origin\",",
     "redirect:\"follow\",",
     "signal:c.signal",
@@ -121,8 +127,8 @@ pub(crate) const SCRIPT: &str = concat!(
 
 /// Whether rendered HTML contains an enhanceable `<form method="post">`.
 ///
-/// Forms with `data-weave-reload` or a non-urlencoded `enctype` (such as
-/// `multipart/form-data`) are not enhanced.
+/// Forms with `data-weave-reload` or another `enctype` than urlencoded or
+/// multipart (such as `text/plain`) are not enhanced.
 pub(crate) fn has_post_form(html: &str) -> bool {
     let lower = html.to_ascii_lowercase();
     let mut rest = lower.as_str();
@@ -157,7 +163,7 @@ fn is_enhanceable_form(attrs: &str) -> bool {
         return false;
     }
     if let Some(enctype) = attr_value(attrs, "enctype")
-        && enctype != "application/x-www-form-urlencoded"
+        && !["application/x-www-form-urlencoded", "multipart/form-data"].contains(&enctype)
     {
         return false;
     }

@@ -50,7 +50,7 @@ pub use cookie::{Cookie, SameSite};
 #[cfg(feature = "ssr")]
 pub use metadata::{Metadata, escape_json_ld};
 #[cfg(feature = "ssr")]
-pub use page::{PageRequest, PageResult};
+pub use page::{PageRequest, PageResult, UploadedFile};
 #[cfg(not(feature = "ssr"))]
 pub use page_stub::PageRequest;
 #[cfg(feature = "ssr")]

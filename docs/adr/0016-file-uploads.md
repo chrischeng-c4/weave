@@ -33,6 +33,6 @@ A form action took only `application/x-www-form-urlencoded` ([ADR 0006](0006-for
 - **Large files.** Raise `App::body_limit`. The server gives a request `App::timeout` (30 seconds) for the body and the action. The form script gives up after 60 seconds and has no setting. For an upload that can take longer, raise `App::timeout` and put `data-weave-reload` on the form.
 - **The name of a file is not safe.** It can hold a path, `..`, a TAB and any character of Unicode. Do not use it as a path, and escape it in a log. The `content-type` can be any text; check the bytes.
 - **Names are as the browser sends them.** A browser writes `"`, a carriage return and a line feed in a field name or a file name as `%22`, `%0D` and `%0A`. Weave does not decode them, because it cannot tell them from the same text that the user wrote. A urlencoded form has no such change.
-- **Some names are refused.** multer refuses a header of a part with a control character other than TAB, and it cannot read a name that ends with `\` or a file name that is not UTF-8. Weave answers 400.
+- **Some names are refused.** multer refuses a header of a part with a control character other than TAB, and it cannot read a file name that ends with `\` or that is not UTF-8. Weave answers 400. Do not end the name of a field with `\`.
 - A multipart form that posts to another route of the app is now enhanced, as a urlencoded form is. `data-weave-reload` turns it off.
 - There is no progress bar.

@@ -26,7 +26,61 @@ pub struct PageRequest {
     pub(crate) headers: HeaderMap,
     pub(crate) state: Arc<Extensions>,
     pub(crate) extensions: Arc<Extensions>,
-    pub(crate) form: Arc<Vec<(String, String)>>,
+    pub(crate) form: Arc<Form>,
+}
+
+/// What a form post holds. A request shares it, so a clone copies nothing.
+#[derive(Default)]
+pub(crate) struct Form {
+    pub(crate) fields: Vec<(String, String)>,
+    pub(crate) files: Vec<(String, UploadedFile)>,
+}
+
+/// A file of a `multipart/form-data` post: see [`PageRequest::file`].
+///
+/// # Nothing here is checked
+///
+/// The name and the type are what the client sent. **Do not use the name as a
+/// path**: it can hold `/`, `\`, `..`, a TAB and any character of Unicode.
+/// Escape it before you write it to a log. The type can be any text: check the
+/// bytes.
+///
+/// A browser writes `"`, a carriage return and a line feed in a name as `%22`,
+/// `%0D` and `%0A`. Weave does not decode them.
+#[derive(Clone)]
+pub struct UploadedFile {
+    pub(crate) file_name: String,
+    pub(crate) content_type: Option<String>,
+    pub(crate) bytes: axum::body::Bytes,
+}
+
+impl UploadedFile {
+    /// The name that the client sent, unchanged. It is not safe as a path.
+    pub fn file_name(&self) -> &str {
+        &self.file_name
+    }
+
+    /// The `content-type` that the client sent for the file, if it sent one
+    /// that is visible ASCII. It does not show what the bytes are.
+    pub fn content_type(&self) -> Option<&str> {
+        self.content_type.as_deref()
+    }
+
+    /// The content of the file.
+    pub fn bytes(&self) -> &[u8] {
+        &self.bytes
+    }
+}
+
+/// The size, not the content.
+impl std::fmt::Debug for UploadedFile {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("UploadedFile")
+            .field("file_name", &self.file_name)
+            .field("content_type", &self.content_type)
+            .field("len", &self.bytes.len())
+            .finish()
+    }
 }
 
 impl PageRequest {
@@ -73,6 +127,7 @@ impl PageRequest {
     /// function for a GET request has no form fields.
     pub fn form(&self, name: &str) -> Option<&str> {
         self.form
+            .fields
             .iter()
             .find(|(field, _)| field == name)
             .map(|(_, value)| value.as_str())
@@ -82,9 +137,35 @@ impl PageRequest {
     /// of check boxes with one name has more than one value.
     pub fn form_all(&self, name: &str) -> Vec<&str> {
         self.form
+            .fields
             .iter()
             .filter(|(field, _)| field == name)
             .map(|(_, value)| value.as_str())
+            .collect()
+    }
+
+    /// The file that the browser posted to the `action` function in the field
+    /// `name` of a `multipart/form-data` form. If the field has more than one
+    /// file, this is the first one; [`PageRequest::files`] gives all of them.
+    /// A file input that the user left empty gives no file.
+    ///
+    /// The name of the file comes from the client: see [`UploadedFile`].
+    pub fn file(&self, name: &str) -> Option<&UploadedFile> {
+        self.form
+            .files
+            .iter()
+            .find(|(field, _)| field == name)
+            .map(|(_, file)| file)
+    }
+
+    /// All files of a field, in the order of the body, for example of an input
+    /// with `multiple`.
+    pub fn files(&self, name: &str) -> Vec<&UploadedFile> {
+        self.form
+            .files
+            .iter()
+            .filter(|(field, _)| field == name)
+            .map(|(_, file)| file)
             .collect()
     }
 
