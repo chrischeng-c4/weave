@@ -220,8 +220,8 @@ impl Keys {
     }
 
     /// The request that runs, or a new one. `None` when the last request is too
-    /// recent, and outside a tokio runtime. Both happen under one lock, so no caller can miss a request that
-    /// another one starts.
+    /// recent, and outside a tokio runtime. Both happen under one lock, so no
+    /// caller can miss a request that another one starts.
     ///
     /// The request is a task of its own: it finishes also when its callers go
     /// away.
@@ -1064,8 +1064,34 @@ mod tests {
     async fn a_request_to_a_hung_key_server_has_a_time_limit() {
         let (url, _, _mode) = fake_server(Mode::Hang).await;
         let keys = Keys::firebase_auth_at(url);
-        let found = tokio::time::timeout(TIMEOUT * 3, keys.find("k1")).await;
-        assert!(found.expect("the request has no time limit").is_none());
+        assert!(keys.find("k1").await.is_none());
+        // The request has ended, not only the wait of the caller.
+        let state = keys.state.read().unwrap();
+        assert!(state.tried.is_some());
+        assert!(state.running.is_none(), "the request has no time limit");
+    }
+
+    #[tokio::test]
+    async fn a_key_that_passes_its_limit_during_the_wait_is_refused() {
+        // The time of the key set is not the paused time of tokio, so this test
+        // waits for real. The first look has 1 second to run before the limit,
+        // and the wait ends 1 second after it.
+        let check = |new: fn(String) -> Keys| async move {
+            let keys = new("http://127.0.0.1/unused".into());
+            {
+                let mut state = keys.state.write().unwrap();
+                state.set = Some(Arc::new(set_of("k1")));
+                state.fetched = Some(Instant::now() - (LIMIT - Duration::from_secs(1)));
+            }
+            let _request = pending_request(&keys);
+            let start = Instant::now();
+            assert!(keys.find("k1").await.is_none());
+            // The wait was the one for a known key.
+            let waited = start.elapsed();
+            assert!(waited < WAIT - Duration::from_secs(3), "{waited:?}");
+        };
+        let [auth, app_check] = SOURCES;
+        tokio::join!(check(auth), check(app_check));
     }
 
     /// Puts a request that started now into the state. It gets an answer only
