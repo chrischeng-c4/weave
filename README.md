@@ -431,7 +431,7 @@ let app = app().merge(app_check.protect(api));
 
 - A request without a valid token in the header `x-firebase-appcheck` gets the status 401, with no reason. The reason goes to the standard error stream.
 - `AppCheck::new` takes the project number, not the project ID.
-- The server gets the public keys of App Check from Google and keeps them for 6 hours. When the keys are old, a token waits at most 2 seconds for the new ones, as for Firebase Auth below. App Check has no limit for old keys when Google cannot be reached.
+- The server gets the public keys of App Check from Google and keeps them for 6 hours. When the keys are old, a token waits at most 2 seconds for the new ones, as for Firebase Auth below. When Google cannot be reached, a known key stays usable until 24 hours after it came. Then each token is refused.
 - `AppCheck::allow_apps` accepts only the app IDs that you name.
 
 **Firebase Auth on the server.** `FirebaseAuth` checks Firebase Auth ID tokens in the header `Authorization: Bearer <token>`:

@@ -47,6 +47,16 @@ scrollbar. A table or a tab strip can scroll inside its own bounds.
 The document itself must have no horizontal overflow. The drawer,
 navigation links and the current form state must survive resizing.
 
+## Upgrading to the next release
+
+`AppCheck` in `weave-firebase` now has a limit for old keys, as `FirebaseAuth`
+has. **When the server cannot reach the key server of App Check for more than
+24 hours, App Check refuses each request** with the status 401. Up to v0.4.0,
+the server kept the old keys without an end. Check that the server can reach
+`https://firebaseappcheck.googleapis.com` over HTTPS. The reason of each failed
+fetch goes to the standard error stream. See
+[ADR 0015](../adr/0015-firebase-auth.md).
+
 ## Upgrading to v0.4.0
 
 For an app that uses v0.3.0, do these steps in its `Cargo.toml`.
