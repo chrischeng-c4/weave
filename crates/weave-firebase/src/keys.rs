@@ -374,6 +374,7 @@ mod tests {
 
         // Cache hit does not refetch.
         assert!(keys.find("k1").await.is_some());
+        settle(&keys).await;
         assert_eq!(hits.load(Ordering::SeqCst), 1);
 
         // Unknown kid within PAUSE window is throttled (no network hit).
@@ -506,6 +507,7 @@ mod tests {
             assert!(keys.find("k1").await.is_some());
             age(&keys, fresh);
             assert!(keys.find("k1").await.is_some());
+            settle(&keys).await;
             assert_eq!(hits.load(Ordering::SeqCst), 1, "{header} at {fresh}");
             age(&keys, old);
             assert!(keys.find("k1").await.is_some());
@@ -535,6 +537,7 @@ mod tests {
         assert!(keys.find("k1").await.is_some());
         age(&keys, 6 * 3600 - 60);
         assert!(keys.find("k1").await.is_some());
+        settle(&keys).await;
         assert_eq!(hits.load(Ordering::SeqCst), 1);
         age(&keys, 30 * 24 * 3600);
         assert!(keys.find("k1").await.is_some());
@@ -602,9 +605,6 @@ mod tests {
         let keys = Keys::firebase_auth_at(format!("{}/jwks", serve(router).await));
         assert!(keys.find("k1").await.is_some());
         age(&keys, 601);
-        // The first token after the set became old does not wait.
-        assert!(keys.find("k1").await.is_some());
-        settle(&keys).await;
         assert!(keys.find("k1").await.is_none());
         assert!(keys.find("k2").await.is_some());
     }
@@ -728,7 +728,7 @@ mod tests {
 
     /// The key, when it comes without a wait for the hung server.
     async fn at_once(keys: &Keys, kid: &str) -> Option<Jwk> {
-        tokio::time::timeout(Duration::from_secs(2), keys.find(kid))
+        tokio::time::timeout(Duration::from_secs(1), keys.find(kid))
             .await
             .expect("the request waited for the key server")
     }
@@ -738,18 +738,72 @@ mod tests {
         keys.state.write().unwrap().tried = Some(Instant::now() - past);
     }
 
-    #[tokio::test]
-    async fn a_known_key_does_not_wait_for_a_hung_key_server() {
-        for new in [Keys::firebase_auth_at, Keys::remote_at] {
-            let (url, hits, mode) = fake_server(Mode::Serve("k1")).await;
-            let keys = new(url);
-            assert!(keys.find("k1").await.is_some());
+    /// The two kinds of keys from a key server.
+    const SOURCES: [fn(String) -> Keys; 2] = [Keys::firebase_auth_at, Keys::remote_at];
 
+    /// Keys that hold the key `k1` of a fake server.
+    async fn loaded(new: fn(String) -> Keys) -> (Arc<Keys>, Arc<AtomicUsize>, watch::Sender<Mode>) {
+        let (url, hits, mode) = fake_server(Mode::Serve("k1")).await;
+        let keys = Arc::new(new(url));
+        assert!(keys.find("k1").await.is_some());
+        (keys, hits, mode)
+    }
+
+    /// Looks up `kid` 50 times at once.
+    fn look_up_together(keys: &Arc<Keys>, kid: &'static str) -> Vec<JoinHandle<Option<Jwk>>> {
+        (0..50)
+            .map(|_| {
+                let keys = Arc::clone(keys);
+                tokio::spawn(async move { keys.find(kid).await })
+            })
+            .collect()
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn a_removed_key_is_refused_while_a_healthy_key_server_answers() {
+        for new in SOURCES {
+            let (keys, hits, mode) = loaded(new).await;
             mode.send_replace(Mode::Hang);
             age(&keys, 7 * 3600);
-            assert!(at_once(&keys, "k1").await.is_some());
+            let tasks = look_up_together(&keys, "k1");
             reach(&hits, 2).await;
-            // One request runs at a time, also after a long one.
+            tokio::time::sleep(Duration::from_millis(200)).await;
+            mode.send_replace(Mode::Serve("k2"));
+            for task in tasks {
+                assert!(task.await.unwrap().is_none());
+            }
+            assert_eq!(hits.load(Ordering::SeqCst), 2);
+        }
+    }
+
+    #[tokio::test]
+    async fn the_first_token_after_a_long_idle_time_waits_for_the_new_set() {
+        for (new, idle) in SOURCES.into_iter().zip([23 * 3600, 30 * 24 * 3600]) {
+            let (keys, _, mode) = loaded(new).await;
+            mode.send_replace(Mode::Serve("k2"));
+            age(&keys, idle);
+            assert!(keys.find("k1").await.is_none());
+            assert!(keys.find("k2").await.is_some());
+        }
+    }
+
+    #[tokio::test]
+    async fn a_hung_key_server_delays_a_known_key_for_2_seconds_and_no_longer() {
+        let check = |new| async move {
+            let (keys, hits, mode) = loaded(new).await;
+            mode.send_replace(Mode::Hang);
+            age(&keys, 7 * 3600);
+            let start = Instant::now();
+            for task in look_up_together(&keys, "k1") {
+                assert!(task.await.unwrap().is_some());
+            }
+            let waited = start.elapsed();
+            assert!(waited >= Duration::from_millis(1900), "{waited:?}");
+            // Far below the time limit of the request.
+            assert!(waited < Duration::from_secs(8), "{waited:?}");
+
+            // The request still runs. No caller waits for it again, and no
+            // other request starts.
             since_last_try(&keys, Duration::from_secs(3600));
             for _ in 0..20 {
                 assert!(at_once(&keys, "k1").await.is_some());
@@ -761,7 +815,59 @@ mod tests {
             assert!(keys.find("k2").await.is_some());
             assert!(keys.find("k1").await.is_none());
             assert_eq!(hits.load(Ordering::SeqCst), 2);
+        };
+        let [auth, app_check] = SOURCES;
+        tokio::join!(check(auth), check(app_check));
+    }
+
+    #[tokio::test]
+    async fn a_failed_request_gives_the_old_key_at_once() {
+        for new in SOURCES {
+            let (keys, hits, mode) = loaded(new).await;
+            mode.send_replace(Mode::Fail);
+            age(&keys, 7 * 3600);
+            assert!(at_once(&keys, "k1").await.is_some());
+            // The caller waited for the request.
+            assert_eq!(hits.load(Ordering::SeqCst), 2);
+            // In the pause no request starts, so there is nothing to wait for.
+            mode.send_replace(Mode::Hang);
+            since_last_try(&keys, Duration::from_secs(50));
+            assert!(at_once(&keys, "k1").await.is_some());
+            settle(&keys).await;
+            assert_eq!(hits.load(Ordering::SeqCst), 2);
         }
+    }
+
+    #[tokio::test]
+    async fn a_new_set_is_fresh_again() {
+        for new in SOURCES {
+            let (keys, hits, _mode) = loaded(new).await;
+            age(&keys, 7 * 3600);
+            assert!(keys.find("k1").await.is_some());
+            settle(&keys).await;
+            assert_eq!(hits.load(Ordering::SeqCst), 2);
+            since_last_try(&keys, Duration::from_secs(61));
+            assert!(keys.find("k1").await.is_some());
+            settle(&keys).await;
+            assert_eq!(hits.load(Ordering::SeqCst), 2);
+        }
+    }
+
+    #[tokio::test]
+    async fn failures_with_usable_keys_do_not_lengthen_the_pauses_without_them() {
+        let (keys, hits, mode) = loaded(Keys::firebase_auth_at).await;
+        mode.send_replace(Mode::Fail);
+        for _ in 0..5 {
+            age(&keys, 3601);
+            assert!(keys.find("k1").await.is_some());
+            settle(&keys).await;
+        }
+        age(&keys, 24 * 3600 + 60);
+        assert!(keys.find("k1").await.is_none());
+        assert_eq!(hits.load(Ordering::SeqCst), 7);
+        since_last_try(&keys, Duration::from_secs(1));
+        assert!(keys.find("k1").await.is_none());
+        assert_eq!(hits.load(Ordering::SeqCst), 8);
     }
 
     #[tokio::test]
@@ -783,8 +889,7 @@ mod tests {
 
         mode.send_replace(Mode::Serve("k2"));
         since_last_try(&keys, PAUSE);
-        assert!(keys.find("k1").await.is_some());
-        settle(&keys).await;
+        assert!(keys.find("k1").await.is_none());
         assert!(keys.find("k2").await.is_some());
         assert!(keys.find("k1").await.is_none());
         assert_eq!(hits.load(Ordering::SeqCst), 3);
@@ -798,7 +903,7 @@ mod tests {
 
         mode.send_replace(Mode::Hang);
         age(&keys, 3601);
-        assert!(at_once(&keys, "k1").await.is_some());
+        assert!(keys.find("k1").await.is_some());
         reach(&hits, 2).await;
         let new_kid = tokio::spawn({
             let keys = Arc::clone(&keys);
