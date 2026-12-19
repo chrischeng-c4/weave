@@ -6,6 +6,7 @@
 //! 5. Fallback and cleanup after a mismatch in a partly hydrated keyed list.
 //! 6. Form submissions on a page with a hydrated island.
 //! 7. Opting a single form into navigation when its response introduces an island.
+//! 8. Streaming SSR with `<Suspense>` (ADR 0018).
 //!
 //! Run with:
 //! `CARGO_TARGET_DIR=/tmp/cargo-target/weave/v04 cargo test -p hello --test v04_browser -- --include-ignored`
@@ -14,6 +15,8 @@
 mod forms;
 #[path = "v04_browser/release.rs"]
 mod release;
+#[path = "v04_browser/streaming.rs"]
+mod streaming;
 #[path = "v04_browser/strict.rs"]
 mod strict;
 
