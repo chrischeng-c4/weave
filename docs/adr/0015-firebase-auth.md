@@ -33,7 +33,8 @@ A server that accepts them accepts each user ID that a client writes.
    `https://www.googleapis.com/service_accounts/v1/jwk/securetoken@system.gserviceaccount.com`.
 6. **The request for the keys is strict.** It follows no redirect, the addresses of Google are used with HTTPS only, and an answer of more than 64 KiB is refused.
    When the HTTP client cannot be built, each token is refused. App Check uses the same request.
-7. **The cache of the keys.** The keys stay fresh for the `max-age` of `Cache-Control`, from 5 minutes to 6 hours, and for 1 hour without it.
+7. **The cache of the keys.** The keys of Firebase Auth stay fresh for the `max-age` of `Cache-Control`, from 5 minutes to 6 hours, and for 1 hour without it.
+   The keys of App Check stay fresh for 6 hours, and their `max-age` is not used.
    With usable keys, an unknown `kid` starts a request, but not more than one in a minute.
 8. **Old keys have a limit.** When the key server cannot be reached, a known key stays usable until 24 hours after it came. Then each token is refused.
    A key that Google removes cannot stay in use for ever. The limit is the same for App Check ([ADR 0003](0003-firebase-crate.md)); App Check had no limit up to v0.4.0.
