@@ -4,7 +4,10 @@
 use axum::http::header::{CACHE_CONTROL, LOCATION};
 use axum::http::{HeaderName, StatusCode};
 use axum::response::IntoResponse;
-use weave::{App, Metadata, PageRequest, PageResult, Robots, SitemapIndex, escape_json_ld, view};
+use weave::{
+    App, Head, HeadProps, Metadata, PageRequest, PageResult, Robots, SitemapIndex, escape_json_ld,
+    view,
+};
 
 use super::{get_from, send, site, text};
 
@@ -345,4 +348,26 @@ async fn header_helper_adds_noindex_to_a_page() {
         "noindex, nofollow"
     );
     assert!(!body.contains("name=\"robots\""), "{body}");
+}
+
+#[tokio::test]
+async fn locale_alternates_are_kept_by_language() {
+    // Each language is one element; the same language written twice is one.
+    let app = App::new()
+        .layout(super::document)
+        .route("/", |_request: PageRequest| async {
+            PageResult::from(view! {
+                <Head><meta property="og:locale:alternate" content="en_US"/></Head>
+                <p>"Taipei"</p>
+            })
+            .meta(
+                Metadata::new("Taipei")
+                    .locale_alternate("en_US")
+                    .locale_alternate("ja_JP"),
+            )
+        })
+        .site(site());
+    let (_, body) = get_from(app, "/").await;
+    assert_eq!(body.matches("content=\"en_US\"").count(), 1, "{body}");
+    assert_eq!(body.matches("content=\"ja_JP\"").count(), 1, "{body}");
 }
