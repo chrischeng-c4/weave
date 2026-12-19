@@ -3,6 +3,7 @@
 mod animation;
 mod hooks;
 mod latest;
+mod modifiers;
 mod node_geometry;
 mod notify;
 mod state;
