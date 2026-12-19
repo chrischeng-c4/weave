@@ -4,8 +4,7 @@ use std::sync::{Arc, RwLock};
 use std::time::{Duration, Instant};
 
 use jsonwebtoken::jwk::{Jwk, JwkSet};
-use tokio::sync::{Mutex, OwnedMutexGuard};
-use tokio::task::JoinHandle;
+use tokio::sync::watch;
 
 /// Where Google publishes the public keys of App Check.
 const APP_CHECK_URL: &str = "https://firebaseappcheck.googleapis.com/v1/jwks";
@@ -41,6 +40,10 @@ const FIRST_PAUSE: Duration = Duration::from_secs(1);
 /// How long one request for the key set can take.
 const TIMEOUT: Duration = Duration::from_secs(10);
 
+/// How long after the start of a request a token with a known key waits for the
+/// new set. After that the old key is used.
+const GRACE: Duration = Duration::from_secs(2);
+
 /// The largest answer of a key server that is read. The sets of Google have a
 /// few kilobytes.
 const MAX_ANSWER: usize = 64 * 1024;
@@ -48,15 +51,26 @@ const MAX_ANSWER: usize = 64 * 1024;
 /// The key set and the times of the requests.
 #[derive(Default)]
 struct State {
-    set: Option<JwkSet>,
+    set: Option<Arc<JwkSet>>,
     /// When the key set came.
     fetched: Option<Instant>,
     /// How long the key set is fresh. `None` for the time of the source.
     fresh_for: Option<Duration>,
     /// When the last request started or, after its end, ended.
     tried: Option<Instant>,
-    /// The failed requests since the last one that succeeded.
+    /// The requests that failed with no usable key set, since the last one
+    /// that succeeded.
     failures: u32,
+    /// The last request, until it succeeds or fails.
+    running: Option<Running>,
+}
+
+/// A request for the key set that has started.
+#[derive(Clone)]
+struct Running {
+    started: Instant,
+    /// Gets the new set. It closes without one when the request fails.
+    answer: watch::Receiver<Option<Arc<JwkSet>>>,
 }
 
 /// Where a key set comes from, and the rules for its times.
@@ -78,8 +92,6 @@ pub(crate) struct Keys {
     client: Option<reqwest::Client>,
     source: Source,
     state: Arc<RwLock<State>>,
-    /// Held during a request, so one request runs at a time.
-    fetching: Arc<Mutex<()>>,
 }
 
 impl Keys {
@@ -125,7 +137,6 @@ impl Keys {
             client: client(builder()),
             source,
             state: Arc::default(),
-            fetching: Arc::default(),
         }
     }
 
@@ -146,85 +157,109 @@ impl Keys {
                 limit: Duration::MAX,
             },
             state: Arc::new(RwLock::new(State {
-                set: Some(set),
+                set: Some(Arc::new(set)),
                 ..State::default()
             })),
-            fetching: Arc::default(),
         }
     }
 
     /// The key with this `kid`. `None` when no key matches or no key is
     /// known: the caller refuses the token.
     ///
-    /// A known key is returned at once, also from an old set that is still
-    /// usable. An unknown one waits for the key server.
+    /// A fresh known key is returned at once. Else the caller waits for a new
+    /// set, and only that set counts. For a known key from an old set that is
+    /// still usable, the wait ends 2 seconds after the start of the request, and
+    /// the old key is returned. It is also returned when the request fails, and
+    /// when no request can start yet.
+    ///
+    /// The request runs in a task of its own. On a platform that limits the CPU
+    /// after a response, a request that takes more than 2 seconds can stay
+    /// unfinished, and the old keys then stay in use, up to their limit.
     pub(crate) async fn find(&self, kid: &str) -> Option<Jwk> {
         let Some(client) = &self.client else {
             return self.look(kid).0;
         };
         let (found, fresh) = self.look(kid);
-        if found.is_some() {
-            // When a request runs already, it brings the new set.
-            if !fresh
-                && let Ok(guard) = Arc::clone(&self.fetching).try_lock_owned()
-                && self.start_request()
-            {
-                self.request(client, guard, kid);
-            }
+        if found.is_some() && fresh {
             return found;
         }
-        // Wait for the request that runs, or start one.
-        let guard = Arc::clone(&self.fetching).lock_owned().await;
-        let (found, _) = self.look(kid);
-        if found.is_some() || !self.start_request() {
-            return found;
+        // No request: look again, because one can have just ended.
+        let Some(mut running) = self.join_or_start(client) else {
+            return self.look(kid).0;
+        };
+        let answer = running.answer.wait_for(Option::is_some);
+        let answer = if found.is_some() {
+            let left = GRACE.saturating_sub(running.started.elapsed());
+            tokio::time::timeout(left, answer).await.ok()
+        } else {
+            Some(answer.await)
+        };
+        match answer {
+            Some(Ok(set)) => set.as_ref().and_then(|set| set.find(kid)).cloned(),
+            // The request failed or takes too long.
+            _ => self.look(kid).0,
         }
-        self.request(client, guard, kid).await.ok().flatten()
     }
 
-    /// Asks for the key set in a task of its own: the request finishes also
-    /// when the caller goes away. `guard` is held until its end, and the others
-    /// wait for it on the lock. The result of the task is the key with this
-    /// `kid` in the new set.
-    fn request(
-        &self,
-        client: &reqwest::Client,
-        guard: OwnedMutexGuard<()>,
-        kid: &str,
-    ) -> JoinHandle<Option<Jwk>> {
+    /// The request that runs, or a new one. `None` when the last request is too
+    /// recent. Both happen under one lock, so no caller can miss a request that
+    /// another one starts.
+    ///
+    /// The request is a task of its own: it finishes also when its callers go
+    /// away.
+    fn join_or_start(&self, client: &reqwest::Client) -> Option<Running> {
+        let mut state = self.state.write().ok()?;
+        // A closed channel is left by a task that did not end normally.
+        if let Some(running) = &state.running
+            && running.answer.has_changed().is_ok()
+        {
+            return Some(running.clone());
+        }
+        if !self.may_start(&state) {
+            return None;
+        }
+        let started = Instant::now();
+        let (sender, answer) = watch::channel(None);
+        let running = Running { started, answer };
+        state.tried = Some(started);
+        state.running = Some(running.clone());
+
         let request = client.get(&self.source.url);
-        let state = Arc::clone(&self.state);
+        let shared = Arc::clone(&self.state);
+        let limit = self.source.limit;
         let (name, uses_max_age) = (self.source.name, self.source.uses_max_age);
-        let kid = kid.to_owned();
         tokio::spawn(async move {
-            let _guard = guard;
             let answer = fetch(request).await;
             // The next pause starts now: a caller that waited for a failed
             // request does not start another one.
             let ended = Instant::now();
             match answer {
                 Ok((set, max_age)) => {
-                    let key = set.find(&kid).cloned();
-                    if let Ok(mut state) = state.write() {
-                        state.set = Some(set);
+                    let set = Arc::new(set);
+                    if let Ok(mut state) = shared.write() {
+                        state.set = Some(Arc::clone(&set));
                         state.fetched = Some(ended);
                         state.fresh_for = max_age.filter(|_| uses_max_age);
                         state.tried = Some(ended);
                         state.failures = 0;
+                        state.running = None;
                     }
-                    key
+                    sender.send_replace(Some(set));
                 }
                 Err(error) => {
                     // The old set stays. Without a key the token is refused.
                     eprintln!("weave-firebase: the {name} keys did not load: {error}");
-                    if let Ok(mut state) = state.write() {
+                    if let Ok(mut state) = shared.write() {
                         state.tried = Some(ended);
-                        state.failures = state.failures.saturating_add(1);
+                        if usable(&state, limit).is_none() {
+                            state.failures = state.failures.saturating_add(1);
+                        }
+                        state.running = None;
                     }
-                    None
                 }
             }
-        })
+        });
+        Some(running)
     }
 
     /// The key with this `kid`, and whether the key set is fresh.
@@ -233,39 +268,33 @@ impl Keys {
             return (None, false);
         };
         let age = state.fetched.map(|at| at.elapsed());
-        let set = self.usable(&state);
+        let set = usable(&state, self.source.limit);
         let found = set.and_then(|set| set.find(kid)).cloned();
         let fresh_for = state.fresh_for.unwrap_or(self.source.fresh);
         (found, age.is_some_and(|age| age < fresh_for))
     }
 
-    /// The key set, when it is not older than the limit of its source.
-    fn usable<'a>(&self, state: &'a State) -> Option<&'a JwkSet> {
-        // A fixed key set has no age.
-        let age = state.fetched.map(|at| at.elapsed());
-        let usable = age.is_none_or(|age| age < self.source.limit);
-        state.set.as_ref().filter(|_| usable)
-    }
-
-    /// Records the start of a request. `false` when the last request is too
-    /// recent.
-    fn start_request(&self) -> bool {
-        let Ok(mut state) = self.state.write() else {
-            return false;
-        };
-        let pause = if self.usable(&state).is_some() {
+    /// Whether the pause after the last request is over.
+    fn may_start(&self, state: &State) -> bool {
+        let pause = if usable(state, self.source.limit).is_some() {
             PAUSE
         } else {
             // 6 doublings are more than `PAUSE`.
             let doublings = state.failures.saturating_sub(1).min(6);
             (FIRST_PAUSE * (1 << doublings)).min(PAUSE)
         };
-        if state.tried.is_some_and(|at| at.elapsed() < pause) {
-            return false;
-        }
-        state.tried = Some(Instant::now());
-        true
+        state.tried.is_none_or(|at| at.elapsed() >= pause)
     }
+}
+
+/// The key set, when it is not older than `limit`.
+fn usable(state: &State, limit: Duration) -> Option<&JwkSet> {
+    // A fixed key set has no age.
+    let age = state.fetched.map(|at| at.elapsed());
+    state
+        .set
+        .as_deref()
+        .filter(|_| age.is_none_or(|age| age < limit))
 }
 
 /// The settings of the HTTP client for the keys.
@@ -333,6 +362,7 @@ mod tests {
     use axum::routing::get;
     use tokio::net::TcpListener;
     use tokio::sync::watch;
+    use tokio::task::JoinHandle;
 
     use super::*;
 
@@ -407,7 +437,8 @@ mod tests {
         let (found, fresh) = keys.look("missing");
         assert!(found.is_none());
         assert!(!fresh);
-        assert!(!keys.start_request());
+        let client = keys.client.as_ref().expect("client");
+        assert!(keys.join_or_start(client).is_none());
     }
 
     #[tokio::test]
@@ -712,7 +743,11 @@ mod tests {
 
     /// Waits until no request for the key set runs.
     async fn settle(keys: &Keys) {
-        drop(keys.fetching.lock().await);
+        let running = keys.state.read().unwrap().running.clone();
+        if let Some(mut running) = running {
+            // It gets the new set, or closes.
+            let _ = running.answer.wait_for(Option::is_some).await;
+        }
     }
 
     /// Waits until the server has this many requests.
