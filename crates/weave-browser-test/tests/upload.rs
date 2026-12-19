@@ -30,6 +30,51 @@ fn form(rows: Vec<View>) -> View {
     }
 }
 
+/// Forms whose buttons change how they are sent. The files are in the input
+/// `one`.
+fn buttons(rows: Vec<View>) -> View {
+    view! {
+        <html>
+            <head><title>"Buttons"</title></head>
+            <body>
+                <main>
+                    <ul>{rows}</ul>
+                    <form method="post" enctype="Multipart/Form-Data" id="multi">
+                        <input type="file" name="one"/>
+                        <button type="submit" id="plain">"Send"</button>
+                        <button type="submit" id="action" formaction="/other">"Other"</button>
+                        <button type="submit" id="urlencoded" formenctype="application/x-www-form-urlencoded">"Names"</button>
+                        <button type="submit" id="text" formenctype="text/plain">"Text"</button>
+                        <button type="submit" id="get" formmethod="get">"Get"</button>
+                        <button type="submit" id="blank" formtarget="_blank">"Blank"</button>
+                    </form>
+                    <form method="post" id="url">
+                        <input type="file" name="one"/>
+                        <input type="file" name="empty"/>
+                        <button type="submit" id="names">"Names"</button>
+                        <button type="submit" id="upload" formaction="/other" formenctype="MULTIPART/form-data">"Upload"</button>
+                    </form>
+                </main>
+            </body>
+        </html>
+    }
+}
+
+/// What an action of the page of the buttons got.
+async fn pressed(request: PageRequest) -> View {
+    let mut rows = vec![view! { <li>{request.path().to_owned()}</li> }];
+    for field in ["one", "empty"] {
+        if let Some(value) = request.form(field) {
+            rows.push(view! { <li>{format!("text {field} [{value}]")}</li> });
+        }
+        if let Some(file) = request.file(field) {
+            let row = format!("file {field} {} {}", file.file_name(), file.bytes().len());
+            rows.push(view! { <li>{row}</li> });
+        }
+    }
+    buttons(rows)
+}
+
 async fn action(request: PageRequest) -> PageResult {
     let title = request.form("title").unwrap_or("-").to_owned();
     let via = request.form("via").unwrap_or("-").to_owned();
@@ -48,6 +93,10 @@ fn app() -> App {
     App::new()
         .route("/", |_: PageRequest| async { form(Vec::new()) })
         .action("/", action)
+        .route("/buttons", |_: PageRequest| async { buttons(Vec::new()) })
+        .action("/buttons", pressed)
+        .route("/other", |_: PageRequest| async { buttons(Vec::new()) })
+        .action("/other", pressed)
         .file_limit(FILE_LIMIT)
         .body_limit(BODY_LIMIT)
         .security(Security::new().csp(Csp::new()))
@@ -223,4 +272,91 @@ async fn a_file_over_its_limit_is_413_without_javascript() {
 #[ignore = "needs Chromium"]
 async fn a_body_over_its_limit_is_413_without_javascript() {
     too_large_without_javascript(BODY_LIMIT * 20).await;
+}
+
+/// Presses a button of a form with a chosen file, and waits for the rows.
+async fn press(javascript: bool, form: &str, button: &str, rows: &str) {
+    let (server, page) = start(javascript).await;
+    page.goto(&server.url("/buttons")).await;
+    page.mark_window().await;
+    page.set_files(
+        &format!("#{form} input[name=one]"),
+        &[file("a b.txt", b"abc")],
+    )
+    .await;
+    page.click(&format!("#{button}")).await;
+    expect_rows(&page, rows).await;
+    page.ensure(page.posts().len() == 1, "one post").await;
+    page.ensure(
+        page.window_is_marked().await == javascript,
+        "a full load only without JavaScript",
+    )
+    .await;
+    if javascript {
+        let accept = page.posts()[0].header("accept").map(str::to_owned);
+        page.ensure(accept.as_deref() == Some("text/html"), "accept: text/html")
+            .await;
+    }
+}
+
+/// Each button gives the same with and without JavaScript.
+async fn both(form: &str, button: &str, rows: &str) {
+    press(false, form, button, rows).await;
+    press(true, form, button, rows).await;
+}
+
+#[tokio::test]
+#[ignore = "needs Chromium"]
+async fn an_enctype_of_any_case_sends_the_file() {
+    both("multi", "plain", "/buttons|file one a b.txt 3").await;
+}
+
+#[tokio::test]
+#[ignore = "needs Chromium"]
+async fn the_formaction_of_a_button_wins() {
+    both("multi", "action", "/other|file one a b.txt 3").await;
+}
+
+#[tokio::test]
+#[ignore = "needs Chromium"]
+async fn the_urlencoded_formenctype_of_a_button_wins() {
+    both("multi", "urlencoded", "/buttons|text one [a b.txt]").await;
+}
+
+#[tokio::test]
+#[ignore = "needs Chromium"]
+async fn the_multipart_formenctype_of_a_button_wins() {
+    both("url", "upload", "/other|file one a b.txt 3").await;
+}
+
+#[tokio::test]
+#[ignore = "needs Chromium"]
+async fn a_urlencoded_form_sends_the_names_of_files() {
+    both("url", "names", "/buttons|text one [a b.txt]|text empty []").await;
+}
+
+/// The script leaves these to the browser.
+#[tokio::test]
+#[ignore = "needs Chromium"]
+async fn a_button_that_the_script_cannot_follow_is_not_caught() {
+    let (server, page) = start(true).await;
+    page.goto(&server.url("/buttons")).await;
+    // This listener comes after the one of the script. It records and stops
+    // the submit.
+    page.eval(
+        "document.addEventListener('submit', e => { window.__caught = e.defaultPrevented; e.preventDefault() })",
+    )
+    .await;
+    for button in ["text", "get", "blank"] {
+        page.eval("window.__caught = null").await;
+        page.click(&format!("#{button}")).await;
+        page.wait_for("the submit", "window.__caught !== null")
+            .await;
+        page.expect(
+            &format!("no catch of {button}"),
+            "window.__caught === false",
+        )
+        .await;
+    }
+    page.ensure(page.posts().is_empty(), "no post").await;
 }

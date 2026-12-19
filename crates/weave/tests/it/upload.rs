@@ -489,16 +489,138 @@ async fn text_that_is_not_utf_8_is_400() {
     bad(end(body)).await;
 }
 
+/// The most bytes of the header block of one part, with its empty line.
+const HEADER_LIMIT: usize = 16 * 1024;
+
+/// A file part whose header block has `length` bytes.
+fn with_header_of(out: &mut Vec<u8>, length: usize, data: &[u8]) {
+    let start = "Content-Disposition: form-data; name=\"doc\"; filename=\"";
+    let name = "n".repeat(length - start.len() - "\"\r\n\r\n".len());
+    part(out, &format!("{start}{name}\""), data);
+}
+
 #[tokio::test]
-async fn a_long_header_is_answered() {
+async fn the_header_of_a_part_has_a_limit() {
+    for (length, status) in [
+        (HEADER_LIMIT, StatusCode::OK),
+        (HEADER_LIMIT + 1, StatusCode::BAD_REQUEST),
+    ] {
+        // In the first part, and in a later one.
+        for before in [false, true] {
+            let mut body = Vec::new();
+            if before {
+                text(&mut body, "title", "t");
+            }
+            with_header_of(&mut body, length, b"x");
+            let (got, log) = run(end(body)).await;
+            assert_eq!(got, status, "{length} {before}");
+            assert_eq!(log.runs, usize::from(status == StatusCode::OK));
+        }
+    }
     let long = "n".repeat(500_000);
     let mut body = Vec::new();
     file(&mut body, "doc", &long, "text/plain", b"x");
-    let (status, log) = run(end(body)).await;
-    assert_eq!(status, StatusCode::OK);
-    assert_eq!(log.one.expect("a file").name.len(), long.len());
+    bad(end(body)).await;
+    let parameters = "; a=b".repeat(4000);
+    let mut body = Vec::new();
+    file(
+        &mut body,
+        "doc",
+        "a",
+        &format!("text/plain{parameters}"),
+        b"x",
+    );
+    bad(end(body)).await;
     // Without an end.
     bad(format!("--XyZ-boundary-42\r\nX-A: {long}")).await;
+}
+
+#[tokio::test]
+async fn the_content_of_a_file_is_not_read_as_a_header() {
+    let long = "h".repeat(HEADER_LIMIT * 4);
+    let data =
+        format!("--XyZ-boundary-4\r\nContent-Disposition: {long}\r\n\r\n\r\n{long}\r\n--\r\n\r\n");
+    let mut body = b"a preamble\r\n\r\n".to_vec();
+    file(&mut body, "doc", "a", "text/plain", data.as_bytes());
+    text(&mut body, "title", &long);
+    let (status, log) = run(end(body)).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(log.one.expect("a file").bytes, data.as_bytes());
+    assert_eq!(log.title.expect("a title").len(), long.len());
+}
+
+#[tokio::test]
+async fn space_after_a_boundary_is_not_a_header() {
+    let spaces = " \t".repeat(HEADER_LIMIT);
+    let body = format!(
+        "--XyZ-boundary-42{spaces}\r\nContent-Disposition: form-data; name=\"title\"\r\n\r\nt\r\n"
+    );
+    let (status, log) = run(end(body.into_bytes())).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(log.title.as_deref(), Some("t"));
+}
+
+/// The names of the text fields and the files that the action saw.
+async fn names(disposition: &str) -> (StatusCode, String) {
+    let log = Shared::default();
+    let app = app(&log).action("/", |request: PageRequest| async move {
+        let mut seen = Vec::new();
+        for name in ["doc", "title", "a;filename", "a; name=b", "a\"b", "q"] {
+            if request.form(name).is_some() {
+                seen.push(format!("text {name}"));
+            }
+            if let Some(file) = request.file(name) {
+                seen.push(format!("file {name} {}", file.file_name()));
+            }
+        }
+        view! { <p>{format!("[{}]", seen.join("|"))}</p> }
+    });
+    let mut body = Vec::new();
+    part(
+        &mut body,
+        &format!("Content-Disposition: {disposition}"),
+        b"x",
+    );
+    upload(app, end(body)).await
+}
+
+#[tokio::test]
+async fn a_disposition_that_can_be_read_two_ways_is_400() {
+    for disposition in [
+        "form-data; filename=\"x; name=title\"; name=\"doc\"",
+        "form-data; name=\"title; filename=zz\"",
+        "form-data; name=\"doc\"; name=\"title\"",
+        "form-data; name=\"doc\"; filename=\"a\"; filename=\"b\"",
+        "form-data; name=\"doc\"; filename*=UTF-8''a",
+        "form-data; name=\"doc\"; FileName=\"a\"",
+        "form-data; name=\"doc\"; filename=a b",
+        "form-data; name=\"doc\"x",
+    ] {
+        let (status, body) = names(disposition).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{disposition}: {body}");
+    }
+}
+
+#[tokio::test]
+async fn the_dispositions_of_clients_are_read() {
+    for (disposition, seen) in [
+        ("form-data; name=\"a;filename\"", "text a;filename"),
+        ("form-data; name=\"a; name=b\"", "text a; name=b"),
+        (
+            "form-data; name=\"doc\"; filename=\"x; name=title\"",
+            "file doc x; name=title",
+        ),
+        (
+            "form-data; name=\"doc\"; filename=\"a;filename=b\"",
+            "file doc a;filename=b",
+        ),
+        ("form-data; name=doc; filename=a.txt", "file doc a.txt"),
+        ("form-data; name=\"a\\\"b\"", "text a\"b"),
+    ] {
+        let (status, body) = names(disposition).await;
+        assert_eq!(status, StatusCode::OK, "{disposition}: {body}");
+        assert!(body.contains(&format!("[{seen}]")), "{disposition}: {body}");
+    }
 }
 
 #[tokio::test]
@@ -555,4 +677,109 @@ async fn a_page_with_a_multipart_form_has_the_script_and_its_hash() {
     let body = String::from_utf8_lossy(&bytes);
     assert!(body.contains("__weaveForms"), "{body}");
     assert!(policy.contains("'sha256-"), "{policy}");
+}
+
+// ---- a urlencoded body with many fields ----
+
+#[tokio::test]
+async fn a_urlencoded_form_has_at_most_10_000_fields() {
+    const FORM: (&str, &str) = ("content-type", "application/x-www-form-urlencoded");
+    let fields = |count: usize| vec!["tag=a"; count].join("&");
+    for (body, status, tags) in [
+        (fields(10_000), StatusCode::OK, 10_000),
+        // Empty pieces are not fields.
+        (
+            format!("&&{}&&&", fields(10_000).replace('&', "&&")),
+            StatusCode::OK,
+            10_000,
+        ),
+        (fields(10_001), StatusCode::PAYLOAD_TOO_LARGE, 0),
+        (
+            vec!["a"; 500_000].join("&"),
+            StatusCode::PAYLOAD_TOO_LARGE,
+            0,
+        ),
+    ] {
+        let log = Shared::default();
+        let (got, _, _) = send(app(&log), &[FORM], Body::from(body)).await;
+        assert_eq!(got, status);
+        let log = log.lock().expect("the log");
+        assert_eq!((log.runs, log.tags.len()), (usize::from(tags > 0), tags));
+    }
+}
+
+// ---- the log of a refusal ----
+
+const CHILD: &str = "WEAVE_TEST_REFUSALS";
+
+/// Posts that are refused, each with a secret in a name or a value.
+async fn refusals() {
+    let log = Shared::default();
+    let mut large = Vec::new();
+    file(&mut large, "s3cret", "s3cret", "text/plain", b"s3cret");
+    let mut text_bytes = Vec::new();
+    part(
+        &mut text_bytes,
+        "Content-Disposition: form-data; name=\"s3cret\"",
+        b"s3cret\xff",
+    );
+    let mut two = Vec::new();
+    text(&mut two, "s3cret", "s3cret");
+    text(&mut two, "s3cret", "s3cret");
+    let mut long = Vec::new();
+    file(&mut long, "doc", &"s3cret".repeat(3000), "text/plain", b"x");
+    let mut twice = Vec::new();
+    part(
+        &mut twice,
+        "Content-Disposition: form-data; name=\"s3cret\"; name=\"s3cret\"",
+        b"s3cret",
+    );
+    upload(app(&log).file_limit(1), end(large.clone())).await;
+    upload(app(&log).part_limit(1), end(two)).await;
+    upload(app(&log), end(text_bytes)).await;
+    upload(app(&log), end(long)).await;
+    upload(app(&log), end(twice)).await;
+    upload(app(&log), large).await;
+    let no_boundary = [("content-type", "multipart/form-data; s3cret=1")];
+    send(app(&log), &no_boundary, Body::from("s3cret")).await;
+    let form = [("content-type", "application/x-www-form-urlencoded")];
+    let many = vec!["s3cret=1"; 10_001].join("&");
+    send(app(&log), &form, Body::from(many)).await;
+}
+
+#[tokio::test]
+async fn the_log_of_a_refusal_has_only_fixed_text_and_the_path() {
+    if std::env::var_os(CHILD).is_some() {
+        refusals().await;
+        return;
+    }
+    // The server writes with `eprintln!`, so a second process reads it.
+    let output = std::process::Command::new(std::env::current_exe().expect("this program"))
+        .args([
+            "--exact",
+            "upload::the_log_of_a_refusal_has_only_fixed_text_and_the_path",
+            "--nocapture",
+        ])
+        .env(CHILD, "1")
+        .output()
+        .expect("the test program runs");
+    let written = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "{written}");
+    let lines: Vec<&str> = written
+        .lines()
+        .filter(|line| line.starts_with("weave:"))
+        .collect();
+    let expected = [
+        "413: a file is too large",
+        "413: the form has too many parts",
+        "400: a text field is not UTF-8",
+        "400: the body is not valid multipart/form-data",
+        "400: the body is not valid multipart/form-data",
+        "400: the body is not valid multipart/form-data",
+        "400: the body is not valid multipart/form-data",
+        "413: the form has too many fields",
+    ]
+    .map(|why| format!("weave: /: the post is refused: {why}"));
+    assert_eq!(lines, expected);
+    assert!(!written.contains("s3cret"), "{written}");
 }
