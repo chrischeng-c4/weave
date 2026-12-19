@@ -200,3 +200,41 @@ async fn a_failed_wait_shows_the_page() {
     page.timeout = Duration::from_millis(100);
     page.wait_for("something that never happens", "false").await;
 }
+
+// What the docs of `Csp::strict_style_attributes` say about scripts that
+// change a style.
+#[tokio::test]
+#[ignore = "needs Chromium"]
+async fn style_src_attr_blocks_set_attribute_and_not_the_cssom() {
+    let router = Router::new().route(
+        "/",
+        get(async || {
+            (
+                [(header::CONTENT_SECURITY_POLICY, "style-src-attr 'none'")],
+                Html("<!doctype html><p>text</p>"),
+            )
+        }),
+    );
+    let server = TestServer::start(router).await;
+    let page = Page::open().await;
+    page.goto(&server.url("/")).await;
+
+    page.eval("document.querySelector('p').style.display = 'none'")
+        .await;
+    page.expect(
+        "the CSSOM works",
+        "getComputedStyle(document.querySelector('p')).display === 'none'",
+    )
+    .await;
+    page.ensure(page.violations().is_empty(), "no violation of the CSSOM")
+        .await;
+
+    page.eval("document.querySelector('p').setAttribute('style', 'display:inline')")
+        .await;
+    page.wait_for_violation().await;
+    page.expect(
+        "the attribute has no effect",
+        "getComputedStyle(document.querySelector('p')).display !== 'inline'",
+    )
+    .await;
+}
