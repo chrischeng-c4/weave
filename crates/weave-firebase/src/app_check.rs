@@ -78,6 +78,11 @@ struct Claims {
 ///
 /// It checks the signature and the claims of a token. It does not use up the
 /// token, so a token can be sent again until it expires.
+///
+/// When the public keys are old, a check waits for the new ones, at most until
+/// 2 seconds after the request for them started. Then it uses the old keys,
+/// with no limit for their age. On a platform that limits the CPU after
+/// a response, a slow request for the keys can stay unfinished.
 #[derive(Clone)]
 pub struct AppCheck {
     issuer: String,

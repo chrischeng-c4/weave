@@ -37,9 +37,13 @@ A server that accepts them accepts each user ID that a client writes.
    With usable keys, an unknown `kid` starts a request, but not more than one in a minute.
 8. **Old keys have a limit.** When the key server cannot be reached, a known key stays usable until 24 hours after it came. Then each token is refused.
    A key that Google removes cannot stay in use for ever. App Check keeps its own rule ([ADR 0003](0003-firebase-crate.md)).
-9. **A request does not wait for the key server when its key is known.** These rules hold for App Check too.
-   - The key set is old, the `kid` is in it and the limit of decision 8 is not reached: the server checks the token with the old key at once, and one request runs in the background.
-   - The `kid` is not known: the caller waits for the request. Without that wait, a valid token is refused after Google changes its keys.
+9. **A token waits for a new key set.** These rules hold for App Check too.
+   - The key set is old, the `kid` is in it and the limit of decision 8 is not reached: a request for the set starts, or the caller joins the one that runs.
+     The caller waits at most until 2 seconds after the start of that request.
+   - The request succeeds in that time: only the new set counts. A `kid` that is not in it is refused.
+   - The request fails or takes longer: the token is checked with the old key. The request runs on in its own task.
+   - No request runs and the pause of one minute is not over: the token is checked with the old key at once.
+   - The `kid` is not known: the caller waits for the end of the request. Without that wait, a valid token is refused after Google changes its keys.
    - No usable key set (none yet, or past the limit): the caller waits, and without a key the token is refused.
 10. **Without a usable key set the next try comes sooner.** The pause is 1 second after the first failed request, then 2, 4, 8, 16, 32 and at most 60 seconds.
     One request runs at a time, so an outage gets at most 6 requests in its first minute and then one in a minute. A successful request starts the count again.
@@ -75,12 +79,15 @@ A server that accepts them accepts each user ID that a client writes.
 - **Each user of the project is accepted**, also an anonymous user and a user of a tenant. Use `allow_uids` or a check of your own to narrow this.
 - Do not give access by `email` alone: check `email_verified` too.
 - `protect` covers the routes that the router has at that time. Its `fallback` and the routes that are added later are not protected.
-- **A removed key can be used a little longer than before** ([decision 9](#decisions)).
-  - The server learns that Google removed a key only from a successful request. A request starts only when a token arrives after the set became old.
-  - The tokens that arrive before that request ends are checked with the old set. The request ends in at most 10 seconds.
-  - This is also so for the first token after a long time without tokens, when the set can be hours old.
-  - `FirebaseAuth` never uses a set that came 24 hours ago or earlier. App Check has no such limit, as before.
-  - While the key server cannot be reached, nothing changes: the old keys stay in use up to the same limits.
+- **An old key set can delay a token by 2 seconds** ([decision 9](#decisions)). A healthy key server answers much sooner.
+- **A removed key can still pass when the server cannot get the new set in 2 seconds.** While the key server is slow or cannot be reached, the old keys stay in use.
+  `FirebaseAuth` never uses a set that came 24 hours ago or earlier. App Check has no such limit, as before.
+- **Some platforms limit the CPU after a response**, for example Cloud Run with request-based billing.
+  A request for the keys that takes less than 2 seconds ends while its callers still wait, so the limit does not stop it.
+  A slower request goes on after the responses, and there it can make little or no progress until another request arrives.
+  Tokens that arrive more than 2 seconds after its start do not wait, so they are checked with the old set.
+  A key server that is always slower than 2 seconds can leave the old set in use for a long time, on a server with few requests for ever with App Check.
+  Where this matters, keep the CPU on after responses (instance-based billing on Cloud Run).
 - The guards do not know every host. See decision 12.
   Take the value of `emulator` from the configuration of development only.
 - Sign-in in the browser and session cookies are not done.
