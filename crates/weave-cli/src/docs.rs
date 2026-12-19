@@ -141,4 +141,12 @@ mod tests {
         }
         assert!(render("nope", "md").is_err());
     }
+
+    #[test]
+    fn firebase_topic_describes_firebase_auth() {
+        assert!(render("firebase", "md").is_ok_and(|text| text.contains("FirebaseAuth")));
+        assert!(render("firebase", "md").is_ok_and(|text| {
+            text.contains("Not done: replay protection, App Check for pages, Firebase Auth sign-in")
+        }));
+    }
 }
