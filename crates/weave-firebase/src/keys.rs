@@ -276,15 +276,19 @@ impl Keys {
 
     /// Whether the pause after the last request is over.
     fn may_start(&self, state: &State) -> bool {
-        let pause = if usable(state, self.source.limit).is_some() {
-            PAUSE
-        } else {
-            // 6 doublings are more than `PAUSE`.
-            let doublings = state.failures.saturating_sub(1).min(6);
-            (FIRST_PAUSE * (1 << doublings)).min(PAUSE)
-        };
+        let pause = pause(usable(state, self.source.limit).is_some(), state.failures);
         state.tried.is_none_or(|at| at.elapsed() >= pause)
     }
+}
+
+/// The pause after the last request, with or without a usable key set.
+fn pause(usable: bool, failures: u32) -> Duration {
+    if usable {
+        return PAUSE;
+    }
+    // 6 doublings are more than `PAUSE`.
+    let doublings = failures.saturating_sub(1).min(6);
+    (FIRST_PAUSE * (1 << doublings)).min(PAUSE)
 }
 
 /// The key set, when it is not older than `limit`.
@@ -916,7 +920,7 @@ mod tests {
         assert!(keys.find("k1").await.is_some());
         settle(&keys).await;
         assert_eq!(hits.load(Ordering::SeqCst), 2);
-        since_last_try(&keys, Duration::from_secs(59));
+        since_last_try(&keys, Duration::from_secs(30));
         assert!(keys.find("k1").await.is_some());
         assert!(keys.find("unknown").await.is_none());
         settle(&keys).await;
@@ -951,6 +955,15 @@ mod tests {
         assert_eq!(hits.load(Ordering::SeqCst), 2);
     }
 
+    #[test]
+    fn the_pauses_double_up_to_a_minute() {
+        let without_keys = [0, 1, 2, 3, 4, 5, 6, 7, 8, u32::MAX].map(|n| pause(false, n).as_secs());
+        assert_eq!(without_keys, [1, 1, 2, 4, 8, 16, 32, 60, 60, 60]);
+        assert_eq!(pause(true, 0), PAUSE);
+        assert_eq!(pause(true, u32::MAX), PAUSE);
+        assert_eq!(PAUSE, Duration::from_secs(60));
+    }
+
     #[tokio::test]
     async fn without_a_key_the_next_try_comes_sooner_and_then_less_often() {
         let (url, hits, mode) = fake_server(Mode::Fail).await;
@@ -958,11 +971,15 @@ mod tests {
         assert!(keys.find("k1").await.is_none());
         assert_eq!(hits.load(Ordering::SeqCst), 1);
 
-        for (n, pause) in [1, 2, 4, 8, 16, 32, 60, 60].into_iter().enumerate() {
-            let pause = Duration::from_secs(pause);
-            since_last_try(&keys, pause - Duration::from_millis(500));
-            assert!(keys.find("k1").await.is_none());
-            assert_eq!(hits.load(Ordering::SeqCst), n + 1, "before {pause:?}");
+        for (n, seconds) in [1, 2, 4, 8, 16, 32, 60, 60].into_iter().enumerate() {
+            let pause = Duration::from_secs(seconds);
+            // Half of a short pause is too little time for a slow machine. The
+            // exact values are in `the_pauses_double_up_to_a_minute`.
+            if seconds >= 8 {
+                since_last_try(&keys, pause / 2);
+                assert!(keys.find("k1").await.is_none());
+                assert_eq!(hits.load(Ordering::SeqCst), n + 1, "before {pause:?}");
+            }
             since_last_try(&keys, pause);
             assert!(keys.find("k1").await.is_none());
             assert_eq!(hits.load(Ordering::SeqCst), n + 2, "after {pause:?}");
@@ -973,7 +990,7 @@ mod tests {
         assert!(keys.find("k1").await.is_some());
 
         // With keys, an unknown `kid` waits a minute as before.
-        since_last_try(&keys, Duration::from_secs(59));
+        since_last_try(&keys, Duration::from_secs(30));
         assert!(keys.find("unknown").await.is_none());
         assert_eq!(hits.load(Ordering::SeqCst), 10);
 
