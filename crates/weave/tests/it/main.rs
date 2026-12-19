@@ -6,6 +6,7 @@
 #![deny(unused_parens, unused_braces)]
 
 mod response_edges;
+mod seo;
 
 use axum::body::Body;
 use axum::http::header::{
