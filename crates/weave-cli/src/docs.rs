@@ -181,4 +181,13 @@ mod tests {
                 && text.contains("`title`, `textarea`, `script` or `style`")
         }));
     }
+
+    #[test]
+    fn app_topic_says_the_parser_moves_a_boundary_out_of_a_table() {
+        assert!(render("app", "md").is_ok_and(|text| {
+            text.contains("the HTML parser moves a boundary out of `table`, `tbody`, `tr` or `select`")
+                && text.contains("around the whole element")
+                && !text.contains("between a table and its cells, a boundary writes only its fallback")
+        }));
+    }
 }
