@@ -64,6 +64,16 @@ scrollbar. A table or a tab strip can scroll inside its own bounds.
 The document itself must have no horizontal overflow. The drawer,
 navigation links and the current form state must survive resizing.
 
+## Upgrading to the next release
+
+No code change is needed.
+
+New:
+
+- **`event_source` shows events of the server in an island** ([ADR 0019](../adr/0019-server-sent-events.md)). If your app has a function or a type of its own with the name `event_source`, `EventSource`, `SourceEvent` or `SourceState`, and also imports `weave::*`, your own item wins.
+- **A proxy that buffers responses holds the events back.** For nginx, set `proxy_buffering off` for the routes of event streams.
+- **A platform can end a long request.** The browser then connects again. Send an `id` with each event, so that the server can continue where it was.
+
 ## Upgrading to v0.9.0
 
 No code change is needed, unless your code has a `match` on `View` or a component with the name `Suspense`. The reasons and the rules are in [ADR 0018](../adr/0018-streaming-suspense.md).

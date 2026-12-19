@@ -36,3 +36,5 @@
 | Fallback | The view that a boundary shows while its content loads. |
 | Part | The HTML of one boundary that the server sends after the first part of the page. |
 | Streaming | Sending the page before all its data is ready, and each part when it is. |
+| Event stream | A response of the type `text/event-stream` that stays open. The server sends events on it (server-sent events). |
+| Event source | The value of `event_source`: the connection of an island to an event stream. |

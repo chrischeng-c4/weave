@@ -7,7 +7,7 @@ Weave renders pages on the server. Only islands run in the browser.
 
 | Crate | Responsibility |
 |---|---|
-| `weave` | The crate an app depends on. It re-exports the other crates and holds the server: `App` (including `base_path`, `base_path_nested`, `server_fn`, `enhance_forms`), `PageRequest`, `PageResult`, `ServerFnError`, `ServerFnRoute`, `serve`, the SEO types `Site`, `Metadata`, `Sitemap`, `SitemapIndex` and `Robots`, the function `escape_json_ld`, `Security` and `Csp`, and `Cookie`. |
+| `weave` | The crate an app depends on. It re-exports the other crates and holds the server: `App` (including `base_path`, `base_path_nested`, `server_fn`, `enhance_forms`), `PageRequest`, `PageResult`, `ServerFnError`, `ServerFnRoute`, `serve`, `event_source` for islands ([ADR 0019](adr/0019-server-sent-events.md)), the SEO types `Site`, `Metadata`, `Sitemap`, `SitemapIndex` and `Robots`, the function `escape_json_ld`, `Security` and `Csp`, and `Cookie`. |
 | `weave-view` | The `View` tree (including `Show`, `For` and `Suspense`), HTML escaping and `render`. For `wasm32` it performs true hydration on server-rendered DOM nodes and mounts islands. |
 | `weave-reactive` | Signals, memos, effects, panic-safe nested `batch`, scopes and cross-island `shared_signal`. It has no dependency and runs on one thread; `ReadSignal` and `WriteSignal` are `!Send + !Sync`. |
 | `weave-macros` | The macros `view!`, `#[component]`, `#[island]` and `#[server]`. |
@@ -151,7 +151,7 @@ A path without a page goes this way:
 
 A file of the browser package and a file of the `public` folder have a weak `etag` from the size and the modification time. When `if-none-match` of the request has the tag, the answer is 304 and the server does not read the content.
 
-The routes of `App::merge` are axum routes of the app. They are beside the pages.
+The routes of `App::merge` are axum routes of the app. They are beside the pages. A route that returns `axum::response::sse::Sse` sends events to an island ([ADR 0019](adr/0019-server-sent-events.md)).
 
 A page that has an `action` also answers POST. The generated `app()` calls `App::action` for each route file with `pub async fn action`, and `weave-build` finds it with `syn`. A POST goes this way:
 
@@ -195,6 +195,7 @@ Without `WEAVE_DEV_BUILD`, Weave omits the reload script and the event stream. T
 4. It hydrates the server-rendered DOM nodes in place using comment anchors (`<!--weave:s-->` for `Show`, `<!--weave:f-->` / `<!--weave:k:...-->` for `For`, and `<!--weave:t-->` between adjacent text nodes), attaching event listeners and falling back to fresh DOM creation only on mismatch ([ADR 0012](adr/0012-true-hydration-and-v04-reactivity.md)).
 5. For each reactive text or attribute it creates an effect. A reactive boolean attribute adds or removes the bare attribute. A signal write updates only that node. Signals created with `shared_signal` persist across islands on the same page ([ADR 0012](adr/0012-true-hydration-and-v04-reactivity.md)).
 6. After the island is in the document, it runs the `on:mount` hooks (`Element::on_mount`) in the scope of the island. A hook gets the DOM node and can register `on_cleanup`. See [ADR 0007](adr/0007-island-mount-hook.md).
+7. An island that calls `event_source` opens its connection when its function runs. `on_cleanup` closes it when the scope of the island goes away ([ADR 0019](adr/0019-server-sent-events.md)).
 
 ## The states of an enhanced form
 
