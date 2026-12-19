@@ -33,6 +33,7 @@ coverage locally (optional), see the
 
 ## Rules
 
+- Follow the order of work in [`AGENTS.md`](AGENTS.md): epic and issues, docs, Claude Design, tests, review, then merge.
 - The repo follows the [Faberline standards](https://github.com/faberline/aw/tree/main/docs/standards).
 - One pull request does one thing. Its body starts with `Closes #<n>` or `Refs #<n>` when an issue exists.
 - A change to a public API needs a test and an update to `docs/architecture.md`.

@@ -2,30 +2,35 @@
 
 Weave is a Cargo workspace: a Rust web framework that renders pages on the server and runs only islands in the browser.
 
+## Order of work
+
+Every change follows this order. A step starts when the step before it is complete.
+
+1. Epic and issues. Each iteration is one GitHub epic. Each piece of work is a sub-issue of that epic.
+   The epic states the goal, the scope and the order of the work.
+   Each issue states the acceptance criteria that a test can check.
+   Look for an open epic or issue that already covers the work first.
+2. Docs. Update `docs/` before the code. It holds the specification, the design and the reason for each important decision.
+   For example: `docs/architecture.md`, `docs/adr/` or `docs/roadmap.md`.
+3. Claude Design. If the change is visible to a user (a screen, layout, style, component or state), update the design canvas first. The maintainer confirms the canvas before the code.
+   Weave has no interface of its own. The look of a component is designed on the Surface canvas, `Surface Design`, in Claude Design.
+   If nothing visible changes, skip this step and say so in the pull request.
+4. TDD. Write the tests first and run them. They must fail because the behavior is missing.
+   Then write the code that makes them pass. Commit the tests before the code.
+   A bug fix starts with a test that shows the bug. Do not weaken or remove a test.
+5. Review. A reviewer who did not write the code checks the diff, the tests and the steps before them: the issue, the docs and the design.
+   Fix every finding. The review passes only when no finding stays open.
+6. Merge. Merge only when the required checks pass and the review has passed.
+
+- A change with no effect on behavior (docs, comments, format) needs no new test.
+- If a later step shows that an earlier one is wrong, fix the earlier one first.
+- Do not write a personal path, a private host, an e-mail address or a private project detail in an issue, a commit or a pull request.
+
 ## Output style
 
 - Write in the user's language. Keep paths, commands and exact output contracts intact.
 - Use short sentences in the active voice. Put one idea in each sentence.
 - Report what changed, what passed, what is unknown and the next action.
-
-## Order of work
-
-Every change follows this order.
-
-1. Issue. Open a GitHub issue first with `gh issue create`.
-   It states the goal, the scope and the acceptance criteria that a test can check.
-   Look for an open issue that already covers the work first.
-2. Docs. Update `docs/` so that it describes the change. Do this before the code.
-   For example: `docs/architecture.md`, `docs/adr/` or `docs/roadmap.md`.
-3. Stitch. If the change is visible to a user (a screen, layout, style, component or state), update the design in the Stitch project "Weave Design".
-   If nothing visible changes, skip this step and say so in the pull request.
-4. TDD. Write the tests first and run them. They must fail because the behavior is missing.
-   Then write the code that makes them pass. Commit the tests before the code.
-   A bug fix starts with a test that shows the bug. Do not weaken or remove a test.
-
-- A change with no effect on behavior (docs, comments, format) needs no new test.
-- If a later step shows that an earlier one is wrong, fix the earlier one first.
-- Do not write a personal path, a private host, an e-mail address or a private project detail in an issue, a commit or a pull request.
 
 ## Scope
 
