@@ -99,15 +99,15 @@ Done when:
 Scope:
 
 - Static generation (SSG): the build writes the pages as files.
-- Asset names with a content hash, and cache headers. Two parts are done ahead of the version: the compression of responses, and an `etag` with the status 304 for static files.
+- Asset names with a content hash, and cache headers. Done ahead of the version for the browser package ([ADR 0017](adr/0017-hashed-browser-package.md)), with the compression of responses and an `etag` with the status 304 for static files. Not done: a hash for the files of `public/`.
 - Response compression.
-- `wasm-opt` to make the WebAssembly file smaller.
+- `wasm-opt` to make the WebAssembly file smaller. Done ahead of the version: see [ADR 0017](adr/0017-hashed-browser-package.md).
 - `weave new` to create an app.
 
 Done when:
 
 - The example app builds to static files, and any static file server can serve them.
-- The size of the WebAssembly file has a baseline number in the documents.
+- The size of the WebAssembly file has a baseline number in the documents. Done: see [the sizes](operations/README.md#sizes-of-the-webassembly-files).
 
 ## v1.0: stable
 

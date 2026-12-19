@@ -87,6 +87,8 @@ struct Shared {
     not_found: Option<Handler>,
     error: Option<Handler>,
     package: Option<String>,
+    /// `<hash>/` when the package is in a hash folder, else empty.
+    package_folder: String,
     islands: bool,
     public_dir: PathBuf,
     base_path: String,
@@ -308,6 +310,10 @@ impl App {
     }
 
     /// Sets the folder that holds the browser package. The server serves it below `/_weave/`.
+    ///
+    /// When the folder has the manifest of `weave build`, the pages load the
+    /// package from the hash folder that it names, and browsers may keep those
+    /// files for a year. [`App::into_router`] reads the manifest one time.
     #[must_use]
     pub fn package_dir(mut self, dir: impl Into<PathBuf>) -> Self {
         self.package_dir = dir.into();

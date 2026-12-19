@@ -34,6 +34,7 @@ pub(crate) struct Document {
 pub(crate) fn page(
     rendered: Rendered,
     package: Option<&str>,
+    folder: &str,
     dev: Option<&str>,
     base_path: &str,
     enhance_forms: bool,
@@ -46,7 +47,7 @@ pub(crate) fn page(
         .filter(|package| wanted && is_package_name(package))
         .map(|package| {
             format!(
-                "import init from \"{base_path}/_weave/{package}.js\";init({{module_or_path:\"{base_path}/_weave/{package}_bg.wasm\"}});"
+                "import init from \"{base_path}/_weave/{folder}{package}.js\";init({{module_or_path:\"{base_path}/_weave/{folder}{package}_bg.wasm\"}});"
             )
         });
     let wasm = loader.is_some();

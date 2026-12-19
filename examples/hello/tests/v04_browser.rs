@@ -12,6 +12,8 @@
 
 #[path = "v04_browser/forms.rs"]
 mod forms;
+#[path = "v04_browser/release.rs"]
+mod release;
 #[path = "v04_browser/strict.rs"]
 mod strict;
 
@@ -77,6 +79,8 @@ fn hello_pkg_dir() -> PathBuf {
 
         let pkg_dir = target_dir.join("weave").join("hello").join("pkg");
         std::fs::create_dir_all(&pkg_dir).expect("create hello pkg dir");
+        // A manifest of `weave build` in this folder would hide the plain names.
+        let _ = std::fs::remove_file(pkg_dir.join("weave-manifest.json"));
         Bindgen::new()
             .input_path(&wasm)
             .web(true)

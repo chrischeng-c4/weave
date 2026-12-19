@@ -9,7 +9,7 @@ use std::time::Duration;
 use anyhow::{Context, Result, bail};
 use notify::{Event, RecursiveMode, Watcher};
 
-use crate::bundle;
+use crate::bundle::{self, Mode};
 use crate::project::Project;
 
 /// Changes that come closer together than this are one change.
@@ -94,7 +94,7 @@ impl Server<'_> {
     /// Builds, then starts the new server. When the build fails, the server
     /// that runs stays, so the browser keeps the last page that worked.
     fn rebuild(&mut self) {
-        let result = bundle::build(self.project).and_then(|()| self.start());
+        let result = bundle::build(self.project, Mode::Dev).and_then(|()| self.start());
         if let Err(error) = result {
             eprintln!("weave: {error:#}");
             eprintln!("weave: waiting for a change");

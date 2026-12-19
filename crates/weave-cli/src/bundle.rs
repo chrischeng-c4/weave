@@ -1,10 +1,13 @@
 //! The build of an app: the browser package first, then the server.
 
+use std::path::Path;
 use std::process::Command;
 
 use anyhow::{Context, Result, bail};
 use wasm_bindgen_cli_support::Bindgen;
 
+use crate::optimize::{WasmOpt, optimize};
+use crate::package::{Staging, remove_manifest};
 use crate::project::{Project, cargo};
 
 fn run(mut command: Command, what: &str) -> Result<()> {
@@ -32,7 +35,22 @@ fn cargo_build(project: &Project) -> Command {
     command
 }
 
-pub(crate) fn build(project: &Project) -> Result<()> {
+/// What a build does with the browser package.
+#[derive(Clone, Copy)]
+pub(crate) enum Mode {
+    /// `weave dev`: the plain names, without a manifest.
+    Dev,
+    /// `weave build`: a folder with the hash of its content (ADR 0017).
+    Release(WasmOpt),
+}
+
+pub(crate) fn build(project: &Project, mode: Mode) -> Result<()> {
+    let out = project.package_dir();
+    if let Mode::Dev = mode {
+        // A server must not use the package of an older build.
+        drop(remove_manifest(&out)?);
+    }
+
     // 1. The library for the browser: only the islands.
     let mut browser = cargo_build(project);
     browser.args([
@@ -45,21 +63,43 @@ pub(crate) fn build(project: &Project) -> Result<()> {
     ]);
     run(browser, "the browser package")?;
 
-    // 2. The JavaScript glue. The server sends `<package>.js` and `<package>_bg.wasm`.
+    // 2. The JavaScript glue, and 3. the server with the default features of the app.
+    let package = project.package();
+    match mode {
+        Mode::Dev => {
+            // A build can have published while Cargo ran.
+            let lock = remove_manifest(&out)?;
+            bindgen(project, &out)?;
+            // Not while Cargo runs, and not while the server of `dev` runs.
+            drop(lock);
+            run(cargo_build(project), "the server")
+        }
+        Mode::Release(wasm_opt) => {
+            let staging = Staging::new(out)?;
+            bindgen(project, staging.dir())?;
+            if project.release {
+                let wasm = staging.dir().join(format!("{package}_bg.wasm"));
+                optimize(&wasm, wasm_opt)?;
+            }
+            run(cargo_build(project), "the server")?;
+            // Last, so that a failed build leaves the old package in use.
+            staging.publish(&package)
+        }
+    }
+}
+
+/// Writes `<package>.js` and `<package>_bg.wasm` into `out`.
+fn bindgen(project: &Project, out: &Path) -> Result<()> {
     let wasm = project.wasm_file();
-    let out = project.package_dir();
-    std::fs::create_dir_all(&out).with_context(|| format!("cannot make {}", out.display()))?;
     Bindgen::new()
         .input_path(&wasm)
         .web(true)
         .context("cannot select the web target of wasm-bindgen")?
         .out_name(&project.package())
         .typescript(false)
-        .generate(&out)
+        .generate(out)
         .with_context(|| format!("wasm-bindgen failed for {}", wasm.display()))?;
-
-    // 3. The server, with the default features of the app.
-    run(cargo_build(project), "the server")
+    Ok(())
 }
 
 #[cfg(test)]

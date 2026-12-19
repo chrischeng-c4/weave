@@ -112,8 +112,11 @@ The examples are `examples/hello` (the smallest app), `examples/guide` (layouts 
 `weave build` runs the builds in this order:
 
 1. `cargo build --lib --target wasm32-unknown-unknown --no-default-features --features hydrate`
-2. `wasm-bindgen` (as a library), which writes `<app>.js` and `<app>_bg.wasm` to `$CARGO_TARGET_DIR/weave/<app>/pkg/`
+2. `wasm-bindgen` (as a library), which writes `<app>.js` and `<app>_bg.wasm` to a staging folder in `$CARGO_TARGET_DIR/weave/<app>/pkg/`. With `--release`, `wasm-opt` then makes the `.wasm` file smaller.
 3. `cargo build` for the server program
+4. The staging folder gets the name of the hash of its content, and `weave-manifest.json` names it ([ADR 0017](adr/0017-hashed-browser-package.md)).
+
+`weave dev` runs steps 1 to 3 and writes the plain files into the package folder, without a manifest.
 
 ## One request
 
@@ -134,6 +137,8 @@ A path without a page goes this way:
 1. `/_weave/<file>` is a file of the browser package.
 2. For GET and HEAD, the server looks for the file in the `public` folder. It refuses `..`, a backslash and a name that starts with `.`.
 3. If there is no file, the answer is the 404 page: `_404.rs` inside the root layout, or a built-in page.
+
+`App::into_router` reads `weave-manifest.json` of the package folder one time. The files of the folder that it names also have `cache-control: public, max-age=31536000, immutable` ([ADR 0017](adr/0017-hashed-browser-package.md)).
 
 A file of the browser package and a file of the `public` folder have a weak `etag` from the size and the modification time. When `if-none-match` of the request has the tag, the answer is 304 and the server does not read the content.
 
@@ -164,7 +169,7 @@ For an error the server writes the message to the standard error stream. The ans
 `weave dev` watches `src/`, `public/`, `Cargo.toml` and `build.rs` of the app, and the paths of `--watch`.
 
 1. Changes that are less than 200 ms apart are one change.
-2. If all changed files are below `public/`, the CLI only starts the server again. If not, it runs the builds of `weave build` first.
+2. If all changed files are below `public/`, the CLI only starts the server again. If not, it builds first, with the plain names and without `wasm-opt`.
 3. If a build fails, the CLI prints the error, and the server that runs stays.
 4. Each start of the server gets a new value of `WEAVE_DEV_BUILD`.
 5. `weave::serve` reads the variable and calls `App::dev`. Then every page gets one more script before `</body>`, and the router gets `/_weave/dev/events`.
@@ -175,7 +180,7 @@ Without `WEAVE_DEV_BUILD`, Weave omits the reload script and the event stream. T
 
 ## In the browser
 
-1. The script loads `{base_path}/_weave/<app>.js`, which loads the `.wasm` file.
+1. The script loads `{base_path}/_weave/<hash>/<app>.js`, which loads the `.wasm` file. Without a manifest there is no `<hash>/`.
 2. The start function finds each `weave-island` element.
 3. It reads the name and the props, finds the island in `ISLANDS`, and runs the island function.
 4. It hydrates the server-rendered DOM nodes in place using comment anchors (`<!--weave:s-->` for `Show`, `<!--weave:f-->` / `<!--weave:k:...-->` for `For`, and `<!--weave:t-->` between adjacent text nodes), attaching event listeners and falling back to fresh DOM creation only on mismatch ([ADR 0012](adr/0012-true-hydration-and-v04-reactivity.md)).

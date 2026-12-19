@@ -3,6 +3,8 @@
 mod bundle;
 mod cli;
 mod docs;
+mod optimize;
+mod package;
 mod project;
 mod watch;
 

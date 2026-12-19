@@ -1,28 +1,116 @@
 //! The files that the server sends as they are: the browser package below
 //! `/_weave/`, and the static files of the app.
 
-use std::fs::Metadata;
+use std::fs::{File, Metadata};
+use std::io::{ErrorKind, Read as _};
 use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 use std::time::UNIX_EPOCH;
 
 use axum::Router;
 use axum::extract::Path as UrlPath;
-use axum::http::header::{CONTENT_TYPE, ETAG, IF_NONE_MATCH};
+use axum::http::header::{CACHE_CONTROL, CONTENT_TYPE, ETAG, IF_NONE_MATCH};
 use axum::http::{HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use percent_encoding::percent_decode_str;
+use serde::Deserialize;
 
-pub(crate) fn router(dir: PathBuf) -> Router {
+/// The file of `weave build` that names the folder of the package (ADR 0017).
+const MANIFEST: &str = "weave-manifest.json";
+const MANIFEST_LIMIT: u64 = 4096;
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Manifest {
+    version: u32,
+    package: String,
+    hash: String,
+    previous: Option<String>,
+}
+
+/// The hash folder of `package` that the manifest of `dir` names. `None` means
+/// the plain names. A manifest that cannot be used is reported without its
+/// text, which nobody checked.
+pub(crate) fn hash_folder(dir: &Path, package: &str) -> Option<String> {
+    let path = dir.join(MANIFEST);
+    match read_manifest(dir, &path, package) {
+        Ok(hash) => hash,
+        Err(reason) => {
+            eprintln!(
+                "weave: {}: {reason}; serving the plain names",
+                path.display()
+            );
+            None
+        }
+    }
+}
+
+fn read_manifest(dir: &Path, path: &Path, package: &str) -> Result<Option<String>, &'static str> {
+    const UNREADABLE: &str = "it cannot be read";
+    match std::fs::metadata(path) {
+        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(None),
+        // Opening a pipe would block the start.
+        Ok(metadata) if metadata.is_file() => {}
+        _ => return Err(UNREADABLE),
+    }
+    let mut bytes = Vec::new();
+    File::open(path)
+        .and_then(|file| file.take(MANIFEST_LIMIT + 1).read_to_end(&mut bytes))
+        .map_err(|_| UNREADABLE)?;
+    if bytes.len() as u64 > MANIFEST_LIMIT {
+        return Err("it is too large");
+    }
+    // serde also reads a struct from an array; the manifest is an object.
+    if bytes.trim_ascii_start().first() != Some(&b'{') {
+        return Err("it is not a manifest of weave");
+    }
+    let manifest: Manifest =
+        serde_json::from_slice(&bytes).map_err(|_| "it is not a manifest of weave")?;
+    if manifest.version != 1 {
+        return Err("its version is not known");
+    }
+    if manifest.package != package {
+        return Err("it is for another package");
+    }
+    let is_hash = |name: &str| {
+        name.len() == 16 && name.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+    };
+    if !is_hash(&manifest.hash) || !manifest.previous.as_deref().is_none_or(is_hash) {
+        return Err("it has a hash that is not valid");
+    }
+    let folder = dir.join(&manifest.hash);
+    if ![format!("{package}.js"), format!("{package}_bg.wasm")]
+        .iter()
+        .all(|file| folder.join(file).is_file())
+    {
+        return Err("a file of its package is missing");
+    }
+    Ok(Some(manifest.hash))
+}
+
+/// The browser package. The files of the folder `hash` never change, so a
+/// browser can keep them.
+pub(crate) fn router(dir: PathBuf, hash: Option<String>) -> Router {
     let dir = Arc::new(dir);
     Router::new().route(
         "/_weave/{*file}",
         get(move |UrlPath(file): UrlPath<String>, headers: HeaderMap| {
             let dir = Arc::clone(&dir);
+            let immutable = hash.as_deref().is_some_and(|hash| {
+                Path::new(&file).components().next() == Some(Component::Normal(hash.as_ref()))
+            });
             async move {
                 match read(&dir, &file, &headers).await {
-                    Some(file) => file,
+                    Some(mut file) => {
+                        if immutable {
+                            file.headers_mut().insert(
+                                CACHE_CONTROL,
+                                HeaderValue::from_static("public, max-age=31536000, immutable"),
+                            );
+                        }
+                        file
+                    }
                     None => StatusCode::NOT_FOUND.into_response(),
                 }
             }

@@ -53,6 +53,9 @@ If the build fails, the server that runs stays.
 
 `weave build` only builds, and prints the command that starts the server.
 
+`weave build` puts the browser package into a folder with a hash of its content, `/_weave/<hash>/`, and the server lets browsers keep those files for a year. `weave dev` uses plain names.
+With `--release`, `weave build` also makes the WebAssembly file smaller with `wasm-opt` of [binaryen](https://github.com/WebAssembly/binaryen), when it is in `PATH`. `--wasm-opt require` makes it an error when it is not, and `--wasm-opt off` skips it. See [ADR 0017](docs/adr/0017-hashed-browser-package.md).
+
 ## An app
 
 ```
@@ -163,7 +166,7 @@ The server reads these environment variables:
 | Variable | Default | Meaning |
 |---|---|---|
 | `WEAVE_ADDR` | `127.0.0.1:3000` | The address of the server |
-| `WEAVE_PKG_DIR` | `pkg` | The folder with the browser package. `weave build` prints it. |
+| `WEAVE_PKG_DIR` | `pkg` | The folder with the browser package. `weave build` prints it. Deploy the whole folder. |
 | `WEAVE_PUBLIC_DIR` | `public` | The folder with the static files. `weave dev` sets it to the `public` folder of the app. |
 | `WEAVE_DEV_BUILD` | not set | `weave dev` sets it. Every page then gets the script that loads the page again after a build. Do not set it in production. |
 
@@ -547,7 +550,8 @@ The reasons are in [ADR 0003](docs/adr/0003-firebase-crate.md).
 - A CSS pipeline. Static files in `public/` are served as they are.
 - Sessions, signed cookies and CSRF tokens
 - JSON bodies for form actions. For uploads: streaming to the disk or to a store, and a progress bar
-- Asset names with a content hash, `cache-control` for static files, and `last-modified` (Surface assets served by `weave-surface::assets_router` carry content hashes and immutable cache headers).
+- A content hash in the names of the files of `public/`, `cache-control` for them, and `last-modified` (the browser package has a hash, and so do the Surface assets of `weave-surface::assets_router`).
+- Preload hints, and more than one WebAssembly file
 - `weave upgrade` and `weave issue`
 - For SEO: routes for more than one language, a component for JSON-LD, share images that weave makes, one form of a URL (the `/` at the end, upper case), and a command that checks the pages.
 - For security: a nonce, a `Csp` value for one page, a limit for the time that a client takes to send a request, rate limits, and a check for the origin of the routes of `App::merge`.
@@ -569,6 +573,7 @@ The reasons are in [ADR 0003](docs/adr/0003-firebase-crate.md).
 - [ADR 0013: Material 3 HTML bridge (`weave-surface`)](docs/adr/0013-weave-surface-bridge.md)
 - [ADR 0015: Firebase Auth ID tokens on the server](docs/adr/0015-firebase-auth.md)
 - [ADR 0016: file uploads in form actions](docs/adr/0016-file-uploads.md)
+- [ADR 0017: hashed browser package and wasm-opt](docs/adr/0017-hashed-browser-package.md)
 - [Contributing](CONTRIBUTING.md)
 
 ## License

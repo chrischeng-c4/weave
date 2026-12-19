@@ -30,11 +30,20 @@ impl App {
             site.router(pages, self.timeout, &self.base_path)
         });
         let security = Arc::new(self.security);
+        // The development mode uses the plain names.
+        let hash = match (&self.dev, &self.package) {
+            (None, Some(package)) => assets::hash_folder(&self.package_dir, package),
+            _ => None,
+        };
         let shared = Arc::new(Shared {
             layout: self.layout,
             not_found: self.not_found,
             error: self.error,
             package: self.package,
+            package_folder: hash
+                .as_ref()
+                .map(|hash| format!("{hash}/"))
+                .unwrap_or_default(),
             islands: self.islands,
             public_dir: self.public_dir,
             base_path: self.base_path.clone(),
@@ -145,33 +154,35 @@ impl App {
         if let Some(files) = files {
             router = router.merge(files);
         }
-        let mut router = router.merge(assets::router(self.package_dir)).fallback(
-            move |method: Method,
-                  Query(query): Query<HashMap<String, String>>,
-                  uri: Uri,
-                  headers: HeaderMap,
-                  request: Request| {
-                let shared = Arc::clone(&shared);
-                async move {
-                    if (method == Method::GET || method == Method::HEAD)
-                        && let Some(file) =
-                            assets::public_file(&shared.public_dir, uri.path(), &headers).await
-                    {
-                        return file;
+        let mut router = router
+            .merge(assets::router(self.package_dir, hash))
+            .fallback(
+                move |method: Method,
+                      Query(query): Query<HashMap<String, String>>,
+                      uri: Uri,
+                      headers: HeaderMap,
+                      request: Request| {
+                    let shared = Arc::clone(&shared);
+                    async move {
+                        if (method == Method::GET || method == Method::HEAD)
+                            && let Some(file) =
+                                assets::public_file(&shared.public_dir, uri.path(), &headers).await
+                        {
+                            return file;
+                        }
+                        let request = page_request(
+                            &uri,
+                            HashMap::new(),
+                            query,
+                            headers,
+                            &shared,
+                            request.into_parts().0.extensions,
+                            Form::default(),
+                        );
+                        not_found(request, &shared, deadline(shared.timeout)).await
                     }
-                    let request = page_request(
-                        &uri,
-                        HashMap::new(),
-                        query,
-                        headers,
-                        &shared,
-                        request.into_parts().0.extensions,
-                        Form::default(),
-                    );
-                    not_found(request, &shared, deadline(shared.timeout)).await
-                }
-            },
-        );
+                },
+            );
         for wrap in self.middleware {
             router = wrap(router);
         }

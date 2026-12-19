@@ -15,11 +15,28 @@ It watches the files of the app. After a change it builds again and starts the s
 - A `public` folder that you make while `weave dev` runs is not watched. Start `weave dev` again.
 - If you stop `weave dev` with a signal other than the interrupt of the terminal, the server process can stay. Stop it yourself.
 
-In production, start the server binary yourself. Set `WEAVE_PKG_DIR` and `WEAVE_PUBLIC_DIR`, and do not set `WEAVE_DEV_BUILD`.
+In production, start the server binary yourself. Set `WEAVE_PKG_DIR` and `WEAVE_PUBLIC_DIR`, and do not set `WEAVE_DEV_BUILD`. Deploy the whole package folder.
+
+The server reads the manifest of the package folder when it starts. After a new `weave build`, start the server again. Two builds into the folder of a running server remove the files that it uses: deploy into a new folder, or start the server after each build.
+
+Two builds of one app in the same target folder wait for each other.
+
+## Sizes of the WebAssembly files
+
+A baseline for [ADR 0017](../adr/0017-hashed-browser-package.md), measured on 2026-12-19 with Rust 1.99.1 and `wasm-opt` version 133. Both columns of an app are `weave build --release` of the same commit, with `--wasm-opt off` and `--wasm-opt require`. gzip and Brotli are the bytes that the server of the app sends with its own compression.
+
+| File | Raw | gzip | Brotli |
+|---|---|---|---|
+| `todos`, not optimized | 192,531 | 54,773 | 52,235 |
+| `todos`, `wasm-opt -Oz` | 113,963 (-41%) | 45,656 (-17%) | 44,281 (-15%) |
+| `surface-showcase`, not optimized | 480,368 | 144,140 | 134,502 |
+| `surface-showcase`, `wasm-opt -Oz` | 326,825 (-32%) | 128,694 (-11%) | 121,290 (-10%) |
+
+`todos` has no island, so none of its pages loads its `.wasm` file: its two rows show only what `wasm-opt` does to a file. The file of `surface-showcase` is one that a page downloads.
 
 ## Browser tests
 
-The tests that drive a browser are ignored by `cargo test`. Run them with a Chromium or a Google Chrome that is installed on the machine:
+The tests that drive a browser are ignored by `cargo test`. Run them with a Chromium or a Google Chrome that is installed on the machine. One of them also needs `wasm-opt` of [binaryen](https://github.com/WebAssembly/binaryen) in `PATH`:
 
 ```bash
 rustup target add wasm32-unknown-unknown
@@ -46,6 +63,20 @@ The app bar actions and the snackbar must fit the space left by the
 scrollbar. A table or a tab strip can scroll inside its own bounds.
 The document itself must have no horizontal overflow. The drawer,
 navigation links and the current form state must survive resizing.
+
+## Upgrading to the next release
+
+`weave build` puts the browser package into a folder with a hash of its content. See [ADR 0017](../adr/0017-hashed-browser-package.md).
+
+- **Deploy the whole package folder,** with `weave-manifest.json` and the folders beside it. A step that copies only `<app>.js` and `<app>_bg.wasm`, for example in a `Dockerfile`, finds no such files now. Copy the folder:
+
+  ```dockerfile
+  COPY --from=build /app/target/weave/<app>/pkg /srv/pkg
+  ```
+
+- **A direct reference to `/_weave/<app>.js` or `/_weave/<app>_bg.wasm` gives 404.** Weave writes the loader script of the islands itself, so most apps have no such reference. Remove your own loader. An app that needs the plain names can run `cargo build` and wasm-bindgen itself, without a manifest.
+- **A proxy or a CDN can keep the files of a hash folder.** They have `cache-control: public, max-age=31536000, immutable`. Do not set another value for `/_weave/` at the proxy.
+- **For a smaller WebAssembly file,** install [binaryen](https://github.com/WebAssembly/binaryen) where the release is built, and pass `--wasm-opt require` there.
 
 ## Upgrading to v0.7.0
 

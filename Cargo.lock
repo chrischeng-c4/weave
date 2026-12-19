@@ -4542,6 +4542,7 @@ dependencies = [
  "cli-std",
  "notify",
  "serde_json",
+ "sha2 0.11.3",
  "wasm-bindgen-cli-support",
 ]
 

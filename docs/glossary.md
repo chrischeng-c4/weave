@@ -30,3 +30,5 @@
 | Inline hash | The SHA-256 of the text of a script or a `<style>` in a page. The policy lists it, so the browser accepts that text and no other. |
 | App Check token | A JSON Web Token that Firebase App Check gives to a browser that runs the real app. The browser sends it in the header `x-firebase-appcheck`, and `weave-firebase` checks it on the server. |
 | Package folder | The folder that holds the `.wasm` file and its JavaScript loader. The server serves it below `/_weave/`. |
+| Hash folder | The folder below the package folder whose name is the hash of its content. `weave build` puts the browser package there. |
+| Manifest | The file `weave-manifest.json` in the package folder. It names the hash folder that the server uses. |
