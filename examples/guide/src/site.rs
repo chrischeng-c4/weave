@@ -18,6 +18,7 @@ pub fn site() -> Site {
             Sitemap::new()
                 .static_pages()
                 .exclude(&[
+                    "/account",
                     "/canvas",
                     "/controls",
                     "/fail",
