@@ -280,7 +280,7 @@ fn carried(part: &str) -> Vec<(String, String)> {
 fn parts(page: &str) -> Vec<&str> {
     page.split("<weave-part ")
         .skip(1)
-        .map(|part| &part[..part.find('>').expect("the end of the tag")])
+        .map(|part| &part[..=part.find("\">").expect("the end of the tag")])
         .collect()
 }
 
