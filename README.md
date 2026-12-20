@@ -284,7 +284,9 @@ weave build --release --static --out dist
 
 - `weave build --static` builds as usual, then runs the server binary with `WEAVE_STATIC_DIR` set. `weave::serve` then writes the files and returns. An app without `weave::serve` calls `App::export(dir)`.
 - Each page route without a parameter is exported, and each path that `entries` returns. A route with a parameter needs an entry or an `exclude`. An `exclude` is a path or the pattern of a route.
-- Exclude the pages that need a server: a route with an action, a redirect, a page with cookies or an error status. Each one is a problem that stops the export, and all problems are listed together.
+- Exclude the pages that need a server: a route with an action, a redirect, a page with cookies, an error status or a `<Suspense>` that fails. Each one is a problem that stops the export, and all problems are listed together.
+- The sitemap lists only the pages that were written.
+- The output folder is replaced as a whole. The CLI refuses a folder that holds a file that it did not write.
 - The output has `index.html` for each page, `404.html`, `sitemap.xml` and `robots.txt` of `App::site`, the files of `public/`, the browser package and `.nojekyll`. `StaticSite::html_files()` writes `about.html` instead of `about/index.html`.
 - A content security policy and `noindex` become `<meta>` elements. The host must set the other headers: see [static hosts](docs/operations/README.md#static-hosts).
 - Server functions, actions, event streams, sessions and middleware need a server. A page is made once, without cookies, a query or a signed-in user.

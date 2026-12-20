@@ -25,10 +25,20 @@ Two builds of one app in the same target folder wait for each other.
 
 `weave build --release --static` writes the site into `<target-dir>/weave/<app>/site`, or into `--out <dir>`. Upload the content of that folder to the root of the host, also the hidden file `.nojekyll`. With `App::base_path`, serve the folder at that prefix. The rules are in [ADR 0021](../adr/0021-static-site-generation.md).
 
-- The CLI replaces the whole output folder. Do not keep other files in it.
+- The CLI replaces the whole output folder. It lists the files that it wrote in `.weave-static`. When the folder holds another file or folder, for example one that you added, the next build refuses and names it. Move it away: a file that the site needs belongs in `public/`.
+- A build that was stopped while it replaced the folder can leave the old files in `.<name>.weave-staging-<number>` beside it. The next build puts them back.
+- Each page has the time limit `App::timeout`. The export as a whole has no other limit. After the last file, `main` has 30 seconds to end (`WEAVE_STATIC_END_SECS`), or the CLI stops it and the build fails.
 - In CI with a cache of `target/`, give `--out` a folder outside `target/`. A cache action such as `Swatinem/rust-cache` removes the files there and keeps the folders. The next build then finds a folder that is not empty and has no `.weave-static`, and refuses it. Delete that folder once, or use `--out`.
 - `main` runs during the build. Set the variables that it needs, for example the URL of a content server.
 - `404.html` must be the page of the host for a path without a file. GitHub Pages and many hosts use it by its name.
+
+**What goes into `public/`.**
+
+- A custom domain of GitHub Pages: put the file `CNAME` into `public/`. A file that you add to the output stops the next build.
+- A name that starts with `.` is not copied, as on the server: also `.well-known/`. Add such files at the host, or in a step after the build.
+- A symbolic link in `public/` is followed. Its target is published, also when it is outside the project.
+
+**A site below a path,** for example a project site of GitHub Pages at `https://<user>.github.io/<repo>/`: call `app.base_path("/<repo>")`. Without it, the pages ask for `/_weave/…`, `/style.css` and other paths at the root of the host. They get 404: the islands do not start, and the links leave the site. A URL that your own view writes as text does not get the prefix: use `PageRequest::href`.
 
 **The files of a page.** `about/index.html` works on every file server. Many hosts redirect `/about` to `/about/` for it, and the canonical URL of Weave has no `/` at the end. A host that serves `about.html` as `/about` needs `StaticSite::html_files()`, and then has no redirect.
 
@@ -396,4 +406,5 @@ server rendering it includes the response status, body and headers.
 | `WEAVE_CHROMIUM` | Only for the browser tests: the browser program. | an installed Chromium or Google Chrome |
 | `WEAVE_STATIC_DIR` | `weave::serve` writes the static files into this folder and returns. `weave build --static` sets it. | not set |
 | `WEAVE_STATIC_START_SECS` | How long `weave build --static` waits for the export to start. | `60` |
+| `WEAVE_STATIC_END_SECS` | How long `weave build --static` waits for the server to end after the export. | `30` |
 | `WEAVE_DEV_BUILD` | The build number of `weave dev`. It turns on the reload script. | not set |

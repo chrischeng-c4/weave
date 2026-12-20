@@ -78,11 +78,13 @@ const TOPICS: &[Topic] = &[
 - `weave build --release --static [--out <dir>]` builds, then runs the server binary with `WEAVE_STATIC_DIR` set. `weave::serve` then writes the files and returns. The default output is `<target-dir>/weave/<app>/site`.\n\
 - `app().static_site(StaticSite::new().entries(function).exclude(&[\"/search\", \"/admin/{id}\"]))`. `function` is `async fn() -> Result<Vec<String>, E>` with paths such as `/blog/first`. An exclude is a path or a route pattern, and it must match.\n\
 - Each page route without a parameter is exported. A route with a parameter needs an entry or an exclude.\n\
-- Problems stop the export, all listed together: a route with an action, a status other than 200 (also a redirect), a `set-cookie`, two sources for one file, a path that is not safe as a file name. Exclude such pages.\n\
+- Problems stop the export, all listed together: a route with an action, a status other than 200 (also a redirect), a `set-cookie`, a `<Suspense>` that fails, two sources for one file, a path that is not safe as a file name. Exclude such pages.\n\
 - Server functions, actions, event streams, sessions and middleware need a server. A page is made once, without cookies or a query.\n\
 - Files: `index.html` for each page (`.html_files()` writes `about.html`), `404.html`, `sitemap.xml`, `robots.txt`, `public/`, `_weave/<hash>/` and `.nojekyll`.\n\
 - A policy and `noindex` become `<meta>` elements. The host must set the other security headers and `cache-control`.\n\
-- The output folder is replaced as a whole. The CLI refuses a folder that is not empty and has no `.weave-static` mark.\n\
+- The output folder is replaced as a whole. The CLI refuses a folder that is not empty and has no `.weave-static` mark, or that holds a file that weave did not write. A `CNAME` file goes into `public/`.\n\
+- The sitemap lists only what was written. A project site below a path needs `App::base_path`.\n\
+- `main` must end after `weave::serve`: the CLI stops it 30 seconds after the last file, and the build fails.\n\
 - An app without `weave::serve` calls `App::export(dir)` itself.\n",
     ),
     Topic::new(
