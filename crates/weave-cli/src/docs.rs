@@ -240,4 +240,13 @@ mod tests {
                 && !text.contains("between a table and its cells")
         }));
     }
+
+    #[test]
+    fn app_topic_describes_a_keyed_list_with_a_signal_of_each_item() {
+        assert!(render("app", "md").is_ok_and(|text| {
+            text.contains("children=|item: ReadSignal<Item>|")
+                && text.contains("The item type needs `PartialEq`")
+                && text.contains("A read in the body of `children` is not reactive")
+        }));
+    }
 }
