@@ -5,6 +5,7 @@
 // `view_macro_has_no_lint_warnings` holds the forms that did.
 #![deny(unused_parens, unused_braces)]
 
+mod assets;
 mod events;
 mod package;
 mod response_edges;
@@ -94,6 +95,16 @@ fn guide() -> App {
             env!("CARGO_MANIFEST_DIR"),
             "/../../examples/guide/public"
         ))
+}
+
+/// The hash of the style sheet of the guide, as its name has it (ADR 0022).
+fn guide_style_hash() -> String {
+    use sha2::{Digest as _, Sha256};
+    let css = include_bytes!("../../../../examples/guide/public/style.css");
+    Sha256::digest(css)[..8]
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
 }
 
 async fn get(path: &str) -> (StatusCode, String) {
@@ -847,7 +858,10 @@ async fn page_sets_the_head_of_the_document() {
     let head = &body[..body.find("</head>").expect("the head")];
     for item in [
         "<meta charset=\"utf-8\">",
-        "<link rel=\"stylesheet\" href=\"/style.css\">",
+        &format!(
+            "<link rel=\"stylesheet\" href=\"/style.{}.css\">",
+            guide_style_hash()
+        ),
         "<meta name=\"description\" content=\"The page routing/catch-all of the docs.\">",
         "<link rel=\"canonical\" href=\"/docs/routing/catch-all\">",
     ] {
