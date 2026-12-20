@@ -2,6 +2,8 @@
 
 use weave::{View, asset, view};
 
+use crate::islands::new_version::{NewVersion, NewVersionProps};
+
 pub fn layout(page: View) -> View {
     view! {
         <html lang="en">
@@ -18,6 +20,7 @@ pub fn layout(page: View) -> View {
                     <a href="/search">"Search"</a>
                 </nav>
                 <main>{page}</main>
+                <NewVersion/>
             </body>
         </html>
     }

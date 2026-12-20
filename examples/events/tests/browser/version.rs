@@ -20,47 +20,8 @@ use events::islands::newer::{Newer, NewerProps};
 use weave::{App, Csp, PageResult, Security, Version, View, view};
 use weave_browser_test::{Page, TestServer};
 
+use crate::clock::CLOCK;
 use crate::{clean, document, pkg_dir};
-
-/// Time passes only when the test says so, for `Date.now` and for timers of
-/// one second or more. `visibilityState` is the real one until the test sets it.
-const CLOCK: &str = r"(() => {
-    let now = Date.now();
-    Date.now = () => now;
-    const timers = new Map();
-    let id = 1e9;
-    const later = window.setTimeout.bind(window);
-    const cancel = window.clearTimeout.bind(window);
-    window.setTimeout = (run, delay, ...rest) => {
-        if (!(delay >= 1000)) return later(run, delay, ...rest);
-        timers.set(++id, { at: now + delay, run });
-        return id;
-    };
-    window.clearTimeout = (which) => { if (!timers.delete(which)) cancel(which); };
-    const real = Object.getOwnPropertyDescriptor(Document.prototype, 'visibilityState');
-    let shown = null;
-    Object.defineProperty(Document.prototype, 'visibilityState', {
-        configurable: true,
-        get() { return shown ?? real.get.call(this); },
-    });
-    window.__clock = {
-        advance(ms) {
-            const end = now + ms;
-            for (;;) {
-                const due = [...timers].filter(([, t]) => t.at <= end).sort((a, b) => a[1].at - b[1].at)[0];
-                if (!due) break;
-                timers.delete(due[0]);
-                now = due[1].at;
-                due[1].run();
-            }
-            now = end;
-        },
-        // Time passes while the page sleeps: no timer runs.
-        sleep(ms) { now += ms; },
-        visibility(value) { shown = value; document.dispatchEvent(new Event('visibilitychange')); },
-        timers() { return timers.size; },
-    };
-})();";
 
 const SECOND: u64 = 1000;
 const MINUTE: u64 = 60 * SECOND;
