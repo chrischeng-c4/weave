@@ -2,7 +2,11 @@
 
 #[cfg(target_arch = "wasm32")]
 use std::any::Any;
+#[cfg(not(target_arch = "wasm32"))]
+use std::cell::Cell;
 use std::fmt::Display;
+#[cfg(not(target_arch = "wasm32"))]
+use std::rc::Rc;
 
 use weave_reactive::ReadSignal;
 #[cfg(any(test, target_arch = "wasm32"))]
@@ -386,6 +390,33 @@ pub struct ForProps<T> {
     pub children: ForChildren<T>,
 }
 
+/// Builds the view of one item on the server, from a signal in its own scope.
+///
+/// That scope ends with the owner of the list, such as an island, so that the
+/// cleanups of the item run when the HTML is written already and can still read
+/// the signal. A page has no owner: there it ends with this function. The view
+/// is `Send`, so it cannot hold the signal.
+#[cfg(not(target_arch = "wasm32"))]
+fn build_on_server<T: 'static>(item: T, children: &ForChildren<T>) -> View {
+    let (read, scope) = weave_reactive::scope(|| weave_reactive::signal(item).0);
+    let scope = Rc::new(Cell::new(Some(scope)));
+    let at_end = Rc::clone(&scope);
+    // Before the item is built: cleanups run newest first.
+    weave_reactive::on_cleanup(move || {
+        if let Some(scope) = at_end.take() {
+            scope.dispose();
+        }
+    });
+    let view = (children.render)(read);
+    // Without an owner, `on_cleanup` dropped its function.
+    if Rc::strong_count(&scope) == 1
+        && let Some(scope) = scope.take()
+    {
+        scope.dispose();
+    }
+    view
+}
+
 /// Renders a keyed reactive list.
 ///
 /// Emits `<!--weave:f--><!--weave:k:<key>-->...<!--/weave:k--><!--/weave:f-->`
@@ -405,14 +436,7 @@ pub fn For<T: PartialEq + 'static>(props: ForProps<T>) -> View {
             .into_iter()
             .map(|item| {
                 let key = (props.key.key)(&item);
-                // A page has no scope on the server, so each item has its own.
-                // The view is `Send`, so it cannot hold the signal.
-                let (view, scope) = weave_reactive::scope(|| {
-                    let (read, _) = weave_reactive::signal(item);
-                    (props.children.render)(read)
-                });
-                scope.dispose();
-                (key, view)
+                (key, build_on_server(item, &props.children))
             })
             .collect();
         View::For(ForView { items })
