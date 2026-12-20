@@ -416,15 +416,15 @@ impl App {
             .buffered(AT_ONCE)
             .collect()
             .await;
-        // Each file that `asset` named, with the first page that did.
+        // Each hashed name that `asset` gave, with the first page that asked.
         let mut named = BTreeMap::new();
         for (job, answer, assets) in answers {
             for used in assets.take() {
                 match used {
-                    Use::File(file, hash) => {
+                    Use::File { name, file, hash } => {
                         named
-                            .entry((file, hash))
-                            .or_insert_with(|| job.label.clone());
+                            .entry(name)
+                            .or_insert_with(|| (file, hash, job.label.clone()));
                     }
                     Use::Missing(path) => checks.problem(
                         &job.label,
@@ -444,7 +444,7 @@ impl App {
                 Err(text) => checks.problem(&job.label, text),
             }
         }
-        for ((file, hash), label) in named {
+        for (hashed, (file, hash, label)) in named {
             // The bytes that are written are the ones that are hashed.
             let bytes = assets::public_path(&public_dir, &file).and_then(|path| {
                 let bytes = std::fs::read(path).ok()?;
@@ -460,7 +460,6 @@ impl App {
                 );
                 continue;
             };
-            let hashed = assets::hashed_name(&file, &hash);
             let name: Vec<String> = hashed.split('/').map(str::to_owned).collect();
             tree.add(
                 &name,

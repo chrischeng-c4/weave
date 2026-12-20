@@ -2,6 +2,7 @@
 
 use std::cell::RefCell;
 use std::collections::{BTreeSet, HashMap, HashSet};
+use std::fs::Metadata;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::SystemTime;
@@ -25,11 +26,35 @@ pub(crate) struct Assets {
     missing: Mutex<HashSet<String>>,
 }
 
-/// A hash, and the size and the time of the file that it was made from.
+/// A hash, and what the file was when it was made.
 struct Known {
+    stamp: Stamp,
+    hash: String,
+}
+
+/// What shows that a file changed. Without it, a file is read again.
+#[derive(PartialEq, Eq)]
+struct Stamp {
     length: u64,
     modified: SystemTime,
-    hash: String,
+    /// The inode and the change time. A file that is replaced or written gets
+    /// another one, also when its size and its modification time stay.
+    #[cfg(unix)]
+    changed: (u64, i64, i64),
+}
+
+impl Stamp {
+    /// `None` without a modification time: a change cannot be seen.
+    fn of(metadata: &Metadata) -> Option<Self> {
+        #[cfg(unix)]
+        use std::os::unix::fs::MetadataExt as _;
+        Some(Self {
+            length: metadata.len(),
+            modified: metadata.modified().ok()?,
+            #[cfg(unix)]
+            changed: (metadata.ino(), metadata.ctime(), metadata.ctime_nsec()),
+        })
+    }
 }
 
 /// One asset that a page asked for, for the static export.
@@ -37,8 +62,13 @@ struct Known {
 pub(crate) enum Use {
     /// The path as the app wrote it. There is no file.
     Missing(String),
-    /// The file below `public/`, with `/` between its parts, and its hash.
-    File(String, String),
+    /// The name that the URL decodes to, the file below `public/`, both with
+    /// `/` between their parts, and the hash of the file.
+    File {
+        name: String,
+        file: String,
+        hash: String,
+    },
 }
 
 /// What the pages of one request asked for. The export puts it into the
@@ -107,10 +137,18 @@ impl Scope {
         let end = path.find(['?', '#']).unwrap_or(path.len());
         let (file, suffix) = path.split_at(end);
         match self.assets.hash_of(file) {
-            Some((relative, hash)) => {
-                let url = format!("{}{suffix}", assets::hashed_name(file, &hash));
-                self.record(Use::File(relative, hash));
-                base_path::join(base, &url)
+            Some((source, hash)) => {
+                let hashed = assets::hashed_name(file, &hash);
+                // The hash goes into the text of the URL, so the name that a
+                // server or a host looks for is the decoded text.
+                if let Some(name) = decoded(&hashed) {
+                    self.record(Use::File {
+                        name: joined(&name),
+                        file: source,
+                        hash,
+                    });
+                }
+                base_path::join(base, &format!("{hashed}{suffix}"))
             }
             None => {
                 self.assets.report(path);
@@ -141,40 +179,31 @@ impl Assets {
     /// The file of the URL path `url`, below `public/`, and the hash of its
     /// content. `None` when the server sends no such file, or cannot read it.
     fn hash_of(&self, url: &str) -> Option<(String, String)> {
-        let decoded = percent_decode_str(url.strip_prefix('/')?)
-            .decode_utf8()
-            .ok()?;
-        let path = assets::public_path(&self.public_dir, &decoded)?;
+        // A `/` at the end stays for this: it is not the name of a file.
+        let file = decoded(url)?;
+        let path = assets::public_path(&self.public_dir, &file)?;
+        let source = joined(&file);
         let metadata = std::fs::metadata(&path).ok()?;
         // Opening a pipe would block.
         if !metadata.is_file() {
             return None;
         }
-        let relative: Vec<_> = Path::new(decoded.as_ref())
-            .components()
-            .map(|part| part.as_os_str().to_string_lossy())
-            .collect();
-        let relative = relative.join("/");
-        // Without a time, a change cannot be seen: the hash is made each time.
-        let modified = metadata.modified().ok();
-        let length = metadata.len();
+        let stamp = Stamp::of(&metadata);
         if let Some(known) = lock(&self.hashes).get(&path)
-            && known.length == length
-            && Some(known.modified) == modified
+            && Some(&known.stamp) == stamp.as_ref()
         {
-            return Some((relative, known.hash.clone()));
+            return Some((source, known.hash.clone()));
         }
         let hash = blocking(|| std::fs::read(&path).map(|bytes| assets::content_hash(&bytes)));
         let hash = hash.ok()?;
-        if let Some(modified) = modified {
+        if let Some(stamp) = stamp {
             let known = Known {
-                length,
-                modified,
+                stamp,
                 hash: hash.clone(),
             };
             lock(&self.hashes).insert(path, known);
         }
-        Some((relative, hash))
+        Some((source, hash))
     }
 
     /// Says one time for each path that it has no file.
@@ -188,6 +217,23 @@ impl Assets {
             );
         }
     }
+}
+
+/// The decoded text of the URL path `url`, without the `/` at its start.
+fn decoded(url: &str) -> Option<String> {
+    let text = percent_decode_str(url.strip_prefix('/')?)
+        .decode_utf8()
+        .ok()?;
+    Some(text.into_owned())
+}
+
+/// The parts of `path` with one `/` between them.
+fn joined(path: &str) -> String {
+    let parts: Vec<_> = Path::new(path)
+        .components()
+        .map(|part| part.as_os_str().to_string_lossy())
+        .collect();
+    parts.join("/")
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
