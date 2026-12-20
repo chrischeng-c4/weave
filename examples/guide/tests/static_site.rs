@@ -3,7 +3,7 @@
 //! `cargo test -p guide --test static_site -- --include-ignored`
 
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Stdio};
 
 use axum::Router;
 use axum::extract::Request;
@@ -85,6 +85,9 @@ fn build(name: &str) -> Temp {
             "--out",
         ])
         .arg(temp.0.join("site"))
+        // On standard output it would break the line of this test, which
+        // `scripts/check-browser.py` reads.
+        .stdout(Stdio::null())
         .status()
         .expect("cargo runs");
     assert!(status.success(), "weave build --static failed");
