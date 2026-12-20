@@ -12,9 +12,6 @@ use crate::assets::is_public_name;
 /// written last, so it also says that the export is complete.
 const LAST: &str = ".nojekyll";
 
-/// How deep a folder of static files can be: a symbolic link can make a circle.
-const DEPTH: usize = 32;
-
 /// What a file of the output holds.
 pub(super) enum Content {
     Bytes(Vec<u8>),
@@ -96,11 +93,15 @@ pub(super) fn walk(root: &Path, problems: &mut Vec<String>) -> Vec<(Vec<String>,
     fn visit(
         dir: &Path,
         parts: &mut Vec<String>,
+        above: &mut Vec<PathBuf>,
         found: &mut Vec<(Vec<String>, PathBuf)>,
     ) -> io::Result<()> {
-        if parts.len() > DEPTH {
-            return Err(io::Error::other("the folders are too deep"));
+        // A symbolic link to a folder above it would repeat the files.
+        let real = dir.canonicalize()?;
+        if above.contains(&real) {
+            return Err(io::Error::other("a symbolic link makes a circle"));
         }
+        above.push(real);
         for entry in fs::read_dir(dir)? {
             let entry = entry?;
             // A name that is not UTF-8 is not in a URL.
@@ -117,17 +118,18 @@ pub(super) fn walk(root: &Path, problems: &mut Vec<String>) -> Vec<(Vec<String>,
             };
             parts.push(name);
             if metadata.is_dir() {
-                visit(&path, parts, found)?;
+                visit(&path, parts, above, found)?;
             } else if metadata.is_file() {
                 found.push((parts.clone(), path));
             }
             parts.pop();
         }
+        above.pop();
         Ok(())
     }
     let mut found = Vec::new();
     if root.is_dir()
-        && let Err(error) = visit(root, &mut Vec::new(), &mut found)
+        && let Err(error) = visit(root, &mut Vec::new(), &mut Vec::new(), &mut found)
     {
         problems.push(format!("{}: cannot read it: {error}", root.display()));
     }
