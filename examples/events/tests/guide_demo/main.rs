@@ -64,10 +64,10 @@ async fn the_guide_offers_to_load_a_new_version() {
             .await;
         page.eval(&format!("window.__clock.advance({wait})")).await;
     }
-    page.wait_for("the line", "document.querySelector('#new-version button')")
+    page.wait_for("the line", "document.querySelector('#new-version a')")
         .await;
     page.mark_window().await;
-    page.click("#new-version button").await;
+    page.click("#new-version a").await;
     page.wait_for(
         "the page loads again",
         "!window.__weaveMark && document.readyState === 'complete'",

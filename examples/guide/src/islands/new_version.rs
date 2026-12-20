@@ -13,18 +13,11 @@ pub fn NewVersion() -> View {
                     <p role="status">
                         "A new version is there. "
                         // The app decides when: a reload loses what was typed.
-                        <button type="button" on:click=move |_| reload()>"Load it"</button>
+                        <a href="">"Load it"</a>
                     </p>
                 },
                 (),
             )}
         </aside>
-    }
-}
-
-fn reload() {
-    #[cfg(target_arch = "wasm32")]
-    if let Some(window) = web_sys::window() {
-        let _ = window.location().reload();
     }
 }

@@ -6,6 +6,7 @@ mod browser;
 use weave_reactive::{ReadSignal, signal};
 
 /// Where the server says its version.
+#[cfg(any(feature = "ssr", target_arch = "wasm32"))]
 pub(crate) const PATH: &str = "/_weave/version.txt";
 
 /// `false` on the server and at the start. It becomes `true` when the server
@@ -26,6 +27,7 @@ pub fn new_version() -> ReadSignal<bool> {
 
 /// Whether `text` can be a version: 1 to 64 characters that are safe in an
 /// HTML attribute and in a file.
+#[cfg(any(test, feature = "ssr", target_arch = "wasm32"))]
 pub(crate) fn valid(text: &str) -> bool {
     (1..=64).contains(&text.len())
         && text

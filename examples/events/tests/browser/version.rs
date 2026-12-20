@@ -497,8 +497,8 @@ async fn a_question_without_an_answer_ends_after_10_seconds() {
     three(&page, &route, 1).await;
 }
 
-/// `AbortSignal.timeout` came with Chrome 124, Firefox 100 and Safari 16. A
-/// browser without it must not lose the islands of the page.
+/// `AbortSignal.timeout` came with Chrome 103 (complete with 124), Firefox 100
+/// and Safari 16. A browser without it must not lose the islands of the page.
 #[tokio::test]
 #[ignore = "needs Chromium"]
 async fn a_browser_without_abort_signal_timeout_works_the_same() {

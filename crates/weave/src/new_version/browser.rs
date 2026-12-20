@@ -213,16 +213,23 @@ fn answered(answer: Option<&str>) {
 /// The version that the server says, or `None`.
 async fn fetch() -> Option<String> {
     let window = web_sys::window()?;
-    // Not `AbortSignal.timeout`: it came with Chrome 124, and a call of a
-    // function that is not there would leave the Rust code half way.
+    // Not `AbortSignal.timeout`: Chrome has it from 103 (complete from 124),
+    // and a call of a function that is not there would leave the Rust code
+    // half way.
     let limit = AbortController::new().ok()?;
     let controller = limit.clone();
-    let abort = Closure::once_into_js(move || controller.abort());
+    // Not `once_into_js`, which is freed only when it runs: this one is freed
+    // here, after the timer is cleared.
+    let abort = Closure::once(move || controller.abort());
     let timer = window
-        .set_timeout_with_callback_and_timeout_and_arguments_0(abort.unchecked_ref(), TIMEOUT)
+        .set_timeout_with_callback_and_timeout_and_arguments_0(
+            abort.as_ref().unchecked_ref(),
+            TIMEOUT,
+        )
         .ok()?;
     let version = ask(&window, &limit).await;
     window.clear_timeout_with_handle(timer);
+    drop(abort);
     version
 }
 

@@ -73,7 +73,7 @@ view! {
 
 The package that `weave build` makes already needs the WebAssembly reference types: Chrome 96, Firefox 79 or Safari 15 ([webassembly.org](https://webassembly.org/features/)). `new_version` asks for nothing newer: `AbortController` came with Chrome 66, Firefox 57 and Safari 12.1, and the `cache` option of a request with Chrome 64 ([MDN compatibility data](https://github.com/mdn/browser-compat-data)).
 
-`AbortSignal.timeout` is newer: Chrome 124, Firefox 100 and Safari 16. The first code used it. In a browser without it, the call threw an exception through the WebAssembly code, which does not run cleanup on the way out. So Weave does not use it, and a browser test removes it from the page. Browsers older than the three above were not tried.
+`AbortSignal.timeout` is newer: Firefox 100, Safari 16, and Chrome 103, at first with another error name and complete with 124. The first code used it. In a browser without it, the call threw an exception through the WebAssembly code, which does not run cleanup on the way out. So Weave does not use it, and a browser test removes it from the page. Browsers older than the three above were not tried.
 
 ## Where the island goes
 

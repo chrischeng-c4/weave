@@ -382,7 +382,9 @@ impl App {
                 .skip(1)
                 .map(str::to_owned)
                 .collect();
-            tree.add(&name, new_version::PATH, Source::File, &mut checks.problems);
+            // The label is what a second source of this file reads.
+            let label = "the version file of `App::version`";
+            tree.add(&name, label, Source::File, &mut checks.problems);
             out.push((name, Content::Bytes(version.into_bytes())));
         }
         let public = files::walk(&self.public_dir, &mut checks.problems);
