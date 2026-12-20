@@ -127,6 +127,12 @@ pub(crate) async fn public_file(dir: &Path, path: &str, headers: &HeaderMap) -> 
     read(dir, &file, headers).await
 }
 
+/// Whether the server sends a file or a folder of this name: not a hidden one,
+/// and not one with a `\`.
+pub(crate) fn is_public_name(name: &str) -> bool {
+    !name.starts_with('.') && !name.contains('\\')
+}
+
 /// Reads `file` below `dir`. `file` is the decoded text from the URL.
 ///
 /// A matching `if-none-match` returns 304 without reading the body. A wildcard
@@ -136,10 +142,10 @@ async fn read(dir: &Path, file: &str, headers: &HeaderMap) -> Option<Response> {
     // Only plain names may follow the folder: no `..`, no root, no drive.
     // A name that starts with `.` is a hidden file; the server does not send it.
     let is_plain = relative.components().all(|component| match component {
-        Component::Normal(name) => !name.to_string_lossy().starts_with('.'),
+        Component::Normal(name) => is_public_name(&name.to_string_lossy()),
         _ => false,
     });
-    if file.is_empty() || !is_plain || file.contains('\\') {
+    if file.is_empty() || !is_plain {
         return None;
     }
     let path = dir.join(relative);

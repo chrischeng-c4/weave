@@ -1,0 +1,408 @@
+//! The static export of an app (ADR 0021): each page is a GET through the
+//! router in this process.
+
+mod files;
+mod headers;
+mod pages;
+mod path;
+
+use std::collections::BTreeSet;
+use std::fmt;
+use std::path::Path;
+
+use axum::Router;
+use axum::body::{Body, to_bytes};
+use axum::extract::Request;
+use axum::http::header::{
+    CONTENT_LENGTH, CONTENT_SECURITY_POLICY, CONTENT_SECURITY_POLICY_REPORT_ONLY, CONTENT_TYPE,
+    LOCATION, SET_COOKIE,
+};
+use axum::http::{HeaderMap, HeaderValue, StatusCode, Uri};
+use axum::response::{IntoResponse, Response};
+use futures_util::StreamExt;
+use futures_util::stream;
+use tower::ServiceExt;
+
+use self::files::{Content, Source, Tree};
+use super::request::page_request;
+use super::response::{Failure, not_found, special};
+use super::{App, Shared, deadline};
+use crate::page::Form;
+use crate::security::Security;
+use crate::{assets, base_path};
+
+/// The route of the 404 page in the router of an export. No page has a path
+/// with a part that starts with `.`.
+pub(super) const NOT_FOUND_ROUTE: &str = "/.weave/404";
+
+/// How many pages run at the same time.
+const AT_ONCE: usize = 8;
+
+/// Why a static export wrote nothing: each problem, sorted by path.
+pub struct ExportError(Vec<String>);
+
+impl ExportError {
+    /// One line for each problem.
+    pub fn problems(&self) -> &[String] {
+        &self.0
+    }
+}
+
+impl fmt::Display for ExportError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "the static export failed: {}", self.0.join("; "))
+    }
+}
+
+impl fmt::Debug for ExportError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        fmt::Display::fmt(self, f)
+    }
+}
+
+impl std::error::Error for ExportError {}
+
+/// The 404 page, as the server shows it, for the file `404.html`.
+pub(super) async fn not_found_page(request: Request, shared: &Shared) -> Response {
+    let request = page_request(
+        &Uri::from_static("/404.html"),
+        std::collections::HashMap::new(),
+        std::collections::HashMap::new(),
+        request.headers().clone(),
+        shared,
+        request.into_parts().0.extensions,
+        Form::default(),
+    );
+    let deadline = deadline(shared.timeout);
+    let Some(page) = shared.not_found.as_ref() else {
+        return not_found(request, shared, deadline, false).await;
+    };
+    let status = StatusCode::NOT_FOUND;
+    match special(Some(page), request, status, shared, deadline, false).await {
+        Some(response) => response,
+        // The server would show its own 404 page. A file must not hide that.
+        None => {
+            let mut response = StatusCode::INTERNAL_SERVER_ERROR.into_response();
+            response
+                .extensions_mut()
+                .insert(Failure("the 404 page of the app failed".to_owned()));
+            response
+        }
+    }
+}
+
+/// One GET of the export.
+struct Job {
+    /// The path as the app wrote it, for the messages.
+    label: String,
+    /// What the router gets, with the prefix of a nested app.
+    url: String,
+    /// The parts of the file name.
+    file: Vec<String>,
+    kind: Kind,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Kind {
+    Page,
+    NotFound,
+    /// `sitemap.xml` or `robots.txt`.
+    SiteFile,
+}
+
+/// What the checks of the responses need.
+struct Checks {
+    /// The headers of the server itself on each response.
+    usual: HeaderMap,
+    /// The start of the loader of a package that has no manifest.
+    plain_loader: Option<String>,
+    problems: Vec<String>,
+    warnings: BTreeSet<String>,
+}
+
+impl Checks {
+    fn new(security: &Security, plain_loader: Option<String>) -> Self {
+        let mut usual = HeaderMap::new();
+        security.apply(&mut usual);
+        usual.insert(
+            CONTENT_TYPE,
+            HeaderValue::from_static("text/html; charset=utf-8"),
+        );
+        Self {
+            usual,
+            plain_loader,
+            problems: Vec::new(),
+            warnings: BTreeSet::new(),
+        }
+    }
+
+    fn problem(&mut self, label: &str, text: impl fmt::Display) {
+        self.problems
+            .push(format!("{}: {text}", label.escape_debug()));
+    }
+
+    /// The text of the file, or `None` when the response cannot be a file.
+    fn page(&mut self, job: &Job, response: Answer) -> Option<Vec<u8>> {
+        let Answer {
+            status,
+            headers,
+            failure,
+            body,
+        } = response;
+        let label = job.label.as_str();
+        let wanted = match job.kind {
+            Kind::NotFound => StatusCode::NOT_FOUND,
+            Kind::Page | Kind::SiteFile => StatusCode::OK,
+        };
+        if status != wanted {
+            let why = match (failure, headers.get(LOCATION)) {
+                (Some(failure), _) => format!(": {failure}"),
+                (None, Some(target)) => {
+                    format!(
+                        ", a redirect to {}",
+                        String::from_utf8_lossy(target.as_bytes())
+                    )
+                }
+                (None, None) => String::new(),
+            };
+            self.problem(
+                label,
+                format_args!("the status is {}{why}", status.as_u16()),
+            );
+            return None;
+        }
+        if headers.contains_key(SET_COOKIE) {
+            self.problem(label, "the response sets a cookie (set-cookie)");
+            return None;
+        }
+        if job.kind == Kind::SiteFile {
+            if String::from_utf8_lossy(&body).contains("<sitemapindex") {
+                self.problem(label, "the sitemap needs more than one file");
+                return None;
+            }
+            return Some(body);
+        }
+        let Ok(html) = String::from_utf8(body) else {
+            self.problem(label, "the page is not UTF-8");
+            return None;
+        };
+        if let Some(loader) = &self.plain_loader
+            && html.contains(loader)
+        {
+            self.problem(
+                label,
+                "the page loads the browser package, which has no manifest; use `weave build`",
+            );
+            return None;
+        }
+        let mut robots = Vec::new();
+        for value in headers.get_all("x-robots-tag") {
+            let Ok(value) = value.to_str() else {
+                self.problem(label, "the header `x-robots-tag` is not text");
+                return None;
+            };
+            robots.push(headers::robots(value));
+        }
+        let policies: Vec<String> = headers
+            .get_all(CONTENT_SECURITY_POLICY)
+            .iter()
+            .filter_map(|value| headers::policy(value.to_str().ok()?))
+            .collect();
+        if headers.contains_key(CONTENT_SECURITY_POLICY_REPORT_ONLY) {
+            self.warnings.insert(
+                "a report-only content security policy cannot be kept in a file".to_owned(),
+            );
+        }
+        for (name, value) in &headers {
+            let kept = [
+                CONTENT_SECURITY_POLICY,
+                CONTENT_SECURITY_POLICY_REPORT_ONLY,
+                CONTENT_LENGTH,
+            ]
+            .contains(name)
+                || name.as_str() == "x-robots-tag"
+                || self.usual.get(name) == Some(value);
+            if !kept {
+                self.warnings.insert(format!(
+                    "{}: the header `{name}` is not kept in a file",
+                    label.escape_debug()
+                ));
+            }
+        }
+        Some(headers::write(html, &policies, &robots).into_bytes())
+    }
+}
+
+/// A response with its whole body.
+struct Answer {
+    status: StatusCode,
+    headers: HeaderMap,
+    failure: Option<String>,
+    body: Vec<u8>,
+}
+
+/// One GET through the router, in a task of its own, so a panic of a
+/// middleware is one problem.
+async fn get(router: Router, url: String) -> Result<Answer, String> {
+    let request = Request::get(url)
+        .body(Body::empty())
+        .map_err(|_| "it is not a URL".to_owned())?;
+    let task = tokio::spawn(async move {
+        let response = match router.oneshot(request).await {
+            Ok(response) => response,
+            Err(never) => match never {},
+        };
+        let (parts, body) = response.into_parts();
+        let body = to_bytes(body, usize::MAX)
+            .await
+            .map_err(|error| format!("the body cannot be read: {error}"))?;
+        Ok(Answer {
+            status: parts.status,
+            headers: parts.headers,
+            failure: parts.extensions.get::<Failure>().map(|why| why.0.clone()),
+            body: body.into(),
+        })
+    });
+    task.await.map_err(|_| "the request panicked".to_owned())?
+}
+
+impl App {
+    /// Writes the pages of the app as files into `dir`, for a static file
+    /// host: see ADR 0021 and [`crate::StaticSite`].
+    ///
+    /// Each page is a GET through the router of the app, in this process, so
+    /// layouts, middleware and metadata are the same as on the server. The
+    /// files of the folder of the static files and of the browser package are
+    /// copied. `weave build --static` calls it through [`crate::serve`]. An app
+    /// that does not use that function calls this one.
+    ///
+    /// `dir` must be empty or not exist. Warnings go to the standard error
+    /// stream.
+    ///
+    /// # Errors
+    ///
+    /// All problems of the pages together. Nothing is written then.
+    pub async fn export(self, dir: impl AsRef<Path>) -> Result<(), ExportError> {
+        let dir = dir.as_ref();
+        // Also the sign for `weave build --static` that the export started.
+        let folder = files::Folder::new(dir, &self.public_dir)
+            .map_err(|text| ExportError(vec![format!("{}: {text}", dir.display())]))?;
+        match self.render().await {
+            Ok(files) => folder.write(files).map_err(|text| ExportError(vec![text])),
+            Err(mut problems) => {
+                folder.discard();
+                problems.sort();
+                Err(ExportError(problems))
+            }
+        }
+    }
+
+    /// Every file of the export, or every problem.
+    async fn render(mut self) -> Result<Vec<(Vec<String>, Content)>, Vec<String>> {
+        self.streaming = false;
+        self.compression = false;
+        self.dev = None;
+
+        let package = self.package.clone();
+        let hash = package
+            .as_deref()
+            .and_then(|package| assets::hash_folder(&self.package_dir, package));
+        let prefix = self.base_path.clone();
+        let plain_loader = match (&package, &hash) {
+            (Some(package), None) => Some(format!("\"{prefix}/_weave/{package}.js\"")),
+            _ => None,
+        };
+        let mut checks = Checks::new(&self.security, plain_loader);
+        if !self.server_fns.is_empty() {
+            checks.warnings.insert(
+                "the app has server functions, which a static host does not have".to_owned(),
+            );
+        }
+        if self.extra.is_some() {
+            checks.warnings.insert(
+                "the app has routes of `App::merge`, which a static host does not have".to_owned(),
+            );
+        }
+
+        // The files that are there already.
+        let mut tree = Tree::default();
+        let mut out = Vec::new();
+        let public = files::walk(&self.public_dir, &mut checks.problems);
+        if !public.is_empty() && self.site.as_ref().is_some_and(|site| !site.indexable) {
+            checks.warnings.insert(
+                "the site is not indexable, but the files of `public/` cannot say so; \
+                 set `x-robots-tag` at the host"
+                    .to_owned(),
+            );
+        }
+        let package_files = hash.as_ref().map_or_else(Vec::new, |hash| {
+            let mut found = files::walk(&self.package_dir.join(hash), &mut checks.problems);
+            for (name, _) in &mut found {
+                name.splice(0..0, ["_weave".to_owned(), hash.clone()]);
+            }
+            found
+        });
+        for (name, source) in public.into_iter().chain(package_files) {
+            let label = format!("/{}", name.join("/"));
+            tree.add(&name, &label, Source::File, &mut checks.problems);
+            out.push((name, Content::Copy(source)));
+        }
+
+        let url_prefix = if self.nest_base_path {
+            prefix.as_str()
+        } else {
+            ""
+        };
+        let mut jobs = pages::jobs(&self, url_prefix, &mut checks.problems).await;
+        jobs.push(Job {
+            label: "/404.html".to_owned(),
+            url: base_path::join(url_prefix, NOT_FOUND_ROUTE),
+            file: vec!["404.html".to_owned()],
+            kind: Kind::NotFound,
+        });
+        let site_files = self
+            .site
+            .as_ref()
+            .map_or_else(Vec::new, |site| site.files());
+        jobs.extend(site_files.into_iter().map(|name| Job {
+            label: format!("/{name}"),
+            url: base_path::join(url_prefix, &format!("/{name}")),
+            file: vec![name.to_owned()],
+            kind: Kind::SiteFile,
+        }));
+        for job in &jobs {
+            tree.add(&job.file, &job.label, Source::Page, &mut checks.problems);
+        }
+
+        let router = self.router(true);
+        let answers: Vec<(Job, Result<Answer, String>)> = stream::iter(jobs)
+            .map(|job| {
+                let router = router.clone();
+                async move {
+                    let answer = get(router, job.url.clone()).await;
+                    (job, answer)
+                }
+            })
+            .buffered(AT_ONCE)
+            .collect()
+            .await;
+        for (job, answer) in answers {
+            match answer {
+                Ok(answer) => {
+                    if let Some(body) = checks.page(&job, answer) {
+                        out.push((job.file, Content::Bytes(body)));
+                    }
+                }
+                Err(text) => checks.problem(&job.label, text),
+            }
+        }
+        for warning in &checks.warnings {
+            eprintln!("weave: export: warning: {warning}");
+        }
+        if checks.problems.is_empty() {
+            Ok(out)
+        } else {
+            Err(checks.problems)
+        }
+    }
+}

@@ -125,6 +125,17 @@ impl Site {
         self
     }
 
+    /// The files that [`Site::router`] serves.
+    pub(crate) fn files(&self) -> Vec<&'static str> {
+        [
+            ("sitemap.xml", self.sitemap.is_some()),
+            ("robots.txt", self.robots.is_some()),
+        ]
+        .into_iter()
+        .filter_map(|(name, has)| has.then_some(name))
+        .collect()
+    }
+
     /// The routes of the files above. `pages` are the paths of the app that
     /// have no parameter. `limit` is the time limit of the app.
     pub(crate) fn router(

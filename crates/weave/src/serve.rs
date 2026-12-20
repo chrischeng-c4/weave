@@ -20,10 +20,28 @@ fn bind_address() -> String {
 /// When `WEAVE_DEV_BUILD` is set, the app runs in the development mode. See
 /// [`App::dev`]. `weave dev` sets the variable.
 ///
+/// When `WEAVE_STATIC_DIR` is set, it does not serve: it writes the pages
+/// into that folder with [`App::export`] and returns. `weave build --static`
+/// sets the variable.
+///
 /// # Errors
 ///
-/// Returns the error when the address cannot be bound or the server fails.
+/// Returns the error when the address cannot be bound or the server fails, or
+/// when the static export fails. Each problem of an export is written to the
+/// standard error stream first.
 pub async fn serve(mut app: App) -> io::Result<()> {
+    if let Some(dir) = std::env::var_os("WEAVE_STATIC_DIR").filter(|dir| !dir.is_empty()) {
+        return app.export(dir).await.map_err(|error| {
+            let problems = error.problems();
+            for problem in problems {
+                eprintln!("weave: export: {problem}");
+            }
+            io::Error::other(format!(
+                "the static export failed with {} problem(s)",
+                problems.len()
+            ))
+        });
+    }
     if let Ok(build) = std::env::var("WEAVE_DEV_BUILD") {
         app = app.dev(&build);
     }

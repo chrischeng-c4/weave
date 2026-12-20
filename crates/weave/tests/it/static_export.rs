@@ -549,11 +549,17 @@ async fn the_policy_is_a_meta_element_before_each_script() {
         }
         let html = temp.read("out/index.html");
         let value = policy(&html).replace("&#39;", "'");
-        for text in ["window.head = 1;", "window.body = 1;"] {
+        // Without a `<head>`, the items of `Head` are not written at all.
+        let texts: &[&str] = if name == "bare" {
+            &["window.body = 1;"]
+        } else {
+            assert!(value.contains(&source("p{color:red}")), "{value}");
+            &["window.head = 1;", "window.body = 1;"]
+        };
+        for text in texts {
             assert!(html.contains(&format!("<script>{text}</script>")), "{html}");
             assert!(value.contains(&source(text)), "{value}");
         }
-        assert!(value.contains(&source("p{color:red}")), "{value}");
     }
 }
 

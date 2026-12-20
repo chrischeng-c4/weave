@@ -228,7 +228,7 @@ The script of a part moves the nodes of `<weave-part>` into the `<weave-suspense
 
 ## Static export
 
-[ADR 0021](adr/0021-static-site-generation.md) gives the design. `App::export` (`crates/weave/src/export.rs`) builds the router of the app without streaming, compression and the development mode, and calls it once for each page, without a socket. It collects all problems first and writes the files only when there is none. `headers.rs` in the folder `export` puts the policy and `noindex` into the document, `path.rs` makes a file name from a URL path, and `tree.rs` finds two sources for one file.
+[ADR 0021](adr/0021-static-site-generation.md) gives the design. `App::export` (`crates/weave/src/app/export.rs`) builds the router of the app without streaming, compression and the development mode, and calls it once for each page, without a socket. It collects all problems first and writes the files only when there is none. `headers.rs` in the folder `export` puts the policy and `noindex` into the document, `path.rs` makes a file name from a URL path, and `tree.rs` finds two sources for one file.
 
 `weave build --static` (`crates/weave-cli/src/static_site.rs`) builds as usual, runs the server binary with `WEAVE_STATIC_DIR` set to a staging folder beside the output, and replaces the output with a rename.
 

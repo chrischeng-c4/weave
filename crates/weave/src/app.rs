@@ -1,11 +1,13 @@
 //! Configure the application, its routes and shared request state.
 
+mod export;
 mod multipart;
 mod request;
 mod response;
 mod router;
 mod stream;
 
+pub use export::ExportError;
 use std::future::Future;
 use std::path::PathBuf;
 use std::pin::Pin;
@@ -109,6 +111,8 @@ struct Shared {
     file_limit: Option<usize>,
     part_limit: usize,
     sessions: Option<Sessions>,
+    /// Whether the files of `public_dir` are served. A static export copies them.
+    public_files: bool,
 }
 
 fn folder(variable: &str, default: &str) -> PathBuf {
