@@ -126,6 +126,27 @@ impl Cookie {
         self
     }
 
+    pub(crate) fn name(&self) -> &str {
+        &self.name
+    }
+
+    pub(crate) fn value(&self) -> &str {
+        &self.value
+    }
+
+    pub(crate) fn age(&self) -> Option<Duration> {
+        self.max_age
+    }
+
+    pub(crate) fn is_removal(&self) -> bool {
+        self.removed
+    }
+
+    pub(crate) fn with_value(mut self, value: String) -> Self {
+        self.value = value;
+        self
+    }
+
     /// The value of the `set-cookie` header, or why the cookie is not valid.
     pub(crate) fn header(&self) -> Result<String, String> {
         if self.name.is_empty() || !self.name.bytes().all(is_token_byte) {
@@ -183,27 +204,28 @@ fn is_token_byte(byte: u8) -> bool {
     byte.is_ascii_alphanumeric() || b"!#$%&'*+-.^_`|~".contains(&byte)
 }
 
-/// The first cookie of this name in the `cookie` headers of a request. The
-/// parse works on bytes, so a cookie that is not text does not hide the
-/// others.
-pub(crate) fn read(headers: &HeaderMap, name: &str) -> Option<String> {
-    for header in headers.get_all(COOKIE) {
-        for pair in header.as_bytes().split(|byte| *byte == b';') {
+/// The values of the cookies of this name in the `cookie` headers of a
+/// request, in their order, as they were sent. The parse works on bytes, so a
+/// cookie that is not text does not hide the others.
+pub(crate) fn values<'a>(headers: &'a HeaderMap, name: &'a str) -> impl Iterator<Item = &'a [u8]> {
+    headers
+        .get_all(COOKIE)
+        .into_iter()
+        .flat_map(|header| header.as_bytes().split(|byte| *byte == b';'))
+        .filter_map(move |pair| {
             let pair = pair.trim_ascii();
-            let Some(equals) = pair.iter().position(|byte| *byte == b'=') else {
-                continue;
-            };
-            if &pair[..equals] != name.as_bytes() {
-                continue;
-            }
-            let mut value = &pair[equals + 1..];
-            if let [b'"', inner @ .., b'"'] = value {
-                value = inner;
-            }
-            return Some(percent_decode(value).decode_utf8_lossy().into_owned());
-        }
+            let equals = pair.iter().position(|byte| *byte == b'=')?;
+            (&pair[..equals] == name.as_bytes()).then(|| &pair[equals + 1..])
+        })
+}
+
+/// The first cookie of this name, without quotes and decoded from `%XX`.
+pub(crate) fn read(headers: &HeaderMap, name: &str) -> Option<String> {
+    let mut value = values(headers, name).next()?;
+    if let [b'"', inner @ .., b'"'] = value {
+        value = inner;
     }
-    None
+    Some(percent_decode(value).decode_utf8_lossy().into_owned())
 }
 
 #[cfg(test)]

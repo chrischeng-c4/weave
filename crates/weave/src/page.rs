@@ -13,7 +13,7 @@ use crate::base_path;
 use crate::cookie::{self, Cookie};
 use crate::metadata::Metadata;
 use crate::redirect::Kind;
-use crate::session::SessionError;
+use crate::session::{SessionError, Sessions};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 
@@ -30,6 +30,7 @@ pub struct PageRequest {
     pub(crate) state: Arc<Extensions>,
     pub(crate) extensions: Arc<Extensions>,
     pub(crate) form: Arc<Form>,
+    pub(crate) sessions: Option<Sessions>,
 }
 
 /// What a form post holds. A request shares it, so a clone copies nothing.
@@ -180,29 +181,53 @@ impl PageRequest {
         cookie::read(&self.headers, name)
     }
 
-    /// The session of the request.
+    /// The session of the request: see [`Sessions::read`]. `None` without
+    /// [`crate::App::sessions`].
     pub fn session<T: DeserializeOwned>(&self) -> Option<T> {
-        None
+        self.sessions.as_ref()?.read(&self.headers)
     }
 
-    /// The cookie that starts a session.
-    pub fn start_session<T: Serialize>(&self, _value: &T) -> Result<Cookie, SessionError> {
-        Err(SessionError::NotConfigured)
+    /// The cookie that starts a session: see [`Sessions::start`]. Send it with
+    /// [`PageResult::cookie`], after you checked who the user is. A server
+    /// function cannot send a cookie, so use an action.
+    ///
+    /// # Errors
+    ///
+    /// See [`SessionError`].
+    pub fn start_session<T: Serialize>(&self, value: &T) -> Result<Cookie, SessionError> {
+        self.configured()?.start(value)
     }
 
-    /// The cookie that ends the session.
+    /// The cookie that ends the session: see [`Sessions::end`]. Without
+    /// [`crate::App::sessions`], it removes `__Host-session`, and the server
+    /// says so on the standard error stream.
     pub fn end_session(&self) -> Cookie {
-        Cookie::new("stub", "")
+        match &self.sessions {
+            Some(sessions) => sessions.end(),
+            None => {
+                eprintln!("weave: {}: {}", self.path, SessionError::NotConfigured);
+                Cookie::remove("__Host-session")
+            }
+        }
     }
 
-    /// Signs the value of a cookie.
-    pub fn sign(&self, _cookie: Cookie) -> Result<Cookie, SessionError> {
-        Err(SessionError::NotConfigured)
+    /// Signs the value of a cookie: see [`Sessions::sign`].
+    ///
+    /// # Errors
+    ///
+    /// See [`SessionError`].
+    pub fn sign(&self, cookie: Cookie) -> Result<Cookie, SessionError> {
+        self.configured()?.sign(cookie)
     }
 
-    /// The value of a signed cookie.
-    pub fn signed_cookie(&self, _name: &str) -> Option<String> {
-        None
+    /// The value of a signed cookie of the request: see
+    /// [`Sessions::signed_cookie`]. `None` without [`crate::App::sessions`].
+    pub fn signed_cookie(&self, name: &str) -> Option<String> {
+        self.sessions.as_ref()?.signed_cookie(&self.headers, name)
+    }
+
+    fn configured(&self) -> Result<&Sessions, SessionError> {
+        self.sessions.as_ref().ok_or(SessionError::NotConfigured)
     }
 
     /// The value that [`crate::App::state`] stored for the type `T`.

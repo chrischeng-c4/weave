@@ -76,6 +76,7 @@ pub struct App {
     body_limit: usize,
     file_limit: Option<usize>,
     part_limit: usize,
+    sessions: Option<Sessions>,
 }
 
 impl Default for App {
@@ -105,6 +106,7 @@ struct Shared {
     body_limit: usize,
     file_limit: Option<usize>,
     part_limit: usize,
+    sessions: Option<Sessions>,
 }
 
 fn folder(variable: &str, default: &str) -> PathBuf {
@@ -141,6 +143,7 @@ impl App {
             body_limit: BODY_LIMIT,
             file_limit: None,
             part_limit: PART_LIMIT,
+            sessions: None,
         }
     }
 
@@ -380,9 +383,15 @@ impl App {
         self
     }
 
-    /// Gives the app signed cookies and sessions: see [`Sessions`].
+    /// Gives the app signed cookies and sessions: see [`Sessions`]. A page
+    /// reads a session with [`PageRequest::session`].
+    ///
+    /// When a request carries the session cookie, or the response sets it, the
+    /// response of a page has `cache-control: no-store`, unless the page sets
+    /// `cache-control` itself. A second call replaces the first one.
     #[must_use]
-    pub fn sessions(self, _sessions: Sessions) -> Self {
+    pub fn sessions(mut self, sessions: Sessions) -> Self {
+        self.sessions = Some(sessions);
         self
     }
 

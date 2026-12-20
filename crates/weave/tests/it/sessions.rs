@@ -1,6 +1,7 @@
 //! Sessions over HTTP (ADR 0020): who reads them, and what a cache may keep.
 
 use std::path::PathBuf;
+use std::sync::OnceLock;
 
 use axum::body::Body;
 use axum::http::header::{CACHE_CONTROL, CONTENT_TYPE, COOKIE, LOCATION, SET_COOKIE};
@@ -121,13 +122,20 @@ async fn who_fn(request: PageRequest, _args: serde_json::Value) -> Result<String
     Ok(who(&request))
 }
 
-/// A folder with a static file and a file of the browser package.
+/// A folder with a static file and a file of the browser package. It is
+/// written one time, so the `etag` of a file stays.
 fn files() -> PathBuf {
-    let folder = std::env::temp_dir().join(format!("weave-sessions-{}", std::process::id()));
-    std::fs::create_dir_all(&folder).expect("a folder");
-    std::fs::write(folder.join("style.css"), "body {}").expect("a file");
-    std::fs::write(folder.join("app.js"), "//").expect("a file");
-    folder
+    static FOLDER: OnceLock<PathBuf> = OnceLock::new();
+    FOLDER
+        .get_or_init(|| {
+            let folder =
+                std::env::temp_dir().join(format!("weave-sessions-{}", std::process::id()));
+            std::fs::create_dir_all(&folder).expect("a folder");
+            std::fs::write(folder.join("style.css"), "body {}").expect("a file");
+            std::fs::write(folder.join("app.js"), "//").expect("a file");
+            folder
+        })
+        .clone()
 }
 
 fn plain() -> App {
@@ -266,18 +274,8 @@ async fn signed_in() -> String {
 #[tokio::test]
 async fn a_session_is_read_by_pages_server_functions_routes_and_middleware() {
     let cookie = signed_in().await;
-    assert!(
-        visit("/", &cookie)
-            .await
-            .body
-            .contains("user=<!--weave:t-->ada")
-    );
-    assert!(
-        visit("/seen", &cookie)
-            .await
-            .body
-            .contains("seen=<!--weave:t-->ada")
-    );
+    assert!(visit("/", &cookie).await.body.contains("user=ada"));
+    assert!(visit("/seen", &cookie).await.body.contains("seen=ada"));
     assert_eq!(visit("/api/who", &cookie).await.body, "ada");
     let call = ask(app(), Method::POST, "/_weave/fn/who", &cookie, "{}").await;
     assert_eq!(call.body, "\"ada\"");
@@ -395,7 +393,7 @@ async fn a_signed_cookie_goes_there_and_back() {
     assert!(cookie.starts_with("theme=v1."), "{cookie}");
     // It is not a session, so it changes nothing about the cache.
     let page = visit("/theme", &cookie).await;
-    assert!(page.body.contains("theme=<!--weave:t-->dark"));
+    assert!(page.body.contains("theme=dark"));
     assert_eq!(page.cache(), None);
     assert!(!visit("/theme", "theme=dark").await.body.contains("dark"));
 }
@@ -404,7 +402,7 @@ async fn a_signed_cookie_goes_there_and_back() {
 async fn an_app_without_sessions_reads_none() {
     let cookie = signed_in().await;
     let page = ask(plain(), Method::GET, "/", &cookie, "").await;
-    assert!(page.body.contains("user=<!--weave:t-->out"));
+    assert!(page.body.contains("user=out"));
     assert_eq!(page.cache(), None);
     let start = ask(plain(), Method::POST, "/in", "", "user=ada").await;
     assert_eq!(start.status, StatusCode::INTERNAL_SERVER_ERROR);
