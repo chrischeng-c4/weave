@@ -5,7 +5,7 @@ use std::time::{Duration, Instant};
 
 use axum::Router;
 use axum::http::header;
-use axum::response::Html;
+use axum::response::{Html, Redirect};
 use axum::routing::get;
 use weave_browser_test::{Page, PostRule, TestServer};
 
@@ -206,17 +206,22 @@ async fn a_failed_wait_shows_the_page() {
 async fn the_description_says_which_requests_are_done() {
     let router = Router::new()
         .route("/", get(async || Html(FORM)).post(async || Html("posted")))
-        .route("/never", get(async || std::future::pending::<()>().await));
+        .route("/never", get(async || std::future::pending::<()>().await))
+        .route("/moved", get(async || Redirect::to("/later")))
+        .route("/later", get(async || std::future::pending::<()>().await));
     let server = TestServer::start(router).await;
     let page = Page::open().await;
     page.goto(&server.url("/")).await;
     page.on_post(PostRule::Fail);
     page.click("#fetch").await;
-    page.eval("void fetch('/never')").await;
+    page.eval("void fetch('/never'); void fetch('/moved')")
+        .await;
 
     let wanted = [
         format!("GET {} (done)", server.url("/")),
-        format!("GET {} (no answer yet)", server.url("/never")),
+        format!("GET {} (not finished)", server.url("/never")),
+        format!("GET {} (redirected)", server.url("/moved")),
+        format!("GET {} (not finished)", server.url("/later")),
         format!("POST {} (failed)", server.url("/")),
     ];
     let end = Instant::now() + Duration::from_secs(10);
