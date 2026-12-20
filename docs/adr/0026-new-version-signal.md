@@ -69,6 +69,10 @@ view! {
 - **Check the policy.** `connect-src` of `Csp` allows the same origin at the start.
 - **Check the caches.** A CDN that keeps the file delays the signal. A cache that keeps a page keeps its old version: the signal becomes `true`, and a reload gives the same page until the cache ends.
 
+## Where the island goes
+
+The line is an island, and a page with an island loads the loader script and the WebAssembly file. In `_layout.rs` it gives both to every page, also to pages that had none. The example, `examples/guide`, has it on `/search` only, which has an island already.
+
 ## Limits
 
 - **A long mix of two versions,** for example a slow canary or an update of one server at a time that takes more than a minute, can give `true` on a page before the roll-out ends, and a page of the new version can see the old one. A reload is always safe to offer.

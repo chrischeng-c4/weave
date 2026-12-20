@@ -56,7 +56,7 @@ async fn the_guide_offers_to_load_a_new_version() {
     let server = TestServer::start(router).await;
     let page = Page::open().await;
     page.run_before_load(clock::CLOCK).await;
-    page.goto(&server.url("/")).await;
+    page.goto(&server.url("/search")).await;
     for wait in [300_000, 30_000, 30_000] {
         page.wait_for("the timer of the watcher", "window.__clock.timers() === 1")
             .await;

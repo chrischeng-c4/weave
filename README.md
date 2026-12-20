@@ -390,7 +390,9 @@ pub fn NewVersion() -> View {
 - `weave dev` has no version, and a static export writes the file.
 - A long roll-out with two versions at the same time can give `true` early. After a rollback it is `true` too.
 
-The example is in `examples/guide`. The rules are in [ADR 0026](docs/adr/0026-new-version-signal.md).
+The example is on the `/search` page of `examples/guide`. A page with an island loads the script and the WebAssembly file, so an island like this one in `_layout.rs` makes every page load them. Put it on the pages that need it.
+
+The rules are in [ADR 0026](docs/adr/0026-new-version-signal.md).
 
 ## Component styles
 
