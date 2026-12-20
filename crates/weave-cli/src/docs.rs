@@ -50,7 +50,7 @@ const TOPICS: &[Topic] = &[
 - The module has one `weave::Class` for each class: `.card-title` is `style::card_title`, `.type` is `style::r#type`. A missing class is a compile error.\n\
 - `class=style::card`, `class=[style::card, \"wide\", open.then_some(style::open)]` or `class=move || if open.get() { style::open } else { style::closed }`. Only a class as an attribute value loads its file. `format!` and `to_string()` give the name without the file.\n\
 - A page has one `<style data-weave-css>` for each used file at the end of `<head>`. It works with `Csp`, `<Suspense>`, enhanced forms, islands and static sites. Without JavaScript a late part misses the files that the first part did not have.\n\
-- Each class gets a suffix, the same on the server and in the browser. Each selector must have a class of the file: `h2 {}` alone is an error. Use `:global(…)` for a part that is not of this component.\n\
+- Each class gets a suffix, the same on the server and in the browser. Each selector must have a class of the file: `h2 {}` alone is an error, and a class inside `:not()` does not count. `@scope` needs a root with such a class. Use `:global(…)` for a part that is not of this component.\n\
 - Not separated: the names of `@keyframes`, `@font-face`, `@layer`, `@property`, custom properties and ids. `.card h2` also reaches the `h2` of a child component.\n\
 - Errors: `@import`, `</style`, a relative `url()`, an unknown at-rule, incomplete CSS. A `url()` that starts with `/` does not get the base path.\n\
 - No order between two files: do not set one property from classes of two files. No preprocessor, Tailwind or minifying. Large shared styles are better in `public/` with `asset`.\n",

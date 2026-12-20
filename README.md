@@ -308,7 +308,7 @@ pub fn Card(title: String, children: View) -> View {
 
 - `styles!` makes a module with one constant for each class. A class that the file does not have is a compile error. `.card-title` is `style::card_title`.
 - `class=` takes a class, a list such as `[style::card, "wide", open.then_some(style::open)]`, or a closure that gives a class. Only a class in an attribute loads its file: text made with `format!` or `to_string()` does not.
-- Each class name gets a suffix of hex digits, so two files can use one name. Each selector must have a class of the file. `:global(…)` marks the parts that are not of this component.
+- Each class name gets a suffix of hex digits, so two files can use one name. Each selector must have a class of the file; a class inside `:not()` does not count. `@scope` needs a root with such a class. `:global(…)` marks the parts that are not of this component.
 - Not separated: the names of `@keyframes`, `@font-face`, `@layer`, `@property`, custom properties and ids. A selector such as `.card h2` also reaches the `h2` of a child component.
 - `@import`, `</style`, a relative `url()`, an unknown at-rule and incomplete CSS are compile errors. A `url()` that starts with `/` does not get the base path.
 - The page has one `<style>` for each used file, at the end of `<head>`. It works with `Csp`, with `<Suspense>`, with enhanced forms, in islands and in static sites.
