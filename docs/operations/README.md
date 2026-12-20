@@ -92,7 +92,7 @@ No code change is needed. New: signed cookies and sessions, see [ADR 0020](../ad
 
 - **Make and store a key** before you deploy an app that calls `SigningKey::from_env`. See [the key of the sessions](#the-key-of-the-sessions).
 - **Your own items can have the same names.** If your app has a type with the name `Sessions`, `SigningKey`, `SessionError` or `KeyError`, and also imports `weave::*`, your own item wins.
-- **A shared cache.** Pages of signed-in users have `cache-control: no-store`. A proxy or CDN must not be set to ignore it.
+- **A shared cache.** Pages of signed-in users, and pages with a signed cookie, have `cache-control: no-store`. A proxy or CDN must not be set to ignore it.
 
 ## Upgrading to v0.10.0
 

@@ -412,9 +412,11 @@ PageResult::Redirect("/".into()).cookie(request.end_session())
 - The session is in the cookie `__Host-session`, signed with HMAC-SHA256. There is no store on the server. It is **not encrypted**: the user can read it, so do not put a secret in it.
 - It lives 7 days from its start. Change that with `Sessions::max_age`. It does not slide.
 - A wrong signature, an expired session and a value that does not fit the type read as `None`.
-- `request.sign(Cookie::new(name, value))` signs a cookie of your own, and `request.signed_cookie(name)` reads it.
+- `request.sign(Cookie::new(name, value))` signs a cookie of your own, and `request.signed_cookie(name)` reads it. The signature covers the name, **not the path**.
+- Another subdomain can set a cookie without the `__Host-` prefix, so it can give the user an older or another valid value of the same name. A name such as `__Host-cart` prevents this. Such a cookie needs `Secure` and `Path=/`, or `sign` returns an error.
+- With several cookies of one name, the first valid one counts.
 - A route of `App::merge` and a middleware use the same `Sessions`: `sessions.read::<Login>(&headers)`.
-- A page for a request with a session cookie has `cache-control: no-store`, unless the page sets `cache-control` itself.
+- A page has `cache-control: no-store` when the request carries the session cookie or a signed cookie, or the response sets one, unless the page sets `cache-control` itself. A cookie that is not signed changes nothing.
 - **A copy of the cookie works until it expires**, also after the user signs out. To end a session at once, keep an ID in it and look it up.
 - A GET must not change data: `SameSite=Lax` sends the cookie with a link from another site. The routes of `App::merge` have no check of the origin.
 - A server function can read a session but cannot start or end one: use an action.

@@ -129,9 +129,9 @@ const TOPICS: &[Topic] = &[
 - A post to an action is refused with 403 when it comes from another site: the headers `Origin` and `Sec-Fetch-Site` decide. `Security::trust_origin(\"https://example.com\")` allows one more origin, and `Security::no_origin_check()` turns the check off. Behind a proxy that changes `Host`, call `trust_origin`.\n\
 - A cookie of `request.cookie` is not signed: do not trust it.\n\
 - Sessions: `app().sessions(Sessions::new(SigningKey::from_env(\"APP_KEY\")?))`. The key is base64, at least 32 bytes. In an action, after the password check: `request.start_session(&value)?` gives the cookie for `PageResult::cookie`. `request.session::<T>()` reads it, `request.end_session()` removes it. A server function can only read.\n\
-- `request.sign(cookie)?` and `request.signed_cookie(name)` do the same for a cookie of your own. A route of `App::merge` uses `sessions.read::<T>(&headers)`.\n\
+- `request.sign(cookie)?` and `request.signed_cookie(name)` do the same for a cookie of your own. A route of `App::merge` uses `sessions.read::<T>(&headers)`. The first valid cookie of a name counts. The signature does not cover the path. Another subdomain can set a cookie without `__Host-`, so it can give the user an older or another valid value: name a signed cookie `__Host-…` (with `Secure` and `Path=/`, else `sign` fails).\n\
 - The session is signed, not encrypted: no secrets in it. A copy of the cookie works until it expires (7 days, `Sessions::max_age`). `SameSite=Lax`, so a GET must not change data. Weave has no CSRF token and no store on the server.\n\
-- A page for a request with a session cookie has `cache-control: no-store` unless it sets its own. `Sessions::also_accept(old_key)` changes keys.\n\
+- A page has `cache-control: no-store` when the request carries the session or a signed cookie, or the response sets one, unless it sets its own. `Sessions::also_accept(old_key)` changes keys.\n\
 - An unrelated `pub async fn action` in a route file does not compile: rename it.\n\
 - The example app is `examples/todos`.\n",
     ),
