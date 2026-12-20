@@ -24,7 +24,7 @@ This ADR replaces the list part of decision 5 of [ADR 0012](0012-true-hydration-
 
 - `children` gets a `ReadSignal<T>`, and `T` must be `PartialEq`.
 - A new value under the same key is written to the signal of that item, and only when it is not equal. The item is not built again, and its nodes stay.
-- The signal belongs to the scope of the item. On the server, each item also has its own scope, which ends when its view is built. So a `<For>` in a page leaves no signal behind. A server view must be `Send`, so it cannot hold the signal.
+- In the browser, the signal belongs to the scope of the item. On the server, it ends with the scope around the list, such as the island: the cleanups of the items run when they did before, after the HTML is written. A page has no such scope, so there the signal ends when the view of the item is built, and `<For>` leaves no signal behind. A server view must be `Send`, so it cannot hold the signal.
 - The server HTML and its markers are the same as before.
 - Items with the same key are matched in their order.
 - The value is reactive only inside a closure or through `{task}`. `let title = task.get().title;` in the body of `children` reads the value once.

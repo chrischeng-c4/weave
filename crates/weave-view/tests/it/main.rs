@@ -731,34 +731,63 @@ fn an_item_function_can_be_tested_without_a_browser() {
     assert_eq!(html(item_view(title)), "<li>done</li>");
 }
 
-/// A page has no scope on the server, so the signal of an item must end with
-/// the item. Otherwise each request leaves one behind.
-#[test]
-fn the_signal_of_an_item_ends_when_the_server_has_built_the_item() {
-    let kept: Rc<Cell<Option<ReadSignal<u32>>>> = Rc::default();
-    let cleanups: Rc<Cell<u32>> = Rc::default();
-    let (in_item, count) = (Rc::clone(&kept), Rc::clone(&cleanups));
-    let list = For(ForProps {
+/// A list whose items count their cleanups and keep the read half of their
+/// signal.
+fn counted_list(
+    kept: Rc<Cell<Option<ReadSignal<u32>>>>,
+    cleanups: weave_reactive::WriteSignal<u32>,
+) -> View {
+    For(ForProps {
         each: (|| vec![5u32]).into(),
         key: (|n: &u32| *n).into(),
         children: (move |n: ReadSignal<u32>| {
-            in_item.set(Some(n));
-            let count = Rc::clone(&count);
+            kept.set(Some(n));
             on_cleanup(move || {
                 // The signal is still there while the cleanups run.
                 assert_eq!(n.get_untracked(), 5);
-                count.set(count.get() + 1);
+                cleanups.update(|count| *count += 1);
             });
             el("b").child(n)
         })
         .into(),
-    });
+    })
+}
+
+fn gone(read: ReadSignal<u32>) -> bool {
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| read.get_untracked())).is_err()
+}
+
+/// A page has no scope on the server, so the signal of an item must end with
+/// the item. Otherwise each request leaves one behind.
+#[test]
+fn the_signal_of_an_item_of_a_page_ends_when_the_item_is_built() {
+    let kept = Rc::default();
+    let (cleanups, set_cleanups) = signal(0);
+    let list = counted_list(Rc::clone(&kept), set_cleanups);
     assert_eq!(
         html(list),
         "<!--weave:f--><!--weave:k:5--><b>5</b><!--/weave:k--><!--/weave:f-->"
     );
-    assert_eq!(cleanups.get(), 1);
+    // A page has no scope that could run a cleanup, as before.
+    assert_eq!(cleanups.get(), 0);
+    assert!(gone(kept.get().expect("the item was built")));
+}
+
+/// In an island the cleanups of the items run when the island ends, after its
+/// HTML is written: a cleanup cannot change what the server sends.
+#[test]
+fn the_cleanups_of_the_items_of_an_island_run_after_it_is_built() {
+    let kept: Rc<Cell<Option<ReadSignal<u32>>>> = Rc::default();
+    let (cleanups, set_cleanups) = signal(0);
+    let (view, scope) = weave_reactive::scope(|| {
+        el("div")
+            .child(counted_list(Rc::clone(&kept), set_cleanups))
+            .child(cleanups)
+    });
+    assert!(html(view).ends_with("<!--/weave:f-->0</div>"));
     let read = kept.get().expect("the item was built");
-    let gone = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| read.get_untracked()));
-    assert!(gone.is_err(), "the signal is still in the runtime");
+    assert!(!gone(read), "the signal ended before the island");
+    scope.dispose();
+    assert_eq!(cleanups.get(), 1);
+    assert!(gone(read));
 }
