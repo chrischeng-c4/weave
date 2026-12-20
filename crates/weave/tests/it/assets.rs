@@ -347,6 +347,50 @@ async fn a_changed_file_is_not_immutable_under_the_old_name() {
     assert_eq!(answer.header("cache-control"), "no-cache");
 }
 
+/// Unix gives a changed or a replaced file another change time or inode.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_page_gets_the_new_hash_when_size_and_time_stay() {
+    let temp = folder("same-key");
+    let router = app(&temp).route("/u", url_page).into_router();
+    let page = || {
+        let router = router.clone();
+        async move {
+            let request = Request::get("/u?p=/style.css").body(Body::empty());
+            let response = router.oneshot(request.expect("a request")).await;
+            let body = response.expect("a response").into_body().collect().await;
+            String::from_utf8(body.expect("the body").to_bytes().to_vec()).expect("UTF-8")
+        }
+    };
+    assert!(page().await.contains(&hash(CSS)));
+    // The clock of the change time of some kernels moves in steps.
+    let step = || std::thread::sleep(std::time::Duration::from_millis(50));
+
+    // Written in place.
+    let written = CSS.replace("margin", "border");
+    step();
+    rewrite(&temp, "public/style.css", &written);
+    let body = page().await;
+    assert!(body.contains(&hash(&written)), "{body}");
+
+    // Replaced by another file, as a deployment does it.
+    let replaced = CSS.replace("margin", "insets");
+    let path = temp.join("public/style.css");
+    let time = fs::metadata(&path)
+        .and_then(|metadata| metadata.modified())
+        .expect("a time");
+    temp.write("new.css", &replaced);
+    File::options()
+        .write(true)
+        .open(temp.join("new.css"))
+        .and_then(|file| file.set_modified(time))
+        .expect("the time");
+    step();
+    fs::rename(temp.join("new.css"), &path).expect("the new file");
+    let body = page().await;
+    assert!(body.contains(&hash(&replaced)), "{body}");
+}
+
 #[tokio::test]
 async fn a_conditional_request_and_head_follow_the_same_rule() {
     let temp = folder("conditional");
@@ -773,4 +817,45 @@ async fn a_real_file_with_the_hashed_name_is_a_problem_of_the_export() {
         problems.iter().any(|line| line.contains("two sources")),
         "{problems:#?}"
     );
+}
+
+fn decode(url: &str) -> String {
+    percent_encoding::percent_decode_str(url)
+        .decode_utf8()
+        .expect("UTF-8")
+        .into_owned()
+}
+
+/// A static host looks for the name that the URL of the page decodes to.
+#[tokio::test]
+async fn an_export_writes_the_name_that_the_url_decodes_to() {
+    let temp = folder("export-names");
+    let cases = [
+        ("/a%2Ecss", "a{}"),
+        ("/a b.css", "b{}"),
+        ("/a%20b.css", "b{}"),
+        ("/圖 檔.css", "c{}"),
+        ("/%E5%9C%96%20%E6%AA%94.css", "c{}"),
+        ("/css%2Fsite.min.css", "a{}"),
+        ("/css/site%2Emin.css", "a{}"),
+    ];
+    temp.write("public/a.css", "a{}");
+    let app = app(&temp).route("/", move |request: PageRequest| async move {
+        let urls: Vec<String> = cases.iter().map(|(path, _)| request.asset(path)).collect();
+        view! { <p data-urls=urls.join("|")></p> }
+    });
+    app.export(temp.join("out")).await.expect("the export");
+    let out = files(&temp.join("out"));
+    let index = String::from_utf8(out["index.html"].clone()).expect("UTF-8");
+    let urls = values(&index, "data-urls").remove(0);
+    for (url, (path, content)) in urls.split('|').zip(cases) {
+        assert!(url.contains(&hash(content)), "{path}: {url}");
+        let name = decode(url.trim_start_matches('/'));
+        assert_eq!(
+            out.get(&name).map(Vec::as_slice),
+            Some(content.as_bytes()),
+            "{path}: {name} of {:?}",
+            out.keys()
+        );
+    }
 }
