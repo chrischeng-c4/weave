@@ -12,7 +12,7 @@ use axum::routing::get;
 
 use crate::base_path;
 use crate::robots::Robots;
-use crate::sitemap::Sitemap;
+use crate::sitemap::{Sitemap, Written};
 use crate::url;
 
 /// The public URL of a site and the settings that search engines see.
@@ -143,6 +143,7 @@ impl Site {
         pages: Vec<String>,
         limit: Option<Duration>,
         prefix: &str,
+        written: Option<Arc<Written>>,
     ) -> Router {
         let mut router = Router::new();
         if let Some(sitemap) = self.sitemap.clone() {
@@ -153,9 +154,13 @@ impl Site {
             let answer = move |Query(query): Query<HashMap<String, String>>| {
                 let (site, sitemap) = (Arc::clone(&site), Arc::clone(&sitemap));
                 let (pages, prefix) = (Arc::clone(&pages), Arc::clone(&prefix));
+                let written = written.clone();
                 async move {
                     let page = query.get("page").map(String::as_str);
-                    sitemap.respond(&site, &pages, page, limit, &prefix).await
+                    let written = written.as_deref();
+                    sitemap
+                        .respond(&site, &pages, page, limit, &prefix, written)
+                        .await
                 }
             };
             router = router.route("/sitemap.xml", get(answer));

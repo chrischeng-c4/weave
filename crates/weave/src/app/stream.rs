@@ -60,16 +60,17 @@ pub(super) fn report_dropped(count: usize, path: &str) {
 
 /// Polls the future of each boundary one time, and also the ones in content
 /// that is ready. With `wait`, it waits for all of them. They run at the same
-/// time.
+/// time. Gives the messages of the parts that failed.
 pub(super) fn settle<'a>(
     view: &'a mut View,
     wait: bool,
     deadline: Option<Instant>,
     path: &'a str,
-) -> Pin<Box<dyn Future<Output = ()> + Send + 'a>> {
+) -> Pin<Box<dyn Future<Output = Vec<String>> + Send + 'a>> {
     let nodes = weave_view::boundaries(view);
     // A `&mut View` is `Send`, so each node can be in a future of its own.
     let each = nodes.into_iter().map(move |node| async move {
+        let mut failed = Vec::new();
         if let Some(future) = node.future_mut() {
             let inner = std::mem::replace(future, Box::pin(std::future::pending()));
             *future = guard(inner, deadline);
@@ -85,14 +86,24 @@ pub(super) fn settle<'a>(
                 .await
             };
             if let Some(outcome) = outcome {
-                report(&node.resolve(outcome), path);
+                let messages = node.resolve(outcome);
+                report(&messages, path);
+                failed.extend(parts_that_failed(messages));
             }
         }
         if let Some(content) = node.content_mut() {
-            settle(content, wait, deadline, path).await;
+            failed.extend(settle(content, wait, deadline, path).await);
         }
+        failed
     });
-    Box::pin(join_all(each).map(drop))
+    Box::pin(join_all(each).map(|failed| failed.concat()))
+}
+
+/// The messages that say that a part failed.
+pub(super) fn parts_that_failed(messages: Vec<String>) -> impl Iterator<Item = String> {
+    messages
+        .into_iter()
+        .filter(|message| message.starts_with(weave_view::PART_FAILED))
 }
 
 /// Makes the IDs of the boundaries of one answer. They differ from the ones of

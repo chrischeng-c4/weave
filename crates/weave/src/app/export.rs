@@ -9,6 +9,7 @@ mod path;
 use std::collections::BTreeSet;
 use std::fmt;
 use std::path::Path;
+use std::sync::Arc;
 
 use axum::Router;
 use axum::body::{Body, to_bytes};
@@ -25,10 +26,11 @@ use tower::ServiceExt;
 
 use self::files::{Content, Source, Tree};
 use super::request::page_request;
-use super::response::{Failure, not_found, special};
+use super::response::{Broken, Failure, not_found, special};
 use super::{App, Shared, deadline};
 use crate::page::Form;
 use crate::security::Security;
+use crate::sitemap::Written;
 use crate::{assets, base_path};
 
 /// The route of the 404 page in the router of an export. No page has a path
@@ -147,6 +149,7 @@ impl Checks {
             status,
             headers,
             failure,
+            broken,
             body,
         } = response;
         let label = job.label.as_str();
@@ -169,6 +172,10 @@ impl Checks {
                 label,
                 format_args!("the status is {}{why}", status.as_u16()),
             );
+            return None;
+        }
+        if let Some(reason) = broken.first() {
+            self.problem(label, reason);
             return None;
         }
         if headers.contains_key(SET_COOKIE) {
@@ -203,11 +210,14 @@ impl Checks {
             };
             robots.push(headers::robots(value));
         }
-        let policies: Vec<String> = headers
-            .get_all(CONTENT_SECURITY_POLICY)
-            .iter()
-            .filter_map(|value| headers::policy(value.to_str().ok()?))
-            .collect();
+        let mut policies = Vec::new();
+        for value in headers.get_all(CONTENT_SECURITY_POLICY) {
+            let Ok(value) = value.to_str() else {
+                self.problem(label, "the header `content-security-policy` is not text");
+                return None;
+            };
+            policies.extend(headers::policy(value));
+        }
         if headers.contains_key(CONTENT_SECURITY_POLICY_REPORT_ONLY) {
             self.warnings.insert(
                 "a report-only content security policy cannot be kept in a file".to_owned(),
@@ -238,6 +248,7 @@ struct Answer {
     status: StatusCode,
     headers: HeaderMap,
     failure: Option<String>,
+    broken: Vec<String>,
     body: Vec<u8>,
 }
 
@@ -260,6 +271,10 @@ async fn get(router: Router, url: String) -> Result<Answer, String> {
             status: parts.status,
             headers: parts.headers,
             failure: parts.extensions.get::<Failure>().map(|why| why.0.clone()),
+            broken: parts
+                .extensions
+                .get::<Broken>()
+                .map_or_else(Vec::new, |broken| broken.0.clone()),
             body: body.into(),
         })
     });
@@ -335,6 +350,10 @@ impl App {
                     .to_owned(),
             );
         }
+        let public_paths: Vec<String> = public
+            .iter()
+            .map(|(name, _)| format!("/{}", name.join("/")))
+            .collect();
         let package_files = hash.as_ref().map_or_else(Vec::new, |hash| {
             let mut found = files::walk(&self.package_dir.join(hash), &mut checks.problems);
             for (name, _) in &mut found {
@@ -374,7 +393,14 @@ impl App {
             tree.add(&job.file, &job.label, Source::Page, &mut checks.problems);
         }
 
-        let router = self.router(true);
+        // The sitemap lists only these.
+        let written = Arc::new(Written::new(
+            jobs.iter()
+                .filter(|job| job.kind == Kind::Page)
+                .map(|job| job.label.clone())
+                .chain(public_paths),
+        ));
+        let router = self.router(Some(Arc::clone(&written)));
         let answers: Vec<(Job, Result<Answer, String>)> = stream::iter(jobs)
             .map(|job| {
                 let router = router.clone();
@@ -395,6 +421,12 @@ impl App {
                 }
                 Err(text) => checks.problem(&job.label, text),
             }
+        }
+        for path in written.left_out() {
+            checks.warnings.insert(format!(
+                "/sitemap.xml: {} is not written, so the sitemap leaves it out",
+                path.escape_debug()
+            ));
         }
         for warning in &checks.warnings {
             eprintln!("weave: export: warning: {warning}");

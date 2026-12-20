@@ -201,6 +201,11 @@ impl SuspenseView {
     }
 }
 
+/// How the message of a part that failed starts.
+#[cfg(not(target_arch = "wasm32"))]
+#[doc(hidden)]
+pub const PART_FAILED: &str = "a part failed: ";
+
 /// The view of an outcome: the content, or the `error` view, which this takes.
 /// A `Head` in it is removed. The messages are for the log of the server.
 #[cfg(not(target_arch = "wasm32"))]
@@ -211,7 +216,7 @@ pub fn content_of(
 ) -> (View, Vec<String>) {
     let mut messages = Vec::new();
     let mut view = outcome.unwrap_or_else(|reason| {
-        messages.push(format!("a part failed: {reason}"));
+        messages.push(format!("{PART_FAILED}{reason}"));
         error
             .take()
             .map_or_else(|| FAILED.into_view(), |view| *view)

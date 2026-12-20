@@ -444,17 +444,17 @@ async fn the_page_404_and_the_404_page_are_two_sources_with_html_files() {
 #[tokio::test]
 async fn a_sitemap_of_more_than_one_file_is_an_error() {
     let temp = Temp::new("big-sitemap");
-    let sitemap = Sitemap::new().entries(|| async {
-        Ok::<_, String>(
-            (0..50_001)
-                .map(|n| weave::SitemapEntry::new(format!("/{n}")))
-                .collect(),
-        )
+    let paths = || (0..50_001).map(|n| format!("/{n}"));
+    // Each entry is a page that is written: the others are left out.
+    let sitemap = Sitemap::new().entries(move || async move {
+        Ok::<_, String>(paths().map(weave::SitemapEntry::new).collect())
     });
     let site = Site::new("https://example.com")
         .expect("an origin")
         .sitemap(sitemap);
-    let app = base(&temp).site(site).route("/", text);
+    let app = base(&temp).site(site).route("/{n}", text).static_site(
+        StaticSite::new().entries(move || async move { Ok::<_, String>(paths().collect()) }),
+    );
     has(
         &problems(app, &temp).await,
         "/sitemap.xml",

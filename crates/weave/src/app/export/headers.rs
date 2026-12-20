@@ -78,8 +78,15 @@ fn is_tag(html: &str, at: usize, name: &str) -> bool {
         )
 }
 
-/// Whether a tag has the attribute `charset`.
+/// Whether a tag declares the charset: the attribute `charset`, or the header
+/// `content-type`.
 fn has_charset(tag: &str) -> bool {
+    if tag
+        .to_ascii_lowercase()
+        .contains(" http-equiv=\"content-type\"")
+    {
+        return true;
+    }
     let mut quote = None;
     tag.char_indices().any(|(at, character)| {
         match (quote, character) {
@@ -125,22 +132,24 @@ fn charset(html: &str, from: usize) -> Option<Range<usize>> {
 }
 
 /// Puts the elements at the start of the head, before each script and style.
-/// The `<meta charset>` moves before them, so it stays in the first 1024 bytes.
+/// The charset is the first one, so it stays in the first 1024 bytes. A
+/// document that declares none gets `<meta charset="utf-8">`: the server says
+/// it in a header.
 pub(super) fn write(mut html: String, policies: &[String], robots: &[(String, String)]) -> String {
-    if policies.is_empty() && robots.is_empty() {
-        return html;
-    }
     let mut at = 0;
     for name in ["!doctype", "html", "head"] {
         if is_tag(&html, at, name) {
             at = tag_end(&html, at);
         }
     }
-    let mut elements = String::new();
-    if let Some(range) = charset(&html, at) {
-        elements.push_str(&html[range.clone()]);
-        html.replace_range(range, "");
-    }
+    let mut elements = match charset(&html, at) {
+        Some(range) => {
+            let declared = html[range.clone()].to_owned();
+            html.replace_range(range, "");
+            declared
+        }
+        None => "<meta charset=\"utf-8\">".to_owned(),
+    };
     for policy in policies {
         elements.push_str(&format!(
             "<meta http-equiv=\"content-security-policy\" content=\"{}\">",

@@ -31,6 +31,6 @@ pub use render::{Boundary, Streamed, render_part, render_streamed};
 pub use render::{Rendered, render, render_with_head, render_with_head_bare_islands};
 #[cfg(not(target_arch = "wasm32"))]
 #[doc(hidden)]
-pub use suspense::{ContentFuture, SuspenseView, boundaries, content_of};
+pub use suspense::{ContentFuture, PART_FAILED, SuspenseView, boundaries, content_of};
 pub use suspense::{IntoContent, Suspense, SuspenseContent, SuspenseProps, SuspenseSlot};
 pub use view::{AttrValue, DomElement, Element, View, el};

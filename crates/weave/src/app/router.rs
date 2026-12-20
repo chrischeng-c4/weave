@@ -15,6 +15,7 @@ use super::response::{Asked, not_found, respond};
 use super::{App, Layout, Route, Shared, deadline, export};
 use crate::page::Form;
 use crate::server_fn::ServerFnRoute;
+use crate::sitemap::Written;
 use crate::{assets, dev};
 
 impl App {
@@ -23,17 +24,17 @@ impl App {
     /// `/_weave/` for the browser package, then the static files, then the 404
     /// page. The compression and the security headers wrap all of them.
     pub fn into_router(self) -> Router {
-        self.router(false)
+        self.router(None)
     }
 
     /// The router of [`App::into_router`]. With `export`, it serves no static
     /// file and it has the route of the 404 page.
-    pub(super) fn router(self, export: bool) -> Router {
+    pub(super) fn router(self, export: Option<Arc<Written>>) -> Router {
         let hidden = self.site.as_ref().is_some_and(|site| !site.indexable);
         let files = self.site.as_ref().map(|site| {
             let pages = self.routes.iter().map(|route| &route.path);
             let pages = pages.filter(|path| !path.contains('{')).cloned().collect();
-            site.router(pages, self.timeout, &self.base_path)
+            site.router(pages, self.timeout, &self.base_path, export.clone())
         });
         let security = Arc::new(self.security);
         // The development mode uses the plain names.
@@ -64,10 +65,10 @@ impl App {
             file_limit: self.file_limit,
             part_limit: self.part_limit,
             sessions: self.sessions,
-            public_files: !export,
+            public_files: export.is_none(),
         });
         let mut router = Router::new();
-        if export {
+        if export.is_some() {
             let shared = Arc::clone(&shared);
             router = router.route(
                 export::NOT_FOUND_ROUTE,
