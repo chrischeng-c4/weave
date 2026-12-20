@@ -146,7 +146,9 @@ fn a_panic_inside_with_drops_the_effects_that_wait() {
             });
         }));
         assert!(failed.is_err());
-        assert_eq!(runs.get(), 1);
+        // A later borrow ends without the effects of the one that panicked.
+        other.with(|()| ());
+        assert_eq!(runs.get(), 1, "the effect that waited was not dropped");
         set_source.set(3);
         assert_eq!((copy.get(), runs.get()), (3, 2), "the runtime is stuck");
 
