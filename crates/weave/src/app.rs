@@ -386,9 +386,9 @@ impl App {
     /// Gives the app signed cookies and sessions: see [`Sessions`]. A page
     /// reads a session with [`PageRequest::session`].
     ///
-    /// When a request carries the session cookie, or the response sets it, the
-    /// response of a page has `cache-control: no-store`, unless the page sets
-    /// `cache-control` itself. A second call replaces the first one.
+    /// When a request carries the session cookie or a signed cookie, or the
+    /// response sets one, the response of a page has `cache-control: no-store`,
+    /// unless the page sets `cache-control` itself. A second call replaces the first one.
     #[must_use]
     pub fn sessions(mut self, sessions: Sessions) -> Self {
         self.sessions = Some(sessions);

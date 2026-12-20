@@ -170,8 +170,8 @@ fn answer(
     with(private(response, request, headers, shared), headers)
 }
 
-/// A response that belongs to one user is not kept: the request carries the
-/// session, or the response sets it. A `cache-control` of the page replaces
+/// A response that can belong to one user is not kept: the request carries the
+/// session or a signed cookie, or the response sets one. A `cache-control` of the page replaces
 /// this one, so call it before [`with`].
 fn private(
     mut response: Response,
@@ -180,7 +180,7 @@ fn private(
     shared: &Shared,
 ) -> Response {
     if let Some(sessions) = &shared.sessions
-        && (sessions.is_sent(request) || sessions.is_set(headers))
+        && sessions.is_private(request, headers)
     {
         response
             .headers_mut()
@@ -255,7 +255,7 @@ pub(super) async fn respond(
             if shared
                 .sessions
                 .as_ref()
-                .is_some_and(|sessions| sessions.is_set(&headers))
+                .is_some_and(|sessions| sessions.sets_private(&headers))
             {
                 response
                     .headers_mut()

@@ -9,6 +9,7 @@ use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use axum::http::HeaderMap;
+use axum::http::header::SET_COOKIE;
 use base64::Engine;
 use base64::engine::DecodePaddingMode;
 use base64::engine::general_purpose::{GeneralPurpose, GeneralPurposeConfig, URL_SAFE_NO_PAD};
@@ -256,16 +257,17 @@ impl Sessions {
         self
     }
 
-    /// The session of a request with these headers. `None` when there is no
-    /// cookie with a right signature, when it has expired, and when its value
-    /// does not fit `T`.
+    /// The session of a request with these headers: the first cookie of the
+    /// name with a right signature that has not expired and whose value fits
+    /// `T`. `None` when there is no such cookie.
     pub fn read<T: DeserializeOwned>(&self, headers: &HeaderMap) -> Option<T> {
         self.read_at(headers, SystemTime::now())
     }
 
     fn read_at<T: DeserializeOwned>(&self, headers: &HeaderMap, now: SystemTime) -> Option<T> {
-        let value = self.verified(headers, SESSION, &self.session_name(), now)?;
-        serde_json::from_slice(&value).ok()
+        self.first_valid(headers, SESSION, &self.session_name(), now, |value| {
+            serde_json::from_slice(&value).ok()
+        })
     }
 
     /// The cookie that starts a session with this value. Send it with
@@ -303,12 +305,19 @@ impl Sessions {
     ///
     /// # Errors
     ///
-    /// See [`SessionError`].
+    /// See [`SessionError`]. A name with `__Host-` needs `Secure` and
+    /// `Path=/`, because a browser drops the cookie without them.
     pub fn sign(&self, cookie: Cookie) -> Result<Cookie, SessionError> {
         self.sign_at(cookie, SystemTime::now())
     }
 
     fn sign_at(&self, cookie: Cookie, now: SystemTime) -> Result<Cookie, SessionError> {
+        if has_host_prefix(cookie.name()) && !cookie.fits_host_prefix() {
+            return Err(SessionError::Cookie(format!(
+                "the cookie `{}` must be secure and have the path `/`",
+                cookie.name()
+            )));
+        }
         if cookie.is_removal() {
             return Ok(cookie);
         }
@@ -317,15 +326,20 @@ impl Sessions {
         fits(cookie.with_value(token).max_age(age))
     }
 
-    /// The value of a cookie that [`Sessions::sign`] made. `None` when there
-    /// is no cookie of this name with a right signature, and when it has
-    /// expired.
+    /// The value of a cookie that [`Sessions::sign`] made: the first cookie of
+    /// this name with a right signature that has not expired. `None` when there
+    /// is no such cookie.
+    ///
+    /// Another subdomain can set a cookie without the `__Host-` prefix, so it
+    /// can give the user an older or another valid value of the same name.
     pub fn signed_cookie(&self, headers: &HeaderMap, name: &str) -> Option<String> {
         self.signed_cookie_at(headers, name, SystemTime::now())
     }
 
     fn signed_cookie_at(&self, headers: &HeaderMap, name: &str, now: SystemTime) -> Option<String> {
-        String::from_utf8(self.verified(headers, COOKIE, name, now)?).ok()
+        self.first_valid(headers, COOKIE, name, now, |value| {
+            String::from_utf8(value).ok()
+        })
     }
 
     /// The name of the session cookie, as the browser has it.
@@ -337,26 +351,25 @@ impl Sessions {
         }
     }
 
-    /// Whether the request has a cookie with the name of the session, valid or
-    /// not.
-    pub(crate) fn is_sent(&self, headers: &HeaderMap) -> bool {
-        cookie::values(headers, &self.session_name())
-            .next()
-            .is_some()
+    /// Whether the answer to this request can belong to one user: the request
+    /// carries the session or a signed cookie, or the response sets one. Only
+    /// the name and the form of a value count, not whether it is valid.
+    pub(crate) fn is_private(&self, request: &HeaderMap, response: &HeaderMap) -> bool {
+        let name = self.session_name();
+        cookie::values(request, &name).next().is_some()
+            || cookie::pairs(request).any(|(_, value)| has_signed_form(value))
+            || self.sets_private(response)
     }
 
-    /// Whether a response with these headers sets or removes the session.
-    pub(crate) fn is_set(&self, headers: &HeaderMap) -> bool {
+    /// Whether a response with these headers sets the session or a signed
+    /// cookie, or removes the session.
+    pub(crate) fn sets_private(&self, response: &HeaderMap) -> bool {
         let name = self.session_name();
-        headers
-            .get_all(axum::http::header::SET_COOKIE)
-            .iter()
-            .any(|value| {
-                value
-                    .as_bytes()
-                    .strip_prefix(name.as_bytes())
-                    .is_some_and(|rest| rest.starts_with(b"="))
-            })
+        response.get_all(SET_COOKIE).iter().any(|header| {
+            let pair = header.as_bytes().split(|byte| *byte == b';').next();
+            pair.and_then(cookie::split)
+                .is_some_and(|(set, value)| set == name.as_bytes() || has_signed_form(value))
+        })
     }
 
     fn plain(&self, name: &str, value: &str) -> Cookie {
@@ -386,20 +399,27 @@ impl Sessions {
         ))
     }
 
-    /// The value of the first cookie of this name with a right signature, when
-    /// it has not expired.
-    fn verified(
+    /// What `parse` makes of the first cookie of this name that has a right
+    /// signature, has not expired and that `parse` takes. A cookie that fails
+    /// does not hide a later one.
+    fn first_valid<T>(
         &self,
         headers: &HeaderMap,
         purpose: &str,
         name: &str,
         now: SystemTime,
-    ) -> Option<Vec<u8>> {
+        parse: impl Fn(Vec<u8>) -> Option<T>,
+    ) -> Option<T> {
         let now = seconds(now)?;
-        let (expiry, value) =
-            cookie::values(headers, name).find_map(|token| self.open(purpose, name, token))?;
-        // The expiry is read only now: the signature is right.
-        (now < expiry.parse::<u64>().ok()?).then_some(value)
+        cookie::values(headers, name).find_map(|token| {
+            let (expiry, value) = self.open(purpose, name, token)?;
+            // The expiry is read only now: the signature is right.
+            if now < expiry.parse::<u64>().ok()? {
+                parse(value)
+            } else {
+                None
+            }
+        })
     }
 
     /// The text of the expiry and the value of a token, when its signature is
@@ -427,6 +447,25 @@ impl Sessions {
             })
             .then_some((expiry, value))
     }
+}
+
+/// Whether a browser applies the rules of `__Host-` to this name.
+fn has_host_prefix(name: &str) -> bool {
+    name.as_bytes()
+        .get(..HOST_PREFIX.len())
+        .is_some_and(|start| start.eq_ignore_ascii_case(HOST_PREFIX.as_bytes()))
+}
+
+/// Whether a cookie value starts like a signed one: `v1.`, digits and `.`.
+fn has_signed_form(value: &[u8]) -> bool {
+    let Some(rest) = value
+        .strip_prefix(FORMAT.as_bytes())
+        .and_then(|rest| rest.strip_prefix(b"."))
+    else {
+        return false;
+    };
+    let digits = rest.iter().take_while(|byte| byte.is_ascii_digit()).count();
+    digits > 0 && rest.get(digits) == Some(&b'.')
 }
 
 /// The cookie, when the browser can keep it.

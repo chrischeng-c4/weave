@@ -138,6 +138,11 @@ impl Cookie {
         self.max_age
     }
 
+    /// Whether a browser keeps it under a name with `__Host-`.
+    pub(crate) fn fits_host_prefix(&self) -> bool {
+        self.secure && self.path == "/"
+    }
+
     pub(crate) fn is_removal(&self) -> bool {
         self.removed
     }
@@ -204,19 +209,28 @@ fn is_token_byte(byte: u8) -> bool {
     byte.is_ascii_alphanumeric() || b"!#$%&'*+-.^_`|~".contains(&byte)
 }
 
-/// The values of the cookies of this name in the `cookie` headers of a
+/// The names and the values of the cookies in the `cookie` headers of a
 /// request, in their order, as they were sent. The parse works on bytes, so a
 /// cookie that is not text does not hide the others.
-pub(crate) fn values<'a>(headers: &'a HeaderMap, name: &'a str) -> impl Iterator<Item = &'a [u8]> {
+pub(crate) fn pairs(headers: &HeaderMap) -> impl Iterator<Item = (&[u8], &[u8])> {
     headers
         .get_all(COOKIE)
         .into_iter()
         .flat_map(|header| header.as_bytes().split(|byte| *byte == b';'))
-        .filter_map(move |pair| {
-            let pair = pair.trim_ascii();
-            let equals = pair.iter().position(|byte| *byte == b'=')?;
-            (&pair[..equals] == name.as_bytes()).then(|| &pair[equals + 1..])
-        })
+        .filter_map(|pair| split(pair.trim_ascii()))
+}
+
+/// The name and the value of a `name=value` pair.
+pub(crate) fn split(pair: &[u8]) -> Option<(&[u8], &[u8])> {
+    let equals = pair.iter().position(|byte| *byte == b'=')?;
+    Some((&pair[..equals], &pair[equals + 1..]))
+}
+
+/// The values of the cookies of this name: see [`pairs`].
+pub(crate) fn values<'a>(headers: &'a HeaderMap, name: &'a str) -> impl Iterator<Item = &'a [u8]> {
+    pairs(headers)
+        .filter(move |(found, _)| *found == name.as_bytes())
+        .map(|(_, value)| value)
 }
 
 /// The first cookie of this name, without quotes and decoded from `%XX`.
