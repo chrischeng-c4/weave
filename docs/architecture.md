@@ -226,6 +226,12 @@ Islands that an app mounts with `mount_islands_with_handles` belong to the app. 
 
 The script of a part moves the nodes of `<weave-part>` into the `<weave-suspense>` with the same ID and fires the two swap events, so the islands follow as after a form swap. `mount_islands` does not mount an island inside a `<weave-part>`. The form script does the same move in the parsed answer before the swap.
 
+## Static export
+
+[ADR 0021](adr/0021-static-site-generation.md) gives the design. `App::export` (`crates/weave/src/export.rs`) builds the router of the app without streaming, compression and the development mode, and calls it once for each page, without a socket. It collects all problems first and writes the files only when there is none. `headers.rs` in the folder `export` puts the policy and `noindex` into the document, `path.rs` makes a file name from a URL path, and `tree.rs` finds two sources for one file.
+
+`weave build --static` (`crates/weave-cli/src/static_site.rs`) builds as usual, runs the server binary with `WEAVE_STATIC_DIR` set to a staging folder beside the output, and replaces the output with a rename.
+
 ## Browser tests
 
 [ADR 0009](adr/0009-browser-tests.md) gives the design. `weave_browser_test::TestServer` serves the router of an app on a free port. `weave_browser_test::Page` is one tab of its own headless Chromium with a new profile. A test types and clicks as a user does, waits for a condition in the page, and can:
