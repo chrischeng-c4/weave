@@ -1,7 +1,8 @@
-//! The page `/progress` of `examples/guide`, in a headless Chromium.
+//! The demo pages of `examples/guide`, in a headless Chromium.
 
 #[path = "../common/pkg.rs"]
 mod pkg;
+mod session;
 
 use weave_browser_test::{Page, TestServer};
 
