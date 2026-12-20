@@ -64,6 +64,36 @@ scrollbar. A table or a tab strip can scroll inside its own bounds.
 The document itself must have no horizontal overflow. The drawer,
 navigation links and the current form state must survive resizing.
 
+## The key of the sessions
+
+An app with [sessions](../adr/0020-sessions-and-signed-cookies.md) needs a secret key of at least 32 bytes, as base64. Make one:
+
+```bash
+openssl rand -base64 32
+```
+
+- Give it to the server in an environment variable, for example `APP_KEY`, from the secret store of the platform. Do not put it in the repository, in an image or in a log.
+- Each server of one app has the same key. Each app and each environment has its own key.
+- Whoever has the key can sign in as any user.
+
+**To change the key** with more than one server, do these steps. Deploy each one to all servers before the next.
+
+1. Add the new key as a key that is accepted: `Sessions::new(old).also_accept(new)`.
+2. Swap them: `Sessions::new(new).also_accept(old)`. New sessions use the new key, and the old ones still work.
+3. After the longest life of a session and of a signed cookie (7 days at the start), remove the old key: `Sessions::new(new)`.
+
+With one server, or when a short sign-out of some users is no problem, step 1 is not needed.
+
+**When the key leaked,** use `Sessions::new(new)` at once, without `also_accept`. All users are signed out.
+
+## Upgrading to the next release
+
+No code change is needed. New: signed cookies and sessions, see [ADR 0020](../adr/0020-sessions-and-signed-cookies.md). They are off until the app calls `App::sessions`.
+
+- **Make and store a key** before you deploy an app that calls `SigningKey::from_env`. See [the key of the sessions](#the-key-of-the-sessions).
+- **Your own items can have the same names.** If your app has a type with the name `Sessions`, `SigningKey`, `SessionError` or `KeyError`, and also imports `weave::*`, your own item wins.
+- **A shared cache.** Pages of signed-in users have `cache-control: no-store`. A proxy or CDN must not be set to ignore it.
+
 ## Upgrading to v0.10.0
 
 No code change is needed in your Rust code. Check these points first: they can need a change in `Cargo.toml`, in your proxy or in your policy.

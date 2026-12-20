@@ -7,7 +7,7 @@ Weave renders pages on the server. Only islands run in the browser.
 
 | Crate | Responsibility |
 |---|---|
-| `weave` | The crate an app depends on. It re-exports the other crates and holds the server: `App` (including `base_path`, `base_path_nested`, `server_fn`, `enhance_forms`), `PageRequest`, `PageResult`, `ServerFnError`, `ServerFnRoute`, `serve`, `event_source` for islands ([ADR 0019](adr/0019-server-sent-events.md)), the SEO types `Site`, `Metadata`, `Sitemap`, `SitemapIndex` and `Robots`, the function `escape_json_ld`, `Security` and `Csp`, and `Cookie`. |
+| `weave` | The crate an app depends on. It re-exports the other crates and holds the server: `App` (including `base_path`, `base_path_nested`, `server_fn`, `enhance_forms`), `PageRequest`, `PageResult`, `ServerFnError`, `ServerFnRoute`, `serve`, `event_source` for islands ([ADR 0019](adr/0019-server-sent-events.md)), the SEO types `Site`, `Metadata`, `Sitemap`, `SitemapIndex` and `Robots`, the function `escape_json_ld`, `Security` and `Csp`, `Cookie`, and `Sessions` and `SigningKey` for signed cookies ([ADR 0020](adr/0020-sessions-and-signed-cookies.md)). |
 | `weave-view` | The `View` tree (including `Show`, `For` and `Suspense`), HTML escaping and `render`. For `wasm32` it performs true hydration on server-rendered DOM nodes and mounts islands. |
 | `weave-reactive` | Signals, memos, effects, panic-safe nested `batch`, scopes and cross-island `shared_signal`. It has no dependency and runs on one thread; `ReadSignal` and `WriteSignal` are `!Send + !Sync`. |
 | `weave-macros` | The macros `view!`, `#[component]`, `#[island]` and `#[server]`. |
@@ -159,6 +159,8 @@ A page that has an `action` also answers POST. The generated `app()` calls `App:
 2. The `content-type` must be `application/x-www-form-urlencoded` or `multipart/form-data`, or the answer is 415.
 3. The server reads the body with the limit of `App::body_limit` and the deadline of the request, and it parses the fields and the files. A urlencoded body has at most 10,000 fields. `App::file_limit`, `App::part_limit` and a limit of 16 KiB for the header block of a part also apply to a multipart body. `PageRequest::form` reads a field, `PageRequest::file` a file ([ADR 0016](adr/0016-file-uploads.md)).
 4. The action runs like a page function and has the same layouts. A redirect is 303. A view has `cache-control: no-store` and may have a status from `PageResult::status`. "Not found" gives the 404 page and never a static file.
+
+With `App::sessions`, a `PageRequest` can read a signed session from its cookie and make the cookie that starts or ends one. When the request carries the session cookie, or the response sets it, the response of a page (also a redirect, the 404 page, the error page and a streamed page) has `cache-control: no-store`, unless a page function set `cache-control` ([ADR 0020](adr/0020-sessions-and-signed-cookies.md)). Static files and the browser package do not change.
 
 State, request extensions, form fields and uploaded files are in an `Arc`, so a copy of a `PageRequest` does not copy them. `App::middleware` wraps the router after the fallback and before the layers below.
 
