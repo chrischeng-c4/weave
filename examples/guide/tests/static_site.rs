@@ -4,12 +4,15 @@
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::time::Duration;
 
 use axum::Router;
 use axum::extract::Request;
 use axum::http::StatusCode;
 use axum::http::header::CONTENT_TYPE;
+use axum::middleware::{self, Next};
 use axum::response::IntoResponse;
+use tokio::sync::watch;
 use weave_browser_test::{Page, TestServer};
 
 /// Sends the files of `root` below `prefix`, and nothing else.
@@ -105,6 +108,16 @@ fn package_dir() -> PathBuf {
     Path::new(target).join("weave/guide/pkg")
 }
 
+/// Waits until the island of `/controls` has its listeners. A click before
+/// that is lost.
+async fn island_ready(page: &Page) {
+    page.wait_for(
+        "the island is ready",
+        "document.getElementById('toggle')?.dataset.hydrated === 'true'",
+    )
+    .await;
+}
+
 /// The island of `/controls` answers a click, and the policy blocks nothing.
 async fn island_works(root: &Path, prefix: &'static str) {
     let server = TestServer::start(file_server(root.to_owned(), prefix)).await;
@@ -115,6 +128,7 @@ async fn island_works(root: &Path, prefix: &'static str) {
         "document.querySelector('meta[http-equiv=content-security-policy]')",
     )
     .await;
+    island_ready(&page).await;
     page.click("#toggle").await;
     page.wait_for(
         "the island answers",
@@ -163,6 +177,7 @@ async fn style_sheet_applies(page: &Page, prefix: &str) {
 
 /// The island keeps the plain name, as the server wrote it.
 async fn island_link_is_plain(page: &Page, prefix: &str) {
+    island_ready(page).await;
     page.click("#toggle").await;
     page.wait_for(
         "the island answers",
@@ -198,4 +213,52 @@ async fn the_style_sheet_loads_by_its_hashed_name() {
     style_sheet_applies(&page, "").await;
     island_link_is_plain(&page, "").await;
     assert!(page.violations().is_empty(), "{}", page.describe().await);
+}
+
+/// What the README says: the island does not get a click that came before it
+/// took over. The `.wasm` file waits, so the order is always the same.
+#[tokio::test]
+#[ignore = "needs Chromium"]
+async fn a_click_before_the_island_is_ready_is_lost() {
+    let _built = build("early");
+    let (open, gate) = watch::channel(false);
+    let app = guide::app()
+        .security(guide::security::security())
+        .package_dir(package_dir());
+    let router =
+        app.into_router()
+            .layer(middleware::from_fn(move |request: Request, next: Next| {
+                let mut gate = gate.clone();
+                async move {
+                    if request.uri().path().ends_with(".wasm") {
+                        gate.wait_for(|open| *open).await.expect("the gate lives");
+                    }
+                    next.run(request).await
+                }
+            }));
+    let server = TestServer::start(router).await;
+    let page = Page::open().await;
+    page.goto(&server.url("/controls")).await;
+    page.expect(
+        "no island yet",
+        "!document.getElementById('toggle').dataset.hydrated",
+    )
+    .await;
+    page.click("#toggle").await;
+
+    open.send(true).expect("the server waits");
+    island_ready(&page).await;
+    // A replay of the click would be in a later task of the page.
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    page.expect(
+        "the early click is lost",
+        "!document.getElementById('toggle').disabled",
+    )
+    .await;
+    page.click("#toggle").await;
+    page.wait_for(
+        "the island answers",
+        "document.getElementById('toggle').disabled",
+    )
+    .await;
 }

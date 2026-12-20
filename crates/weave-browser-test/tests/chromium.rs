@@ -1,11 +1,11 @@
 //! The helpers do what they say. A test of an app can trust a result such as
 //! "no violation" only when the helper reports a violation that is there.
 
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use axum::Router;
 use axum::http::header;
-use axum::response::Html;
+use axum::response::{Html, Redirect};
 use axum::routing::get;
 use weave_browser_test::{Page, PostRule, TestServer};
 
@@ -199,6 +199,58 @@ async fn a_failed_wait_shows_the_page() {
     let (_server, mut page) = form().await;
     page.timeout = Duration::from_millis(100);
     page.wait_for("something that never happens", "false").await;
+}
+
+#[tokio::test]
+#[ignore = "needs Chromium"]
+async fn the_description_says_which_requests_are_done() {
+    let router = Router::new()
+        .route("/", get(async || Html(FORM)).post(async || Html("posted")))
+        .route("/never", get(async || std::future::pending::<()>().await))
+        .route("/moved", get(async || Redirect::to("/later")))
+        .route("/later", get(async || std::future::pending::<()>().await));
+    let server = TestServer::start(router).await;
+    let page = Page::open().await;
+    page.goto(&server.url("/")).await;
+    page.on_post(PostRule::Fail);
+    page.click("#fetch").await;
+    page.eval("void fetch('/never'); void fetch('/moved')")
+        .await;
+
+    let wanted = [
+        format!("GET {} (done)", server.url("/")),
+        format!("GET {} (not finished)", server.url("/never")),
+        format!("GET {} (redirected)", server.url("/moved")),
+        format!("GET {} (not finished)", server.url("/later")),
+        format!("POST {} (failed)", server.url("/")),
+    ];
+    let end = Instant::now() + Duration::from_secs(10);
+    loop {
+        let description = page.describe().await;
+        if wanted.iter().all(|line| description.contains(line)) {
+            break;
+        }
+        assert!(Instant::now() < end, "{description}");
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+}
+
+/// A browser test sees an `init()` of an island package that fails.
+#[tokio::test]
+#[ignore = "needs Chromium"]
+async fn a_rejection_that_nothing_handles_is_in_the_console() {
+    let (_server, page) = form().await;
+    page.eval("void Promise.reject(new Error('lost promise'))")
+        .await;
+    let end = Instant::now() + Duration::from_secs(10);
+    while !page
+        .console()
+        .iter()
+        .any(|line| line.contains("lost promise"))
+    {
+        assert!(Instant::now() < end, "{}", page.describe().await);
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
 }
 
 // What the docs of `Csp::strict_style_attributes` say about scripts that

@@ -389,8 +389,7 @@ async fn a_page_without_a_version_never_asks() {
         .route("/v", |_| async { document(two_islands()) });
     let (_server, page) = open_clock(route.wrap(app.into_router()), "/v").await;
     shows(&page, "one", "same").await;
-    page.wait_for("the islands", "document.querySelector('#one')")
-        .await;
+    crate::island_ready(&page, "one-toggle").await;
     page.click("#one-toggle").await;
     page.wait_for("the island works", "!document.getElementById('one')")
         .await;
