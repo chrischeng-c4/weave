@@ -2,6 +2,7 @@
 
 use axum::Router;
 use axum::extract::{Query, RawPathParams, Request};
+use axum::http::header::{CACHE_CONTROL, CONTENT_TYPE};
 use axum::http::{HeaderMap, HeaderName, HeaderValue, Method, Uri};
 use axum::middleware::map_response;
 use axum::response::Response;
@@ -18,7 +19,7 @@ use crate::page::Form;
 use crate::server_fn::ServerFnRoute;
 use crate::sitemap::Written;
 use crate::web_app::MANIFEST;
-use crate::{assets, dev};
+use crate::{assets, dev, new_version};
 
 impl App {
     /// Builds the axum router: one route for each page, the routes of
@@ -61,6 +62,23 @@ impl App {
             (None, Some(package)) => assets::hash_folder(&self.package_dir, package),
             _ => None,
         };
+        // The development mode loads the page again, so it has no version.
+        let version = self
+            .version
+            .as_ref()
+            .filter(|_| self.dev.is_none())
+            .and_then(
+                |version| match version.value(hash.as_deref().unwrap_or_default()) {
+                    Ok(text) => Some(text),
+                    Err(reason) => {
+                        // An export lists the problems itself.
+                        if export.is_none() {
+                            eprintln!("weave: version: {reason}; there is no version");
+                        }
+                        None
+                    }
+                },
+            );
         let public = Assets::new(
             self.public_dir.clone(),
             self.base_path.clone(),
@@ -92,6 +110,7 @@ impl App {
             sessions: self.sessions,
             public_files: export.is_none(),
             web_app: web_app.clone(),
+            version: version.clone(),
         });
         let mut router = Router::new();
         if export.is_some() {
@@ -114,6 +133,16 @@ impl App {
                     let response = web_app.respond(request.headers(), &shared.base_path, &assets);
                     async move { response }
                 }),
+            );
+        }
+        if let Some(version) = version {
+            let headers = [
+                (CONTENT_TYPE, "text/plain; charset=utf-8"),
+                (CACHE_CONTROL, "no-store"),
+            ];
+            router = router.route(
+                new_version::PATH,
+                get(move || async move { (headers, version) }),
             );
         }
         if let Some(build) = self.dev {

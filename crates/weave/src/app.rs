@@ -26,6 +26,7 @@ use crate::server_fn::ServerFnRoute;
 use crate::session::Sessions;
 use crate::site::Site;
 use crate::static_site::StaticSite;
+use crate::version::Version;
 use crate::web_app::{Checked, WebApp};
 use crate::{base_path, dev};
 
@@ -84,6 +85,7 @@ pub struct App {
     sessions: Option<Sessions>,
     static_site: StaticSite,
     web_app: Option<WebApp>,
+    version: Option<Version>,
 }
 
 impl Default for App {
@@ -119,6 +121,8 @@ struct Shared {
     /// Whether the files of `public_dir` are served. A static export copies them.
     public_files: bool,
     web_app: Option<Arc<Checked>>,
+    /// The text of [`App::version`].
+    version: Option<String>,
 }
 
 fn folder(variable: &str, default: &str) -> PathBuf {
@@ -158,6 +162,7 @@ impl App {
             sessions: None,
             static_site: StaticSite::new(),
             web_app: None,
+            version: None,
         }
     }
 
@@ -398,6 +403,16 @@ impl App {
     #[must_use]
     pub fn web_app(mut self, web_app: WebApp) -> Self {
         self.web_app = Some(web_app);
+        self
+    }
+
+    /// Tells each page the version of the app, so that an island can know with
+    /// [`crate::new_version`] that a newer one is there. The server answers
+    /// `/_weave/version.txt`, and each page with a `<head>` has
+    /// `<meta name="weave-version">`. [`App::dev`] turns it off.
+    #[must_use]
+    pub fn version(mut self, version: Version) -> Self {
+        self.version = Some(version);
         self
     }
 

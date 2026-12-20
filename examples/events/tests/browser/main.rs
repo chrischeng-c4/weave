@@ -4,12 +4,15 @@
 //! Run with:
 //! `CARGO_TARGET_DIR=/tmp/cargo-target/weave cargo test -p events -- --include-ignored`
 
+#[path = "../common/clock.rs"]
+mod clock;
 mod dev;
 mod hub;
 #[path = "../common/pkg.rs"]
 mod pkg;
 mod styles;
 mod tasks;
+mod version;
 
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};

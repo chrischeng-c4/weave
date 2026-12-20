@@ -3,6 +3,7 @@
 use weave::{PageRequest, PageResult, view};
 
 use crate::islands::filter::{Filter, FilterProps};
+use crate::islands::new_version::{NewVersion, NewVersionProps};
 
 const TOPICS: [&str; 6] = [
     "Catch-all routes",
@@ -21,6 +22,8 @@ pub async fn page(request: PageRequest) -> PageResult {
         <h1>"Search"</h1>
         <p>"The server read the query: " <code id="query">{shown}</code></p>
         <Filter topics=topics initial=query/>
+        // Only this page: an island in the layout gives every page the script.
+        <NewVersion/>
     };
     // The answer depends on the query, so a cache must not keep it.
     PageResult::from(view).header("cache-control", "no-store")

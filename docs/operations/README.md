@@ -125,7 +125,16 @@ With one server, or when a short sign-out of some users is no problem, step 1 is
 
 ## Upgrading to the next release
 
-No change is needed. An app without `App::web_app` sends the same bytes as before.
+No change is needed. An app without `App::web_app` and `App::version` sends the same bytes as before.
+
+To tell an open page about a new version, see [the README](../../README.md#a-new-version-of-the-app). Check these points:
+
+- **A middleware that asks for a login** should let `/_weave/version.txt` pass. A redirect counts as no answer.
+- **A CDN that keeps `/_weave/version.txt`** delays the signal. The server sends `cache-control: no-store`.
+- **A static export now writes** `_weave/version.txt` when the app has `version`. Upload the folder `_weave` with the pages.
+- **A change of content alone** does not change `Version::build()`. Use `Version::new` for such content.
+- **Your own items can have the same names.** If your app has a type `Version` or a function `new_version`, and also imports `weave::*`, your own item wins.
+
 
 To put an app on the home screen, see [the README](../../README.md#an-app-on-the-home-screen). Check these points:
 

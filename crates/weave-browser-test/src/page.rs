@@ -150,6 +150,16 @@ impl Page {
         .await;
     }
 
+    /// Runs a script in each page that loads after this, before the scripts of
+    /// the page. The content security policy of the page does not apply to it.
+    pub async fn run_before_load(&self, script: &str) {
+        self.command(
+            "Page.addScriptToEvaluateOnNewDocument",
+            json!({ "source": script }),
+        )
+        .await;
+    }
+
     /// Sets this tab's viewport in CSS pixels, before or after navigation.
     pub async fn set_viewport(&self, width: u32, height: u32) {
         self.command(

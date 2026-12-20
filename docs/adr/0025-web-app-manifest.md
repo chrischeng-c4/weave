@@ -72,4 +72,4 @@ A headless Chrome reads the manifest of `examples/guide` without an error and re
 
 ## Not in this work
 
-A service worker, offline pages and push messages ([issue 121](https://github.com/chrischeng-c4/weave/issues/121)), a signal for a new version ([issue 128](https://github.com/chrischeng-c4/weave/issues/128)), making icons, more than one language, screenshots and shortcuts in the manifest.
+A service worker, offline pages and push messages ([issue 121](https://github.com/chrischeng-c4/weave/issues/121)), making icons, more than one language, screenshots and shortcuts in the manifest. The signal for a new version came after this work: see [ADR 0026](0026-new-version-signal.md).

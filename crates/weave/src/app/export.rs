@@ -33,7 +33,7 @@ use crate::page::Form;
 use crate::security::Security;
 use crate::sitemap::Written;
 use crate::web_app::MANIFEST;
-use crate::{assets, base_path};
+use crate::{assets, base_path, new_version};
 
 /// The route of the 404 page in the router of an export. No page has a path
 /// with a part that starts with `.`.
@@ -356,9 +356,37 @@ impl App {
             }
         }
 
+        // The router gives the pages the same text.
+        let version = self.version.as_ref().and_then(|version| {
+            match version.value(hash.as_deref().unwrap_or_default()) {
+                Ok(text) => Some(text),
+                Err(reason) if version.is_text() => {
+                    checks.problem("version", reason);
+                    None
+                }
+                Err(reason) => {
+                    checks
+                        .warnings
+                        .insert(format!("version: {reason}; there is no version"));
+                    None
+                }
+            }
+        });
+
         // The files that are there already.
         let mut tree = Tree::default();
         let mut out = Vec::new();
+        if let Some(version) = version {
+            let name: Vec<String> = new_version::PATH
+                .split('/')
+                .skip(1)
+                .map(str::to_owned)
+                .collect();
+            // The label is what a second source of this file reads.
+            let label = "the version file of `App::version`";
+            tree.add(&name, label, Source::File, &mut checks.problems);
+            out.push((name, Content::Bytes(version.into_bytes())));
+        }
         let public = files::walk(&self.public_dir, &mut checks.problems);
         if !public.is_empty() && self.site.as_ref().is_some_and(|site| !site.indexable) {
             checks.warnings.insert(
