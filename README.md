@@ -134,6 +134,7 @@ Rules of the routes:
 - `_404.rs` and `_error.rs` are in `src/routes`, not in a folder below it. They have the same `page` function as a route, and the root layout wraps them.
 - A file in `public/` is served from the root of the site. A page has priority over a file. When a route with a parameter matches the path and its page returns `PageResult::NotFound`, the server sends the file. The server does not serve a file with a name that starts with `.`.
 - A static file and a file of the browser package have an `etag`. The tag comes from the size and the modification time of the file. A request with that tag in `if-none-match` gets the status 304 without a body.
+- Write `href=asset("/style.css")` to name a file of `public/` by its content: see [Cached static files](#cached-static-files).
 - The server compresses a response with Brotli or gzip when the request accepts it, and sends `vary: accept-encoding`. It does not compress an image, except SVG. Turn it off with `App::compression(false)`, for example when a proxy in front of the server compresses.
 - Add your own axum routes with `App::merge(router)`. The compression applies to them. It does not apply to a route that you add after `App::into_router`.
 - Serve an app behind a subpath reverse proxy with `App::base_path("/prefix")` (routes stay at `/` while asset URLs, redirects, `<meta name="weave-base-path">`, `#[server]` calls and `request.href(...)` include the prefix), or use `App::base_path_nested("/prefix")` to nest the axum router under `/prefix` directly for local testing.
@@ -258,6 +259,34 @@ A `noindex` is not access control. Protect a private site with a password.
 
 The reasons are in [ADR 0004](docs/adr/0004-seo.md).
 
+## Cached static files
+
+`asset` puts a hash of the content into the name of a file of `public/`, so a browser keeps it without asking again, and a new version has a new name:
+
+```rust
+use weave::{View, asset, view};
+
+pub fn layout(page: View) -> View {
+    view! {
+        <html lang="en">
+            <head><link rel="stylesheet" href=asset("/style.css")/></head>
+            <body>{page}</body>
+        </html>
+    }
+}
+```
+
+The page has `/style.0123456789abcdef.css`. The server sends that name with `cache-control: public, max-age=31536000, immutable`.
+
+- `request.asset("/logo.svg")` gives the same URL as a `String`, for a prop of an island or for JSON.
+- The base path is added. A `?` or `#` stays at the end. An external URL or a relative path does not change.
+- A name with the hash of another content, for example from a page of the version before, gets the present file with `cache-control: no-cache`.
+- A path that is not a file of `public/`, for example a missing file, `/` or a folder, gives the plain URL and one message on standard error. A static export stops.
+- In an island, `asset` gives the plain name, on the server and in the browser. Give the island a prop for the hashed URL.
+- `weave dev` uses the plain names. Weave does not rewrite a plain `href`, or `url()` and `@import` inside a CSS file.
+
+The rules are in [ADR 0022](docs/adr/0022-hashed-static-files.md).
+
 ## Static sites
 
 A site whose pages are the same for every visitor can be written as files, for a static file host:
@@ -287,7 +316,7 @@ weave build --release --static --out dist
 - Exclude the pages that need a server: a route with an action, a redirect, a page with cookies, an error status or a `<Suspense>` that fails. Each one is a problem that stops the export, and all problems are listed together.
 - The sitemap lists only the pages that were written.
 - The output folder is replaced as a whole. The CLI refuses a folder that holds a file that it did not write.
-- The output has `index.html` for each page, `404.html`, `sitemap.xml` and `robots.txt` of `App::site`, the files of `public/`, the browser package and `.nojekyll`. `StaticSite::html_files()` writes `about.html` instead of `about/index.html`.
+- The output has `index.html` for each page, `404.html`, `sitemap.xml` and `robots.txt` of `App::site`, the files of `public/` (and the files that `asset` names, under their hashed names too), the browser package and `.nojekyll`. `StaticSite::html_files()` writes `about.html` instead of `about/index.html`.
 - A content security policy and `noindex` become `<meta>` elements. The host must set the other headers: see [static hosts](docs/operations/README.md#static-hosts).
 - Server functions, actions, event streams, sessions and middleware need a server. A page is made once, without cookies, a query or a signed-in user.
 
@@ -700,7 +729,7 @@ The reasons are in [ADR 0003](docs/adr/0003-firebase-crate.md).
 - A CSS pipeline. Static files in `public/` are served as they are.
 - A store of sessions on the server, encrypted cookies, sliding expiry and CSRF tokens ([ADR 0020](docs/adr/0020-sessions-and-signed-cookies.md))
 - JSON bodies for form actions. For uploads: streaming to the disk or to a store, and a progress bar
-- A content hash in the names of the files of `public/`, `cache-control` for them, and `last-modified` (the browser package has a hash, and so do the Surface assets of `weave-surface::assets_router`).
+- Rewriting `url()` and `@import` inside CSS files to the hashed names, `cache-control` for the plain names, `last-modified`, subresource integrity and minifying ([ADR 0022](docs/adr/0022-hashed-static-files.md))
 - Preload hints, and more than one WebAssembly file
 - `weave upgrade` and `weave issue`
 - For SEO: routes for more than one language, a component for JSON-LD, share images that weave makes, one form of a URL (the `/` at the end, upper case), and a command that checks the pages.
@@ -728,6 +757,7 @@ The reasons are in [ADR 0003](docs/adr/0003-firebase-crate.md).
 - [ADR 0019: server-sent events in islands](docs/adr/0019-server-sent-events.md)
 - [ADR 0020: signed cookies and sessions](docs/adr/0020-sessions-and-signed-cookies.md)
 - [ADR 0021: static site generation](docs/adr/0021-static-site-generation.md)
+- [ADR 0022: content hashes and caching for the files of `public/`](docs/adr/0022-hashed-static-files.md)
 - [Contributing](CONTRIBUTING.md)
 
 ## License

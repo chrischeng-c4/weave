@@ -32,6 +32,7 @@ const TOPICS: &[Topic] = &[
 - `src/routes/_404.rs` and `src/routes/_error.rs` have the same `page` function as a route. They are the pages for the status 404 and 500.\n\
 - `public/<file>` is served as `/<file>`. A page has priority over a file. A page that returns `PageResult::NotFound` gives the file its turn, so a route `/{name}` does not hide the files.\n\
 - A static file has an `etag`, and `if-none-match` with that tag gets the status 304.\n\
+- `href=asset(\"/style.css\")` (import `weave::asset`) names a file of `public/` with a hash of its content, `/style.<hash>.css`, which the server sends as immutable. `request.asset(path)` gives the URL as a `String`. It adds the base path. In an island and in `weave dev` it gives the plain name. A missing file gives the plain URL and one message.\n\
 - The server compresses responses with Brotli or gzip when the request accepts it. `App::compression(false)` turns it off.\n\
 - `App::merge(router)` adds your own axum routes. The compression applies to them.\n\
 - `<Head>…</Head>` in a page, a layout or a component puts its children into the `<head>` of the root layout. Import `weave::{Head, HeadProps}`. The page wins over a layout for `<title>`, `<meta name|property|http-equiv>`, `<base>` `<link rel=\"canonical\">` and `<link rel=\"alternate\">` with the same `hreflang`, `type` and `media`. `<html lang=\"de\"/>` inside `Head` sets the attributes of the `<html>` element.\n\
@@ -80,7 +81,7 @@ const TOPICS: &[Topic] = &[
 - Each page route without a parameter is exported. A route with a parameter needs an entry or an exclude.\n\
 - Problems stop the export, all listed together: a route with an action, a status other than 200 (also a redirect), a `set-cookie`, a `<Suspense>` that fails, two sources for one file, a path that is not safe as a file name. Exclude such pages.\n\
 - Server functions, actions, event streams, sessions and middleware need a server. A page is made once, without cookies or a query.\n\
-- Files: `index.html` for each page (`.html_files()` writes `about.html`), `404.html`, `sitemap.xml`, `robots.txt`, `public/`, `_weave/<hash>/` and `.nojekyll`.\n\
+- Files: `index.html` for each page (`.html_files()` writes `about.html`), `404.html`, `sitemap.xml`, `robots.txt`, `public/`, `_weave/<hash>/` and `.nojekyll`. A file that a page names with `asset` is also written under its hashed name; a missing one is a problem.\n\
 - A policy and `noindex` become `<meta>` elements. The host must set the other security headers and `cache-control`.\n\
 - The output folder is replaced as a whole. The CLI refuses a folder that is not empty and has no `.weave-static` mark, or that holds a file that weave did not write. A `CNAME` file goes into `public/`.\n\
 - The sitemap lists only what was written. A project site below a path needs `App::base_path`.\n\

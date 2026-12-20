@@ -144,3 +144,58 @@ async fn the_island_works_from_a_file_server() {
         .expect("the export");
     island_works(&under, "/guide").await;
 }
+
+/// The style sheet of `page` has a hashed name, and the browser applies it.
+async fn style_sheet_applies(page: &Page, prefix: &str) {
+    page.expect(
+        "a hashed name",
+        &format!(
+            "/^{prefix}\\/style\\.[0-9a-f]{{16}}\\.css$/.test(document.querySelector('link[rel=stylesheet]').getAttribute('href'))"
+        ),
+    )
+    .await;
+    page.wait_for(
+        "the style sheet applies",
+        "getComputedStyle(document.querySelector('nav a')).marginRight === '16px'",
+    )
+    .await;
+}
+
+/// The island keeps the plain name, as the server wrote it.
+async fn island_link_is_plain(page: &Page, prefix: &str) {
+    page.click("#toggle").await;
+    page.wait_for(
+        "the island answers",
+        "document.getElementById('toggle').disabled",
+    )
+    .await;
+    page.expect(
+        "the plain name",
+        &format!("document.getElementById('sheet').getAttribute('href') === '{prefix}/style.css'"),
+    )
+    .await;
+}
+
+#[tokio::test]
+#[ignore = "needs Chromium"]
+async fn the_style_sheet_loads_by_its_hashed_name() {
+    let built = build("assets");
+
+    let app = guide::app()
+        .site(guide::site::site())
+        .security(guide::security::security())
+        .package_dir(package_dir())
+        .public_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join("public"));
+    let server = TestServer::start(app.into_router()).await;
+    let page = Page::open().await;
+    page.goto(&server.url("/controls")).await;
+    style_sheet_applies(&page, "").await;
+    island_link_is_plain(&page, "").await;
+
+    let files = TestServer::start(file_server(built.0.join("site"), "")).await;
+    let page = Page::open().await;
+    page.goto(&files.url("/controls/")).await;
+    style_sheet_applies(&page, "").await;
+    island_link_is_plain(&page, "").await;
+    assert!(page.violations().is_empty(), "{}", page.describe().await);
+}

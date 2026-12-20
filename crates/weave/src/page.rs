@@ -9,6 +9,7 @@ use axum::http::header::CACHE_CONTROL;
 use axum::http::{Extensions, HeaderMap, HeaderName, HeaderValue, StatusCode};
 use weave_view::{Element, View};
 
+use crate::asset_url;
 use crate::base_path;
 use crate::cookie::{self, Cookie};
 use crate::metadata::Metadata;
@@ -31,6 +32,7 @@ pub struct PageRequest {
     pub(crate) extensions: Arc<Extensions>,
     pub(crate) form: Arc<Form>,
     pub(crate) sessions: Option<Sessions>,
+    pub(crate) assets: asset_url::Scope,
 }
 
 /// What a form post holds. A request shares it, so a clone copies nothing.
@@ -109,6 +111,17 @@ impl PageRequest {
     /// use `href` for HTML links, assets, and `<form action=...>`.
     pub fn href(&self, path: &str) -> String {
         base_path::join(&self.base_path, path)
+    }
+
+    /// The URL of the file `path` of `public/` with a hash of its content, as
+    /// text, for example for the prop of an island or for JSON. In a view,
+    /// write `href=asset("/style.css")`: see [`crate::asset`].
+    ///
+    /// The base path is added. A `?` or `#` stays at the end. It gives the
+    /// plain name with [`crate::App::dev`] and for a file that does not exist.
+    /// Another URL, such as `https://…`, does not change.
+    pub fn asset(&self, path: &str) -> String {
+        self.assets.url(path)
     }
 
     /// The value of a path parameter. For the route file `blog/[slug].rs`, the name is `slug`.

@@ -1,6 +1,7 @@
 //! Parse request data and enforce origin, deadline and body limits for POST.
 
 use super::{Shared, deadline, multipart};
+use crate::asset_url::{Log, Scope};
 use crate::page::{Form, PageRequest};
 use crate::server_fn::{ServerFnError, ServerFnHandler};
 use crate::site::Site;
@@ -32,6 +33,8 @@ pub(super) fn page_request(
         query,
         headers,
         state: Arc::clone(&shared.state),
+        // Only the static export puts a log there.
+        assets: Scope::new(Arc::clone(&shared.assets), extensions.get::<Log>().cloned()),
         extensions: Arc::new(extensions),
         form: Arc::new(form),
         sessions: shared.sessions.clone(),

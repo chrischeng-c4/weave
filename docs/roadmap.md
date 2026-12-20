@@ -198,7 +198,7 @@ The list is in the [README](../README.md). This table gives the version of each 
 | Catch-all routes | Done in v0.2 |
 | Static generation (SSG, ISR) | SSG done in v0.12.0 (planned for v0.6). ISR is after 1.0. |
 | A CSS pipeline | v0.5 |
-| Static files of the app | Done in v0.2 |
+| Static files of the app | Done in v0.2. Hashed names and caching: in the next release ([ADR 0022](adr/0022-hashed-static-files.md)) |
 | State that islands share | Done in v0.4 |
 | Form actions | Done in v0.3 (with progressive enhancement) |
 | Middleware | Done in v0.3 |

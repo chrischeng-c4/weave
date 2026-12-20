@@ -9,6 +9,9 @@ pub mod __private;
 #[cfg(feature = "ssr")]
 mod app;
 mod app_macro;
+mod asset;
+#[cfg(feature = "ssr")]
+mod asset_url;
 #[cfg(feature = "ssr")]
 mod assets;
 mod base_path;
@@ -49,6 +52,7 @@ mod url;
 
 #[cfg(feature = "ssr")]
 pub use app::{App, ExportError};
+pub use asset::{Asset, asset};
 pub use base_path::{join_base_path, normalize_base_path};
 #[cfg(feature = "ssr")]
 pub use cookie::{Cookie, SameSite};

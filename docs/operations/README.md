@@ -51,10 +51,12 @@ Two builds of one app in the same target folder wait for each other.
 | `x-frame-options`, or `frame-ancestors` in a policy header | `SAMEORIGIN`, or `'self'` |
 | `strict-transport-security` | only when the app calls `Security::hsts` |
 | `cache-control` for `_weave/<hash>/` | `public, max-age=31536000, immutable` |
+| `cache-control` for the hashed names of `public/`, for example `style.0123456789abcdef.css` | `public, max-age=31536000, immutable` |
 
 - A policy in a `<meta>` cannot have `frame-ancestors`, `report-uri` or `sandbox`, and a report-only policy does not work there.
 - A `noindex` of `Site::indexable(false)` reaches the pages as `<meta name="robots">`, but not the files of `public/`. To keep those out too, send `x-robots-tag: noindex` at the host.
 - The host must send `.wasm` as `application/wasm`, or the islands do not start.
+- A file that a page names with [`asset`](../adr/0022-hashed-static-files.md) is written twice: with its hashed name and with its plain name. Set the long `cache-control` only for names with a hash of 16 hex digits before the last extension, or at the end of a name without an extension. A host removes an old hashed file with each new upload, so an open page of the version before can lose a file. Keep the old files for a while when that matters.
 
 ## Sizes of the WebAssembly files
 
@@ -120,6 +122,18 @@ openssl rand -base64 32
 With one server, or when a short sign-out of some users is no problem, step 1 is not needed.
 
 **When the key leaked,** use `Sessions::new(new)` at once, without `also_accept`. All users are signed out.
+
+## Upgrading to the next release
+
+No code change is needed. An app keeps its plain names until it calls `asset`.
+
+- **Your own items can have the same names.** If your app has a function with the name `asset` or a type with the name `Asset`, and also imports `weave::*`, your own item wins. Check that the code still uses the item you mean.
+- **A file with a hashed-looking name.** A real file such as `x.0123456789abcdef.css` in `public/` is sent as before.
+- **A proxy or a CDN** can keep the hashed names for a year. It must pass on `cache-control: no-cache` for the other hashes.
+
+New:
+
+- **Content hashes for the files of `public/`.** `asset` and `PageRequest::asset` name a file by its content, and the server lets a browser keep it. See the [README](../../README.md#cached-static-files) and [ADR 0022](../adr/0022-hashed-static-files.md).
 
 ## Upgrading to v0.12.0
 

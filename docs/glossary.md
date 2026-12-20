@@ -8,6 +8,7 @@
 | Layout | The function `layout` in a `_layout.rs` file. It wraps each page of its folder and of the folders below it. |
 | Catch-all route | A route file `[...name].rs`. It takes the rest of the path. |
 | Static file | A file in the `public` folder of an app. The server serves it from the root of the site. |
+| Hashed name | The name of a static file with a hash of its content, for example `style.0123456789abcdef.css`. `asset` gives it. |
 | Development mode | The mode that `weave dev` turns on. Each page gets the script that loads the page again after a build. |
 | Head | The component `Head`. Its children go into the `<head>` element of the document. |
 | Site | The value `Site`: the public URL of a site and the settings that search engines see. |

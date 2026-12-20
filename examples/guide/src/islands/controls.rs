@@ -1,7 +1,7 @@
 //! Controls that the island reads and writes: an SVG icon, a `<textarea>`, a
 //! `<select>` and a button that a signal enables and disables.
 
-use weave::{View, island, signal, view};
+use weave::{View, asset, island, signal, view};
 
 #[island]
 pub fn Controls() -> View {
@@ -32,5 +32,7 @@ pub fn Controls() -> View {
             "Work"
         </button>
         <button id="reset" on:click=move |_| set_busy.set(false)>"Reset"</button>
+        // In an island, `asset` gives the plain name (ADR 0022).
+        <p><a id="sheet" href=asset("/style.css")>"The style sheet"</a></p>
     }
 }

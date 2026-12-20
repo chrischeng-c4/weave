@@ -151,6 +151,8 @@ A path without a page goes this way:
 
 A file of the browser package and a file of the `public` folder have a weak `etag` from the size and the modification time. When `if-none-match` of the request has the tag, the answer is 304 and the server does not read the content.
 
+`asset` and `PageRequest::asset` name a file of `public/` with the hash of its content ([ADR 0022](adr/0022-hashed-static-files.md)). `asset` is an attribute value that the renderer asks for while it writes the HTML; the server gives it the URL through a context of that render (`crates/weave/src/asset_url.rs`). A request for a hashed name, when no file has exactly that name, reads and hashes the plain file: it has `immutable` only when the hash of those bytes is the one in the URL, else `no-cache`. Its `etag` comes from the content.
+
 The routes of `App::merge` are axum routes of the app. They are beside the pages. A route that returns `axum::response::sse::Sse` sends events to an island ([ADR 0019](adr/0019-server-sent-events.md)).
 
 A page that has an `action` also answers POST. The generated `app()` calls `App::action` for each route file with `pub async fn action`, and `weave-build` finds it with `syn`. A POST goes this way:
@@ -228,7 +230,7 @@ The script of a part moves the nodes of `<weave-part>` into the `<weave-suspense
 
 ## Static export
 
-[ADR 0021](adr/0021-static-site-generation.md) gives the design. `App::export` (`crates/weave/src/app/export.rs`) builds the router of the app without streaming, compression and the development mode, and calls it once for each page, without a socket. It collects all problems first and writes the files only when there is none. `headers.rs` in the folder `export` puts the policy and `noindex` into the document, `path.rs` makes a file name from a URL path, and `tree.rs` finds two sources for one file.
+[ADR 0021](adr/0021-static-site-generation.md) gives the design. `App::export` (`crates/weave/src/app/export.rs`) builds the router of the app without streaming, compression and the development mode, and calls it once for each page, without a socket. It collects all problems first and writes the files only when there is none. `headers.rs` in the folder `export` puts the policy and `noindex` into the document, `path.rs` makes a file name from a URL path, `files.rs` finds two sources for one file, and the export copies each file that a page named with `asset` under its hashed name.
 
 `weave build --static` (`crates/weave-cli/src/static_site.rs`) builds as usual, runs the server binary with `WEAVE_STATIC_DIR` set to a staging folder beside the output, and replaces the output with a rename.
 

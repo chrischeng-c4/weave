@@ -13,6 +13,7 @@ use tower_http::compression::CompressionLayer;
 use super::request::{accept, page_request, params_of, respond_server_fn};
 use super::response::{Asked, not_found, respond};
 use super::{App, Layout, Route, Shared, deadline, export};
+use crate::asset_url::Assets;
 use crate::page::Form;
 use crate::server_fn::ServerFnRoute;
 use crate::sitemap::Written;
@@ -42,6 +43,11 @@ impl App {
             (None, Some(package)) => assets::hash_folder(&self.package_dir, package),
             _ => None,
         };
+        let public = Assets::new(
+            self.public_dir.clone(),
+            self.base_path.clone(),
+            self.dev.is_some(),
+        );
         let shared = Arc::new(Shared {
             layout: self.layout,
             not_found: self.not_found,
@@ -53,6 +59,7 @@ impl App {
                 .unwrap_or_default(),
             islands: self.islands,
             public_dir: self.public_dir,
+            assets: Arc::new(public),
             base_path: self.base_path.clone(),
             enhance_forms: self.enhance_forms,
             streaming: self.streaming,

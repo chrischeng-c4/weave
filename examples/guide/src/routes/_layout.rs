@@ -1,6 +1,6 @@
 //! The HTML around every page.
 
-use weave::{View, view};
+use weave::{View, asset, view};
 
 pub fn layout(page: View) -> View {
     view! {
@@ -9,7 +9,7 @@ pub fn layout(page: View) -> View {
                 <meta charset="utf-8"/>
                 <meta name="viewport" content="width=device-width, initial-scale=1"/>
                 <title>"Weave guide"</title>
-                <link rel="stylesheet" href="/style.css"/>
+                <link rel="stylesheet" href=asset("/style.css")/>
             </head>
             <body>
                 <nav id="site-nav">

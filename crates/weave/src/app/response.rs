@@ -1,6 +1,7 @@
 //! Execute page handlers, apply layouts and construct success or error responses.
 
 use super::{Handler, Layout, Shared, stream};
+use crate::asset_url::Scope;
 use crate::document::{self, Document};
 use crate::metadata::Metadata;
 use crate::page::{Outcome, PageRequest, PageResult};
@@ -73,6 +74,7 @@ impl From<Document> for Page {
 /// on the place of `Head` in a layout: the outer layout is first, then the
 /// metadata and then the page. The last item of a kind wins, so the metadata
 /// wins over the layouts, and a `Head` of the page wins over the metadata.
+#[allow(clippy::too_many_arguments)]
 async fn html(
     mut view: View,
     layouts: &[Layout],
@@ -81,6 +83,7 @@ async fn html(
     shared: &Shared,
     deadline: Option<Instant>,
     head_only: bool,
+    assets: &Scope,
 ) -> Page {
     let page = weave_view::take_head(&mut view);
     let mut steps = Vec::with_capacity(layouts.len());
@@ -106,7 +109,7 @@ async fn html(
     let mut broken = stream::settle(&mut view, wait, deadline, path).await;
     let bare = shared.security.strict_style_attributes();
     let mut ids = stream::ids();
-    let streamed = weave_view::render_streamed(view, head, bare, &mut ids);
+    let streamed = assets.render(|| weave_view::render_streamed(view, head, bare, &mut ids));
     stream::report_dropped(streamed.dropped, path);
     stream::report(&streamed.messages, path);
     broken.extend(stream::parts_that_failed(streamed.messages));
@@ -135,8 +138,11 @@ async fn html(
             ..document.into()
         };
     }
-    let parts = stream::Parts::new(streamed.waiting, ids, &document, late_loader, path)
-        .limits(deadline, bare);
+    let parts = stream::Parts::new(streamed.waiting, ids, &document, late_loader, path).limits(
+        deadline,
+        bare,
+        assets.clone(),
+    );
     Page {
         document,
         parts: Some(parts),
@@ -219,7 +225,8 @@ pub(super) async fn respond(
         Outcome::View(view, status) => {
             let path = &again.path;
             let meta = meta.as_deref();
-            let page = html(view, layouts, meta, path, shared, deadline, head).await;
+            let assets = &again.assets;
+            let page = html(view, layouts, meta, path, shared, deadline, head, assets).await;
             let status = status.unwrap_or(StatusCode::OK);
             let mut response = answer(status, page, &headers, &again.headers, shared);
             if action {
@@ -310,6 +317,7 @@ pub(super) async fn special(
 ) -> Option<Response> {
     let path = request.path.clone();
     let asked = request.headers.clone();
+    let assets = request.assets.clone();
     let (outcome, headers, meta) = run(handler?, request, deadline).await.into_parts();
     let view = match outcome {
         Outcome::View(view, _) => view,
@@ -321,7 +329,7 @@ pub(super) async fn special(
     };
     let layouts: Vec<Layout> = shared.layout.into_iter().collect();
     let meta = meta.as_deref();
-    let page = html(view, &layouts, meta, &path, shared, deadline, head).await;
+    let page = html(view, &layouts, meta, &path, shared, deadline, head, &assets).await;
     Some(answer(status, page, &headers, &asked, shared))
 }
 
