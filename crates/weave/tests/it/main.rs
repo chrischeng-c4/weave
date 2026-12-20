@@ -847,7 +847,10 @@ async fn nested_layout_wraps_inside_the_root_layout() {
     let class = body.split("<section class=\"").nth(1).expect("a card");
     let class = &class[..class.find('"').expect("the end of the class")];
     assert!(class.starts_with("card-"), "{body}");
-    assert!(body.contains(&format!(".{class} {{ border: 1px solid #ccc;")), "{body}");
+    assert!(
+        body.contains(&format!(".{class} {{ border: 1px solid #ccc;")),
+        "{body}"
+    );
     let (_, docs) = get_from(guide(), "/docs").await;
     assert!(!docs.contains("data-weave-css"), "{docs}");
     assert!(!body.contains("<script"), "{body}");
