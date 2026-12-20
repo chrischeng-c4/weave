@@ -406,9 +406,14 @@ pub fn For<T: 'static>(props: ForProps<T>) -> View {
 
 #[cfg(test)]
 mod tests {
-    use weave_reactive::signal;
+    use std::cell::Cell;
+    use std::rc::Rc;
 
-    use super::{Condition, For, ForEach, ForProps, Show, ShowFallback, ShowProps, show};
+    use weave_reactive::{ReadSignal, effect, signal};
+
+    use super::{
+        Condition, For, ForEach, ForProps, Show, ShowFallback, ShowProps, set_if_changed, show,
+    };
     use crate::into_view::IntoView;
     use crate::render::render;
     use crate::view::el;
@@ -453,10 +458,25 @@ mod tests {
         let list = For(ForProps {
             each: ForEach::from(items),
             key: (|item: &&'static str| (*item).to_owned()).into(),
-            children: (|item: &'static str| el("li").child(item)).into(),
+            children: (|item: ReadSignal<&'static str>| el("li").child(item)).into(),
         });
         let html = render(list).html;
         assert!(html.contains("<li>a</li>"));
         assert!(html.contains("<li>b</li>"));
+    }
+
+    #[test]
+    fn an_item_signal_is_written_only_for_a_new_value() {
+        let (read, write) = signal(1);
+        let runs = Rc::new(Cell::new(0));
+        let count = Rc::clone(&runs);
+        effect(move || {
+            read.get();
+            count.set(count.get() + 1);
+        });
+        set_if_changed(read, write, 1);
+        assert_eq!(runs.get(), 1, "an equal value was written");
+        set_if_changed(read, write, 2);
+        assert_eq!((runs.get(), read.get()), (2, 2));
     }
 }

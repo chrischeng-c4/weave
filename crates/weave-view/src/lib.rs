@@ -11,6 +11,8 @@ mod event;
 mod head;
 mod into_view;
 mod island;
+#[cfg(any(test, target_arch = "wasm32"))]
+mod keyed_order;
 mod render;
 mod style;
 mod suspense;

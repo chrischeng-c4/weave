@@ -4,6 +4,7 @@ use std::cell::Cell;
 use std::rc::Rc;
 
 use serde::{Deserialize, Serialize};
+use weave_reactive::{ReadSignal, on_cleanup, signal};
 use weave_view::{
     For, ForProps, Head, HeadProps, IntoView, Show, ShowProps, View, el, island, island_from_json,
     render, render_with_head, render_with_head_bare_islands, show,
@@ -400,7 +401,7 @@ fn nested_show_emits_balanced_comment_markers() {
 
 #[test]
 fn for_renders_keyed_items_with_comment_markers() {
-    #[derive(Clone)]
+    #[derive(Clone, PartialEq)]
     struct Item {
         id: u32,
         name: &'static str,
@@ -412,7 +413,9 @@ fn for_renders_keyed_items_with_comment_markers() {
     let view = el("ul").child(For(ForProps {
         each: ::core::convert::Into::into(move || items.get()),
         key: ::core::convert::Into::into(|item: &Item| item.id),
-        children: ::core::convert::Into::into(|item: Item| el("li").child(item.name)),
+        children: ::core::convert::Into::into(|item: ReadSignal<Item>| {
+            el("li").child(move || item.with(|item| item.name))
+        }),
     }));
     assert_eq!(
         html(view),
@@ -425,7 +428,9 @@ fn for_renders_keyed_items_with_comment_markers() {
     let empty_view = el("ul").child(For(ForProps {
         each: ::core::convert::Into::into(items),
         key: ::core::convert::Into::into(|item: &Item| item.id),
-        children: ::core::convert::Into::into(|item: Item| el("li").child(item.name)),
+        children: ::core::convert::Into::into(|item: ReadSignal<Item>| {
+            el("li").child(move || item.with(|item| item.name))
+        }),
     }));
     assert_eq!(html(empty_view), "<ul><!--weave:f--><!--/weave:f--></ul>");
 }
@@ -435,7 +440,7 @@ fn for_escapes_comment_breaking_characters_in_keys() {
     let view = For(ForProps {
         each: (|| vec!["a--b-->c", "a%2Db", "a-b"]).into(),
         key: (|s: &&'static str| *s).into(),
-        children: (|s: &'static str| el("span").child(s)).into(),
+        children: (|s: ReadSignal<&'static str>| el("span").child(s)).into(),
     });
     let out = html(view);
     assert_eq!(
@@ -576,7 +581,7 @@ fn control_flow_in_textarea_escapes_text_without_leaking_hydration_markers() {
     let list = For(ForProps {
         each: (|| vec!["<one>", "&two"]).into(),
         key: (|item: &&str| item.to_string()).into(),
-        children: (|item: &'static str| item).into(),
+        children: (|item: ReadSignal<&'static str>| item).into(),
     });
     let view = el("div")
         .child(el("textarea").child(Show(ShowProps {
@@ -670,4 +675,90 @@ fn bare_islands_have_no_style_attribute() {
 #[test]
 fn a_document_without_a_head_has_no_head_end() {
     assert_eq!(render(el("p").into_view()).head_end, None);
+}
+
+/// The HTML that v0.13.0 wrote for the same list: a signal for each item must
+/// not change a byte of it (ADR 0024).
+#[test]
+fn a_list_of_an_island_renders_the_same_bytes_as_before() {
+    #[derive(Clone, PartialEq, Serialize, Deserialize)]
+    struct Task {
+        id: u32,
+        title: String,
+        tags: Vec<String>,
+    }
+    fn tasks(tasks: Vec<Task>) -> View {
+        el("ul")
+            .child(For(ForProps {
+                each: (move || tasks.clone()).into(),
+                key: (|task: &Task| task.id).into(),
+                children: (|task: ReadSignal<Task>| {
+                    let id = task.with(|task| task.id);
+                    el("li")
+                        .attr("data-id", id)
+                        .child(el("input").attr("value", move || task.with(|t| t.title.clone())))
+                        .child("#")
+                        .child(move || task.with(|t| t.title.clone()))
+                        .child(For(ForProps {
+                            each: (move || task.with(|t| t.tags.clone())).into(),
+                            key: (|tag: &String| tag.clone()).into(),
+                            children: (|tag: ReadSignal<String>| el("i").child(tag)).into(),
+                        }))
+                })
+                .into(),
+            }))
+            .into_view()
+    }
+    let list = vec![Task {
+        id: 7,
+        title: "a<b".to_owned(),
+        tags: vec!["x".to_owned()],
+    }];
+    assert_eq!(
+        html(island("Tasks", list, tasks)),
+        "<weave-island style=\"display:contents\" data-name=\"Tasks\" data-props=\"[{&quot;id&quot;:7,&quot;title&quot;:&quot;a&lt;b&quot;,&quot;tags&quot;:[&quot;x&quot;]}]\">\
+         <ul><!--weave:f--><!--weave:k:7--><li data-id=\"7\"><input value=\"a&lt;b\">#<!--weave:t-->a&lt;b\
+         <!--weave:f--><!--weave:k:x--><i>x</i><!--/weave:k--><!--/weave:f--></li><!--/weave:k--><!--/weave:f--></ul></weave-island>"
+    );
+}
+
+#[test]
+fn an_item_function_can_be_tested_without_a_browser() {
+    let item_view = |title: ReadSignal<String>| el("li").child(move || title.get());
+    let (title, set_title) = signal("draft".to_owned());
+    assert_eq!(html(item_view(title)), "<li>draft</li>");
+    set_title.set("done".to_owned());
+    assert_eq!(html(item_view(title)), "<li>done</li>");
+}
+
+/// A page has no scope on the server, so the signal of an item must end with
+/// the item. Otherwise each request leaves one behind.
+#[test]
+fn the_signal_of_an_item_ends_when_the_server_has_built_the_item() {
+    let kept: Rc<Cell<Option<ReadSignal<u32>>>> = Rc::default();
+    let cleanups: Rc<Cell<u32>> = Rc::default();
+    let (in_item, count) = (Rc::clone(&kept), Rc::clone(&cleanups));
+    let list = For(ForProps {
+        each: (|| vec![5u32]).into(),
+        key: (|n: &u32| *n).into(),
+        children: (move |n: ReadSignal<u32>| {
+            in_item.set(Some(n));
+            let count = Rc::clone(&count);
+            on_cleanup(move || {
+                // The signal is still there while the cleanups run.
+                assert_eq!(n.get_untracked(), 5);
+                count.set(count.get() + 1);
+            });
+            el("b").child(n)
+        })
+        .into(),
+    });
+    assert_eq!(
+        html(list),
+        "<!--weave:f--><!--weave:k:5--><b>5</b><!--/weave:k--><!--/weave:f-->"
+    );
+    assert_eq!(cleanups.get(), 1);
+    let read = kept.get().expect("the item was built");
+    let gone = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| read.get_untracked()));
+    assert!(gone.is_err(), "the signal is still in the runtime");
 }
