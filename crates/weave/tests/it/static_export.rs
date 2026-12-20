@@ -847,6 +847,10 @@ async fn a_warning_says_what_a_static_host_does_not_have() {
             .site(site)
             .security(Security::new().csp(Csp::new().report_only()))
             .merge(axum::Router::new().route("/api", axum::routing::get(|| async { "x" })))
+            .server_fn(weave::ServerFnRoute::new(
+                "/_weave/fn/x",
+                |_, (): ()| async { Ok::<(), weave::ServerFnError>(()) },
+            ))
             .route("/", |_: PageRequest| async {
                 PageResult::from(view! { <p>"x"</p> })
                     .header("cache-control", "max-age=60")
@@ -865,6 +869,7 @@ async fn a_warning_says_what_a_static_host_does_not_have() {
     );
     for part in [
         "routes of `App::merge`",
+        "server functions",
         "/: the header `cache-control`",
         "/: the header `x-frame-options`",
         "report-only",
@@ -937,4 +942,113 @@ async fn an_export_of_an_app_in_development_mode_has_no_reload_script() {
     app.export(temp.join("out")).await.expect("the export");
     let html = temp.read("out/index.html");
     assert!(!html.contains("<script"), "{html}");
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_failed_write_removes_what_was_written_and_no_more() {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    let temp = Temp::new("write-fails");
+    temp.write("public/a.txt", "copied first");
+    temp.write("public/b/locked.txt", "cannot be read");
+    let locked = temp.join("public/b/locked.txt");
+    fs::set_permissions(&locked, fs::Permissions::from_mode(0o000)).expect("permissions");
+    let app = || base(&temp).public_dir(temp.join("public")).route("/", text);
+
+    fs::create_dir(temp.join("mine")).expect("a folder");
+    let error = app()
+        .export(temp.join("mine"))
+        .await
+        .expect_err("unreadable");
+    assert!(error.to_string().contains("b/locked.txt"), "{error}");
+    // The folder was there before, so it stays, and it is empty again.
+    assert!(temp.join("mine").is_dir());
+    assert!(
+        fs::read_dir(temp.join("mine"))
+            .expect("a folder")
+            .next()
+            .is_none()
+    );
+
+    app()
+        .export(temp.join("new/out"))
+        .await
+        .expect_err("unreadable");
+    assert!(
+        !temp.join("new").exists(),
+        "the folders that the export made are gone"
+    );
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_circle_of_links_in_public_is_a_problem() {
+    let temp = Temp::new("circle");
+    fs::create_dir_all(temp.join("public/a")).expect("a folder");
+    std::os::unix::fs::symlink(temp.join("public"), temp.join("public/a/back")).expect("a link");
+    let app = base(&temp).public_dir(temp.join("public")).route("/", text);
+    let found = problems(app, &temp).await;
+    assert!(
+        found.iter().any(|line| line.contains("cannot read it")),
+        "{found:#?}"
+    );
+}
+
+#[tokio::test]
+async fn a_response_that_cannot_be_a_file_is_a_problem() {
+    let temp = Temp::new("odd");
+    let app = base(&temp)
+        .route("/tag", |_: PageRequest| async {
+            PageResult::from(view! { <p>"x"</p> }).header("x-robots-tag", "no\u{ef}ndex")
+        })
+        .route("/panics", text)
+        .middleware(|router| {
+            router.layer(axum::middleware::from_fn(
+                |request: axum::extract::Request, next: axum::middleware::Next| async move {
+                    assert_ne!(request.uri().path(), "/panics");
+                    next.run(request).await
+                },
+            ))
+        });
+    let found = problems(app, &temp).await;
+    has(&found, "/tag", "not text");
+    has(&found, "/panics", "panicked");
+}
+
+#[tokio::test]
+async fn a_name_that_is_too_long_with_html_is_a_problem() {
+    let temp = Temp::new("long-html");
+    let long = format!("/p/{}", "c".repeat(251));
+    let app = base(&temp)
+        .route("/p/{name}", text)
+        .static_site(entries(&[&long]).html_files());
+    has(&problems(app, &temp).await, &long, "longer than 255 bytes");
+}
+
+#[tokio::test]
+async fn a_tag_with_a_bracket_in_a_value_does_not_hide_the_charset() {
+    fn odd(page: View) -> View {
+        view! {
+            <html>
+                <head data-a="x>y">
+                    <meta name="n" content="a>b \" charset=no"/>
+                    <meta charset="utf-8"/>
+                </head>
+                <body>{page}</body>
+            </html>
+        }
+    }
+    let temp = Temp::new("bracket");
+    let app = base(&temp)
+        .layout(odd)
+        .security(Security::new().csp(Csp::new()))
+        .route("/", text);
+    app.export(temp.join("out")).await.expect("the export");
+    let html = temp.read("out/index.html");
+    assert!(
+        html.contains("y\"><meta charset=\"utf-8\"><meta http-equiv=\"content-security-policy\""),
+        "{html}"
+    );
+    assert_eq!(html.matches("<meta charset").count(), 1, "{html}");
 }
