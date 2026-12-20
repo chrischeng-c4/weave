@@ -200,3 +200,23 @@ async fn a_static_export_stops_for_a_version_that_is_not_safe() {
         "{error}"
     );
 }
+
+#[tokio::test]
+async fn a_static_export_names_the_version_file_of_weave_when_public_has_one_too() {
+    let temp = Temp::new("version-twice");
+    temp.write("public/_weave/version.txt", "mine");
+    let error = app()
+        .public_dir(temp.join("public"))
+        .version(Version::new("1"))
+        .export(temp.join("out"))
+        .await
+        .expect_err("the export");
+    assert!(
+        error.problems().iter().any(|line| {
+            line.contains("/_weave/version.txt")
+                && line.contains("two sources")
+                && line.contains("`App::version`")
+        }),
+        "{error}"
+    );
+}
