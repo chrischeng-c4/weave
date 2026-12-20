@@ -226,11 +226,18 @@ fn render_state<'a>(
     part: Option<Option<Box<View>>>,
 ) -> (Rendered, Boundaries<'a>) {
     weave_reactive::with_shared_scope(|| {
-        let mut items = Vec::new();
-        head::flatten(head, &mut items);
+        // Each item is kept apart: `head::unique` needs the source.
+        let mut sources: Vec<Vec<View>> = head
+            .into_iter()
+            .map(|item| {
+                let mut items = Vec::new();
+                head::flatten(vec![item], &mut items);
+                items
+            })
+            .collect();
         let mut state = State {
-            html_attrs: Some(head::html_attrs(&mut items)),
-            head: Some(items),
+            html_attrs: Some(sources.iter_mut().flat_map(head::html_attrs).collect()),
+            head: Some(sources),
             defaults,
             in_island: false,
             bare_islands,
@@ -275,8 +282,8 @@ struct State<'a> {
     rendered: Rendered,
     /// The attributes for the first `<html>` element. `None` after it.
     html_attrs: Option<Vec<(Cow<'static, str>, AttrValue)>>,
-    /// The items for the first `<head>` element. `None` after it.
-    head: Option<Vec<View>>,
+    /// The items for the first `<head>` element, by source. `None` after it.
+    head: Option<Vec<Vec<View>>>,
     /// What the first `<head>` element gets when it has none of the kind.
     #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
     defaults: Vec<View>,
@@ -606,13 +613,13 @@ fn write_element(mut element: Element, state: &mut State<'_>) {
     }
     let mut first_head = false;
     if element.tag == "head"
-        && let Some(more) = state.head.take()
+        && let Some(mut sources) = state.head.take()
     {
         first_head = true;
-        let mut items = Vec::new();
-        head::flatten(std::mem::take(&mut element.children), &mut items);
-        items.extend(more);
-        element.children = head::unique(items);
+        let mut written = Vec::new();
+        head::flatten(std::mem::take(&mut element.children), &mut written);
+        sources.insert(0, written);
+        element.children = head::unique(sources);
         #[cfg(not(target_arch = "wasm32"))]
         head::add_defaults(&mut element.children, std::mem::take(&mut state.defaults));
     }
