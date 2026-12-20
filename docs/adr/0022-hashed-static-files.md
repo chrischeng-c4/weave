@@ -27,7 +27,7 @@ view! { <link rel="stylesheet" href=asset("/style.css")/> }   // /style.01234567
 
 ### The server
 
-6. It makes the hash when a page needs it, and keeps it with the size and the modification time of the file. When one of these changes, it makes the hash again. On the multi-thread runtime of Tokio, reading the file for a page does not hold back the other tasks (`block_in_place`).
+6. It makes the hash when a page needs it, and keeps it with the size and the modification time of the file, on Unix also with its inode and its change time (`ino`, `ctime`). When one of these changes, it makes the hash again. A file that is replaced or written under a running server gets another inode or change time, also when its size and its modification time stay. Other systems have only the size and the modification time: there, a file with other content and the same two values keeps the old hash in the pages until the server starts again. The answer for that old URL has `no-cache` (decision 9), but a browser that already holds the old content does not ask. On the multi-thread runtime of Tokio, reading the file for a page does not hold back the other tasks (`block_in_place`).
 7. **A real file with exactly the requested name wins** and is sent as before. Otherwise the server takes the hash out and finds the plain file by the existing rules: no hidden file, no `..`.
 8. **`immutable` only when the hash of the bytes that the answer is made from is the hash in the URL.** The server reads and hashes the file for each request with a hashed name. This answers the refusal of ADR 0017: the header depends on the bytes of each answer, not on a value from the start.
 9. With another hash, for example from a page of the version before, the server sends the present file with `cache-control: no-cache`. An open page still has its styles after a deployment, and no cache keeps wrong content.
@@ -36,14 +36,14 @@ view! { <link rel="stylesheet" href=asset("/style.css")/> }   // /style.01234567
 
 ### When there is no hash
 
-12. The file does not exist or cannot be read: the plain URL with the base path, and one message on standard error for each path, not for each request. The server remembers at most 1024 paths for this; after that it says nothing more. In a static export it is a problem that names the page.
+12. The path is not a file of `public/`, for example it does not exist, it is `/` or a folder, or the file cannot be read: the plain URL with the base path, and one message on standard error for each path, not for each request. The server remembers at most 1024 paths for this; after that it says nothing more. In a static export it is a problem that names the page.
 13. An external URL, `//host`, a relative path, `#x` and `?x` stay as they are, as with `PageRequest::href`.
 14. `App::dev`: the plain names, as for the browser package.
 15. **In an island: the plain name with the base path,** on the server and in the browser. The browser does not know the hash, and the two must be equal. For the hashed URL, give the island a prop made with `PageRequest::asset`.
 
 ### Static export
 
-16. Each file that a page asks for with `asset` is written under its hashed name too. The plain name stays, because a `url()` in CSS or a link from outside can use it.
+16. Each file that a page asks for with `asset` is written under its hashed name too. That name is the one that the URL of the page decodes to, because a static host looks for that file. For `/a%2Ecss` it is `a.css.<hash>`, not `a.<hash>.css`. The plain name stays, because a `url()` in CSS or a link from outside can use it.
 17. The hashed copy is made from bytes that are hashed again: when a file changes during the export, that is a problem, and nothing is written.
 
 ## Consequences

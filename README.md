@@ -281,7 +281,7 @@ The page has `/style.0123456789abcdef.css`. The server sends that name with `cac
 - `request.asset("/logo.svg")` gives the same URL as a `String`, for a prop of an island or for JSON.
 - The base path is added. A `?` or `#` stays at the end. An external URL or a relative path does not change.
 - A name with the hash of another content, for example from a page of the version before, gets the present file with `cache-control: no-cache`.
-- A file that does not exist gives the plain URL and one message on standard error. A static export stops.
+- A path that is not a file of `public/`, for example a missing file, `/` or a folder, gives the plain URL and one message on standard error. A static export stops.
 - In an island, `asset` gives the plain name, on the server and in the browser. Give the island a prop for the hashed URL.
 - `weave dev` uses the plain names. Weave does not rewrite a plain `href`, or `url()` and `@import` inside a CSS file.
 
