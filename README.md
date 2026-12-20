@@ -51,7 +51,7 @@ If the build fails, the server that runs stays.
 - `weave dev --watch <path>` watches one more file or folder. Use it for a crate that the app depends on.
 - `weave dev --no-watch` builds and runs one time.
 
-`weave build` only builds, and prints the command that starts the server.
+`weave build` only builds, and prints the command that starts the server. With `--static` it also runs the server binary once, to write the pages as files: see [Static sites](#static-sites).
 
 `weave build` puts the browser package into a folder with a hash of its content, `/_weave/<hash>/`, and the server lets browsers keep those files for a year. `weave dev` uses plain names.
 With `--release`, `weave build` also makes the WebAssembly file smaller with `wasm-opt` of [binaryen](https://github.com/WebAssembly/binaryen), when it is in `PATH`. `--wasm-opt require` makes it an error when it is not, and `--wasm-opt off` skips it. See [ADR 0017](docs/adr/0017-hashed-browser-package.md).
@@ -168,7 +168,7 @@ The server reads these environment variables:
 | `WEAVE_ADDR` | `127.0.0.1:3000` | The address of the server |
 | `WEAVE_PKG_DIR` | `pkg` | The folder with the browser package. `weave build` prints it. Deploy the whole folder. |
 | `WEAVE_PUBLIC_DIR` | `public` | The folder with the static files. `weave dev` sets it to the `public` folder of the app. |
-| `WEAVE_STATIC_DIR` | not set | `weave build --static` sets it. `weave::serve` then writes the static files into this folder and returns. |
+| `WEAVE_STATIC_DIR` | not set | `weave build --static` sets it. `weave::serve` then writes the static files into this folder and returns, and does not listen. Do not set it for a server. |
 | `WEAVE_DEV_BUILD` | not set | `weave dev` sets it. Every page then gets the script that loads the page again after a build. Do not set it in production. |
 
 ## SEO

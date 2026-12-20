@@ -3,7 +3,7 @@ resolver = "2"
 members = ["crates/*", "examples/desktop", "examples/events", "examples/firebase", "examples/guide", "examples/hello", "examples/surface-showcase", "examples/todos"]
 
 [workspace.package]
-version = "0.11.0"
+version = "0.12.0"
 edition = "2024"
 license = "MIT"
 authors = ["Faberline contributors"]
