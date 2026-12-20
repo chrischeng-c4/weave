@@ -253,6 +253,7 @@ the hello hydration and keyed updates, the static export of the guide from a pla
 
 - A page function is `async`, and its view is `Send`. It must not hold a signal.
 - The signal runtime is thread-local, and `ReadSignal`/`WriteSignal` are `!Send + !Sync` (enforced via `compile_fail` doctests). On the server it is used only inside `render`, which is synchronous.
+- While a `ReadSignal::with` or an `update` runs, its value is borrowed: effects wait until it ends ([ADR 0024](adr/0024-keyed-list-items.md)).
 - `weave_reactive::batch` defers and deduplicates subscriber effects and `memo` recomputations across nested calls and cleans up pending state on panic unwind. `weave_reactive::memo` creates a prioritized derived `ReadSignal` that notifies downstream readers only when `*current != next`.
 - In the browser there is one thread. The generated start function releases island scopes when a form swap replaces their region. An app using `mount_islands_with_handles` owns the handles and calls `unmount` itself.
 
