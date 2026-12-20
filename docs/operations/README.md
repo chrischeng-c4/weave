@@ -15,7 +15,7 @@ It watches the files of the app. After a change it builds again and starts the s
 - A `public` folder that you make while `weave dev` runs is not watched. Start `weave dev` again.
 - If you stop `weave dev` with a signal other than the interrupt of the terminal, the server process can stay. Stop it yourself.
 
-In production, start the server binary yourself. Set `WEAVE_PKG_DIR` and `WEAVE_PUBLIC_DIR`, and do not set `WEAVE_DEV_BUILD`. Deploy the whole package folder.
+In production, start the server binary yourself. Set `WEAVE_PKG_DIR` and `WEAVE_PUBLIC_DIR`, and do not set `WEAVE_DEV_BUILD` or `WEAVE_STATIC_DIR`. Deploy the whole package folder.
 
 The server reads the manifest of the package folder when it starts. After a new `weave build`, start the server again. Two builds into the folder of a running server remove the files that it uses: deploy into a new folder, or start the server after each build.
 
@@ -121,18 +121,27 @@ With one server, or when a short sign-out of some users is no problem, step 1 is
 
 **When the key leaked,** use `Sessions::new(new)` at once, without `also_accept`. All users are signed out.
 
-## Upgrading to the next release
+## Upgrading to v0.12.0
 
-No code change is needed. Check this first:
+No code change is needed in most apps. Check these points first: they can need a change in your code or in your deployment.
 
-- **Your own items can have the same names.** If your app has a type with the name `StaticSite` or `ExportError` and also imports `weave::*`, your own item wins. Check that the code still uses the item you mean.
-- **`WEAVE_STATIC_DIR` now has a meaning.** With this variable set, `weave::serve` writes files and returns, and does not listen. Do not set it for a server.
+- **Your own items can have the same names.** If your app has a type or a function with the name `StaticSite` or `ExportError`, and also imports `weave::*`, your own item wins. Check that the code still uses the item you mean.
+- **Do not set `WEAVE_STATIC_DIR` in production.** With this variable set, `weave::serve` writes files and returns, and does not listen. The server then stops at once. `weave build --static` sets it for its own run only.
 
-New:
+New in v0.12.0:
 
 - **Static site generation.** `weave build --static` writes the pages as files for a static host. `App::static_site`, `StaticSite` and `App::export` are the parts of the library. See [static hosts](#static-hosts) and [ADR 0021](../adr/0021-static-site-generation.md).
 
-Not in this work: ISR, only the pages that changed, redirects as files, configuration files for one host, and a preview server.
+Known limits:
+
+- **The pages are made once, at the build.** A page is made without cookies, a query or a signed-in user, and it changes only with the next build.
+- **Server features do not work in a static site:** server functions, actions, event streams and sessions. Middleware runs once, at the build. Exclude the pages that need these.
+- **Some headers must be set at the host.** A file cannot set a response header. See the table in [static hosts](#static-hosts).
+- **Windows was not tested.** The CLI tests of the static output run on Unix only.
+- **Firefox and Safari were not tested.** The browser checks used Chromium only.
+- **Not in this release:** ISR, a rebuild of only the pages that changed, redirects as files, configuration files for one host, and a preview server.
+
+Surface is unchanged: v0.1.139, revision `905d876d4531fa86897ed37e33eb602aadc3a5f5`, as in v0.11.0.
 
 ## Upgrading to v0.11.0
 

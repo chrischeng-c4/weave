@@ -99,7 +99,7 @@ Done when:
 
 Scope:
 
-- Static generation (SSG): the build writes the pages as files. Done after v0.11.0: see [ADR 0021](adr/0021-static-site-generation.md).
+- Static generation (SSG): the build writes the pages as files. Done in v0.12.0: see [ADR 0021](adr/0021-static-site-generation.md).
 - Asset names with a content hash, and cache headers. Done ahead of the version for the browser package ([ADR 0017](adr/0017-hashed-browser-package.md)), with the compression of responses and an `etag` with the status 304 for static files. Not done: a hash for the files of `public/`.
 - Response compression.
 - `wasm-opt` to make the WebAssembly file smaller. Done ahead of the version: see [ADR 0017](adr/0017-hashed-browser-package.md).
@@ -196,7 +196,7 @@ The list is in the [README](../README.md). This table gives the version of each 
 | Hot reload and file watch | Done in v0.2: file watch and a full reload. Hot module replacement is after 1.0. |
 | Nested layouts | Done in v0.2 |
 | Catch-all routes | Done in v0.2 |
-| Static generation (SSG, ISR) | SSG done after v0.11.0 (planned for v0.6). ISR is after 1.0. |
+| Static generation (SSG, ISR) | SSG done in v0.12.0 (planned for v0.6). ISR is after 1.0. |
 | A CSS pipeline | v0.5 |
 | Static files of the app | Done in v0.2 |
 | State that islands share | Done in v0.4 |
