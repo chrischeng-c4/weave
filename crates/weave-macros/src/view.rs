@@ -4,7 +4,7 @@ use proc_macro2::{Delimiter, Group, Span, TokenStream};
 use quote::{ToTokens, format_ident, quote, quote_spanned};
 use rstml::node::{KeyedAttribute, Node, NodeAttribute, NodeBlock, NodeElement, NodeName};
 use syn::spanned::Spanned;
-use syn::{Error, ExprPath, Result, Stmt};
+use syn::{Error, Expr, ExprPath, Result, Stmt};
 
 pub(crate) fn expand(tokens: TokenStream) -> Result<TokenStream> {
     let nodes = rstml::parse2(tokens)?;
@@ -133,6 +133,8 @@ fn html_element(element: &NodeElement<rstml::Infallible>, tag: &str) -> Result<T
             } else {
                 calls.push(quote_spanned!(handler.span()=> .on(#event, #handler)));
             }
+        } else if let Some(list) = value.and_then(|value| class_list(&name, value)) {
+            calls.push(quote_spanned!(value.span()=> .attr(#name, #list)));
         } else if let Some(value) = value {
             calls.push(quote_spanned!(value.span()=> .attr(#name, #value)));
         } else {
@@ -143,6 +145,28 @@ fn html_element(element: &NodeElement<rstml::Infallible>, tag: &str) -> Result<T
         calls.push(quote_spanned!(child.span()=> .child(#child)));
     }
     Ok(quote!(::weave::el(#tag) #(#calls)*))
+}
+
+/// `class=[a, "b"]` becomes a list, because an array has one type.
+fn class_list(name: &str, value: &Expr) -> Option<TokenStream> {
+    if name != "class" {
+        return None;
+    }
+    let array = match value {
+        Expr::Array(array) => array,
+        Expr::Block(block) if block.attrs.is_empty() && block.label.is_none() => {
+            match block.block.stmts.as_slice() {
+                [Stmt::Expr(Expr::Array(array), None)] => array,
+                _ => return None,
+            }
+        }
+        _ => return None,
+    };
+    let items = array
+        .elems
+        .iter()
+        .map(|item| quote_spanned!(item.span()=> .with(#item)));
+    Some(quote!(::weave::ClassList::new() #(#items)*))
 }
 
 /// `<Card title="x">…</Card>` becomes `Card(CardProps { title: "x".into(), children: … })`.

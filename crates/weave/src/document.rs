@@ -20,6 +20,23 @@ const SUSPENSE_STYLE: &str = "weave-suspense{display:contents}";
 pub(crate) const NO_SCRIPT_STYLE: &str = "weave-suspense[data-weave-id]{display:none!important}\
      weave-part{display:contents!important}";
 
+/// The JavaScript function `css(id, text)`, which adds a component style that
+/// the page does not have. `window.__weaveCss` holds the ids, as for the
+/// browser package (ADR 0023).
+macro_rules! adopt_css {
+    () => {
+        concat!(
+            "const css=(i,t)=>{",
+            "const w=window.__weaveCss??={};",
+            "if(w[i]||document.querySelector(`style[data-weave-css=\"${i}\"]`))return;",
+            "w[i]=1;const n=new CSSStyleSheet();n.replaceSync(t);",
+            "document.adoptedStyleSheets=[...document.adoptedStyleSheets,n];",
+            "};"
+        )
+    };
+}
+pub(crate) use adopt_css;
+
 /// Moves the nodes of the part before it into its boundary. The text is the
 /// same for each part, so the policy has one hash for it (ADR 0018).
 pub(crate) const PART_SCRIPT: &str = concat!(
@@ -27,6 +44,9 @@ pub(crate) const PART_SCRIPT: &str = concat!(
     "const s=document.currentScript,p=s.previousElementSibling;",
     "s.remove();",
     "if(p?.localName!==\"weave-part\")return;",
+    adopt_css!(),
+    // The styles come first, so the nodes have them when they move.
+    "for(const[i,t]of Object.entries(JSON.parse(p.dataset.weaveCss||\"{}\")))css(i,t);",
     "const b=document.querySelector(`weave-suspense[data-weave-id=\"${p.dataset.weaveId}\"]`);",
     "if(b){",
     "const e=(n,t)=>n.dispatchEvent(new Event(t,{bubbles:true}));",
@@ -62,6 +82,8 @@ pub(crate) struct Document {
     pub(crate) scripts: Vec<String>,
     /// The text of each `<style>`.
     pub(crate) styles: Vec<String>,
+    /// The ids of the component styles in the document.
+    pub(crate) sheets: Vec<&'static str>,
     /// Whether the document loads the browser package, which is WebAssembly.
     pub(crate) wasm: bool,
     /// Where the parts of a page that streams go: before its `</body>`.
@@ -128,6 +150,8 @@ pub(crate) fn page(
     let mut body = rendered.html;
     let mut styles = rendered.styles;
     let length = body.len();
+    // The bytes of the rules that go to the place of the component styles.
+    let mut rules_length = 0;
     if bare_islands {
         // Without a `<head>`, the parser puts an early `<style>` into it.
         let at = rendered.head_end.unwrap_or(0);
@@ -137,7 +161,9 @@ pub(crate) fn page(
         ];
         for (needed, rule) in rules {
             if needed {
-                body.insert_str(at, &format!("<style>{rule}</style>"));
+                let rule_tag = format!("<style>{rule}</style>");
+                rules_length += rule_tag.len();
+                body.insert_str(at, &rule_tag);
                 styles.push(rule.to_owned());
             }
         }
@@ -145,11 +171,12 @@ pub(crate) fn page(
     if streams {
         styles.push(NO_SCRIPT_STYLE.to_owned());
     }
-    let mut html = String::with_capacity(body.len() + tags.len() + 15);
-    html.push_str("<!DOCTYPE html>");
+    const DOCTYPE: &str = "<!DOCTYPE html>";
+    let mut html = String::with_capacity(body.len() + tags.len() + DOCTYPE.len());
+    html.push_str(DOCTYPE);
     // A page that streams is cut at the `</body>` element, not at a text that
     // looks like its end tag. The other pages keep the bytes that they had.
-    let end = if streams {
+    let mut end = if streams {
         // The rules above move `</body>` when they are before it.
         let rules_at = rendered.head_end.unwrap_or(0);
         let at = rendered.body_end.map_or(body.len(), |at| {
@@ -168,11 +195,32 @@ pub(crate) fn page(
         insert(&mut html, &body, &tags);
         html.len()
     };
+    // The component styles go to the end of `<head>`, after the rules above.
+    // They are added last, so their text cannot look like the end of the body.
+    if !rendered.sheets.is_empty() {
+        let tags: String = rendered
+            .sheets
+            .iter()
+            .map(|sheet| {
+                styles.push(sheet.css().to_owned());
+                let (id, css) = (sheet.id(), sheet.css());
+                format!("<style data-weave-css=\"{id}\">{css}</style>")
+            })
+            .collect();
+        let at = DOCTYPE.len() + rendered.head_end.unwrap_or(0) + rules_length;
+        html.insert_str(at, &tags);
+        end = if streams {
+            end + tags.len()
+        } else {
+            html.len()
+        };
+    }
     let document = Document {
         end,
         html,
         scripts,
         styles,
+        sheets: rendered.sheets.iter().map(|sheet| sheet.id()).collect(),
         wasm,
     };
     (document, late_loader)
@@ -192,6 +240,7 @@ pub(crate) fn plain(document: &str, dev: Option<&str>, base_path: &str) -> Docum
         html,
         scripts: code.into_iter().collect(),
         styles: Vec::new(),
+        sheets: Vec::new(),
         wasm: false,
     }
 }

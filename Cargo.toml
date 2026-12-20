@@ -66,6 +66,8 @@ unicode-segmentation = "1.13"
 proc-macro2 = "1"
 quote = "1"
 rstml = "0.13"
+# Only for `styles!`: it reads the CSS files of components.
+cssparser = "0.38"
 syn = { version = "3", features = ["full"] }
 
 # Browser. The CLI runs the same wasm-bindgen version as the app links.

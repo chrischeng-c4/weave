@@ -80,16 +80,16 @@ pub use site::{Site, SiteError};
 pub use sitemap::{Sitemap, SitemapEntry, SitemapIndex};
 #[cfg(feature = "ssr")]
 pub use static_site::StaticSite;
-pub use weave_macros::{component, island, server, view};
+pub use weave_macros::{component, island, server, styles, view};
 pub use weave_reactive::{
     ReadSignal, Scope, WriteSignal, batch, effect, memo, on_cleanup, reset_shared_signals, scope,
     shared_signal, signal, untrack, with_shared_scope,
 };
 pub use weave_view::{
-    AttrValue, Condition, DomElement, Element, Event, For, ForChildren, ForEach, ForKey, ForProps,
-    ForView, Head, HeadProps, IntoAttr, IntoView, IslandEntry, Rendered, Show, ShowFallback,
-    ShowProps, ShowView, Suspense, SuspenseContent, SuspenseProps, SuspenseSlot, View, el, render,
-    show,
+    AttrValue, Class, ClassList, Condition, DomElement, Element, Event, For, ForChildren, ForEach,
+    ForKey, ForProps, ForView, Head, HeadProps, IntoAttr, IntoClass, IntoView, IslandEntry,
+    Rendered, Show, ShowFallback, ShowProps, ShowView, StyleSheet, Suspense, SuspenseContent,
+    SuspenseProps, SuspenseSlot, View, el, render, show,
 };
 #[cfg(target_arch = "wasm32")]
 pub use weave_view::{Mounted, mount_islands_with_handles, mount_owned};

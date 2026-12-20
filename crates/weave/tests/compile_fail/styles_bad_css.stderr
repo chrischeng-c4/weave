@@ -1,0 +1,5 @@
+error: styles_bad_css.css:2: `@import` does not work in a `<style>` of a component
+ --> tests/compile_fail/styles_bad_css.rs:1:23
+  |
+1 | weave::styles!(style, "styles_bad_css.css");
+  |                       ^^^^^^^^^^^^^^^^^^^^

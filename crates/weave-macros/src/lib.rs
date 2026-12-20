@@ -52,6 +52,18 @@ pub fn island(_args: TokenStream, input: TokenStream) -> TokenStream {
         .into()
 }
 
+/// Reads the CSS file of a component: `styles!(style, "card.css")`, with the
+/// path from the folder of the source file. It makes the module `style` with a
+/// `weave::Class` for each class of the file. A page that renders one of them
+/// gets the file. See ADR 0023.
+#[proc_macro]
+pub fn styles(input: TokenStream) -> TokenStream {
+    let source = proc_macro::Span::call_site().local_file();
+    styles::expand(input.into(), source)
+        .unwrap_or_else(syn::Error::into_compile_error)
+        .into()
+}
+
 /// Exposes an `async fn` as an HTTP POST server function (`/_weave/fn/<name>`
 /// by default, or `#[server(path = "...")]`).
 ///

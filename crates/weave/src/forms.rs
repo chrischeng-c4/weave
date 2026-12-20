@@ -17,10 +17,13 @@
 //! the answer brings the first island to the page, it also adds the loader
 //! script of the answer.
 
+use crate::document::adopt_css;
+
 /// Inline JavaScript that progressively enhances POST forms without a full page load.
 pub(crate) const SCRIPT: &str = concat!(
     "(()=>{",
     "if(window.__weaveForms)return;window.__weaveForms=1;",
+    adopt_css!(),
     "let busy=false;",
     "const D=document,L=location,",
     "loader=d=>[...d.querySelectorAll(\"script[type=module]\")]",
@@ -94,7 +97,12 @@ pub(crate) const SCRIPT: &str = concat!(
     "||doc.querySelector(\"[data-weave-loader]\")?.dataset.weaveLoader;",
     // Scripts do not run in a parsed document, so the parts are put into
     // their places here (ADR 0018). A part without a place finds itself.
+    // The head of the page stays, so the component styles of the answer are
+    // added before the content changes (ADR 0023).
+    "for(const s of doc.querySelectorAll(\"style[data-weave-css]\"))",
+    "css(s.dataset.weaveCss,s.textContent);",
     "for(const p of doc.querySelectorAll(\"weave-part\")){",
+    "for(const[i,t]of Object.entries(JSON.parse(p.dataset.weaveCss||\"{}\")))css(i,t);",
     "const s=doc.querySelector(`[data-weave-id=\"${p.dataset.weaveId}\"]`);",
     "s.removeAttribute(\"data-weave-id\");",
     "s.ariaBusy=null;",
@@ -214,7 +222,7 @@ mod tests {
     /// ADR 0011 gives the reason for the limit.
     #[test]
     fn the_script_stays_small() {
-        assert!(SCRIPT.len() <= 3584, "{} bytes", SCRIPT.len());
+        assert!(SCRIPT.len() <= 4096, "{} bytes", SCRIPT.len());
     }
 
     #[test]

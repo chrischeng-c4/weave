@@ -1,7 +1,7 @@
 //! The boundaries of a page: their first poll, and the body of a page that
 //! streams (ADR 0018).
 
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 use std::convert::Infallible;
 use std::future::{Future, poll_fn};
 use std::hash::{BuildHasher, RandomState};
@@ -121,6 +121,11 @@ pub(super) fn ids() -> impl FnMut() -> String + Send + 'static {
     }
 }
 
+/// The text for an attribute value between `"`.
+fn attribute(text: &str) -> String {
+    text.replace('&', "&amp;").replace('"', "&quot;")
+}
+
 type Running = Pin<Box<dyn Future<Output = Finished> + Send>>;
 
 struct Finished {
@@ -143,6 +148,8 @@ pub(super) struct Parts {
     bare: bool,
     /// The loader of the islands, when the first part of the page lacks it.
     loader: Option<String>,
+    /// The ids of the component styles that the answer has.
+    sent: HashSet<&'static str>,
     /// The inline texts that the policy of the page allows.
     allowed: HashSet<String>,
     /// Set when the policy of weave is on the response.
@@ -166,6 +173,7 @@ impl Parts {
             deadline: None,
             bare: false,
             loader,
+            sent: document.sheets.iter().copied().collect(),
             allowed: document
                 .scripts
                 .iter()
@@ -249,13 +257,22 @@ impl Parts {
             .loader
             .as_ref()
             .filter(|_| streamed.rendered.islands > 0)
-            .map(|code| {
-                let code = code.replace('&', "&amp;").replace('"', "&quot;");
-                format!(" data-weave-loader=\"{code}\"")
-            })
+            .map(|code| format!(" data-weave-loader=\"{}\"", attribute(code)))
+            .unwrap_or_default();
+        let new: BTreeMap<_, _> = streamed
+            .rendered
+            .sheets
+            .iter()
+            .filter(|sheet| self.sent.insert(sheet.id()))
+            .map(|sheet| (sheet.id(), sheet.css()))
+            .collect();
+        let styles = (!new.is_empty())
+            .then(|| serde_json::to_string(&new).ok())
+            .flatten()
+            .map(|json| format!(" data-weave-css=\"{}\"", attribute(&json)))
             .unwrap_or_default();
         format!(
-            "<weave-part hidden data-weave-id=\"{id}\"{loader}>{}</weave-part><script>{PART_SCRIPT}</script>",
+            "<weave-part hidden data-weave-id=\"{id}\"{loader}{styles}>{}</weave-part><script>{PART_SCRIPT}</script>",
             streamed.rendered.html
         )
     }
