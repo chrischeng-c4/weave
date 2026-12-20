@@ -172,6 +172,47 @@ The server reads these environment variables:
 | `WEAVE_STATIC_DIR` | not set | `weave build --static` sets it. `weave::serve` then writes the static files into this folder and returns, and does not listen. Do not set it for a server. |
 | `WEAVE_DEV_BUILD` | not set | `weave dev` sets it. Every page then gets the script that loads the page again after a build. Do not set it in production. |
 
+## Lists
+
+In an island, `<For>` keeps one item for each key. `children` gets a signal of the item:
+
+```rust
+use weave::{For, ForProps, ReadSignal};
+
+#[derive(Clone, PartialEq)]
+struct Task {
+    id: u32,
+    title: String,
+    status: String,
+}
+
+view! {
+    <ul>
+        <For
+            each=move || tasks.get()
+            key=|task: &Task| task.id
+            children=|task: ReadSignal<Task>| view! {
+                <li>
+                    <input value=move || task.with(|task| task.title.clone())/>
+                    <span>{move || task.with(|task| task.status.clone())}</span>
+                </li>
+            }
+        />
+    </ul>
+}
+```
+
+When `tasks` changes, an item with a new value shows it, and its nodes stay. The focus, the cursor and the typed text stay, also when the list is reordered around the focused item. An item that moves and does not have the focus can lose its scroll position.
+
+Up to v0.13.0, an item kept its first value, and an app had to build the whole list again to show a change, for example with a `show()` that switched between two copies of it. That loses the focus and the typed text. Remove it, and read the item through its signal.
+
+- Read the value inside a closure. `let title = task.get().title;` in the body of `children` keeps the first value.
+- Each binding of an item runs when any field changes, and writes to the DOM only when its result changes. For an expensive part, use `memo`.
+- An `<input>` that the user edited keeps the typed text: `value=` sets the attribute, not the property.
+- A test without a browser can make a `signal`, pass the read half to the item function, render it, and write to it.
+
+The rules are in [ADR 0024](docs/adr/0024-keyed-list-items.md).
+
 ## SEO
 
 Weave gives search engines and share cards what they read. The example is [`examples/guide`](examples/guide).
