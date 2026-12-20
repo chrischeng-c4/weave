@@ -518,3 +518,21 @@ async fn a_browser_without_abort_signal_timeout_works_the_same() {
         .await;
     clean(&page, &[]).await;
 }
+
+/// Chromium also sends `visibilitychange` when a page comes back from the
+/// cache. This test sends `pageshow` alone, for a browser that does not.
+#[tokio::test]
+#[ignore = "needs Chromium"]
+async fn pageshow_of_a_kept_page_alone_asks_again() {
+    let (_server, page, route) = start().await;
+    page.eval("window.__clock.sleep(120000)").await;
+    page.eval("dispatchEvent(new PageTransitionEvent('pageshow', { persisted: false }))")
+        .await;
+    page.expect("the timer stays", "window.__clock.timers() === 1")
+        .await;
+    page.ensure(route.asked() == 0, "a new page is not asked for")
+        .await;
+    page.eval("dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true }))")
+        .await;
+    asked(&page, &route, 1).await;
+}
