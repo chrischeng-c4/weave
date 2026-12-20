@@ -505,7 +505,7 @@ async fn an_icon_that_is_not_a_public_file_is_reported() {
     let web_app = || {
         paths
             .iter()
-            .fold(web_app(), |web_app, path| web_app.icon(path))
+            .fold(web_app(), |web_app, path| web_app.icon(*path))
     };
     let found = problems(&temp, app(&temp, web_app())).await;
     assert_eq!(found.len(), paths.len(), "{found:?}");

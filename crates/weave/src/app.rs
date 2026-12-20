@@ -26,6 +26,7 @@ use crate::server_fn::ServerFnRoute;
 use crate::session::Sessions;
 use crate::site::Site;
 use crate::static_site::StaticSite;
+use crate::web_app::{Checked, WebApp};
 use crate::{base_path, dev};
 
 type PageFuture = Pin<Box<dyn Future<Output = PageResult> + Send>>;
@@ -82,6 +83,7 @@ pub struct App {
     part_limit: usize,
     sessions: Option<Sessions>,
     static_site: StaticSite,
+    web_app: Option<WebApp>,
 }
 
 impl Default for App {
@@ -116,6 +118,7 @@ struct Shared {
     sessions: Option<Sessions>,
     /// Whether the files of `public_dir` are served. A static export copies them.
     public_files: bool,
+    web_app: Option<Arc<Checked>>,
 }
 
 fn folder(variable: &str, default: &str) -> PathBuf {
@@ -154,6 +157,7 @@ impl App {
             part_limit: PART_LIMIT,
             sessions: None,
             static_site: StaticSite::new(),
+            web_app: None,
         }
     }
 
@@ -385,10 +389,21 @@ impl App {
         self
     }
 
-    /// Puts the app on the home screen: see [`crate::WebApp`].
+    /// Gives the app a name, colors and icons for the home screen of a phone:
+    /// see [`WebApp`]. The server serves `/manifest.webmanifest`, unless the
+    /// folder of the static files has a file of that name, and each page gets
+    /// the elements of `<head>` that it does not have. A route of the app or of
+    /// [`App::merge`] with that path is an error: axum panics in
+    /// [`App::into_router`].
     #[must_use]
-    pub fn web_app(self, _web_app: crate::web_app::WebApp) -> Self {
+    pub fn web_app(mut self, web_app: WebApp) -> Self {
+        self.web_app = Some(web_app);
         self
+    }
+
+    /// Whether the folder of the static files has its own web manifest.
+    fn has_manifest_file(&self) -> bool {
+        self.public_dir.join(crate::web_app::MANIFEST).is_file()
     }
 
     /// Sets what [`App::export`] writes: see [`StaticSite`].

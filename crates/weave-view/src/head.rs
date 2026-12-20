@@ -155,6 +155,44 @@ fn key(view: &View) -> Option<String> {
     }
 }
 
+/// The kind of an element that a default of the server gives way to: see
+/// [`add_defaults`].
+#[cfg(not(target_arch = "wasm32"))]
+fn kind(view: &View) -> Option<&'static str> {
+    let View::Element(element) = view else {
+        return None;
+    };
+    match element.tag.as_ref() {
+        "meta" => attr(element, "name")?
+            .eq_ignore_ascii_case("theme-color")
+            .then_some("theme-color"),
+        "link" => attr(element, "rel")?
+            .split_ascii_whitespace()
+            .find_map(|rel| {
+                if rel.eq_ignore_ascii_case("manifest") {
+                    Some("manifest")
+                } else {
+                    (rel.eq_ignore_ascii_case("apple-touch-icon")
+                        || rel.eq_ignore_ascii_case("apple-touch-icon-precomposed"))
+                    .then_some("apple-touch-icon")
+                }
+            }),
+        _ => None,
+    }
+}
+
+/// Adds each default whose kind no item has. So an element of the app wins,
+/// also one element against two defaults.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn add_defaults(items: &mut Vec<View>, defaults: Vec<View>) {
+    let present: Vec<&str> = items.iter().filter_map(kind).collect();
+    items.extend(
+        defaults
+            .into_iter()
+            .filter(|default| kind(default).is_none_or(|kind| !present.contains(&kind))),
+    );
+}
+
 /// Keeps the last item for each key, at the place of the first one. So
 /// `<meta charset>` of the layout stays first, and the `<title>` of a page
 /// takes the place of the `<title>` of the layout.

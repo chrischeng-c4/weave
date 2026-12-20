@@ -107,7 +107,7 @@ pub fn render_with_head_bare_islands(view: View, head: Vec<View>) -> Rendered {
 }
 
 fn render_document(view: View, head: Vec<View>, bare_islands: bool) -> Rendered {
-    render_state(view, head, bare_islands, None, None).0
+    render_state(view, head, Vec::new(), bare_islands, None, None).0
 }
 
 /// A boundary whose content is not ready: the page has its fallback.
@@ -134,18 +134,21 @@ pub struct Streamed {
     pub messages: Vec<String>,
 }
 
-/// Like [`render_with_head`], and gives the boundaries that wait. `id` makes
-/// the ID of each one. With `bare`, islands and boundaries have no `style`
+/// Like [`render_with_head`], and gives the boundaries that wait. Each of
+/// `defaults` also goes into `<head>`, unless an element of its kind is there:
+/// the manifest link, `theme-color` and `apple-touch-icon`. `id` makes the ID
+/// of each boundary. With `bare`, islands and boundaries have no `style`
 /// attribute.
 #[cfg(not(target_arch = "wasm32"))]
 #[doc(hidden)]
 pub fn render_streamed(
     view: View,
     head: Vec<View>,
+    defaults: Vec<View>,
     bare: bool,
     id: &mut dyn FnMut() -> String,
 ) -> Streamed {
-    streamed(render_state(view, head, bare, Some(id), None))
+    streamed(render_state(view, head, defaults, bare, Some(id), None))
 }
 
 /// Like [`render_streamed`], for the content of one late part. When `content`
@@ -160,6 +163,7 @@ pub fn render_part(
 ) -> Streamed {
     streamed(render_state(
         content,
+        Vec::new(),
         Vec::new(),
         bare,
         Some(id),
@@ -213,6 +217,7 @@ struct Boundaries<'a> {
 fn render_state<'a>(
     view: View,
     head: Vec<View>,
+    defaults: Vec<View>,
     bare_islands: bool,
     id: Option<&'a mut dyn FnMut() -> String>,
     // `Some` when `view` is the content of a boundary, with its `error`.
@@ -224,6 +229,7 @@ fn render_state<'a>(
         let mut state = State {
             html_attrs: Some(head::html_attrs(&mut items)),
             head: Some(items),
+            defaults,
             in_island: false,
             bare_islands,
             prev_was_text: false,
@@ -269,6 +275,8 @@ struct State<'a> {
     html_attrs: Option<Vec<(Cow<'static, str>, AttrValue)>>,
     /// The items for the first `<head>` element. `None` after it.
     head: Option<Vec<View>>,
+    /// What the first `<head>` element gets when it has none of the kind.
+    defaults: Vec<View>,
     /// True while writing inside a `<weave-island>`.
     in_island: bool,
     /// True when `<weave-island>` gets no `style` attribute.
@@ -602,6 +610,8 @@ fn write_element(mut element: Element, state: &mut State<'_>) {
         head::flatten(std::mem::take(&mut element.children), &mut items);
         items.extend(more);
         element.children = head::unique(items);
+        #[cfg(not(target_arch = "wasm32"))]
+        head::add_defaults(&mut element.children, std::mem::take(&mut state.defaults));
     }
     let out = &mut state.rendered;
     let tag = element.tag;

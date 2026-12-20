@@ -270,7 +270,7 @@ fn etag(metadata: &Metadata) -> Option<HeaderValue> {
 
 /// Whether `if-none-match` of the request has `tag`, or is `*`. The
 /// comparison is weak: `W/` does not count.
-fn matches(headers: &HeaderMap, tag: Option<&HeaderValue>) -> bool {
+pub(crate) fn matches(headers: &HeaderMap, tag: Option<&HeaderValue>) -> bool {
     fn opaque(tag: &str) -> &str {
         let tag = tag.trim();
         tag.strip_prefix("W/").unwrap_or(tag)
