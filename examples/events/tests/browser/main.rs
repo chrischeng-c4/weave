@@ -8,6 +8,7 @@ mod dev;
 mod hub;
 #[path = "../common/pkg.rs"]
 mod pkg;
+mod styles;
 
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};

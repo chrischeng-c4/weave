@@ -12,6 +12,7 @@ mod head;
 mod into_view;
 mod island;
 mod render;
+mod style;
 mod suspense;
 mod view;
 
@@ -29,6 +30,7 @@ pub use island::{IslandEntry, island, island_from_json};
 #[doc(hidden)]
 pub use render::{Boundary, Streamed, in_island, render_part, render_streamed};
 pub use render::{Rendered, render, render_with_head, render_with_head_bare_islands};
+pub use style::{Class, ClassList, IntoClass, StyleSheet};
 #[cfg(not(target_arch = "wasm32"))]
 #[doc(hidden)]
 pub use suspense::{ContentFuture, PART_FAILED, SuspenseView, boundaries, content_of};

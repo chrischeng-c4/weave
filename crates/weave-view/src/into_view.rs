@@ -6,6 +6,7 @@ use std::fmt::Display;
 
 use weave_reactive::ReadSignal;
 
+use crate::style::{Class, ClassList};
 use crate::view::{AttrValue, Element, View};
 
 /// A value that can be a child in `view!`.
@@ -230,8 +231,13 @@ fn as_bool<T: 'static>(value: &T) -> bool {
 #[cfg(not(target_arch = "wasm32"))]
 fn reactive_attr<T: Display + 'static>(f: impl Fn() -> T + 'static) -> AttrValue {
     let value = f();
+    let any = &value as &dyn Any;
     if is_bool::<T>() {
         AttrValue::Flag(as_bool(&value))
+    } else if let Some(class) = any.downcast_ref::<Class>() {
+        class.into_attr()
+    } else if let Some(list) = any.downcast_ref::<ClassList>() {
+        list.clone().into_attr()
     } else {
         AttrValue::Text(Cow::Owned(value.to_string()))
     }
@@ -241,6 +247,20 @@ fn reactive_attr<T: Display + 'static>(f: impl Fn() -> T + 'static) -> AttrValue
 fn reactive_attr<T: Display + 'static>(f: impl Fn() -> T + 'static) -> AttrValue {
     if is_bool::<T>() {
         AttrValue::DynamicFlag(Box::new(move || as_bool(&f())))
+    } else if TypeId::of::<T>() == TypeId::of::<Class>()
+        || TypeId::of::<T>() == TypeId::of::<ClassList>()
+    {
+        // A class can appear only now: its file comes with it.
+        AttrValue::Dynamic(Box::new(move || {
+            let value = f();
+            let any = &value as &dyn Any;
+            if let Some(class) = any.downcast_ref::<Class>() {
+                class.load();
+            } else if let Some(list) = any.downcast_ref::<ClassList>() {
+                list.load();
+            }
+            value.to_string()
+        }))
     } else {
         AttrValue::Dynamic(Box::new(move || f().to_string()))
     }

@@ -13,10 +13,12 @@ serde_json = { workspace = true }
 weave-reactive = { workspace = true }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
+js-sys = { workspace = true }
 wasm-bindgen = { workspace = true }
 web-sys = { workspace = true, features = [
   "CharacterData",
   "Comment",
+  "CssStyleSheet",
   "Document",
   "Element",
   "Event",
@@ -26,6 +28,7 @@ web-sys = { workspace = true, features = [
   "HtmlTextAreaElement",
   "Node",
   "NodeList",
+  "StyleSheet",
   "Text",
   "Window",
 ] }

@@ -125,15 +125,18 @@ With one server, or when a short sign-out of some users is no problem, step 1 is
 
 ## Upgrading to the next release
 
-No code change is needed. An app keeps its plain names until it calls `asset`.
+No code change is needed in most apps. An app keeps its plain names until it calls `asset`, and has no component styles until it calls `styles!`.
 
 - **Your own items can have the same names.** If your app has a function with the name `asset` or a type with the name `Asset`, and also imports `weave::*`, your own item wins. Check that the code still uses the item you mean.
 - **A file with a hashed-looking name.** A real file such as `x.0123456789abcdef.css` in `public/` is sent as before.
 - **A proxy or a CDN** can keep the hashed names for a year. It must pass on `cache-control: no-cache` for the other hashes.
+- **Your own items can have the same names.** The same holds for `styles`, `Class`, `ClassList` and `StyleSheet`.
+- **The form script and the part script of `<Suspense>` changed, so their hashes changed.** Weave writes the hashes into the policy that it sets. A page that sets its own `content-security-policy` header must allow the new hashes in `script-src`. Do not copy a value from an older release.
 
 New:
 
 - **Content hashes for the files of `public/`.** `asset` and `PageRequest::asset` name a file by its content, and the server lets a browser keep it. See the [README](../../README.md#cached-static-files) and [ADR 0022](../adr/0022-hashed-static-files.md).
+- **Styles per component.** `weave::styles!` gives a component its own CSS file, and a page sends only the files that it uses. See the [README](../../README.md#component-styles) and [ADR 0023](../adr/0023-component-styles.md).
 
 ## Upgrading to v0.12.0
 

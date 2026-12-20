@@ -1,0 +1,5 @@
+error[E0425]: cannot find value `card_title` in module `style`
+ --> tests/compile_fail/styles_missing_class.rs:4:20
+  |
+4 |     let _ = style::card_title;
+  |                    ^^^^^^^^^^ not found in `style`

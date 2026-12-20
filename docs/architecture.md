@@ -8,9 +8,9 @@ Weave renders pages on the server. Only islands run in the browser.
 | Crate | Responsibility |
 |---|---|
 | `weave` | The crate an app depends on. It re-exports the other crates and holds the server: `App` (including `base_path`, `base_path_nested`, `server_fn`, `enhance_forms`), `PageRequest`, `PageResult`, `ServerFnError`, `ServerFnRoute`, `serve`, `event_source` for islands ([ADR 0019](adr/0019-server-sent-events.md)), the SEO types `Site`, `Metadata`, `Sitemap`, `SitemapIndex` and `Robots`, the function `escape_json_ld`, `Security` and `Csp`, `Cookie`, and `Sessions` and `SigningKey` for signed cookies ([ADR 0020](adr/0020-sessions-and-signed-cookies.md)). |
-| `weave-view` | The `View` tree (including `Show`, `For` and `Suspense`), HTML escaping and `render`. For `wasm32` it performs true hydration on server-rendered DOM nodes and mounts islands. |
+| `weave-view` | The `View` tree (including `Show`, `For` and `Suspense`), HTML escaping, `render`, and the values of component styles (`Class`, `StyleSheet`). For `wasm32` it performs true hydration on server-rendered DOM nodes and mounts islands. |
 | `weave-reactive` | Signals, memos, effects, panic-safe nested `batch`, scopes and cross-island `shared_signal`. It has no dependency and runs on one thread; `ReadSignal` and `WriteSignal` are `!Send + !Sync`. |
-| `weave-macros` | The macros `view!`, `#[component]`, `#[island]` and `#[server]`. |
+| `weave-macros` | The macros `view!`, `#[component]`, `#[island]`, `#[server]` and `styles!`. `styles!` reads a CSS file with `cssparser` and gives each class a name with a suffix ([ADR 0023](adr/0023-component-styles.md)). |
 | `weave-build` | The library for an app's `build.rs`. It reads `src/routes`, `src/islands`, `src/server` and `#[server]` items and writes `weave_app.rs`. |
 | `weave-firebase` | Firebase for an app: the script for Google Analytics and App Check, the check of App Check tokens and of Firebase Auth ID tokens ([ADR 0015](adr/0015-firebase-auth.md)) on axum routes, and the token for islands. An app adds it by itself. |
 | `weave-surface` | Dual-track Material Design 3 (M3 Expressive) bridge to Surface across all 40 component families. Default `html` feature bridges `surface-material-html` (`WeaveHost`, `to_view`, 40-family builders, Density `0..-3`, Motion attributes, `base_path`-aware `<SurfaceStyles>`/`<SurfaceScripts>`/`theme_style`, and `ssr` `assets_router()` under `/_surface/`) with zero Canvas/Taffy/wgpu dependencies. Optional `desktop` feature (`weave_surface::desktop`) bridges `surface-material` + `weave-desktop` + `weave-reactive` with `DesktopTheme` and stateful UX controllers (`MenuState`, `ContextMenuState`, `SegmentedControl`, `BannerView`, `TooltipState`, `SnackbarQueue`, `SearchState`). See [ADR 0013](adr/0013-weave-surface-bridge.md) and [ADR 0014](adr/0014-weave-surface-dual-track-md3.md). |
@@ -94,7 +94,7 @@ my-app/
   public/style.css                                                               → /style.css
 ```
 
-The examples are `examples/hello` (the smallest app), `examples/guide` (layouts in folders, a catch-all route, static files, the special pages and a component), `examples/todos` (progressive forms and `#[server]` functions), `examples/firebase` (`weave-firebase`), `examples/events` (only the browser tests of `event_source`), and `examples/surface-showcase` (`weave-surface` `html`/`ssr` track with `/feedback` zero-JS acceptance page, `/console`, all 40 MD3 families, live Density `0..-3` and M3 Expressive/Standard motion switchers, and Chromium E2E UX tests). The integration tests of `weave` send requests to `hello`, `guide`, and `todos`.
+The examples are `examples/hello` (the smallest app), `examples/guide` (layouts in folders, a catch-all route, static files, the special pages and a component), `examples/todos` (progressive forms and `#[server]` functions), `examples/firebase` (`weave-firebase`), `examples/events` (only the browser tests of `event_source` and of component styles), and `examples/surface-showcase` (`weave-surface` `html`/`ssr` track with `/feedback` zero-JS acceptance page, `/console`, all 40 MD3 families, live Density `0..-3` and M3 Expressive/Standard motion switchers, and Chromium E2E UX tests). The integration tests of `weave` send requests to `hello`, `guide`, and `todos`.
 
 ## Build time
 
@@ -129,6 +129,7 @@ The examples are `examples/hello` (the smallest app), `examples/guide` (layouts 
 6. At an island node the renderer opens a scope, runs the island function, writes
    `<weave-island data-name="…" data-props="…">` around its HTML, and disposes the scope. The wrapper has `style="display:contents"`, unless the policy has strict style attributes. Then it has no `style` attribute, and the server adds the rule `weave-island{display:contents}` in a `<style>` to a page that has an island or can get one from an enhanced form.
 7. If the page has an island, the server adds one `<script type="module">` before `</body>`. When `App::enhance_forms(true)` (the default) and the page contains a standard `<form method="post">` without `data-weave-reload`, the server adds a small inline form-enhancement script and hashes it in the CSP ([ADR 0011](adr/0011-server-functions-and-progressive-forms.md)). A page with no island and no enhanceable form has no script. `App::enhance_forms(false)` leaves out the form script.
+   The renderer also collects the component styles of the classes that it writes (`Rendered::sheets`). The server writes one `<style data-weave-css="<id>">` for each at the end of `<head>` ([ADR 0023](adr/0023-component-styles.md)).
 8. With a content security policy, the server adds the header with the hash of each inline script and `<style>` of the document. `Rendered` gives the text of the ones that the view wrote.
 9. When `App::base_path` or `App::base_path_nested` is set, the server prefixes emitted `/_weave/` asset URLs, dev event URLs, `PageResult::Redirect` targets, `Site` URLs, and injects `<meta name="weave-base-path">` so `#[server]` calls from islands target `{base_path}/_weave/fn/<name>` ([ADR 0010](adr/0010-base-path.md), [ADR 0011](adr/0011-server-functions-and-progressive-forms.md)). With `base_path_nested`, the server also nests the router under the prefix.
 
@@ -226,7 +227,7 @@ Islands that an app mounts with `mount_islands_with_handles` belong to the app. 
 
 ## Parts of a streamed page
 
-The script of a part moves the nodes of `<weave-part>` into the `<weave-suspense>` with the same ID and fires the two swap events, so the islands follow as after a form swap. `mount_islands` does not mount an island inside a `<weave-part>`. The form script does the same move in the parsed answer before the swap.
+The script of a part moves the nodes of `<weave-part>` into the `<weave-suspense>` with the same ID and fires the two swap events, so the islands follow as after a form swap. `mount_islands` does not mount an island inside a `<weave-part>`. The form script does the same move in the parsed answer before the swap. A part carries the component styles that the answer does not have yet in `data-weave-css`; both scripts add them to `document.adoptedStyleSheets` before they move the nodes, and `window.__weaveCss` holds their ids ([ADR 0023](adr/0023-component-styles.md)).
 
 ## Static export
 

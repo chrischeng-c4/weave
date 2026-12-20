@@ -1,0 +1,2 @@
+.late { color: rgb(7, 8, 9) }
+.quote::after { content: "\"<&>'" }

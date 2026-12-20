@@ -9,6 +9,8 @@ use crate::head;
 #[cfg(not(target_arch = "wasm32"))]
 use crate::into_view::IntoView;
 #[cfg(not(target_arch = "wasm32"))]
+use crate::style::{self, StyleSheet};
+#[cfg(not(target_arch = "wasm32"))]
 use crate::suspense::{FAILED, content_of};
 use crate::view::{AttrValue, Element, View};
 
@@ -69,6 +71,12 @@ pub struct Rendered {
     /// The byte position of the `</body>` of the last `<body>` element in
     /// [`Rendered::html`], when there is one.
     pub body_end: Option<usize>,
+    /// The files of the component styles of the classes in [`Rendered::html`],
+    /// each one time, ordered by [`StyleSheet::id`]. The HTML has no `<style>`
+    /// of them: a server of weave adds them. The browser has no such field: there
+    /// a class brings its file itself.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub sheets: Vec<&'static StyleSheet>,
 }
 
 /// Renders a view to HTML.
@@ -214,12 +222,23 @@ fn render_state<'a>(
                 styles: Vec::new(),
                 head_end: None,
                 body_end: None,
+                #[cfg(not(target_arch = "wasm32"))]
+                sheets: Vec::new(),
             },
         };
+        // A class outside a renderer can leave a file behind.
+        #[cfg(not(target_arch = "wasm32"))]
+        style::take_used(&mut Vec::new());
         match part {
             #[cfg(not(target_arch = "wasm32"))]
             Some(error) => write_content(view, error, &mut state, Text::Escaped),
             _ => write(view, &mut state, Text::Escaped),
+        }
+        // Only the server collects files. The sort would add to the browser package.
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            state.rendered.sheets.sort_by_key(|sheet| sheet.id());
+            state.rendered.sheets.dedup_by_key(|sheet| sheet.id());
         }
         (state.rendered, state.boundaries)
     })
@@ -474,6 +493,7 @@ struct Mark {
     islands: usize,
     scripts: usize,
     styles: usize,
+    sheets: usize,
     head_end: Option<usize>,
     body_end: Option<usize>,
     wrappers: usize,
@@ -494,6 +514,7 @@ impl State<'_> {
             islands: self.rendered.islands,
             scripts: self.rendered.scripts.len(),
             styles: self.rendered.styles.len(),
+            sheets: self.rendered.sheets.len(),
             head_end: self.rendered.head_end,
             body_end: self.rendered.body_end,
             wrappers: self.boundaries.wrappers,
@@ -513,6 +534,7 @@ impl State<'_> {
         self.rendered.islands = mark.islands;
         self.rendered.scripts.truncate(mark.scripts);
         self.rendered.styles.truncate(mark.styles);
+        self.rendered.sheets.truncate(mark.sheets);
         self.rendered.head_end = mark.head_end;
         self.rendered.body_end = mark.body_end;
         self.boundaries.wrappers = mark.wrappers;
@@ -581,7 +603,12 @@ fn write_element(mut element: Element, state: &mut State<'_>) {
             AttrValue::Flag(false) => continue,
             AttrValue::Flag(true) => None,
             AttrValue::Text(text) => Some(text.into_owned()),
-            AttrValue::Dynamic(text) => Some(text()),
+            AttrValue::Dynamic(text) => {
+                let text = text();
+                #[cfg(not(target_arch = "wasm32"))]
+                style::take_used(&mut out.sheets);
+                Some(text)
+            }
             AttrValue::DynamicFlag(flag) => {
                 if !flag() {
                     continue;

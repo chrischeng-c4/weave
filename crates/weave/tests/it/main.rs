@@ -14,6 +14,7 @@ mod sessions;
 mod static_export;
 mod streaming;
 mod strict_style;
+mod styles;
 mod unchanged;
 mod upload;
 
@@ -842,7 +843,16 @@ async fn nested_layout_wraps_inside_the_root_layout() {
     let (_, body) = get_from(guide(), "/").await;
     assert!(body.contains("<nav id=\"site-nav\">"), "{body}");
     assert!(!body.contains("<div class=\"docs\">"), "{body}");
-    assert!(body.contains("<section class=\"card\">"), "{body}");
+    // The card brings its own styles (ADR 0023). No other page gets them.
+    let class = body.split("<section class=\"").nth(1).expect("a card");
+    let class = &class[..class.find('"').expect("the end of the class")];
+    assert!(class.starts_with("card-"), "{body}");
+    assert!(
+        body.contains(&format!(".{class} {{ border: 1px solid #ccc;")),
+        "{body}"
+    );
+    let (_, docs) = get_from(guide(), "/docs").await;
+    assert!(!docs.contains("data-weave-css"), "{docs}");
     assert!(!body.contains("<script"), "{body}");
 }
 
@@ -1004,7 +1014,7 @@ async fn public_file_is_served_and_guarded() {
     assert_eq!(status, StatusCode::OK);
     let content_type = headers[CONTENT_TYPE].to_str().expect("the header is text");
     assert!(content_type.starts_with("text/css"), "{content_type}");
-    assert!(body.contains(".card"), "{body}");
+    assert!(body.contains(".docs"), "{body}");
     let (status, body) = get_from(guide(), "/%2E%2E/Cargo.toml").await;
     assert_eq!(status, StatusCode::NOT_FOUND);
     assert!(!body.contains("[package]"), "{body}");
@@ -1015,7 +1025,7 @@ async fn the_public_file_fallback_accepts_head_but_not_post() {
     let path = "/style.css";
     let (status, headers, body) = send(guide(), path).await;
     assert_eq!(status, StatusCode::OK);
-    assert!(body.contains(".card"));
+    assert!(body.contains(".docs"));
 
     let request = Request::head(path).body(Body::empty()).unwrap();
     let response = guide().into_router().oneshot(request).await.unwrap();

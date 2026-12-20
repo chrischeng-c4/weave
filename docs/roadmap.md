@@ -89,7 +89,7 @@ Done when:
 Scope:
 
 - Streaming SSR with suspense: slow data does not block the rest of the page. Done in v0.9.0, not in v0.5: see [ADR 0018](adr/0018-streaming-suspense.md).
-- A CSS pipeline: styles per component, and a page sends only the styles it uses.
+- A CSS pipeline: styles per component, and a page sends only the styles it uses. Done after v0.12.0: see [ADR 0023](adr/0023-component-styles.md). Not done: a preprocessor, Tailwind and minifying.
 
 Done when:
 
@@ -197,7 +197,7 @@ The list is in the [README](../README.md). This table gives the version of each 
 | Nested layouts | Done in v0.2 |
 | Catch-all routes | Done in v0.2 |
 | Static generation (SSG, ISR) | SSG done in v0.12.0 (planned for v0.6). ISR is after 1.0. |
-| A CSS pipeline | v0.5 |
+| A CSS pipeline | Styles per component: in the next release ([ADR 0023](adr/0023-component-styles.md)). A preprocessor and minifying: not planned |
 | Static files of the app | Done in v0.2. Hashed names and caching: in the next release ([ADR 0022](adr/0022-hashed-static-files.md)) |
 | State that islands share | Done in v0.4 |
 | Form actions | Done in v0.3 (with progressive enhancement) |
