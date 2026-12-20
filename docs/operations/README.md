@@ -123,15 +123,24 @@ With one server, or when a short sign-out of some users is no problem, step 1 is
 
 **When the key leaked,** use `Sessions::new(new)` at once, without `also_accept`. All users are signed out.
 
-## Upgrading to the next release
+## Upgrading to v0.14.0
 
 `<For>` changed. An app that uses it does not compile until you make this change.
 
 - **`children` gets a `ReadSignal<T>`, not a `T`.** `children=|row: Row|` becomes `children=|row: ReadSignal<Row>|`, and `Row` needs `PartialEq`. Read a field inside a closure: `{move || row.with(|row| row.title.clone())}`. For a list of strings, `<li>{item}</li>` still works.
 - **A read in the body of `children` is not reactive.** `let title = row.get().title;` keeps the first value. Put the read in a closure.
-- **Effects wait while a `with` or an `update` runs.** A write inside `signal.with(…)` or inside the closure of `update` no longer runs effects at once: they run when the closure ends. Memos still update at once inside `with`.
+- **Effects wait while a `with` or an `update` runs.** A write inside `signal.with(…)` or inside the closure of `update` no longer runs effects at once: they run when the closure ends. Memos still update at once inside `with`. A direct write of the signal that the `with` reads still panics.
 - **The signal of an item ends with the item.** Do not read it after an `await` or in a timer; copy what you need before.
 - **An item now shows its new value.** Before, a new value under the same key was dropped. If your app built the whole list again to show it, you can use `<For>` alone. See [lists](../../README.md#lists).
+
+Known limits:
+
+- **Firefox, Safari and Windows were not tested.** The browser checks used Chromium only.
+- **Input methods were only simulated in Chrome,** with its DevTools protocol. No real input method was used.
+- **An item that moves without the focus can lose its scroll position and the text that the user selected in it.** An `<iframe>` in such an item loads again. The focused item never moves. See [ADR 0024](../adr/0024-keyed-list-items.md).
+- **A write to the list from a cleanup of a removed item, or from the first run of the effect of a new item, is ignored.** A running effect is not queued again.
+
+Surface is unchanged: v0.1.139 from `https://github.com/chrischeng-c4/surface`, revision `905d876d4531fa86897ed37e33eb602aadc3a5f5`, as in v0.13.0.
 
 ## Upgrading to v0.13.0
 
