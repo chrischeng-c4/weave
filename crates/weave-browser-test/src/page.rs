@@ -267,6 +267,23 @@ impl Page {
             .await;
     }
 
+    /// Writes the text of an open composition of an input method, for example
+    /// of a Chinese one, at the cursor of the focused field.
+    pub async fn compose(&self, text: &str) {
+        let end = text.encode_utf16().count();
+        self.command(
+            "Input.imeSetComposition",
+            json!({ "text": text, "selectionStart": end, "selectionEnd": end }),
+        )
+        .await;
+    }
+
+    /// Inserts text into the focused field. It ends an open composition.
+    pub async fn insert_text(&self, text: &str) {
+        self.command("Input.insertText", json!({ "text": text }))
+            .await;
+    }
+
     /// Chooses files in a file input, as the file dialog does. The paths are
     /// absolute. It works also after [`Page::disable_javascript`].
     pub async fn set_files(&self, selector: &str, paths: &[std::path::PathBuf]) {

@@ -45,7 +45,11 @@ fn button(
     }
 }
 
-fn row(item: ReadSignal<Task>, tasks: ReadSignal<Vec<Task>>, ran: &Ran) -> View {
+fn row(
+    item: ReadSignal<Task>,
+    (tasks, set_tasks): (ReadSignal<Vec<Task>>, WriteSignal<Vec<Task>>),
+    ran: &Ran,
+) -> View {
     let id = item.with(|task| task.id);
     let (probe, gone, hit) = (Rc::clone(ran), Rc::clone(ran), Rc::clone(ran));
     on_cleanup(move || gone.borrow_mut().push(format!("gone:{id}")));
@@ -61,6 +65,16 @@ fn row(item: ReadSignal<Task>, tasks: ReadSignal<Vec<Task>>, ran: &Ran) -> View 
             </span>
             <button class="hit" type="button" on:click=move |_| hit.borrow_mut().push(format!("hit:{id}"))>
                 "Hit"
+            </button>
+            // It writes the list while it still reads its own item.
+            <button class="finish" type="button" on:click=move |_| item.with(|task| {
+                set_tasks.update(|tasks| {
+                    for other in tasks.iter_mut().filter(|other| other.id == task.id) {
+                        other.status = format!("finished {}", task.title);
+                    }
+                });
+            })>
+                "Finish"
             </button>
             <div class="notes" style="height: 40px; overflow: auto">
                 <p style="height: 200px">"Notes"</p>
@@ -151,6 +165,7 @@ pub fn Tasks() -> View {
             {button("twins", set_tasks, |tasks| {
                 *tasks = vec![task(1), Task { title: "twin".to_owned(), ..task(1) }];
             })}
+            {button("thousand", set_tasks, |tasks| *tasks = (1..=1000).map(task).collect())}
             {button("twin-done", set_tasks, |tasks| tasks[1].status = "done".to_owned())}
             <button id="visible" type="button" on:click=move |_| set_visible.update(|on| *on = !*on)>
                 "visible"
@@ -170,7 +185,7 @@ pub fn Tasks() -> View {
                 <For
                     each=move || tasks.get()
                     key=|task: &Task| task.id
-                    children=move |item: ReadSignal<Task>| row(item, tasks, &ran)
+                    children=move |item: ReadSignal<Task>| row(item, (tasks, set_tasks), &ran)
                 />
             </ul>
             // A `<For>` at the root of a `<Show>`, and a `<Show>` at the root of an item.

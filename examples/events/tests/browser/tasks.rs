@@ -7,6 +7,7 @@ use axum::http::StatusCode;
 use axum::middleware::{self, Next};
 use axum::routing::get;
 use events::islands::grow::{Grow, GrowProps};
+use events::islands::printed::{Printed, PrintedProps};
 use events::islands::tasks::{Tasks, TasksProps};
 use tokio::sync::Semaphore;
 use weave::{Csp, Security, view};
@@ -21,7 +22,9 @@ async fn serve() -> (TestServer, Page, Arc<Semaphore>) {
     let router = events::app()
         .package_dir(pkg_dir())
         .security(Security::new().csp(Csp::new()))
-        .route("/tasks", |_| async { document(view! { <Tasks/> <Grow/> }) })
+        .route("/tasks", |_| async {
+            document(view! { <Tasks/> <Grow/> <Printed/> })
+        })
         .into_router()
         .route("/favicon.ico", get(|| async { StatusCode::NO_CONTENT }))
         .layer(middleware::from_fn(move |request: Request, next: Next| {
@@ -377,6 +380,129 @@ async fn a_write_to_the_list_while_it_is_built_is_shown() {
         "both items",
         "[...document.querySelectorAll('#grow li')].map(e => e.textContent).join()",
         "1,2",
+    )
+    .await;
+    clean(&page, &[]).await;
+}
+
+#[tokio::test]
+#[ignore = "needs Chromium"]
+async fn a_handler_writes_the_list_while_it_reads_its_item() {
+    let (_server, page) = open().await;
+    page.eval(&format!("{}.querySelector('.finish').click()", row(2)))
+        .await;
+    is(
+        &page,
+        "the new status",
+        STATUS,
+        "todo,finished task 2,todo,todo,todo",
+    )
+    .await;
+    clean(&page, &[]).await;
+}
+
+#[tokio::test]
+#[ignore = "needs Chromium"]
+async fn a_composition_of_an_input_method_goes_on_while_the_list_changes() {
+    let (_server, page) = open().await;
+    let input = "#tasks > li[data-id=\"5\"] input";
+    page.type_into(input, "ab").await;
+    page.eval(
+        "window.__input = document.activeElement; window.__events = []; \
+         for (const name of ['compositionstart', 'compositionend', 'blur']) \
+             window.__input.addEventListener(name, () => window.__events.push(name))",
+    )
+    .await;
+    page.compose("ㄋ").await;
+    page.compose("你").await;
+    for change in ["all", "front", "reverse", "rename-1", "mixed"] {
+        click(&page, change).await;
+    }
+    is(&page, "the changed list", ORDER, "59124").await;
+    page.expect(
+        "the composition is open",
+        "document.activeElement === window.__input && window.__input.value === 'ab你' \
+         && window.__events.join() === 'compositionstart'",
+    )
+    .await;
+    page.compose("你好").await;
+    page.insert_text("你好").await;
+    page.expect(
+        "it ends with the committed text",
+        "window.__input.value === 'ab你好' \
+         && window.__events.join() === 'compositionstart,compositionend'",
+    )
+    .await;
+    clean(&page, &[]).await;
+}
+
+#[tokio::test]
+#[ignore = "needs Chromium"]
+async fn one_item_of_a_long_list_changes() {
+    let (_server, page) = open().await;
+    click(&page, "thousand").await;
+    page.wait_for(
+        "the long list",
+        "document.querySelectorAll('#tasks > li').length === 1000",
+    )
+    .await;
+    // The update is done when the click returns.
+    let time = page
+        .eval(
+            "(() => { const button = document.getElementById('status-2'); \
+               const start = performance.now(); button.click(); \
+               return performance.now() - start; })()",
+        )
+        .await;
+    println!("one changed item of 1,000, debug build: {time} ms");
+    page.expect(
+        "the new status",
+        &format!("{}.querySelector('.total').textContent === 'done'", row(2)),
+    )
+    .await;
+    clean(&page, &[]).await;
+}
+
+#[tokio::test]
+#[ignore = "needs Chromium"]
+async fn a_list_that_the_browser_renders_as_html_keeps_no_signal() {
+    let (_server, page) = open().await;
+    click(&page, "print").await;
+    page.expect(
+        "the HTML of the list",
+        "document.getElementById('printed').textContent.includes('<b>5</b>')",
+    )
+    .await;
+    click(&page, "stale").await;
+    page.expect(
+        "the signal of the item has ended",
+        "document.getElementById('stale-seen').textContent === ''",
+    )
+    .await;
+}
+
+#[tokio::test]
+#[ignore = "needs Chromium"]
+async fn a_list_builds_no_item_more_after_its_hydration_failed() {
+    let (_server, page, gate) = serve().await;
+    // The island does not match after its list, which hydrated already.
+    page.eval("document.getElementById('grow-end').replaceWith(document.createElement('div'))")
+        .await;
+    gate.add_permits(1);
+    hydrated(&page).await;
+    is(
+        &page,
+        "the list that was built again",
+        "[...document.querySelectorAll('#grow li')].map(e => e.textContent).join()",
+        "1,2",
+    )
+    .await;
+    // One item of the failed hydration, then the two of the new build.
+    is(
+        &page,
+        "the builds",
+        "document.documentElement.dataset.built",
+        "1;1;2;",
     )
     .await;
     clean(&page, &[]).await;

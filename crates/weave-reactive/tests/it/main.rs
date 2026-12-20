@@ -1,5 +1,6 @@
 //! Integration tests of the signal runtime.
 
+mod borrow;
 mod lifecycle;
 
 use std::cell::Cell;
