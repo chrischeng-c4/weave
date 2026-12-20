@@ -356,6 +356,17 @@ async fn a_response_that_sets_the_session_is_not_kept() {
 }
 
 #[tokio::test]
+async fn a_cookie_with_a_longer_name_is_not_the_session() {
+    async fn other(_request: PageRequest) -> PageResult {
+        PageResult::from(view! { <p>"other"</p> }).cookie(Cookie::new("__Host-session2", "1"))
+    }
+    let app = app().route("/other", other);
+    let answer = ask(app, Method::GET, "/other", "", "").await;
+    assert!(answer.cookie().starts_with("__Host-session2=1"));
+    assert_eq!(answer.cache(), None);
+}
+
+#[tokio::test]
 async fn a_page_with_its_own_cache_control_keeps_it() {
     let cookie = signed_in().await;
     assert_eq!(
