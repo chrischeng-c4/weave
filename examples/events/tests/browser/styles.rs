@@ -193,12 +193,7 @@ async fn an_island_brings_the_files_of_classes_that_appear_later() {
     let (_server, page) = open(app.into_router(), "/styles").await;
     page.wait_for("the first style", &colour("state", 2, 2, 2))
         .await;
-    // The island is hydrated when a click works.
-    page.wait_for(
-        "the island",
-        "performance.getEntriesByType('resource').some(e => e.name.endsWith('.wasm'))",
-    )
-    .await;
+    crate::island_ready(&page, "toggle").await;
     // The package records the id of a `<style>` of the page.
     page.wait_for(
         "the id of the style of the page",
@@ -207,13 +202,7 @@ async fn an_island_brings_the_files_of_classes_that_appear_later() {
     .await;
     page.expect("nothing adopted at the start", &sheets(0))
         .await;
-    for _ in 0..50 {
-        page.click("#toggle").await;
-        if page.eval(&colour("state", 3, 3, 3)).await == true {
-            break;
-        }
-        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
-    }
+    page.click("#toggle").await;
     page.wait_for("the later style", &colour("state", 3, 3, 3))
         .await;
     page.wait_for("the style of the new element", &colour("shown", 4, 4, 4))
@@ -230,21 +219,12 @@ async fn hydration_of_a_styled_island_changes_no_node() {
         document(view! { <script>{WATCH}</script><Styled/> })
     });
     let (_server, page) = open(app.into_router(), "/styles").await;
-    page.wait_for(
-        "the island",
-        "performance.getEntriesByType('resource').some(e => e.name.endsWith('.wasm'))",
-    )
-    .await;
+    crate::island_ready(&page, "toggle").await;
+    page.expect("no node was removed by hydration", "window.removed === 0")
+        .await;
     // The click shows that the island runs.
-    for _ in 0..50 {
-        page.eval("window.before = window.removed").await;
-        page.click("#toggle").await;
-        if page.eval("!!document.getElementById('shown')").await == true {
-            break;
-        }
-        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
-    }
-    page.expect("no node was removed by hydration", "window.before === 0")
+    page.click("#toggle").await;
+    page.wait_for("the new element", "document.getElementById('shown')")
         .await;
     clean(&page, &["favicon"]).await;
 }
@@ -295,14 +275,9 @@ async fn an_island_runs_also_without_constructable_sheets() {
         document(view! { {without_sheets(true)}<Styled/> })
     });
     let (_server, page) = open(app.into_router(), "/styles").await;
-    for _ in 0..50 {
-        page.click("#toggle").await;
-        if page.eval("!!document.getElementById('shown')").await == true {
-            break;
-        }
-        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
-    }
-    page.expect("the new element", "!!document.getElementById('shown')")
+    crate::island_ready(&page, "toggle").await;
+    page.click("#toggle").await;
+    page.wait_for("the new element", "document.getElementById('shown')")
         .await;
     page.expect(
         "no id of a later file",

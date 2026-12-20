@@ -87,6 +87,19 @@ async fn state(page: &Page, state: &str) {
     .await;
 }
 
+/// Waits until the island that holds `#id` has its listeners. A click before
+/// that is lost.
+async fn island_ready(page: &Page, id: &str) {
+    page.wait_for(
+        "the island is ready",
+        &format!(
+            "document.getElementById({})?.dataset.hydrated === 'true'",
+            text(id)
+        ),
+    )
+    .await;
+}
+
 /// Waits for exactly these lines in the log.
 async fn log(page: &Page, lines: &str) {
     page.wait_for(
@@ -560,6 +573,8 @@ async fn a_source_that_never_opened_closes_with_its_part() {
     );
     let (_server, page) = open(app("/slow", routes).into_router(), "/lab").await;
     state(&page, "Connecting").await;
+    // The server writes `Connecting` too.
+    island_ready(&page, "lab").await;
     page.click("#toggle").await;
     tokio::time::timeout(std::time::Duration::from_secs(10), seen.recv())
         .await
