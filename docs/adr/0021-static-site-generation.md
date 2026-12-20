@@ -48,27 +48,27 @@ weave build --release --static --out dist
 
 13. `/` is `index.html`, and `/about` is `about/index.html`: this works on every file server. `StaticSite::html_files()` writes `about.html` for a host that serves it as `/about`.
 14. `404.html` is the 404 page, in the layout of the app. Its `request.path()` is `/404.html`: the file does not know the address that a visitor asked for. A 404 page that fails is a problem.
-16. `sitemap.xml` and `robots.txt` come from `App::site`. **The sitemap of an export lists only what the export writes.** `Sitemap::static_pages` leaves out the excluded pages. A URL of `Sitemap::entries` that is not written is left out, with a warning.
-17. The files of `public/` have the rules of the server: no hidden files and no name with `\`. A symbolic link is followed. A link to a folder above it, which would repeat the files without an end, is a problem. The browser package is `_weave/<hash>/`, only the folder that the manifest names. A page that loads a package without a manifest is a problem. An empty `.nojekyll` is there because GitHub Pages otherwise leaves out `_weave`.
-18. With `base_path` or `base_path_nested` the URLs in the files have the prefix, and the files are at the root of the output folder.
-19. **A path is checked before it becomes a file name.** Refused: no `/` at the start, `.` and `..`, an empty part (so also a `/` at the end), a part that starts with `.`, `/` or `\`, a control character, `?` and `#`, also when they are percent-encoded. Also refused: a `%` without two hex digits, bytes that are not UTF-8 and a file name longer than 255 bytes. The file name is the decoded text.
+15. `sitemap.xml` and `robots.txt` come from `App::site`. **The sitemap of an export lists only what the export writes.** `Sitemap::static_pages` leaves out the excluded pages. A URL of `Sitemap::entries` that is not written is left out, with a warning.
+16. The files of `public/` have the rules of the server: no hidden files and no name with `\`. A symbolic link is followed. A link to a folder above it, which would repeat the files without an end, is a problem. The browser package is `_weave/<hash>/`, only the folder that the manifest names. A page that loads a package without a manifest is a problem. An empty `.nojekyll` is there because GitHub Pages otherwise leaves out `_weave`.
+17. With `base_path` or `base_path_nested` the URLs in the files have the prefix, and the files are at the root of the output folder.
+18. **A path is checked before it becomes a file name.** Refused: no `/` at the start, `.` and `..`, an empty part (so also a `/` at the end), a part that starts with `.`, `/` or `\`, a control character, `?` and `#`, also when they are percent-encoded. Also refused: a `%` without two hex digits, bytes that are not UTF-8 and a file name longer than 255 bytes. The file name is the decoded text.
 
 ### The output folder
 
-20. `App::export` writes only into a folder that is empty or does not exist. It writes `.nojekyll` last. When writing fails, it removes only what it wrote.
-21. The CLI gives it a staging folder beside the output folder and replaces the output with a rename when all is done. A failed build or export leaves the old output as it was.
-22. **The mark lists what weave wrote.** `.weave-static` is JSON: `{"version":1,"files":[…]}`, the paths of the files, sorted. The same files give the same mark. The CLI only compares names with it. It never deletes a path because the mark names it.
-23. **The CLI replaces an existing folder** when it is empty, or when it has a mark and holds nothing else than the listed files. A changed or missing file is no reason to refuse. It refuses, and names what it found: a file that is not listed, a folder that holds no listed file (for example `.git`), and a symbolic link. A `.DS_Store` file of macOS does not count. It also refuses a mark that it cannot read or that is larger than 16 MiB, a file and a symbolic link at the output, `public/` or a folder inside it, and the project root or a folder that holds it. The check runs before the build and again before the rename.
-24. **A build that is stopped between the two renames** leaves the old output in its staging folder. The next build puts it back first. It removes a staging folder with an old output only when the output folder has a readable mark, so it never removes the only copy.
-25. **When the binary does not start the export,** because `main` does not call `weave::serve`, the CLI stops its own child process after 60 seconds and says what to do. `WEAVE_STATIC_START_SECS` sets another limit, for a `main` that needs longer before `weave::serve`.
-26. **When the binary does not end after the export,** the CLI stops its child process 30 seconds after the last file, and the build fails. The old output stays. `WEAVE_STATIC_END_SECS` sets another limit. The export itself has no limit besides `App::timeout`.
+19. `App::export` writes only into a folder that is empty or does not exist. It writes `.nojekyll` last. When writing fails, it removes only what it wrote.
+20. The CLI gives it a staging folder beside the output folder and replaces the output with a rename when all is done. A failed build or export leaves the old output as it was.
+21. **The mark lists what weave wrote.** `.weave-static` is JSON: `{"version":1,"files":[…]}`, the paths of the files, sorted. The same files give the same mark. The CLI only compares names with it. It never deletes a path because the mark names it.
+22. **The CLI replaces an existing folder** when it is empty, or when it has a mark and holds nothing else than the listed files. A changed or missing file is no reason to refuse. It refuses, and names what it found: a file that is not listed, a folder that holds no listed file (for example `.git`), and a symbolic link. A `.DS_Store` file of macOS does not count. It also refuses a mark that it cannot read or that is larger than 16 MiB, a file and a symbolic link at the output, `public/` or a folder inside it, and the project root or a folder that holds it. The check runs before the build and again before the rename.
+23. **A build that is stopped between the two renames** leaves the old output in its staging folder. The next build puts it back first. It removes a staging folder with an old output only when the output folder has a readable mark, so it never removes the only copy.
+24. **When the binary does not start the export,** because `main` does not call `weave::serve`, the CLI stops its own child process after 60 seconds and says what to do. `WEAVE_STATIC_START_SECS` sets another limit, for a `main` that needs longer before `weave::serve`.
+25. **When the binary does not end after the export,** the CLI stops its child process 30 seconds after the last file, and the build fails. The old output stays. `WEAVE_STATIC_END_SECS` sets another limit. The export itself has no limit besides `App::timeout`.
 
 ## Consequences
 
 - A page is made once, at the build: without cookies, a query, a session or a signed-in user. Do not export a page that shows data of one user.
 - `main` runs during the build, so the variables that it needs must be set there.
 - Server functions, actions, event streams, sessions and middleware need a server. Middleware runs at the build.
-- A tool that removes files from `target/` but keeps its folders, such as a cache action of CI, also removes the mark of the default output. The next build refuses that folder (decision 23). Give `--out` a folder outside `target/` there.
+- A tool that removes files from `target/` but keeps its folders, such as a cache action of CI, also removes the mark of the default output. The next build refuses that folder (decision 22). Give `--out` a folder outside `target/` there.
 - `request.path()` and the other inputs of a page are those of a plain GET.
 
 ## Not in this work
