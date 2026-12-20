@@ -8,7 +8,9 @@ use crate::escape;
 use crate::head;
 #[cfg(not(target_arch = "wasm32"))]
 use crate::into_view::IntoView;
-use crate::style::{self, StyleSheet};
+#[cfg(not(target_arch = "wasm32"))]
+use crate::style;
+use crate::style::StyleSheet;
 #[cfg(not(target_arch = "wasm32"))]
 use crate::suspense::{FAILED, content_of};
 use crate::view::{AttrValue, Element, View};
