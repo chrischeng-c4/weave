@@ -200,6 +200,7 @@ fn switch_show(state: &Rc<RefCell<ShowState>>, next_cond: bool) {
         let prev_cond = st.active;
         st.active = Some(next_cond);
 
+        let document = st.document.clone();
         let to_dispose = match prev_cond {
             Some(true) => match &mut st.then_branch {
                 ShowBranchState::Factory { mounted, .. } => mounted.take(),
@@ -207,7 +208,7 @@ fn switch_show(state: &Rc<RefCell<ShowState>>, next_cond: bool) {
                     if let Some(branch) = mounted.as_ref()
                         && let Some(inner) = branch.borrow().as_ref()
                     {
-                        inner.detach_nodes();
+                        inner.hide(&document);
                     }
                     None
                 }
@@ -218,7 +219,7 @@ fn switch_show(state: &Rc<RefCell<ShowState>>, next_cond: bool) {
                     if let Some(branch) = mounted.as_ref()
                         && let Some(inner) = branch.borrow().as_ref()
                     {
-                        inner.detach_nodes();
+                        inner.hide(&document);
                     }
                     None
                 }
@@ -267,8 +268,8 @@ fn switch_show(state: &Rc<RefCell<ShowState>>, next_cond: bool) {
     match action {
         NextShowAction::ReattachStatic(branch) => {
             if let Some(inner) = branch.borrow().as_ref() {
-                for node in &inner.nodes {
-                    let _ = parent.insert_before(node, Some(&end_marker));
+                for node in inner.live_nodes() {
+                    let _ = parent.insert_before(&node, Some(&end_marker));
                 }
             }
         }
@@ -317,6 +318,7 @@ fn switch_show(state: &Rc<RefCell<ShowState>>, next_cond: bool) {
                 nodes,
             ))));
             let mut st = state.borrow_mut();
+            let state_document = st.document.clone();
             let active_matches = st.active == Some(next_cond);
             let target = if next_cond {
                 &mut st.then_branch
@@ -325,7 +327,7 @@ fn switch_show(state: &Rc<RefCell<ShowState>>, next_cond: bool) {
             };
             if let ShowBranchState::Static { mounted, .. } = target {
                 if !active_matches && let Some(inner) = branch_rc.borrow().as_ref() {
-                    inner.detach_nodes();
+                    inner.hide(&state_document);
                 }
                 *mounted = Some(branch_rc);
             }

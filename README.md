@@ -123,7 +123,7 @@ Rules of `view!`:
 - A `bool` attribute is present or absent: `disabled=true` writes `disabled`, `disabled=false` writes nothing. A signal or a closure of `bool` does the same and follows the signal, on the server and in the browser: `disabled=busy`, `hidden=move || !open.get()`.
 - The attributes `aria-*`, `data-*`, `contenteditable`, `draggable` and `spellcheck` take the text instead: a `bool` gives `"true"` or `"false"`, also for a signal. A bare `<div data-x>` is `data-x="true"`.
 - `<svg>` and `<math>` in an island get their own namespace, and `<foreignObject>` goes back to HTML. `Event::target_value` reads `<input>`, `<textarea>` and `<select>`. The server keeps a line break at the start of the text of `<textarea>` and `<pre>`.
-- Reactive control flow and shared island state: `<Show when=... fallback=...>` toggles branches reactively, `<For each=... key=... children=.../>` reconciles keyed lists in place, and `shared_signal(key, init)` shares reactive state across islands on the same page. Islands perform true hydration in place on the server-rendered DOM nodes.
+- Reactive control flow and shared island state: `<Show when=... fallback=...>` toggles branches reactively, `<For each=... key=... children=.../>` keeps one item for each key and gives `children` a signal of it (see [lists](#lists)), and `shared_signal(key, init)` shares reactive state across islands on the same page. Islands perform true hydration in place on the server-rendered DOM nodes.
 
 Rules of the routes:
 

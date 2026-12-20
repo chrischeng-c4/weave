@@ -1,5 +1,33 @@
 //! Which items of a list stay where they are when the list is reordered.
 
+/// `old` holds the old position of each kept item, in the new order. Gives
+/// `true` for the items of the largest set that is in order already: they stay,
+/// and the others move around them. The item at `pinned` is always in the set,
+/// because a node that moves loses the focus.
+pub(crate) fn stay(old: &[usize], pinned: Option<usize>) -> Vec<bool> {
+    // The end of the best run of each length, and the item before each one.
+    let mut ends: Vec<usize> = Vec::new();
+    let mut before: Vec<Option<usize>> = vec![None; old.len()];
+    // With a pinned item, only items on the right side of it can stay with it.
+    let fits = |i: usize| pinned.is_none_or(|pin| i == pin || (i < pin) == (old[i] < old[pin]));
+    for i in (0..old.len()).filter(|&i| fits(i)) {
+        let length = ends.partition_point(|&end| old[end] < old[i]);
+        before[i] = length.checked_sub(1).map(|shorter| ends[shorter]);
+        if length == ends.len() {
+            ends.push(i);
+        } else {
+            ends[length] = i;
+        }
+    }
+    let mut kept = vec![false; old.len()];
+    let mut next = ends.last().copied();
+    while let Some(i) = next {
+        kept[i] = true;
+        next = before[i];
+    }
+    kept
+}
+
 #[cfg(test)]
 mod tests {
     use super::stay;

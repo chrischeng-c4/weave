@@ -370,7 +370,7 @@ fn write(view: View, state: &mut State<'_>, text: Text) {
             #[cfg(target_arch = "wasm32")]
             let items: Vec<(String, View)> = (list.each)()
                 .into_iter()
-                .map(|item| (item.key, (item.render)()))
+                .map(|item| (item.key, (list.mount)(item.value).0))
                 .collect();
             for (key, item_view) in items {
                 if state.allow_markers {

@@ -31,11 +31,17 @@ This ADR replaces the list part of decision 5 of [ADR 0012](0012-true-hydration-
 
 This breaks apps that use `<For>`, with a compile error. A second component beside `<For>` was not chosen: the one with the short name would keep the trap.
 
+### `view!` and the type of the argument
+
+The parser of `view!` takes the first `>` outside a group for the end of a tag, so `children=|task: ReadSignal<Task>|` did not parse. `view!` now puts parentheses around a generic type of a parameter of a closure that is the value of an attribute, before it parses. Other attribute values with a `>` still need braces or parentheses, as before.
+
 ### The order of one update
 
 1. The items that left the list are disposed: their effects stop, their cleanups run, their nodes leave.
 2. The kept items get their new values. The effects that read them run after the whole list is done.
 3. Nodes move, and new items are built at their places.
+
+A write of an item to the list while the items are first built is applied after all of them are there.
 
 The effect of `<For>` is created before the items, so it runs before the effects of the items when one write reaches both. A removed item then runs no effect again. A `memo` of a removed item can still run one more time, because memos run before effects.
 

@@ -1,13 +1,13 @@
 //! The `view!` macro: rstml nodes to builder calls.
 
-use proc_macro2::{Delimiter, Group, Span, TokenStream};
+use proc_macro2::{Delimiter, Group, Span, TokenStream, TokenTree};
 use quote::{ToTokens, format_ident, quote, quote_spanned};
 use rstml::node::{KeyedAttribute, Node, NodeAttribute, NodeBlock, NodeElement, NodeName};
 use syn::spanned::Spanned;
 use syn::{Error, Expr, ExprPath, Result, Stmt};
 
 pub(crate) fn expand(tokens: TokenStream) -> Result<TokenStream> {
-    let nodes = rstml::parse2(tokens)?;
+    let nodes = rstml::parse2(group_closure_types(tokens))?;
     let mut views = children(&nodes)?;
     let view = match views.len() {
         0 => return Ok(quote!(::weave::View::Empty)),
@@ -27,6 +27,68 @@ pub(crate) fn expand(tokens: TokenStream) -> Result<TokenStream> {
         let view = #view;
         view
     }))
+}
+
+/// Puts parentheses around a generic type of a parameter of a closure that is
+/// the value of an attribute, as in `children=|row: ReadSignal<Row>|`. rstml
+/// takes the first `>` outside a group for the end of the tag.
+fn group_closure_types(tokens: TokenStream) -> TokenStream {
+    let mut tokens = tokens.into_iter().peekable();
+    let mut out: Vec<TokenTree> = Vec::new();
+    let is =
+        |token: &TokenTree, ch: char| matches!(token, TokenTree::Punct(p) if p.as_char() == ch);
+    while let Some(token) = tokens.next() {
+        let value_follows = is(&token, '=');
+        out.push(token);
+        if !value_follows {
+            continue;
+        }
+        if let Some(keyword) =
+            tokens.next_if(|t| matches!(t, TokenTree::Ident(word) if word == "move"))
+        {
+            out.push(keyword);
+        }
+        let Some(bar) = tokens.next_if(|t| is(t, '|')) else {
+            continue;
+        };
+        out.push(bar);
+        // The parameters, up to the `|` that closes them.
+        while let Some(token) = tokens.next() {
+            let end = is(&token, '|');
+            // A `:` of a type, not one of a `::`.
+            let typed = matches!(&token, TokenTree::Punct(p)
+                if p.as_char() == ':' && p.spacing() == proc_macro2::Spacing::Alone)
+                && !out.last().is_some_and(|last| is(last, ':'));
+            out.push(token);
+            if end {
+                break;
+            }
+            if !typed {
+                continue;
+            }
+            let mut ty: Vec<TokenTree> = Vec::new();
+            let mut depth = 0_u32;
+            let mut arrow = false;
+            while let Some(next) = tokens.next_if(|t| depth > 0 || !(is(t, ',') || is(t, '|'))) {
+                if is(&next, '<') {
+                    depth += 1;
+                } else if is(&next, '>') && !arrow {
+                    depth = depth.saturating_sub(1);
+                }
+                arrow = is(&next, '-');
+                ty.push(next);
+            }
+            if ty.iter().any(|t| is(t, '<')) {
+                let span = ty[0].span();
+                let mut group = Group::new(Delimiter::Parenthesis, ty.into_iter().collect());
+                group.set_span(span);
+                out.push(group.into());
+            } else {
+                out.append(&mut ty);
+            }
+        }
+    }
+    out.into_iter().collect()
 }
 
 /// The errors as an expression. `view!` stands where an expression is
@@ -224,7 +286,28 @@ fn component(element: &NodeElement<rstml::Infallible>, path: &ExprPath) -> Resul
 mod tests {
     use quote::quote;
 
-    use super::{error, expand};
+    use super::{error, expand, group_closure_types};
+
+    #[test]
+    fn a_generic_type_of_a_closure_of_an_attribute_gets_parentheses() {
+        let grouped = |tokens| group_closure_types(tokens).to_string();
+        assert_eq!(
+            grouped(quote!(<For children=move |row: ReadSignal<Vec<u8>>, n: u8| view(row, n)/>)),
+            quote!(<For children=move |row: (ReadSignal<Vec<u8>>), n: u8| view(row, n)/>)
+                .to_string()
+        );
+        assert_eq!(
+            grouped(quote!(<a b=|f: Box<dyn Fn() -> u8>| f()>"x"</a>)),
+            quote!(<a b=|f: (Box<dyn Fn() -> u8>)| f()>"x"</a>).to_string()
+        );
+        // Paths, references and values that are no closure stay as they are.
+        for tokens in [
+            quote!(<a b=|e: weave::Event| e c=|item: &Item| item.id d={x < y}>"z"</a>),
+            quote!(<a b=a || c d=move || e.get()/>),
+        ] {
+            assert_eq!(grouped(tokens.clone()), tokens.to_string());
+        }
+    }
 
     #[test]
     fn expands_empty_fragments_comments_events_components_and_errors() {

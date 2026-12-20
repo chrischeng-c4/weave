@@ -4,7 +4,8 @@ use super::keyed::build_for_before;
 use super::show::build_show_before;
 use super::{DeferredHook, Listeners, MATHML_NS, Mount, Ns, SVG_NS, collect_nodes_between};
 use crate::event::Event;
-use crate::view::{AttrValue, Element, View};
+use crate::view::{AttrValue, Element, FlagFn, TextFn, View};
+use std::borrow::Cow;
 use wasm_bindgen::{JsCast, closure::Closure};
 use web_sys::{Document, Node};
 
@@ -41,7 +42,7 @@ pub(super) fn build_before(
         View::Dynamic(text) => {
             let node = mount.document.create_text_node("");
             let _ = parent.insert_before(&node, before);
-            weave_reactive::effect(move || node.set_data(&text()));
+            bind_text(node, text);
         }
         View::Element(element) => build_element_before(element, parent, before, mount, ns),
         View::Fragment(children) => {
@@ -83,22 +84,8 @@ fn build_element_before(
             AttrValue::Text(text) => {
                 let _ = node.set_attribute(&name, &text);
             }
-            AttrValue::DynamicFlag(flag) => {
-                let node = node.clone();
-                weave_reactive::effect(move || {
-                    if flag() {
-                        let _ = node.set_attribute(&name, "");
-                    } else {
-                        let _ = node.remove_attribute(&name);
-                    }
-                });
-            }
-            AttrValue::Dynamic(text) => {
-                let node = node.clone();
-                weave_reactive::effect(move || {
-                    let _ = node.set_attribute(&name, &text());
-                });
-            }
+            AttrValue::DynamicFlag(flag) => bind_flag(node.clone(), name, flag),
+            AttrValue::Dynamic(text) => bind_attr(node.clone(), name, text),
         }
     }
     attach_listeners(&node, element.listeners, &mut mount.listeners);
@@ -124,4 +111,37 @@ pub(super) fn attach_listeners(
         let _ = node.add_event_listener_with_callback(&name, callback.as_ref().unchecked_ref());
         out.push((node.clone().unchecked_into(), name.into_owned(), callback));
     }
+}
+
+// A binding writes only a new result: it runs when anything that it reads
+// changes, such as another field of the item of a list.
+
+pub(super) fn bind_text(node: web_sys::Text, text: TextFn) {
+    weave_reactive::effect(move || {
+        let next = text();
+        if node.data() != next {
+            node.set_data(&next);
+        }
+    });
+}
+
+pub(super) fn bind_attr(element: web_sys::Element, name: Cow<'static, str>, text: TextFn) {
+    weave_reactive::effect(move || {
+        let next = text();
+        if element.get_attribute(&name).as_deref() != Some(next.as_str()) {
+            let _ = element.set_attribute(&name, &next);
+        }
+    });
+}
+
+pub(super) fn bind_flag(element: web_sys::Element, name: Cow<'static, str>, flag: FlagFn) {
+    weave_reactive::effect(move || {
+        if !flag() {
+            if element.has_attribute(&name) {
+                let _ = element.remove_attribute(&name);
+            }
+        } else if !element.has_attribute(&name) {
+            let _ = element.set_attribute(&name, "");
+        }
+    });
 }

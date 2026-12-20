@@ -1,8 +1,12 @@
 //! Reactive control flow: conditional rendering ([`Show`]) and keyed lists ([`For`]).
 
+#[cfg(target_arch = "wasm32")]
+use std::any::Any;
 use std::fmt::Display;
 
 use weave_reactive::ReadSignal;
+#[cfg(any(test, target_arch = "wasm32"))]
+use weave_reactive::WriteSignal;
 
 use crate::into_view::IntoView;
 use crate::view::{Element, View};
@@ -313,13 +317,16 @@ where
 }
 
 /// Per-item view builder for [`For`].
+///
+/// It gets a signal of the item. A new value under the same key is written to
+/// that signal, and the item is not built again.
 pub struct ForChildren<T> {
-    render: Box<dyn Fn(T) -> View>,
+    render: Box<dyn Fn(ReadSignal<T>) -> View>,
 }
 
 impl<T, V, F> From<F> for ForChildren<T>
 where
-    F: Fn(T) -> V + 'static,
+    F: Fn(ReadSignal<T>) -> V + 'static,
     V: IntoView,
 {
     fn from(f: F) -> Self {
@@ -329,11 +336,29 @@ where
     }
 }
 
-/// One keyed item produced by [`ForView`] in the browser.
+/// One keyed item produced by [`ForView`] in the browser. The value is of the
+/// item type of the list, which only the functions of the [`ForView`] know.
 #[cfg(target_arch = "wasm32")]
 pub(crate) struct ForItem {
     pub(crate) key: String,
-    pub(crate) render: Box<dyn FnOnce() -> View>,
+    pub(crate) value: Box<dyn Any>,
+}
+
+/// Gives a new value to an item that was built.
+#[cfg(target_arch = "wasm32")]
+pub(crate) type ItemUpdate = Box<dyn Fn(Box<dyn Any>)>;
+
+/// Builds an item from its first value. Call it inside the scope of the item.
+#[cfg(target_arch = "wasm32")]
+pub(crate) type ItemMount = Box<dyn Fn(Box<dyn Any>) -> (View, ItemUpdate)>;
+
+/// Writes `next` to the signal of an item, only when it is a new value.
+#[cfg(any(test, target_arch = "wasm32"))]
+fn set_if_changed<T: PartialEq + 'static>(read: ReadSignal<T>, write: WriteSignal<T>, next: T) {
+    // `eq` is code of the app: it must not subscribe the effect of the list.
+    if weave_reactive::untrack(|| read.with_untracked(|current| *current != next)) {
+        write.set(next);
+    }
 }
 
 /// The payload of [`View::For`].
@@ -346,6 +371,7 @@ pub struct ForView {
 #[cfg(target_arch = "wasm32")]
 pub struct ForView {
     pub(crate) each: Box<dyn Fn() -> Vec<ForItem>>,
+    pub(crate) mount: ItemMount,
 }
 
 /// The arguments of [`For`].
@@ -356,7 +382,7 @@ pub struct ForProps<T> {
     pub each: ForEach<T>,
     /// Closure returning a stable `Display` key for each item.
     pub key: ForKey<T>,
-    /// Closure rendering one item into a [`View`].
+    /// Closure rendering the signal of one item into a [`View`].
     pub children: ForChildren<T>,
 }
 
@@ -365,8 +391,12 @@ pub struct ForProps<T> {
 /// Emits `<!--weave:f--><!--weave:k:<key>-->...<!--/weave:k--><!--/weave:f-->`
 /// markers on the server so the browser hydrates items in place and reconciles
 /// additions, removals and reorders by key without rebuilding unchanged nodes.
+///
+/// `children` gets a signal of the item: an item that stays in the list shows
+/// its new value in the same nodes, and the focused item does not move
+/// (ADR 0024).
 #[allow(non_snake_case)]
-pub fn For<T: 'static>(props: ForProps<T>) -> View {
+pub fn For<T: PartialEq + 'static>(props: ForProps<T>) -> View {
     #[cfg(not(target_arch = "wasm32"))]
     {
         let items = props
@@ -375,7 +405,13 @@ pub fn For<T: 'static>(props: ForProps<T>) -> View {
             .into_iter()
             .map(|item| {
                 let key = (props.key.key)(&item);
-                let view = (props.children.render)(item);
+                // A page has no scope on the server, so each item has its own.
+                // The view is `Send`, so it cannot hold the signal.
+                let (view, scope) = weave_reactive::scope(|| {
+                    let (read, _) = weave_reactive::signal(item);
+                    (props.children.render)(read)
+                });
+                scope.dispose();
                 (key, view)
             })
             .collect();
@@ -385,20 +421,25 @@ pub fn For<T: 'static>(props: ForProps<T>) -> View {
     {
         let each = props.each.each;
         let key_fn = props.key.key;
-        let render_fn = std::rc::Rc::new(props.children.render);
+        let render = props.children.render;
         View::For(ForView {
             each: Box::new(move || {
                 each()
                     .into_iter()
-                    .map(|item| {
-                        let key = key_fn(&item);
-                        let render_fn = std::rc::Rc::clone(&render_fn);
-                        ForItem {
-                            key,
-                            render: Box::new(move || render_fn(item)),
-                        }
+                    .map(|item| ForItem {
+                        key: key_fn(&item),
+                        value: Box::new(item),
                     })
                     .collect()
+            }),
+            mount: Box::new(move |value| {
+                let value = *value.downcast::<T>().expect("a list keeps its item type");
+                let (read, write) = weave_reactive::signal(value);
+                let update: ItemUpdate = Box::new(move |next: Box<dyn Any>| {
+                    let next = *next.downcast::<T>().expect("a list keeps its item type");
+                    set_if_changed(read, write, next);
+                });
+                (render(read), update)
             }),
         })
     }

@@ -1,7 +1,9 @@
 //! Interactive console island demonstrating True Hydration, `<Show>`, `<For>`,
 //! cross-island `shared_signal`, Surface `WeaveHandler` events, and `#[server]` RPC.
 
-use weave::{For, ForProps, Show, ShowProps, View, island, shared_signal, signal, view};
+use weave::{
+    For, ForProps, ReadSignal, Show, ShowProps, View, island, shared_signal, signal, view,
+};
 use weave_surface::{
     ButtonAction, ButtonAppearance, ButtonOptions, ButtonSize, MaterialSymbol, button, on_event,
 };
@@ -135,7 +137,7 @@ pub fn ConsoleControls(initial_notes: Vec<String>) -> View {
                             .collect::<Vec<_>>()
                     }
                     key=|item: &String| item.clone()
-                    children=|item: String| view! { <li class="island-note-item">{item}</li> }
+                    children=|item: ReadSignal<String>| view! { <li class="island-note-item">{item}</li> }
                 />
             </ul>
         </div>

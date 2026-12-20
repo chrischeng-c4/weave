@@ -2,11 +2,11 @@
 //! keyed `<For>`, and cross-island `shared_signal`.
 
 use weave::{
-    DomElement, For, ForProps, Show, ShowProps, View, island, on_cleanup, shared_signal, show,
-    signal, view,
+    DomElement, For, ForProps, ReadSignal, Show, ShowProps, View, island, on_cleanup,
+    shared_signal, show, signal, view,
 };
 
-#[derive(Clone)]
+#[derive(Clone, PartialEq)]
 struct Row {
     id: u32,
     label: &'static str,
@@ -110,9 +110,11 @@ pub fn HydrateLab() -> View {
                     <For
                         each=move || items.get()
                         key=|row: &Row| row.id
-                        children=move |row: Row| {
+                        children=move |row: ReadSignal<Row>| {
                             on_cleanup(move || set_for_cleanups.update(|n| *n += 1));
-                            view! { <li data-id=row.id.to_string()>{row.label}</li> }
+                            // The key is the `id`, so it never changes.
+                            let id = row.with(|row| row.id);
+                            view! { <li data-id=id.to_string()>{move || row.with(|row| row.label)}</li> }
                         }
                     />
                 </ul>
