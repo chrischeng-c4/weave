@@ -1,6 +1,6 @@
 //! Walk server-rendered nodes and match them against the view tree.
 
-use super::build::attach_listeners;
+use super::build::{attach_listeners, bind_attr, bind_flag, bind_text};
 use super::keyed::hydrate_for;
 use super::show::hydrate_show;
 use super::{
@@ -209,12 +209,7 @@ fn hydrate_view(
                 cursor.insert_before_current(&created);
                 created
             };
-            weave_reactive::effect(move || {
-                let next = text();
-                if text_node.data() != next {
-                    text_node.set_data(&next);
-                }
-            });
+            bind_text(text_node, text);
             Ok(())
         }
         View::Element(element) => {
@@ -269,27 +264,8 @@ fn hydrate_element(
     for (name, value) in element.attrs {
         match value {
             AttrValue::Flag(_) | AttrValue::Text(_) => {}
-            AttrValue::DynamicFlag(flag) => {
-                let el = dom_el.clone();
-                weave_reactive::effect(move || {
-                    if flag() {
-                        if !el.has_attribute(&name) {
-                            let _ = el.set_attribute(&name, "");
-                        }
-                    } else if el.has_attribute(&name) {
-                        let _ = el.remove_attribute(&name);
-                    }
-                });
-            }
-            AttrValue::Dynamic(text) => {
-                let el = dom_el.clone();
-                weave_reactive::effect(move || {
-                    let next = text();
-                    if el.get_attribute(&name).as_deref() != Some(next.as_str()) {
-                        let _ = el.set_attribute(&name, &next);
-                    }
-                });
-            }
+            AttrValue::DynamicFlag(flag) => bind_flag(dom_el.clone(), name, flag),
+            AttrValue::Dynamic(text) => bind_attr(dom_el.clone(), name, text),
         }
     }
 

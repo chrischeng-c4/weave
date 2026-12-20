@@ -123,6 +123,16 @@ With one server, or when a short sign-out of some users is no problem, step 1 is
 
 **When the key leaked,** use `Sessions::new(new)` at once, without `also_accept`. All users are signed out.
 
+## Upgrading to the next release
+
+`<For>` changed. An app that uses it does not compile until you make this change.
+
+- **`children` gets a `ReadSignal<T>`, not a `T`.** `children=|row: Row|` becomes `children=|row: ReadSignal<Row>|`, and `Row` needs `PartialEq`. Read a field inside a closure: `{move || row.with(|row| row.title.clone())}`. For a list of strings, `<li>{item}</li>` still works.
+- **A read in the body of `children` is not reactive.** `let title = row.get().title;` keeps the first value. Put the read in a closure.
+- **Effects wait while a `with` or an `update` runs.** A write inside `signal.with(…)` or inside the closure of `update` no longer runs effects at once: they run when the closure ends. Memos still update at once inside `with`.
+- **The signal of an item ends with the item.** Do not read it after an `await` or in a timer; copy what you need before.
+- **An item now shows its new value.** Before, a new value under the same key was dropped. If your app built the whole list again to show it, you can use `<For>` alone. See [lists](../../README.md#lists).
+
 ## Upgrading to v0.13.0
 
 No code change is needed in most apps. An app keeps its plain names until it calls `asset`, and has no component styles until it calls `styles!`. Check these points first: they can need a change in your code or in your deployment.

@@ -1,6 +1,6 @@
 //! A keyed list with one source for each item.
 
-use weave::{For, ForProps, View, event_source, island, signal, view};
+use weave::{For, ForProps, ReadSignal, View, event_source, island, signal, view};
 
 #[island]
 pub fn Rows(url: String) -> View {
@@ -13,7 +13,9 @@ pub fn Rows(url: String) -> View {
             <For
                 each=move || rows.get()
                 key=|row: &u32| *row
-                children=move |row: u32| {
+                children=move |row: ReadSignal<u32>| {
+                    // The value is the key, so it never changes.
+                    let row = row.get_untracked();
                     let (last, set_last) = signal(String::new());
                     event_source(&format!("{url}?row={row}"))
                         .on("message", move |event| set_last.set(event.data().to_owned()));

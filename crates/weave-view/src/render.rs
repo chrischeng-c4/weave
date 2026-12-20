@@ -178,6 +178,23 @@ fn streamed((rendered, boundaries): (Rendered, Boundaries<'_>)) -> Streamed {
     }
 }
 
+/// Writes the marker before the item of a list with `key`.
+fn open_item(key: &str, state: &mut State<'_>) {
+    if state.allow_markers {
+        state.rendered.html.push_str("<!--weave:k:");
+        escape::comment_key(key, &mut state.rendered.html);
+        state.rendered.html.push_str("-->");
+    }
+    state.prev_was_text = false;
+}
+
+/// Writes the marker after the item of a list.
+fn close_item(state: &mut State<'_>) {
+    if state.allow_markers {
+        state.rendered.html.push_str("<!--/weave:k-->");
+    }
+}
+
 /// What the renderer holds for the boundaries.
 #[derive(Default)]
 struct Boundaries<'a> {
@@ -366,23 +383,21 @@ fn write(view: View, state: &mut State<'_>, text: Text) {
                 state.rendered.html.push_str("<!--weave:f-->");
             }
             #[cfg(not(target_arch = "wasm32"))]
-            let items = list.items;
-            #[cfg(target_arch = "wasm32")]
-            let items: Vec<(String, View)> = (list.each)()
-                .into_iter()
-                .map(|item| (item.key, (item.render)()))
-                .collect();
-            for (key, item_view) in items {
-                if state.allow_markers {
-                    state.rendered.html.push_str("<!--weave:k:");
-                    escape::comment_key(&key, &mut state.rendered.html);
-                    state.rendered.html.push_str("-->");
-                }
-                state.prev_was_text = false;
+            for (key, item_view) in list.items {
+                open_item(&key, state);
                 write(item_view, state, text);
-                if state.allow_markers {
-                    state.rendered.html.push_str("<!--/weave:k-->");
-                }
+                close_item(state);
+            }
+            // In the browser the items are built here, and their signals
+            // live while they are written.
+            #[cfg(target_arch = "wasm32")]
+            for item in (list.each)() {
+                open_item(&item.key, state);
+                crate::control::in_item_scope(
+                    || (list.mount)(item.value).0,
+                    |build| write(build(), state, text),
+                );
+                close_item(state);
             }
             if state.allow_markers {
                 state.rendered.html.push_str("<!--/weave:f-->");

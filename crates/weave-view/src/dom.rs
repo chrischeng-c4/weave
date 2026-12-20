@@ -50,6 +50,9 @@ impl Mount {
 }
 
 /// Owned resources of one reactive branch (`Show`) or keyed item (`For`).
+///
+/// The first and the last of `nodes` stay the same for the life of the branch.
+/// A `<Show>` or `<For>` inside it can change the nodes between them.
 struct BranchMount {
     scope: Option<Scope>,
     listeners: Listeners,
@@ -67,10 +70,38 @@ impl BranchMount {
         }
     }
 
+    /// The nodes of the branch as they are now: from the first to the last one.
+    fn live_nodes(&self) -> Vec<Node> {
+        let (Some(first), Some(last)) = (self.nodes.first(), self.nodes.last()) else {
+            return Vec::new();
+        };
+        let mut found = Vec::new();
+        let mut next = Some(first.clone());
+        while let Some(node) = next {
+            next = node.next_sibling();
+            let end = node == *last;
+            found.push(node);
+            if end {
+                return found;
+            }
+        }
+        // Somebody else took the nodes apart.
+        self.nodes.clone()
+    }
+
+    /// Moves the nodes out of the page into one fragment, where they stay
+    /// siblings: a `<For>` in them goes on working.
+    fn hide(&self, document: &Document) {
+        let fragment = document.create_document_fragment();
+        for node in self.live_nodes() {
+            let _ = fragment.append_child(&node);
+        }
+    }
+
     fn detach_nodes(&self) {
-        for node in &self.nodes {
+        for node in self.live_nodes() {
             if let Some(parent) = node.parent_node() {
-                let _ = parent.remove_child(node);
+                let _ = parent.remove_child(&node);
             }
         }
     }
