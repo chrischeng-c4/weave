@@ -454,13 +454,12 @@ fn an_error_of_a_key_names_the_variable_and_never_the_value() {
     let broken = format!("{}!", STANDARD.encode([7_u8; 40]));
     for value in [&short, &broken] {
         let error = SigningKey::from_variable("APP_KEY", Some(OsString::from(value)))
-            .err()
-            .expect("the key is refused");
+            .expect_err("the key is refused");
         for text in [error.to_string(), format!("{error:?}")] {
             assert!(text.contains("APP_KEY"), "{text}");
             assert!(!text.contains(&value[..8]), "{text}");
         }
-        let error = SigningKey::from_base64(value).err().expect("refused");
+        let error = SigningKey::from_base64(value).expect_err("refused");
         for text in [error.to_string(), format!("{error:?}")] {
             assert!(!text.contains(&value[..8]), "{text}");
         }
@@ -469,14 +468,10 @@ fn an_error_of_a_key_names_the_variable_and_never_the_value() {
     {
         use std::os::unix::ffi::OsStringExt;
         let value = OsString::from_vec(b"secretsecret\xff".to_vec());
-        let error = SigningKey::from_variable("APP_KEY", Some(value))
-            .err()
-            .expect("refused");
+        let error = SigningKey::from_variable("APP_KEY", Some(value)).expect_err("refused");
         assert!(!format!("{error} {error:?}").contains("secret"));
     }
-    let error = SigningKey::from_env("WEAVE_TEST_NO_SUCH_KEY")
-        .err()
-        .expect("not set");
+    let error = SigningKey::from_env("WEAVE_TEST_NO_SUCH_KEY").expect_err("not set");
     assert!(error.to_string().contains("WEAVE_TEST_NO_SUCH_KEY"));
     let good = OsString::from(KEY);
     assert!(SigningKey::from_variable("APP_KEY", Some(good)).is_ok());
