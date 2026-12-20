@@ -601,7 +601,7 @@ async fn missing_files_for_the_log_test() {
         .public_dir(dir)
         .route("/m", |request: PageRequest| async move {
             let first = request.asset("/gone.css");
-            view! { <p data-a=first data-b=asset("/gone.css") data-c=asset("/other.css")></p> }
+            view! { <p data-a=first data-b=asset("/gone.css") data-c=asset("/other.css") data-d=asset("//host.test/x.css") data-e=asset("https://host.test/y.css")></p> }
         });
     let router = app.into_router();
     for _ in 0..3 {
@@ -627,6 +627,8 @@ fn a_missing_file_is_logged_one_time_for_each_path() {
     for path in ["/gone.css", "/other.css"] {
         assert_eq!(log.matches(path).count(), 1, "{log}");
     }
+    // Another host is not a file of this app, so it is not a missing one.
+    assert!(!log.contains("host.test"), "{log}");
 }
 
 fn export_layout(page: View) -> View {
