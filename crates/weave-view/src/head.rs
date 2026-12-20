@@ -20,6 +20,11 @@ pub struct HeadProps {
 /// `<meta property="og:locale:alternate">` is kept by its `content`, because a
 /// page has one for each language. All other elements are added.
 ///
+/// `<meta name="theme-color">` can be there one time for each `media`, for
+/// example one for the light and one for the dark scheme. Write them together,
+/// in one `Head` or in the `<head>` of the layout: the elements of a later
+/// `Head` with a `theme-color` take the place of all the earlier ones.
+///
 /// An `<html>` element in it gives its attributes to the `<html>` element of
 /// the document, for example `<html lang="de"/>`.
 ///

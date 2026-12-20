@@ -54,12 +54,18 @@ app().web_app(
 ### `<head>`
 
 15. `<link rel="manifest">`, `<meta name="theme-color">` and `<link rel="apple-touch-icon">`. With a dark color there are two `theme-color` elements with `media="(prefers-color-scheme: light)"` and `"(prefers-color-scheme: dark)"` ([MDN](https://developer.mozilla.org/en-US/docs/Web/HTML/Reference/Elements/meta/name/theme-color)); the one of a color that is not given is not there. No `<link rel="icon">`: an app has that already.
-16. **An element of the app is a default.** Weave writes each of the three kinds only when the document has no element of that kind, from a `Head` or written directly in `<head>`. So the layout or a page wins, also with one `theme-color` against two. `Head` alone cannot do this: it keys a `<meta>` by its name, and a `<link rel="manifest">` has no key.
+16. **An element of the app is a default.** Weave writes each of the three kinds only when the document has no element of that kind, from a `Head` or written directly in `<head>`. So the layout or a page wins, also with one `theme-color` against two. `Head` alone cannot do this: a `<link rel="manifest">` has no key.
 17. A document without `<head>` gets none of them.
 
 ### Development mode
 
 18. `App::dev` uses the plain names of the icons, as for all of `public/`.
+
+### `theme-color` of the app ([issue 131](https://github.com/chrischeng-c4/weave/issues/131))
+
+19. A browser takes the first `theme-color` whose `media` matches. So the elements of one source stay together, and those of a later source replace all of them. A source is the `<head>` of the layout as written, or one `Head`; a `Head` inside a `Head` belongs to the outer one. The order of the sources is the one of `Head`: the outer layout, the inner layouts, the page.
+20. Inside one source there is one element for each `media`, in their order. No `media` is a value too, so a fallback can follow the elements with `media`. The same `media` twice keeps the last one.
+21. Matching by `media` alone, without the source, would be wrong: a page with one `theme-color` would not take the place of the two of a layout.
 
 ## Consequences
 

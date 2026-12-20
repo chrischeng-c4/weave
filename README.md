@@ -159,6 +159,7 @@ pub async fn page(_request: PageRequest) -> View {
 
 - `Head` puts its children into the `<head>` element of the root layout. A page, a layout and a component can use it. It does nothing inside an island.
 - These replace an element of the same kind: `<title>`, `<base>`, `<meta charset>`, `<meta>` with the same `name`, `property` or `http-equiv`, `<link rel="canonical">`, and `<link rel="alternate">` with the same `hreflang`, `type` and `media`. The page wins over a layout, and an inner layout wins over an outer layout. All other elements are added.
+- `<meta name="theme-color">` can be there one time for each `media`, for example one for the light and one for the dark scheme. Write them together, in one `Head` or in the `<head>` of the layout: the `theme-color` elements of a later `Head` (the page, an inner layout) take the place of all the earlier ones.
 - `<html>` inside `Head` gives its attributes to the `<html>` element of the document.
 - The text of a `<script>` is not escaped, so JSON-LD keeps its quotes. The renderer writes `</` as `<\/`, so the text cannot close the script.
 

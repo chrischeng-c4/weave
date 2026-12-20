@@ -94,6 +94,8 @@ pub fn render(mut view: View) -> Rendered {
 
 /// Renders a view to HTML, with `head` as more children of its `<head>`
 /// element. A later item of `head` wins over an earlier item of the same kind.
+/// Each item is what one [`crate::Head`] has: its `theme-color` elements take
+/// the place of all those of the items before it.
 /// A [`crate::Head`] that is still in `view` is not written.
 pub fn render_with_head(view: View, head: Vec<View>) -> Rendered {
     render_document(view, head, false)
