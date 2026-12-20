@@ -360,6 +360,38 @@ app().web_app(
 
 There is no service worker and no offline page. The rules are in [ADR 0025](docs/adr/0025-web-app-manifest.md).
 
+## A new version of the app
+
+An open page keeps the islands of the version that it loaded. With `version`, an island can tell the user that a newer app is there:
+
+```rust
+use weave::Version;
+
+app().version(Version::build())
+```
+
+```rust
+use weave::{Show, View, island, new_version, view};
+
+#[island]
+pub fn NewVersion() -> View {
+    let new = new_version(); // ReadSignal<bool>
+    view! {
+        <Show when=move || new.get() fallback=|| ()>
+            <p>"A new version is there. " <a href="">"Load it"</a></p>
+        </Show>
+    }
+}
+```
+
+- **Weave never loads a page again by itself.** The app decides what to show and when to reload.
+- `Version::build()` changes with the program of the server and with the browser package of `weave build`. It does not change with content that the server reads at run time: use `Version::new("2026-12-20.3")` then, with 1 to 64 ASCII letters, digits and `. _ - + :`.
+- The page asks `/_weave/version.txt`: every five minutes while it is visible, and when it becomes visible after one minute or more. The signal is `true` after three answers in a row with another version, 30 seconds apart. Errors, redirects and login pages do not count.
+- `weave dev` has no version, and a static export writes the file.
+- A long roll-out with two versions at the same time can give `true` early. After a rollback it is `true` too.
+
+The example is in `examples/guide`. The rules are in [ADR 0026](docs/adr/0026-new-version-signal.md).
+
 ## Component styles
 
 A component can have a stylesheet of its own. A page sends only the styles of what it renders.
@@ -835,7 +867,7 @@ The reasons are in [ADR 0003](docs/adr/0003-firebase-crate.md).
 - JSON bodies for form actions. For uploads: streaming to the disk or to a store, and a progress bar
 - Rewriting `url()` and `@import` inside CSS files to the hashed names, `cache-control` for the plain names, `last-modified`, subresource integrity and minifying ([ADR 0022](docs/adr/0022-hashed-static-files.md))
 - Preload hints, and more than one WebAssembly file
-- For an app on the home screen: a service worker, offline pages, push messages, a signal for a new version, icons that weave makes, and a manifest in more than one language ([ADR 0025](docs/adr/0025-web-app-manifest.md))
+- For an app on the home screen: a service worker, offline pages, push messages, icons that weave makes, and a manifest in more than one language ([ADR 0025](docs/adr/0025-web-app-manifest.md))
 - `weave upgrade` and `weave issue`
 - For SEO: routes for more than one language, a component for JSON-LD, share images that weave makes, one form of a URL (the `/` at the end, upper case), and a command that checks the pages.
 - For security: a nonce, a `Csp` value for one page, a limit for the time that a client takes to send a request, rate limits, and a check for the origin of the routes of `App::merge`.
@@ -864,6 +896,8 @@ The reasons are in [ADR 0003](docs/adr/0003-firebase-crate.md).
 - [ADR 0021: static site generation](docs/adr/0021-static-site-generation.md)
 - [ADR 0022: content hashes and caching for the files of `public/`](docs/adr/0022-hashed-static-files.md)
 - [ADR 0023: styles per component](docs/adr/0023-component-styles.md)
+- [ADR 0025: web manifest, icons and head elements](docs/adr/0025-web-app-manifest.md)
+- [ADR 0026: a signal for a new version of the app](docs/adr/0026-new-version-signal.md)
 - [Contributing](CONTRIBUTING.md)
 
 ## License
