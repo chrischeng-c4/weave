@@ -1,7 +1,16 @@
 //! Controls that the island reads and writes: an SVG icon, a `<textarea>`, a
 //! `<select>` and a button that a signal enables and disables.
 
-use weave::{View, asset, island, signal, view};
+use weave::{DomElement, View, asset, island, signal, view};
+
+/// The sign for a browser test that the island has its listeners: an
+/// `on:mount` hook runs after them, and only in the browser.
+fn mark_ready(node: DomElement) {
+    #[cfg(target_arch = "wasm32")]
+    let _ = node.set_attribute("data-hydrated", "true");
+    #[cfg(not(target_arch = "wasm32"))]
+    let _ = node;
+}
 
 #[island]
 pub fn Controls() -> View {
@@ -28,7 +37,7 @@ pub fn Controls() -> View {
             </select>
         </p>
         <p id="choice-out">{choice}</p>
-        <button id="toggle" aria-busy=busy disabled=busy on:click=move |_| set_busy.set(true)>
+        <button id="toggle" aria-busy=busy disabled=busy on:mount=mark_ready on:click=move |_| set_busy.set(true)>
             "Work"
         </button>
         <button id="reset" on:click=move |_| set_busy.set(false)>"Reset"</button>

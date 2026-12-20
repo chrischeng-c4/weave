@@ -30,6 +30,8 @@ pub struct Request {
     /// on.
     pub kind: String,
     headers: Value,
+    /// The id of the request in the events of the `Network` domain.
+    network_id: String,
 }
 
 impl Request {
@@ -67,6 +69,8 @@ pub enum PostRule {
 #[derive(Default)]
 pub(crate) struct Record {
     pub(crate) requests: Vec<Request>,
+    /// The requests that ended, by their network id: whether they failed.
+    pub(crate) ended: HashMap<String, bool>,
     pub(crate) console: Vec<String>,
     pub(crate) violations: Vec<String>,
     pub(crate) document_status: Option<u16>,
@@ -210,6 +214,23 @@ fn text(value: &Value) -> String {
     value.as_str().unwrap_or_default().to_owned()
 }
 
+impl Record {
+    /// One line for each request: method, URL and how far it got.
+    pub(crate) fn request_lines(&self) -> Vec<String> {
+        self.requests
+            .iter()
+            .map(|request| {
+                let state = match self.ended.get(&request.network_id) {
+                    Some(false) => "done",
+                    Some(true) => "failed",
+                    None => "no answer yet",
+                };
+                format!("{} {} ({state})", request.method, request.url)
+            })
+            .collect()
+    }
+}
+
 /// Records an event. The result is the command that the event needs.
 fn event(value: &Value, record: &mut Record) -> Option<Command> {
     let params = &value["params"];
@@ -219,6 +240,12 @@ fn event(value: &Value, record: &mut Record) -> Option<Command> {
             record.document_status = params["response"]["status"]
                 .as_u64()
                 .and_then(|status| u16::try_from(status).ok());
+        }
+        "Network.loadingFinished" => {
+            record.ended.insert(text(&params["requestId"]), false);
+        }
+        "Network.loadingFailed" => {
+            record.ended.insert(text(&params["requestId"]), true);
         }
         "Runtime.consoleAPICalled" => {
             let line: Vec<String> = params["args"]
@@ -281,6 +308,7 @@ fn decide(params: &Value, session: &str, record: &mut Record) -> Option<Command>
         body: request["postData"].as_str().map(str::to_owned),
         kind: text(&params["resourceType"]),
         headers: request["headers"].clone(),
+        network_id: text(&params["networkId"]),
     });
     let (method, params) = match rule {
         PostRule::Send => ("Fetch.continueRequest", json!({ "requestId": id })),

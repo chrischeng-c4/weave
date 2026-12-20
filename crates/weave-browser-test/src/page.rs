@@ -450,11 +450,7 @@ impl Page {
                 |value| value.as_str().unwrap_or_default().to_owned(),
             );
         let record = self.devtools.record();
-        let requests: Vec<String> = record
-            .requests
-            .iter()
-            .map(|request| format!("{} {}", request.method, request.url))
-            .collect();
+        let requests = record.request_lines();
         format!(
             "the page: {html}\nstatus: {:?}\nrequests: {requests:?}\nconsole: {:?}\n\
              violations: {:?}",

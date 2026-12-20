@@ -135,7 +135,7 @@ pub fn Lab(url: String, outside: String) -> View {
     let (history, set_history) = signal(String::new());
     let (shown, set_shown) = signal(true);
     view! {
-        <section id="lab">
+        <section id="lab" on:mount=crate::mark_ready>
             <button id="toggle" on:click=move |_| set_shown.update(|shown| *shown = !*shown)>
                 "Show or hide"
             </button>

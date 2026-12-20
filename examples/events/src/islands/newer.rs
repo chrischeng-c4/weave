@@ -15,7 +15,7 @@ pub fn Newer(id: String) -> View {
     let part = id.clone();
     view! {
         <section>
-            <button id=format!("{id}-toggle") on:click=move |_| set_shown.update(|on| *on = !*on)>
+            <button id=format!("{id}-toggle") on:mount=crate::mark_ready on:click=move |_| set_shown.update(|on| *on = !*on)>
                 "Show or hide"
             </button>
             {show(

@@ -11,7 +11,7 @@ weave::styles!(shown, "shown.css");
 pub fn Styled() -> View {
     let (on, set_on) = signal(false);
     view! {
-        <button id="toggle" class=style::button on:click=move |_| set_on.set(true)>"Toggle"</button>
+        <button id="toggle" class=style::button on:mount=crate::mark_ready on:click=move |_| set_on.set(true)>"Toggle"</button>
         <p id="state" class=move || if on.get() { later::active } else { style::idle }>"state"</p>
         {show(
             move || on.get(),
