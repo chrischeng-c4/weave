@@ -791,3 +791,206 @@ fn the_cleanups_of_the_items_of_an_island_run_after_it_is_built() {
     assert_eq!(cleanups.get(), 1);
     assert!(gone(read));
 }
+
+fn theme(content: &str, media: &str) -> View {
+    let meta = el("meta")
+        .attr("name", "theme-color")
+        .attr("content", content.to_owned());
+    if media.is_empty() {
+        meta.into_view()
+    } else {
+        meta.attr("media", media.to_owned()).into_view()
+    }
+}
+
+/// One source: what one `Head` has.
+fn source(items: Vec<View>) -> View {
+    View::Fragment(items)
+}
+
+/// The `<head>` of a document whose layout wrote `written` and that gets
+/// `sources`, as the server does it: one source for each `Head`.
+fn head_of(written: Vec<View>, sources: Vec<View>) -> String {
+    let head = written
+        .into_iter()
+        .fold(el("head"), |head, item| head.child(item));
+    let rendered = render_with_head(el("html").child(head).into_view(), sources);
+    let html = rendered.html;
+    let start = html.find("<head>").expect("a head") + "<head>".len();
+    let end = html.find("</head>").expect("a head");
+    html[start..end].to_owned()
+}
+
+fn written(content: &str, media: &str) -> String {
+    let media = if media.is_empty() {
+        String::new()
+    } else {
+        format!(" media=\"{media}\"")
+    };
+    format!("<meta name=\"theme-color\" content=\"{content}\"{media}>")
+}
+
+const LIGHT: &str = "(prefers-color-scheme: light)";
+const DARK: &str = "(prefers-color-scheme: dark)";
+
+#[test]
+fn theme_colors_with_different_media_are_kept_in_their_order() {
+    let pair = || vec![theme("#fff", LIGHT), theme("#000", DARK)];
+    let expected = written("#fff", LIGHT) + &written("#000", DARK);
+    // One `Head`, and the `<head>` of the layout.
+    assert_eq!(head_of(Vec::new(), vec![source(pair())]), expected);
+    assert_eq!(head_of(pair(), Vec::new()), expected);
+    // The same from a `Head` in the view.
+    let view = el("html").child(el("head")).child(Head(HeadProps {
+        children: source(pair()),
+    }));
+    assert_eq!(html(view), format!("<html><head>{expected}</head></html>"));
+}
+
+#[test]
+fn a_theme_color_without_media_stays_as_a_fallback() {
+    let items = || vec![theme("#000", DARK), theme("#fff", "")];
+    let expected = written("#000", DARK) + &written("#fff", "");
+    assert_eq!(head_of(Vec::new(), vec![source(items())]), expected);
+    assert_eq!(head_of(items(), Vec::new()), expected);
+}
+
+#[test]
+fn the_same_media_twice_keeps_the_last_one() {
+    let items = vec![
+        theme("#111", DARK),
+        theme("#222", ""),
+        theme("#333", DARK),
+        theme("#444", ""),
+    ];
+    assert_eq!(
+        head_of(Vec::new(), vec![source(items)]),
+        written("#333", DARK) + &written("#444", "")
+    );
+}
+
+#[test]
+fn a_later_source_replaces_all_theme_colors() {
+    let one = || vec![theme("#111", DARK)];
+    let two = || vec![theme("#222", LIGHT), theme("#333", DARK)];
+    let one_html = written("#111", DARK);
+    let two_html = written("#222", LIGHT) + &written("#333", DARK);
+    // Over the `<head>` of the layout: one against two, and two against one.
+    assert_eq!(head_of(two(), vec![source(one())]), one_html);
+    assert_eq!(head_of(one(), vec![source(two())]), two_html);
+    // Between two `Head`s, for example of an inner layout and of the page.
+    assert_eq!(
+        head_of(Vec::new(), vec![source(two()), source(one())]),
+        one_html
+    );
+    assert_eq!(
+        head_of(Vec::new(), vec![source(one()), source(two())]),
+        two_html
+    );
+    // The last of three wins.
+    assert_eq!(head_of(two(), vec![source(two()), source(one())]), one_html);
+    // Also the same media: a source replaces, it does not add.
+    assert_eq!(
+        head_of(one(), vec![source(vec![theme("#999", "")])]),
+        written("#999", "")
+    );
+}
+
+#[test]
+fn a_source_without_theme_color_replaces_none() {
+    let layout = vec![theme("#222", LIGHT), theme("#333", DARK)];
+    let title = source(vec![el("title").child("x").into_view()]);
+    assert_eq!(
+        head_of(layout, vec![title]),
+        written("#222", LIGHT) + &written("#333", DARK) + "<title>x</title>"
+    );
+}
+
+#[test]
+fn the_name_of_theme_color_has_no_case() {
+    let layout = vec![
+        el("meta")
+            .attr("name", "Theme-Color")
+            .attr("content", "#222")
+            .into_view(),
+    ];
+    assert_eq!(
+        head_of(layout, vec![source(vec![theme("#111", "")])]),
+        written("#111", "")
+    );
+}
+
+/// The elements take the place of the first `theme-color`, as one element
+/// does, and the other elements stay as before.
+#[test]
+fn theme_colors_stand_at_the_place_of_the_first_one() {
+    let description = |content: &str| {
+        el("meta")
+            .attr("name", "description")
+            .attr("content", content.to_owned())
+            .attr("media", content.to_owned())
+            .into_view()
+    };
+    let layout = vec![
+        el("meta").attr("charset", "utf-8").into_view(),
+        theme("#222", ""),
+        description("a"),
+        el("title").child("Site").into_view(),
+    ];
+    let page = source(vec![
+        theme("#333", LIGHT),
+        description("b"),
+        theme("#444", DARK),
+    ]);
+    assert_eq!(
+        head_of(layout, vec![page]),
+        "<meta charset=\"utf-8\">".to_owned()
+            + &written("#333", LIGHT)
+            + &written("#444", DARK)
+            // `media` counts only for `theme-color`.
+            + "<meta name=\"description\" content=\"b\" media=\"b\">"
+            + "<title>Site</title>"
+    );
+}
+
+/// A `Head` inside a `Head` belongs to the outer one.
+#[test]
+fn a_head_inside_a_head_is_the_same_source() {
+    let inner = Head(HeadProps {
+        children: theme("#000", DARK),
+    });
+    let outer = source(vec![theme("#fff", LIGHT), inner]);
+    assert_eq!(
+        head_of(Vec::new(), vec![outer]),
+        written("#fff", LIGHT) + &written("#000", DARK)
+    );
+}
+
+#[test]
+fn the_html_attributes_of_each_source_are_kept() {
+    let sources = vec![
+        source(vec![el("html").attr("lang", "de").into_view()]),
+        source(vec![el("html").attr("dir", "rtl").into_view()]),
+    ];
+    let rendered = render_with_head(document(View::Empty), sources);
+    assert!(
+        rendered.html.contains("lang=\"de\" dir=\"rtl\""),
+        "{}",
+        rendered.html
+    );
+}
+
+/// The other elements of a source do not count: its first `theme-color` still
+/// replaces the earlier ones.
+#[test]
+fn other_elements_before_a_theme_color_do_not_keep_the_earlier_ones() {
+    let layout = vec![theme("#222", LIGHT), theme("#333", DARK)];
+    let page = source(vec![
+        el("title").child("x").into_view(),
+        theme("#111", DARK),
+    ]);
+    assert_eq!(
+        head_of(layout, vec![page]),
+        written("#111", DARK) + "<title>x</title>"
+    );
+}

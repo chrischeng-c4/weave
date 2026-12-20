@@ -20,6 +20,11 @@ pub struct HeadProps {
 /// `<meta property="og:locale:alternate">` is kept by its `content`, because a
 /// page has one for each language. All other elements are added.
 ///
+/// `<meta name="theme-color">` can be there one time for each `media`, for
+/// example one for the light and one for the dark scheme. Write them together,
+/// in one `Head` or in the `<head>` of the layout: the elements of a later
+/// `Head` with a `theme-color` take the place of all the earlier ones.
+///
 /// An `<html>` element in it gives its attributes to the `<html>` element of
 /// the document, for example `<html lang="de"/>`.
 ///
@@ -115,6 +120,9 @@ fn attr<'a>(element: &'a Element, name: &str) -> Option<&'a str> {
     })
 }
 
+/// The key of each `<meta name="theme-color">`, see [`unique`].
+const THEME_COLOR: &str = "meta name theme-color";
+
 /// The identity of an element that the document can have only one time.
 fn key(view: &View) -> Option<String> {
     let View::Element(element) = view else {
@@ -131,6 +139,9 @@ fn key(view: &View) -> Option<String> {
             if attr(element, "property") == Some("og:locale:alternate") {
                 let locale = attr(element, "content").unwrap_or_default();
                 return Some(format!("meta property og:locale:alternate {locale}"));
+            }
+            if attr(element, "name").is_some_and(|name| name.eq_ignore_ascii_case("theme-color")) {
+                return Some(THEME_COLOR.to_owned());
             }
             ["name", "property", "http-equiv"]
                 .iter()
@@ -193,24 +204,53 @@ pub(crate) fn add_defaults(items: &mut Vec<View>, defaults: Vec<View>) {
     );
 }
 
+/// The `media` of an element, empty when it has none.
+fn media(view: &View) -> &str {
+    let View::Element(element) = view else {
+        return "";
+    };
+    attr(element, "media").unwrap_or_default()
+}
+
 /// Keeps the last item for each key, at the place of the first one. So
 /// `<meta charset>` of the layout stays first, and the `<title>` of a page
 /// takes the place of the `<title>` of the layout.
-pub(crate) fn unique(items: Vec<View>) -> Vec<View> {
-    let mut keys: Vec<Option<String>> = Vec::with_capacity(items.len());
-    let mut kept: Vec<View> = Vec::with_capacity(items.len());
-    for item in items {
-        let key = key(&item);
-        let earlier = key
-            .as_ref()
-            .and_then(|key| keys.iter().position(|other| other.as_ref() == Some(key)));
-        match earlier {
-            Some(index) => kept[index] = item,
-            None => {
-                keys.push(key);
-                kept.push(item);
+///
+/// Each item of `sources` is the `<head>` as written, or one `Head`. The
+/// `theme-color` elements stay together: the last source that has one gives all
+/// of them, one for each `media`. A browser takes the first that matches, so one
+/// of an earlier source must not stay.
+pub(crate) fn unique(sources: Vec<Vec<View>>) -> Vec<View> {
+    let mut keys: Vec<Option<String>> = Vec::new();
+    // More than one element only for `theme-color`.
+    let mut kept: Vec<Vec<View>> = Vec::new();
+    // The source that gave the `theme-color` elements.
+    let mut colors_from = None;
+    for (source, items) in sources.into_iter().enumerate() {
+        for item in items {
+            let key = key(&item);
+            let color = key.as_deref() == Some(THEME_COLOR);
+            let earlier = key
+                .as_ref()
+                .and_then(|key| keys.iter().position(|other| other.as_ref() == Some(key)));
+            match earlier {
+                Some(index) if color && colors_from == Some(source) => {
+                    let colors = &mut kept[index];
+                    match colors.iter_mut().find(|other| media(other) == media(&item)) {
+                        Some(other) => *other = item,
+                        None => colors.push(item),
+                    }
+                }
+                Some(index) => kept[index] = vec![item],
+                None => {
+                    keys.push(key);
+                    kept.push(vec![item]);
+                }
+            }
+            if color {
+                colors_from = Some(source);
             }
         }
     }
-    kept
+    kept.into_iter().flatten().collect()
 }

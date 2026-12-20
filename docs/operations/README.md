@@ -125,7 +125,10 @@ With one server, or when a short sign-out of some users is no problem, step 1 is
 
 ## Upgrading to the next release
 
-No change is needed. An app without `App::web_app` and `App::version` sends the same bytes as before.
+No change is needed. An app without `App::web_app` and `App::version` sends the same bytes as before, unless it has more than one `theme-color`:
+
+- **`theme-color` elements with different `media`** in one `Head`, or in the `<head>` of the layout, are now all sent. Before, only the last one was.
+- **The `theme-color` elements of a later `Head`** replace all the earlier ones, also when the case of the name differs. Write a light and a dark element together, not in two `Head`s.
 
 To tell an open page about a new version, see [the README](../../README.md#a-new-version-of-the-app). Check these points:
 
