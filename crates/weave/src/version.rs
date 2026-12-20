@@ -1,6 +1,12 @@
 //! The version of the app that the server tells its pages (ADR 0026).
 
-use std::io::Read;
+use std::fs::File;
+use std::io::{self, Read};
+use std::sync::OnceLock;
+
+use sha2::{Digest as _, Sha256};
+
+use crate::{assets, new_version};
 
 /// The version of an app: see [`crate::App::version`].
 #[derive(Clone, Debug)]
@@ -33,18 +39,64 @@ impl Version {
 
     /// The text of the version, or why there is none. `package` is the hash
     /// folder of the browser package, or empty.
-    pub(crate) fn value(&self, _package: &str) -> Result<String, String> {
+    pub(crate) fn value(&self, package: &str) -> Result<String, &'static str> {
         match &self.0 {
-            Source::Build => Err("not yet".to_owned()),
-            Source::Text(text) => Err(text.clone()),
+            Source::Build => {
+                // The program is the same for the whole process.
+                static PROGRAM: OnceLock<Option<Program>> = OnceLock::new();
+                PROGRAM
+                    .get_or_init(|| digest(program()))
+                    .map(|program| combine(&program, package))
+                    .ok_or("the program file cannot be read")
+            }
+            Source::Text(text) if new_version::valid(text) => Ok(text.clone()),
+            Source::Text(_) => Err("its text is not 1 to 64 ASCII letters, digits and `. _ - + :`"),
+        }
+    }
+
+    /// Whether the text is one of the app, so a wrong one is its mistake.
+    pub(crate) fn is_text(&self) -> bool {
+        matches!(self.0, Source::Text(_))
+    }
+}
+
+type Program = [u8; 32];
+
+/// The file of the running program. On Linux this is the file that runs, also
+/// after another file took its path.
+fn program() -> io::Result<File> {
+    if cfg!(target_os = "linux") {
+        File::open("/proc/self/exe")
+    } else {
+        File::open(std::env::current_exe()?)
+    }
+}
+
+/// The SHA-256 of the program. `None` when it cannot be read.
+fn digest(program: io::Result<impl Read>) -> Option<Program> {
+    let mut program = program.ok()?;
+    let mut hash = Sha256::new();
+    let mut part = vec![0; 64 * 1024];
+    loop {
+        match program.read(&mut part) {
+            Ok(0) => return Some(hash.finalize().into()),
+            Ok(length) => hash.update(&part[..length]),
+            Err(error) if error.kind() == io::ErrorKind::Interrupted => {}
+            Err(_) => return None,
         }
     }
 }
 
-/// The hash of the program and the package. `None` when the program cannot be
-/// read.
-fn build_value(_program: std::io::Result<impl Read>, _package: &str) -> Option<String> {
-    None
+fn combine(program: &Program, package: &str) -> String {
+    let mut bytes = program.to_vec();
+    bytes.extend_from_slice(package.as_bytes());
+    assets::content_hash(&bytes)
+}
+
+/// The value for a program and a package.
+#[cfg(test)]
+fn build_value(program: io::Result<impl Read>, package: &str) -> Option<String> {
+    digest(program).map(|program| combine(&program, package))
 }
 
 #[cfg(test)]

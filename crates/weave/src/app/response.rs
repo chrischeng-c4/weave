@@ -100,6 +100,14 @@ async fn html(
                 .into(),
         );
     }
+    if let Some(version) = &shared.version {
+        head.push(
+            el("meta")
+                .attr("name", "weave-version")
+                .attr("content", version.clone())
+                .into(),
+        );
+    }
     if let Some(meta) = meta {
         head.extend(meta.head(shared.site.as_ref(), &shared.base_path, path));
     }

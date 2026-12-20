@@ -1,6 +1,12 @@
 //! `new_version`: whether a newer version of the app is there (ADR 0026).
 
+#[cfg(target_arch = "wasm32")]
+mod browser;
+
 use weave_reactive::{ReadSignal, signal};
+
+/// Where the server says its version.
+pub(crate) const PATH: &str = "/_weave/version.txt";
 
 /// `false` on the server and at the start. It becomes `true` when the server
 /// of the page has another version than the page, and it stays `true`. See
@@ -8,27 +14,52 @@ use weave_reactive::{ReadSignal, signal};
 ///
 /// Weave never loads the page again by itself.
 pub fn new_version() -> ReadSignal<bool> {
-    signal(false).0
+    let (new, set_new) = signal(false);
+    // Each call has its own signal, so an island that hydrates later agrees
+    // with the server, which wrote `false`.
+    #[cfg(target_arch = "wasm32")]
+    browser::join(set_new);
+    #[cfg(not(target_arch = "wasm32"))]
+    let _ = set_new;
+    new
 }
 
-/// How long a text of a version can be.
-pub(crate) const LIMIT: usize = 64;
-
-/// Whether `text` can be a version: see [`LIMIT`] and the characters that are safe.
-pub(crate) fn valid(_text: &str) -> bool {
-    false
+/// Whether `text` can be a version: 1 to 64 characters that are safe in an
+/// HTML attribute and in a file.
+pub(crate) fn valid(text: &str) -> bool {
+    (1..=64).contains(&text.len())
+        && text
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || b"._-+:".contains(&byte))
 }
 
 /// The version in an answer of the server, or `None` when it does not count.
 #[cfg(any(test, target_arch = "wasm32"))]
 fn read_answer<'a>(
-    _status: u16,
-    _content_type: Option<&str>,
-    _redirected: bool,
-    _body: &'a str,
+    status: u16,
+    content_type: Option<&str>,
+    redirected: bool,
+    body: &'a str,
 ) -> Option<&'a str> {
-    None
+    let kind = content_type?.split(';').next()?.trim();
+    let text = body.trim_ascii();
+    let counts =
+        status == 200 && !redirected && kind.eq_ignore_ascii_case("text/plain") && valid(text);
+    counts.then_some(text)
 }
+
+/// How long after a question the next one is due on a page that stays visible.
+#[cfg(any(test, target_arch = "wasm32"))]
+const EVERY: i64 = 5 * 60_000;
+/// How old the last question must be for a page that becomes visible to ask.
+#[cfg(any(test, target_arch = "wasm32"))]
+const SHOWN: i64 = 60_000;
+/// The time between the answers that confirm another version.
+#[cfg(any(test, target_arch = "wasm32"))]
+const CONFIRM: i64 = 30_000;
+/// How many answers in a row with another version make it certain.
+#[cfg(any(test, target_arch = "wasm32"))]
+const ANSWERS: u8 = 3;
 
 /// The rules of one page: when to ask, and what the answers mean. Times are in
 /// milliseconds.
@@ -36,6 +67,10 @@ fn read_answer<'a>(
 struct Watch {
     current: String,
     asked_at: i64,
+    /// A question is on its way.
+    asking: bool,
+    /// Another version, and how many answers in a row had it.
+    other: Option<(String, u8)>,
 }
 
 #[cfg(any(test, target_arch = "wasm32"))]
@@ -44,26 +79,63 @@ impl Watch {
         Self {
             current,
             asked_at: now,
+            asking: false,
+            other: None,
         }
+    }
+
+    /// Whether a new version is certain. It stays so.
+    fn certain(&self) -> bool {
+        self.other
+            .as_ref()
+            .is_some_and(|(_, count)| *count >= ANSWERS)
     }
 
     /// How long until the next question, while the page is visible. `shown`
     /// says that it has just become visible. `None` while a question waits for
     /// its answer, and when a new version is certain.
-    fn wait(&self, _now: i64, _shown: bool) -> Option<i64> {
-        None
+    fn wait(&self, now: i64, shown: bool) -> Option<i64> {
+        if self.asking || self.certain() {
+            return None;
+        }
+        let confirming = self.other.is_some();
+        let limit = match (confirming, shown) {
+            (true, _) => CONFIRM,
+            (false, true) => SHOWN,
+            (false, false) => EVERY,
+        };
+        let past = now - self.asked_at;
+        // A clock that went back must not stop the questions.
+        if past < 0 || past >= limit {
+            Some(0)
+        } else if confirming {
+            Some(CONFIRM - past)
+        } else {
+            Some(EVERY - past)
+        }
     }
 
     /// A question goes to the server now.
     fn ask(&mut self, now: i64) {
         self.asked_at = now;
+        self.asking = true;
     }
 
     /// Takes the answer to the question; `None` is no answer. `true` when a new
     /// version is certain.
-    fn answer(&mut self, _answer: Option<&str>) -> bool {
-        let _ = &self.current;
-        false
+    fn answer(&mut self, answer: Option<&str>) -> bool {
+        self.asking = false;
+        if !self.certain() {
+            match answer {
+                None => {}
+                Some(version) if version == self.current => self.other = None,
+                Some(version) => match &mut self.other {
+                    Some((other, count)) if other == version => *count += 1,
+                    other => *other = Some((version.to_owned(), 1)),
+                },
+            }
+        }
+        self.certain()
     }
 }
 

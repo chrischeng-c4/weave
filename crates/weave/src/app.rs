@@ -121,6 +121,8 @@ struct Shared {
     /// Whether the files of `public_dir` are served. A static export copies them.
     public_files: bool,
     web_app: Option<Arc<Checked>>,
+    /// The text of [`App::version`].
+    version: Option<String>,
 }
 
 fn folder(variable: &str, default: &str) -> PathBuf {

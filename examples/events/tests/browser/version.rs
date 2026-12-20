@@ -7,6 +7,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use axum::Router;
 use axum::body::Body;
@@ -128,8 +129,18 @@ impl Route {
                 (StatusCode::FOUND, [(header::LOCATION, "/elsewhere")]).into_response()
             }
             Says::Broken => {
-                let broken =
-                    futures_util::stream::iter([Err::<String, _>(std::io::Error::other("broken"))]);
+                // A part of the body arrives first: a browser asks again by
+                // itself when a connection breaks before the answer.
+                let broken = futures_util::stream::unfold(0, |part| async move {
+                    match part {
+                        0 => Some((Ok("v"), 1)),
+                        1 => {
+                            tokio::time::sleep(Duration::from_millis(50)).await;
+                            Some((Err(std::io::Error::other("broken")), 2))
+                        }
+                        _ => None,
+                    }
+                });
                 ([(header::CONTENT_TYPE, plain)], Body::from_stream(broken)).into_response()
             }
         }
@@ -205,7 +216,7 @@ async fn asked(page: &Page, route: &Route, count: usize) {
             &format!("question {count}"),
         )
         .await;
-        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        tokio::time::sleep(Duration::from_millis(10)).await;
     }
     page.ensure(route.asked() == count, &format!("only {count} questions"))
         .await;
@@ -352,8 +363,7 @@ async fn the_watcher_ends_with_the_last_island_and_starts_again() {
     silent(&page, &route).await;
     let count = route.asked();
     page.click("#one-toggle").await;
-    // The last question is old, so it asks at once or after its timer.
-    advance(&page, 5 * MINUTE).await;
+    // The last question is old, so it asks at once.
     asked(&page, &route, count + 1).await;
     waiting(&page).await;
     shows(&page, "one", "same").await;
