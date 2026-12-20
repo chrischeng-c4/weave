@@ -13,10 +13,11 @@ use tower_http::compression::CompressionLayer;
 use super::request::{accept, page_request, params_of, respond_server_fn};
 use super::response::{Asked, not_found, respond};
 use super::{App, Layout, Route, Shared, deadline, export};
-use crate::asset_url::Assets;
+use crate::asset_url::{Assets, Log, Scope};
 use crate::page::Form;
 use crate::server_fn::ServerFnRoute;
 use crate::sitemap::Written;
+use crate::web_app::MANIFEST;
 use crate::{assets, dev};
 
 impl App {
@@ -36,6 +37,23 @@ impl App {
             let pages = self.routes.iter().map(|route| &route.path);
             let pages = pages.filter(|path| !path.contains('{')).cloned().collect();
             site.router(pages, self.timeout, &self.base_path, export.clone())
+        });
+        let manifest_file = self.web_app.is_some() && self.has_manifest_file();
+        let web_app = self.web_app.as_ref().map(|web_app| {
+            let checked = web_app.check(&self.public_dir);
+            // An export lists the problems itself.
+            if export.is_none() {
+                for problem in &checked.problems {
+                    eprintln!("weave: {problem}");
+                }
+                if manifest_file {
+                    eprintln!(
+                        "weave: web app: the file {MANIFEST} of the public folder \
+                         is served, not the manifest of `App::web_app`"
+                    );
+                }
+            }
+            Arc::new(checked)
         });
         let security = Arc::new(self.security);
         // The development mode uses the plain names.
@@ -73,6 +91,7 @@ impl App {
             part_limit: self.part_limit,
             sessions: self.sessions,
             public_files: export.is_none(),
+            web_app: web_app.clone(),
         });
         let mut router = Router::new();
         if export.is_some() {
@@ -82,6 +101,18 @@ impl App {
                 get(move |request: Request| {
                     let shared = Arc::clone(&shared);
                     async move { export::not_found_page(request, &shared).await }
+                }),
+            );
+        }
+        if let Some(web_app) = web_app.filter(|_| !manifest_file) {
+            let shared = Arc::clone(&shared);
+            router = router.route(
+                &format!("/{MANIFEST}"),
+                get(move |request: Request| {
+                    let log = request.extensions().get::<Log>().cloned();
+                    let assets = Scope::new(Arc::clone(&shared.assets), log);
+                    let response = web_app.respond(request.headers(), &shared.base_path, &assets);
+                    async move { response }
                 }),
             );
         }

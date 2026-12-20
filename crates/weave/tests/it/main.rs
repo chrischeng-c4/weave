@@ -17,6 +17,7 @@ mod strict_style;
 mod styles;
 mod unchanged;
 mod upload;
+mod web_app;
 
 use axum::body::Body;
 use axum::http::header::{

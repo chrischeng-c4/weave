@@ -123,6 +123,18 @@ With one server, or when a short sign-out of some users is no problem, step 1 is
 
 **When the key leaked,** use `Sessions::new(new)` at once, without `also_accept`. All users are signed out.
 
+## Upgrading to the next release
+
+No change is needed. An app without `App::web_app` sends the same bytes as before.
+
+To put an app on the home screen, see [the README](../../README.md#an-app-on-the-home-screen). Check these points:
+
+- **Remove the elements that you wrote by hand** for the manifest, `theme-color` and `apple-touch-icon`, or keep them: an element of your own wins over the one of Weave.
+- **A `manifest.webmanifest` in `public/` wins** over the manifest that Weave makes. Remove it to use `web_app`.
+- **A route with the path `/manifest.webmanifest`,** of a page or of `App::merge`, makes `App::into_router` panic when the app has `web_app`.
+- **A middleware that asks for a login** must let `/manifest.webmanifest` pass. A browser fetches it without cookies.
+- **A static export now stops** for a problem of the icons or the colors of `web_app`.
+
 ## Upgrading to v0.14.0
 
 `<For>` changed. An app that uses it does not compile until you make this change.

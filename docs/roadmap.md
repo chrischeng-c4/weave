@@ -105,6 +105,7 @@ Scope:
 - Response compression.
 - `wasm-opt` to make the WebAssembly file smaller. Done ahead of the version: see [ADR 0017](adr/0017-hashed-browser-package.md).
 - `weave new` to create an app.
+- An app on the home screen: web manifest, icons and head elements. Done ahead of the version: see [ADR 0025](adr/0025-web-app-manifest.md). A signal for a new version and a service worker are separate work.
 
 Done when:
 

@@ -154,6 +154,8 @@ A file of the browser package and a file of the `public` folder have a weak `eta
 
 `asset` and `PageRequest::asset` name a file of `public/` with the hash of its content ([ADR 0022](adr/0022-hashed-static-files.md)). `asset` is an attribute value that the renderer asks for while it writes the HTML; the server gives it the URL through a context of that render (`crates/weave/src/asset_url.rs`). A request for a hashed name, when no file has exactly that name, reads and hashes the plain file: it has `immutable` only when the hash of those bytes is the one in the URL, else `no-cache`. Its `etag` comes from the content.
 
+With `App::web_app`, the router also serves `/manifest.webmanifest`, unless `public/` has a file of that name. It reads the icon files once, when it is built (`crates/weave/src/web_app.rs`, `icon.rs`). Each page gets the elements of `<head>` as defaults of the renderer: each kind only when the document has no element of that kind ([ADR 0025](adr/0025-web-app-manifest.md)).
+
 The routes of `App::merge` are axum routes of the app. They are beside the pages. A route that returns `axum::response::sse::Sse` sends events to an island ([ADR 0019](adr/0019-server-sent-events.md)).
 
 A page that has an `action` also answers POST. The generated `app()` calls `App::action` for each route file with `pub async fn action`, and `weave-build` finds it with `syn`. A POST goes this way:

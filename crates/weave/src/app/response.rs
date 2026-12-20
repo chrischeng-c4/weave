@@ -104,12 +104,17 @@ async fn html(
         head.extend(meta.head(shared.site.as_ref(), &shared.base_path, path));
     }
     head.extend(page);
+    let defaults = shared
+        .web_app
+        .as_ref()
+        .map_or_else(Vec::new, |web_app| web_app.head(&shared.base_path, assets));
     // A HEAD request never waits for a part.
     let wait = !shared.streaming && !head_only;
     let mut broken = stream::settle(&mut view, wait, deadline, path).await;
     let bare = shared.security.strict_style_attributes();
     let mut ids = stream::ids();
-    let streamed = assets.render(|| weave_view::render_streamed(view, head, bare, &mut ids));
+    let streamed =
+        assets.render(|| weave_view::render_streamed(view, head, defaults, bare, &mut ids));
     stream::report_dropped(streamed.dropped, path);
     stream::report(&streamed.messages, path);
     broken.extend(stream::parts_that_failed(streamed.messages));

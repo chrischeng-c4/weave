@@ -22,5 +22,6 @@
   - [ADR 0016](adr/0016-file-uploads.md): File uploads in form actions
   - [ADR 0019](adr/0019-server-sent-events.md): Server-sent events in islands
   - [ADR 0020](adr/0020-sessions-and-signed-cookies.md): Signed cookies and sessions
+  - [ADR 0025](adr/0025-web-app-manifest.md): Web manifest, icons and head elements of an app on the home screen
 - [domain/](domain/): the rules of each part of the framework.
 - [operations/](operations/): how to build and run an app.

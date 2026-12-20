@@ -25,6 +25,8 @@ mod event_source;
 #[cfg(feature = "ssr")]
 mod forms;
 #[cfg(feature = "ssr")]
+mod icon;
+#[cfg(feature = "ssr")]
 mod metadata;
 #[cfg(feature = "ssr")]
 mod page;
@@ -49,6 +51,8 @@ mod sitemap;
 mod static_site;
 #[cfg(feature = "ssr")]
 mod url;
+#[cfg(feature = "ssr")]
+mod web_app;
 
 #[cfg(feature = "ssr")]
 pub use app::{App, ExportError};
@@ -93,3 +97,5 @@ pub use weave_view::{
 };
 #[cfg(target_arch = "wasm32")]
 pub use weave_view::{Mounted, mount_islands_with_handles, mount_owned};
+#[cfg(feature = "ssr")]
+pub use web_app::{Display, WebApp};

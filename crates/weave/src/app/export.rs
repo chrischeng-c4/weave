@@ -32,6 +32,7 @@ use crate::asset_url::{Log, Use};
 use crate::page::Form;
 use crate::security::Security;
 use crate::sitemap::Written;
+use crate::web_app::MANIFEST;
 use crate::{assets, base_path};
 
 /// The route of the 404 page in the router of an export. No page has a path
@@ -109,7 +110,7 @@ struct Job {
 enum Kind {
     Page,
     NotFound,
-    /// `sitemap.xml` or `robots.txt`.
+    /// `sitemap.xml`, `robots.txt` or the web manifest.
     SiteFile,
 }
 
@@ -341,6 +342,20 @@ impl App {
             );
         }
 
+        let mut manifest = false;
+        if let Some(web_app) = &self.web_app {
+            checks
+                .problems
+                .extend(web_app.check(&self.public_dir).problems);
+            manifest = !self.has_manifest_file();
+            if !manifest {
+                checks.warnings.insert(format!(
+                    "the file {MANIFEST} of the public folder is written, \
+                     not the manifest of `App::web_app`"
+                ));
+            }
+        }
+
         // The files that are there already.
         let mut tree = Tree::default();
         let mut out = Vec::new();
@@ -385,7 +400,8 @@ impl App {
             .site
             .as_ref()
             .map_or_else(Vec::new, |site| site.files());
-        jobs.extend(site_files.into_iter().map(|name| Job {
+        let site_files = site_files.into_iter().chain(manifest.then_some(MANIFEST));
+        jobs.extend(site_files.map(|name| Job {
             label: format!("/{name}"),
             url: base_path::join(url_prefix, &format!("/{name}")),
             file: vec![name.to_owned()],

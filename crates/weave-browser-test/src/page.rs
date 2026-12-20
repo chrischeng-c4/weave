@@ -128,6 +128,19 @@ impl Page {
         }
     }
 
+    /// The web manifest of the page as the browser read it: `url`, `errors`
+    /// and `data`, the text of the file.
+    pub async fn app_manifest(&self) -> Value {
+        self.command("Page.getAppManifest", json!({})).await
+    }
+
+    /// Why the browser would not offer to install the page.
+    pub async fn installability_errors(&self) -> Value {
+        self.command("Page.getInstallabilityErrors", json!({}))
+            .await["installabilityErrors"]
+            .take()
+    }
+
     /// Stops the scripts of the page, for the pages that load after this.
     pub async fn disable_javascript(&self) {
         self.command(

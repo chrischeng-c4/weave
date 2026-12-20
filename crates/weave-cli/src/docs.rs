@@ -33,6 +33,8 @@ const TOPICS: &[Topic] = &[
 - `public/<file>` is served as `/<file>`. A page has priority over a file. A page that returns `PageResult::NotFound` gives the file its turn, so a route `/{name}` does not hide the files.\n\
 - A static file has an `etag`, and `if-none-match` with that tag gets the status 304.\n\
 - `href=asset(\"/style.css\")` (import `weave::asset`) names a file of `public/` with a hash of its content, `/style.<hash>.css`, which the server sends as immutable. `request.asset(path)` gives the URL as a `String`. It adds the base path. In an island and in `weave dev` it gives the plain name. A missing file gives the plain URL and one message.\n\
+- `app().web_app(WebApp::new(\"Name\").theme_color(\"#2456a6\").icon(\"/icons/app-192.png\").icon(\"/icons/app-512.png\"))` puts the app on the home screen: Weave serves `/manifest.webmanifest` and writes the manifest link, `theme-color` and `apple-touch-icon` into `<head>`. Also `short_name`, `description`, `theme_color_dark`, `background_color`, `start_url`, `display`, `lang`, `maskable_icon` and `apple_touch_icon`.\n\
+- Its icons are PNG or SVG files of `public/`. It needs a PNG of 192 x 192 and one of 512 x 512; `apple_touch_icon` is 180 x 180. Weave makes no images. A problem is printed at the start and the value is left out; a static export stops. An element of a layout or a page, or `public/manifest.webmanifest`, wins. A login middleware must let the manifest pass. There is no service worker and no offline page.\n\
 - `weave::styles!(style, \"card.css\");` beside a component reads a CSS file next to the source file. `class=style::card` (or `[style::card, \"wide\"]`, or a closure) loads that file into the page, one `<style>` for each used file. A missing class is a compile error. Run `weave llm --topic styles`.\n\
 - The server compresses responses with Brotli or gzip when the request accepts it. `App::compression(false)` turns it off.\n\
 - `App::merge(router)` adds your own axum routes. The compression applies to them.\n\
@@ -239,6 +241,19 @@ mod tests {
             text.contains("In `table`, `tbody`, `tr` or `select` the HTML parser moves a boundary out of the element")
                 && text.contains("put the boundary around the whole element")
                 && !text.contains("between a table and its cells")
+        }));
+    }
+
+    #[test]
+    fn app_topic_describes_the_app_on_the_home_screen() {
+        assert!(render("app", "md").is_ok_and(|text| {
+            text.contains("app().web_app(")
+                && text.contains("/manifest.webmanifest")
+                && text.contains("192 x 192")
+                && text.contains("512 x 512")
+                && text.contains("180 x 180")
+                && text.contains("wins")
+                && text.contains("no service worker")
         }));
     }
 
