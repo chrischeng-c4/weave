@@ -20,6 +20,7 @@ use tokio::task::JoinSet;
 use tokio::time::Instant;
 use weave_view::{Boundary, ContentFuture, View, content_of};
 
+use crate::asset_url::Scope;
 use crate::document::{Document, NO_SCRIPT_STYLE, PART_SCRIPT};
 use crate::security::{Inline, Security};
 
@@ -147,6 +148,8 @@ pub(super) struct Parts {
     /// Set when the policy of weave is on the response.
     security: Option<Arc<Security>>,
     path: String,
+    /// What `asset` of a later part gives.
+    assets: Option<Scope>,
 }
 
 impl Parts {
@@ -171,13 +174,15 @@ impl Parts {
                 .collect(),
             security: None,
             path: path.to_owned(),
+            assets: None,
         }
     }
 
-    /// The time limit and the style of the boundaries of later parts.
-    pub(super) fn limits(mut self, deadline: Option<Instant>, bare: bool) -> Self {
+    /// The time limit, the style of the boundaries and the assets of later parts.
+    pub(super) fn limits(mut self, deadline: Option<Instant>, bare: bool, assets: Scope) -> Self {
         self.deadline = deadline;
         self.bare = bare;
+        self.assets = Some(assets);
         self
     }
 
@@ -230,7 +235,12 @@ impl Parts {
         let (mut view, messages) = content_of(&mut error, outcome);
         report(&messages, &self.path);
         settle(&mut view, false, self.deadline, &self.path).await;
-        let streamed = weave_view::render_part(view, error, self.bare, &mut self.ids);
+        let (bare, ids) = (self.bare, &mut self.ids);
+        let render = || weave_view::render_part(view, error, bare, ids);
+        let streamed = match &self.assets {
+            Some(assets) => assets.render(render),
+            None => render(),
+        };
         report(&streamed.messages, &self.path);
         report_dropped(streamed.dropped, &self.path);
         self.report_blocked(&streamed.rendered);

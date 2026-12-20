@@ -6,7 +6,7 @@ mod headers;
 mod pages;
 mod path;
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::path::Path;
 use std::sync::Arc;
@@ -28,6 +28,7 @@ use self::files::{Content, Source, Tree};
 use super::request::page_request;
 use super::response::{Broken, Failure, not_found, special};
 use super::{App, Shared, deadline};
+use crate::asset_url::{Log, Use};
 use crate::page::Form;
 use crate::security::Security;
 use crate::sitemap::Written;
@@ -254,10 +255,11 @@ struct Answer {
 
 /// One GET through the router, in a task of its own, so a panic of a
 /// middleware is one problem.
-async fn get(router: Router, url: String) -> Result<Answer, String> {
-    let request = Request::get(url)
+async fn get(router: Router, url: String, assets: Log) -> Result<Answer, String> {
+    let mut request = Request::get(url)
         .body(Body::empty())
         .map_err(|_| "it is not a URL".to_owned())?;
+    request.extensions_mut().insert(assets);
     let task = tokio::spawn(async move {
         let response = match router.oneshot(request).await {
             Ok(response) => response,
@@ -400,19 +402,39 @@ impl App {
                 .map(|job| job.label.clone())
                 .chain(public_paths),
         ));
+        let public_dir = self.public_dir.clone();
         let router = self.router(Some(Arc::clone(&written)));
-        let answers: Vec<(Job, Result<Answer, String>)> = stream::iter(jobs)
+        let answers: Vec<(Job, Result<Answer, String>, Log)> = stream::iter(jobs)
             .map(|job| {
                 let router = router.clone();
                 async move {
-                    let answer = get(router, job.url.clone()).await;
-                    (job, answer)
+                    let assets = Log::default();
+                    let answer = get(router, job.url.clone(), assets.clone()).await;
+                    (job, answer, assets)
                 }
             })
             .buffered(AT_ONCE)
             .collect()
             .await;
-        for (job, answer) in answers {
+        // Each file that `asset` named, with the first page that did.
+        let mut named = BTreeMap::new();
+        for (job, answer, assets) in answers {
+            for used in assets.take() {
+                match used {
+                    Use::File(file, hash) => {
+                        named
+                            .entry((file, hash))
+                            .or_insert_with(|| job.label.clone());
+                    }
+                    Use::Missing(path) => checks.problem(
+                        &job.label,
+                        format_args!(
+                            "the asset {} is not a file of the public folder, or it cannot be read",
+                            path.escape_debug()
+                        ),
+                    ),
+                }
+            }
             match answer {
                 Ok(answer) => {
                     if let Some(body) = checks.page(&job, answer) {
@@ -421,6 +443,32 @@ impl App {
                 }
                 Err(text) => checks.problem(&job.label, text),
             }
+        }
+        for ((file, hash), label) in named {
+            // The bytes that are written are the ones that are hashed.
+            let bytes = assets::public_path(&public_dir, &file).and_then(|path| {
+                let bytes = std::fs::read(path).ok()?;
+                (assets::content_hash(&bytes) == hash).then_some(bytes)
+            });
+            let Some(bytes) = bytes else {
+                checks.problem(
+                    &label,
+                    format_args!(
+                        "the file /{} changed during the export",
+                        file.escape_debug()
+                    ),
+                );
+                continue;
+            };
+            let hashed = assets::hashed_name(&file, &hash);
+            let name: Vec<String> = hashed.split('/').map(str::to_owned).collect();
+            tree.add(
+                &name,
+                &format!("/{hashed}"),
+                Source::File,
+                &mut checks.problems,
+            );
+            out.push((name, Content::Bytes(bytes)));
         }
         for path in written.left_out() {
             checks.warnings.insert(format!(

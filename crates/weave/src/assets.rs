@@ -15,6 +15,10 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use percent_encoding::percent_decode_str;
 use serde::Deserialize;
+use sha2::{Digest as _, Sha256};
+
+/// For a file whose name has the hash of its content.
+const IMMUTABLE: &str = "public, max-age=31536000, immutable";
 
 /// The file of `weave build` that names the folder of the package (ADR 0017).
 const MANIFEST: &str = "weave-manifest.json";
@@ -73,9 +77,6 @@ fn read_manifest(dir: &Path, path: &Path, package: &str) -> Result<Option<String
     if manifest.package != package {
         return Err("it is for another package");
     }
-    let is_hash = |name: &str| {
-        name.len() == 16 && name.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
-    };
     if !is_hash(&manifest.hash) || !manifest.previous.as_deref().is_none_or(is_hash) {
         return Err("it has a hash that is not valid");
     }
@@ -104,10 +105,8 @@ pub(crate) fn router(dir: PathBuf, hash: Option<String>) -> Router {
                 match read(&dir, &file, &headers).await {
                     Some(mut file) => {
                         if immutable {
-                            file.headers_mut().insert(
-                                CACHE_CONTROL,
-                                HeaderValue::from_static("public, max-age=31536000, immutable"),
-                            );
+                            file.headers_mut()
+                                .insert(CACHE_CONTROL, HeaderValue::from_static(IMMUTABLE));
                         }
                         file
                     }
@@ -124,7 +123,96 @@ pub(crate) async fn public_file(dir: &Path, path: &str, headers: &HeaderMap) -> 
     let file = percent_decode_str(path.strip_prefix('/')?)
         .decode_utf8()
         .ok()?;
-    read(dir, &file, headers).await
+    // A real file with exactly this name wins over a hashed name.
+    if let Some(response) = read(dir, &file, headers).await {
+        return Some(response);
+    }
+    for (plain, hash) in unhashed(&file).into_iter().flatten() {
+        if let Some(response) = read_hashed(dir, &plain, hash, headers).await {
+            return Some(response);
+        }
+    }
+    None
+}
+
+/// The first 16 hex digits of the SHA-256 of `bytes`.
+pub(crate) fn content_hash(bytes: &[u8]) -> String {
+    Sha256::digest(bytes)[..8]
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
+}
+
+fn is_hash(name: &str) -> bool {
+    name.len() == 16 && name.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+}
+
+/// `file` with `hash` before its last extension, or at its end without one.
+pub(crate) fn hashed_name(file: &str, hash: &str) -> String {
+    let start = file.rfind('/').map_or(0, |at| at + 1);
+    match file[start..].rfind('.') {
+        Some(at) if at > 0 && start + at + 1 < file.len() => {
+            let (stem, extension) = file.split_at(start + at);
+            format!("{stem}.{hash}{extension}")
+        }
+        _ => format!("{file}.{hash}"),
+    }
+}
+
+/// The plain names that `file` can be a hashed name of, each with the hash:
+/// `name.<hash>.ext` first, then `name.<hash>`.
+fn unhashed(file: &str) -> [Option<(String, &str)>; 2] {
+    let start = file.rfind('/').map_or(0, |at| at + 1);
+    let (folder, name) = file.split_at(start);
+    let with_extension = name.rsplit_once('.').and_then(|(rest, extension)| {
+        let (stem, hash) = rest.rsplit_once('.')?;
+        (is_hash(hash) && !stem.is_empty() && !extension.is_empty())
+            .then(|| (format!("{folder}{stem}.{extension}"), hash))
+    });
+    let without = name.rsplit_once('.').and_then(|(stem, hash)| {
+        (is_hash(hash) && !stem.is_empty()).then(|| (format!("{folder}{stem}"), hash))
+    });
+    [with_extension, without]
+}
+
+/// The answer for a hashed name: the present content of the plain file. It is
+/// immutable only when these bytes have the hash `wanted` (ADR 0022).
+async fn read_hashed(
+    dir: &Path,
+    plain: &str,
+    wanted: &str,
+    headers: &HeaderMap,
+) -> Option<Response> {
+    let path = public_path(dir, plain)?;
+    if !tokio::fs::metadata(&path).await.ok()?.is_file() {
+        return None;
+    }
+    let (bytes, hash) = tokio::task::spawn_blocking(move || {
+        let bytes = std::fs::read(path).ok()?;
+        let hash = content_hash(&bytes);
+        Some((bytes, hash))
+    })
+    .await
+    .ok()??;
+    // From the content: two contents can have one size and one time.
+    let tag = HeaderValue::try_from(format!("W/\"{hash}\"")).ok()?;
+    let mut immutable = hash == wanted;
+    let mut response = if matches(headers, Some(&tag)) {
+        // `*` does not say which content the client has.
+        immutable &= !headers.get_all(IF_NONE_MATCH).iter().any(|value| {
+            value
+                .to_str()
+                .is_ok_and(|value| value.split(',').any(|one| one.trim() == "*"))
+        });
+        StatusCode::NOT_MODIFIED.into_response()
+    } else {
+        ([(CONTENT_TYPE, content_type(Path::new(plain)))], bytes).into_response()
+    };
+    let cache = if immutable { IMMUTABLE } else { "no-cache" };
+    let headers = response.headers_mut();
+    headers.insert(CACHE_CONTROL, HeaderValue::from_static(cache));
+    headers.insert(ETAG, tag);
+    Some(response)
 }
 
 /// Whether the server sends a file or a folder of this name: not a hidden one,
@@ -133,11 +221,9 @@ pub(crate) fn is_public_name(name: &str) -> bool {
     !name.starts_with('.') && !name.contains('\\')
 }
 
-/// Reads `file` below `dir`. `file` is the decoded text from the URL.
-///
-/// A matching `if-none-match` returns 304 without reading the body. A wildcard
-/// matches an existing file even if its metadata cannot provide an ETag.
-async fn read(dir: &Path, file: &str, headers: &HeaderMap) -> Option<Response> {
+/// The path of `file` below `dir`, when the server may send a file of that
+/// name. `file` is the decoded text from the URL.
+pub(crate) fn public_path(dir: &Path, file: &str) -> Option<PathBuf> {
     let relative = Path::new(file);
     // Only plain names may follow the folder: no `..`, no root, no drive.
     // A name that starts with `.` is a hidden file; the server does not send it.
@@ -145,10 +231,16 @@ async fn read(dir: &Path, file: &str, headers: &HeaderMap) -> Option<Response> {
         Component::Normal(name) => is_public_name(&name.to_string_lossy()),
         _ => false,
     });
-    if file.is_empty() || !is_plain {
-        return None;
-    }
-    let path = dir.join(relative);
+    (!file.is_empty() && is_plain).then(|| dir.join(relative))
+}
+
+/// Reads `file` below `dir`. `file` is the decoded text from the URL.
+///
+/// A matching `if-none-match` returns 304 without reading the body. A wildcard
+/// matches an existing file even if its metadata cannot provide an ETag.
+async fn read(dir: &Path, file: &str, headers: &HeaderMap) -> Option<Response> {
+    let relative = Path::new(file);
+    let path = public_path(dir, file)?;
     let metadata = tokio::fs::metadata(&path).await.ok()?;
     if !metadata.is_file() {
         return None;

@@ -12,6 +12,37 @@ use crate::into_view::IntoView;
 use crate::suspense::{FAILED, content_of};
 use crate::view::{AttrValue, Element, View};
 
+#[cfg(not(target_arch = "wasm32"))]
+thread_local! {
+    static IN_ISLAND: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Whether the server renderer is inside an island now. `asset` of weave gives
+/// the plain name there, as the browser does.
+#[cfg(not(target_arch = "wasm32"))]
+#[doc(hidden)]
+pub fn in_island() -> bool {
+    IN_ISLAND.get()
+}
+
+/// Sets [`in_island`] until it is dropped, also by a panic.
+#[cfg(not(target_arch = "wasm32"))]
+struct InIsland(bool);
+
+#[cfg(not(target_arch = "wasm32"))]
+impl InIsland {
+    fn enter() -> Self {
+        Self(IN_ISLAND.replace(true))
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl Drop for InIsland {
+    fn drop(&mut self) {
+        IN_ISLAND.set(self.0);
+    }
+}
+
 /// Elements that have no content and no end tag.
 const VOID: &[&str] = &[
     "area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "param", "source",
@@ -274,6 +305,8 @@ fn write(view: View, state: &mut State<'_>, text: Text) {
                 out.html.push_str("\">");
                 state.in_island = true;
                 state.prev_was_text = false;
+                #[cfg(not(target_arch = "wasm32"))]
+                let _inside = InIsland::enter();
                 let (body, scope) = weave_reactive::scope(island.body);
                 write(body, state, Text::Escaped);
                 scope.dispose();

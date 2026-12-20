@@ -19,6 +19,7 @@ use axum::http::Extensions;
 use tokio::time::Instant;
 use weave_view::View;
 
+use crate::asset_url::Assets;
 use crate::page::{PageRequest, PageResult};
 use crate::security::Security;
 use crate::server_fn::ServerFnRoute;
@@ -99,6 +100,8 @@ struct Shared {
     package_folder: String,
     islands: bool,
     public_dir: PathBuf,
+    /// The hashes of the files of `public_dir`: see `asset`.
+    assets: Arc<Assets>,
     base_path: String,
     enhance_forms: bool,
     streaming: bool,
