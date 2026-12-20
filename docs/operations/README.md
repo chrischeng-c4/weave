@@ -128,7 +128,8 @@ With one server, or when a short sign-out of some users is no problem, step 1 is
 Check these points first: they can need a change in your code or in your deployment. An app without `App::web_app` and `App::version` sends the same bytes as before, unless it has more than one `theme-color`.
 
 - **A route with the path `/manifest.webmanifest`,** of a page or of `App::merge`, makes `App::into_router` panic when the app has `web_app`. Remove the route.
-- **A middleware that asks for a login** must let `/manifest.webmanifest` and `/_weave/version.txt` pass. A browser fetches them without cookies. A redirect counts as no answer for the version. See [the README](../../README.md#an-app-on-the-home-screen) and [the README](../../README.md#a-new-version-of-the-app).
+- **A middleware that asks for a login** must let `/manifest.webmanifest` pass. A browser fetches the manifest without cookies, so the login is never sent for it. See [the home screen section of the README](../../README.md#an-app-on-the-home-screen).
+- **A middleware that asks for a login** must also let `/_weave/version.txt` pass, or the signal has no answer. The island sends the cookies of the same origin. A login that has expired sends a redirect, and a redirect counts as no answer. See [the new-version section of the README](../../README.md#a-new-version-of-the-app).
 - **A `manifest.webmanifest` in `public/` wins** over the manifest that Weave makes. Remove it to use `web_app`.
 - **Remove the elements that you wrote by hand** for the manifest, `theme-color` and `apple-touch-icon`, or keep them: an element of your own wins over the one of Weave.
 - **`theme-color` elements with different `media`** in one `Head`, or in the `<head>` of the layout, are now all sent. Before, only the last one was. **The `theme-color` elements of a later `Head`** replace all the earlier ones, also when the case of the name differs. Write a light and a dark element together, not in two `Head`s.
@@ -137,7 +138,7 @@ Check these points first: they can need a change in your code or in your deploym
 - **A change of content alone** does not change `Version::build()`. Use `Version::new` for such content.
 - **Your own items can have the same names.** If your app has a type `Version` or a function `new_version`, and also imports `weave::*`, your own item wins.
 
-New in v0.15.0: an app can be put on the home screen with its own name and icons ([ADR 0025](../adr/0025-web-app-manifest.md)), and an app can show that a new version is there ([ADR 0026](../adr/0026-new-version-signal.md)). Each one is described in [the README](../../README.md#an-app-on-the-home-screen) and [the README](../../README.md#a-new-version-of-the-app).
+New in v0.15.0: an app can be put on the home screen with its own name and icons ([ADR 0025](../adr/0025-web-app-manifest.md)), and an app can show that a new version is there ([ADR 0026](../adr/0026-new-version-signal.md)). The home screen is described in [the home screen section of the README](../../README.md#an-app-on-the-home-screen), and the new-version signal in [the new-version section of the README](../../README.md#a-new-version-of-the-app).
 
 Known limits:
 
