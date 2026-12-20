@@ -86,13 +86,27 @@ With one server, or when a short sign-out of some users is no problem, step 1 is
 
 **When the key leaked,** use `Sessions::new(new)` at once, without `also_accept`. All users are signed out.
 
-## Upgrading to the next release
+## Upgrading to v0.11.0
 
-No code change is needed. New: signed cookies and sessions, see [ADR 0020](../adr/0020-sessions-and-signed-cookies.md). They are off until the app calls `App::sessions`.
+No code change is needed in your Rust code. Check these points first: they can need a change in your deployment or in your code.
 
-- **Make and store a key** before you deploy an app that calls `SigningKey::from_env`. See [the key of the sessions](#the-key-of-the-sessions).
-- **Your own items can have the same names.** If your app has a type with the name `Sessions`, `SigningKey`, `SessionError` or `KeyError`, and also imports `weave::*`, your own item wins.
-- **A shared cache.** Pages of signed-in users, and pages with a signed cookie, have `cache-control: no-store`. A proxy or CDN must not be set to ignore it.
+- **Make and store a key before you deploy** an app that calls `SigningKey::from_env`. When the variable is missing, `from_env` returns an error. See [the key of the sessions](#the-key-of-the-sessions).
+- **Your own items can have the same names.** If your app has a type or a function with the name `Sessions`, `SigningKey`, `SessionError` or `KeyError`, and also imports `weave::*`, your own item wins. Check that the code still uses the item you mean.
+- **A shared cache.** Pages of a signed-in user, and pages with a signed cookie, have `cache-control: no-store`. A proxy or CDN must not be set to ignore it.
+
+New in v0.11.0:
+
+- **Signed cookies and sessions.** `App::sessions` turns them on; they are off until the app calls it. The format and the rules are in [ADR 0020](../adr/0020-sessions-and-signed-cookies.md).
+
+Known limits:
+
+- **The session is not encrypted.** The user can read it, so do not put a secret in it.
+- **A copy of the cookie works until it expires,** also after the user signs out. An app that must end a session at once keeps an ID in the session and looks it up.
+- **The expiry does not move.** A session lives 7 days from its start, or for `Sessions::max_age`. It does not slide.
+- **A server function cannot start or end a session.** Use an action.
+- **Safari and Firefox were not tested.** The cookie behavior was checked with Chromium only.
+
+Surface is unchanged: v0.1.139, revision `905d876d4531fa86897ed37e33eb602aadc3a5f5`, as in v0.10.0.
 
 ## Upgrading to v0.10.0
 

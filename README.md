@@ -420,7 +420,7 @@ PageResult::Redirect("/".into()).cookie(request.end_session())
 - **A copy of the cookie works until it expires**, also after the user signs out. To end a session at once, keep an ID in it and look it up.
 - A GET must not change data: `SameSite=Lax` sends the cookie with a link from another site. The routes of `App::merge` have no check of the origin.
 - A server function can read a session but cannot start or end one: use an action.
-- `Sessions::not_secure()` is for plain HTTP on an address other than `localhost`. `SigningKey::random()` is for tests and development.
+- `Sessions::not_secure()` is for development on plain HTTP. Chromium keeps the session on `localhost` without it; Safari and Firefox were not checked. `SigningKey::random()` is for tests and development.
 - To change the key, see [operations](docs/operations/README.md#the-key-of-the-sessions).
 
 The reasons are in [ADR 0020](docs/adr/0020-sessions-and-signed-cookies.md). The example is `/account` in `examples/guide`.
