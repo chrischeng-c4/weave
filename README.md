@@ -588,7 +588,7 @@ pub async fn page(_request: PageRequest) -> View {
 - `App::streaming(false)` waits for all parts and sends one document.
 - In an island, in the fallback of another boundary, in `<head>`, or in `title`, `textarea`, `script` or `style`, a boundary writes only its fallback.
 - In `table`, `tbody`, `tr` or `select` the HTML parser moves a boundary out of the element. Put the boundary around the whole element.
-- With `Csp`, weave adds the hashes. An inline `<script>` or `<style>` that only a late part has is blocked, unless the first part has the same text. The server reports it.
+- With `Csp`, weave adds the hashes. An inline `<script>` or `<style>` that only a late part has is blocked, unless the first part has the same text. The server reports it. The styles of [`styles!`](#component-styles) are not inline: a late part adopts them, so they need no hash.
 - A reverse proxy that buffers responses holds back the whole page. Turn the buffering off.
 
 The rules are in [ADR 0018](docs/adr/0018-streaming-suspense.md). The example is `/slow` in `examples/guide`.
@@ -757,7 +757,7 @@ The reasons are in [ADR 0003](docs/adr/0003-firebase-crate.md).
 - Hot module replacement. `weave dev` loads the whole page again, so the state of the islands is lost.
 - WebSocket, sending data to the server over an event stream, a broadcast helper on the server, and one shared event stream for all tabs ([ADR 0019](docs/adr/0019-server-sent-events.md))
 - ISR: making a static page again after a time. Also: making only the pages that changed, redirects as files, configuration files for one host, and a preview server ([ADR 0021](docs/adr/0021-static-site-generation.md))
-- A CSS pipeline: a preprocessor, Tailwind or minifying. Static files in `public/` are served as they are, and [component styles](#component-styles) get only scoped class names ([ADR 0023](docs/adr/0023-component-styles.md))
+- A CSS pipeline: a preprocessor, Tailwind or minifying. [Component styles](#component-styles) get only scoped class names ([ADR 0023](docs/adr/0023-component-styles.md))
 - A store of sessions on the server, encrypted cookies, sliding expiry and CSRF tokens ([ADR 0020](docs/adr/0020-sessions-and-signed-cookies.md))
 - JSON bodies for form actions. For uploads: streaming to the disk or to a store, and a progress bar
 - Rewriting `url()` and `@import` inside CSS files to the hashed names, `cache-control` for the plain names, `last-modified`, subresource integrity and minifying ([ADR 0022](docs/adr/0022-hashed-static-files.md))

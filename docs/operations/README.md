@@ -123,20 +123,29 @@ With one server, or when a short sign-out of some users is no problem, step 1 is
 
 **When the key leaked,** use `Sessions::new(new)` at once, without `also_accept`. All users are signed out.
 
-## Upgrading to the next release
+## Upgrading to v0.13.0
 
-No code change is needed in most apps. An app keeps its plain names until it calls `asset`, and has no component styles until it calls `styles!`.
+No code change is needed in most apps. An app keeps its plain names until it calls `asset`, and has no component styles until it calls `styles!`. Check these points first: they can need a change in your code or in your deployment.
 
-- **Your own items can have the same names.** If your app has a function with the name `asset` or a type with the name `Asset`, and also imports `weave::*`, your own item wins. Check that the code still uses the item you mean.
+- **The scripts of `<Suspense>` and of enhanced forms changed, so their hashes changed.** Weave writes the hashes into the policy that it sets. A page that sets `content-security-policy` itself gets no policy of weave, so its own rules must allow these scripts. Take the hashes from the policy that this release writes, not from an older copy. See [Security](../../README.md#security).
+- **A proxy or a CDN** can keep the hashed names for a year. It must keep the `cache-control` of the answer: `immutable` for the hash of the current content, `no-cache` for another hash. See [static hosts](#static-hosts).
+- **Your own items can have the same names.** If your app has a function `asset`, a type `Asset`, a macro `styles`, or a type `Class`, `ClassList`, `IntoClass` or `StyleSheet`, and also imports `weave::*`, your own item wins. Check that the code still uses the item you mean.
 - **A file with a hashed-looking name.** A real file such as `x.0123456789abcdef.css` in `public/` is sent as before.
-- **A proxy or a CDN** can keep the hashed names for a year. It must pass on `cache-control: no-cache` for the other hashes.
-- **Your own items can have the same names.** The same holds for `styles`, `Class`, `ClassList` and `StyleSheet`.
-- **The form script and the part script of `<Suspense>` changed, so their hashes changed.** Weave writes the hashes into the policy that it sets. A page that sets its own `content-security-policy` header must allow the new hashes in `script-src`. Do not copy a value from an older release.
 
-New:
+New in v0.13.0:
 
-- **Content hashes for the files of `public/`.** `asset` and `PageRequest::asset` name a file by its content, and the server lets a browser keep it. See the [README](../../README.md#cached-static-files) and [ADR 0022](../adr/0022-hashed-static-files.md).
-- **Styles per component.** `weave::styles!` gives a component its own CSS file, and a page sends only the files that it uses. See the [README](../../README.md#component-styles) and [ADR 0023](../adr/0023-component-styles.md).
+- **Content hashes for the files of `public/`.** `asset` and `PageRequest::asset` name a file by its content, and the server lets a browser keep it. See [cached static files](../../README.md#cached-static-files) and [ADR 0022](../adr/0022-hashed-static-files.md).
+- **Styles per component.** `weave::styles!` gives a component its own CSS file, and a page sends only the files that it uses. See [component styles](../../README.md#component-styles) and [ADR 0023](../adr/0023-component-styles.md).
+
+Known limits:
+
+- **Firefox and Safari were not tested.** The browser checks used Chromium only. Windows was not tested either, and CI runs on Linux only.
+- **Outside Unix, a changed file can keep its old hash.** Without an inode and a change time, a file that changes to other content with the same size and modification time keeps its hash in the pages until the server starts again. See [ADR 0022](../adr/0022-hashed-static-files.md).
+- **A browser without constructable style sheets shows the content of a late part, but not its styles.** Without JavaScript, a late part of `<Suspense>` is shown without the styles that the first part did not have. See [ADR 0023](../adr/0023-component-styles.md).
+- **A request for a hashed name reads and hashes the file each time.** Put a cache in front of the server for large files that many clients ask for.
+- **A class cannot be a prop of an island,** because it has no JSON form. There is no order between the styles of two components.
+
+Surface is unchanged: v0.1.139 from `https://github.com/chrischeng-c4/surface`, revision `905d876d4531fa86897ed37e33eb602aadc3a5f5`, as in v0.12.0.
 
 ## Upgrading to v0.12.0
 
