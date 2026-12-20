@@ -923,5 +923,18 @@ async fn a_page_without_content_does_not_take_a_public_file() {
         .public_dir(temp.join("public"))
         .route("/{name}", |_: PageRequest| async { PageResult::NotFound })
         .static_site(entries(&["/logo.svg"]));
-    has(&problems(app, &temp).await, "/logo.svg", "the status is 404");
+    has(
+        &problems(app, &temp).await,
+        "/logo.svg",
+        "the status is 404",
+    );
+}
+
+#[tokio::test]
+async fn an_export_of_an_app_in_development_mode_has_no_reload_script() {
+    let temp = Temp::new("dev-mode");
+    let app = base(&temp).dev("7").route("/", text);
+    app.export(temp.join("out")).await.expect("the export");
+    let html = temp.read("out/index.html");
+    assert!(!html.contains("<script"), "{html}");
 }

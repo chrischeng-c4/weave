@@ -214,12 +214,31 @@ fn the_project_and_public_are_refused() {
     assert!(!demo.0.join("seen").exists(), "the app does not run");
 }
 
+// Without a `public` folder, only the rule for the project stops these.
+#[test]
+fn the_project_is_refused_without_a_public_folder() {
+    let demo = Demo::new("no-public");
+    fs::remove_dir_all(demo.app().join("public")).unwrap();
+    demo.write("app/.weave-static", "");
+    demo.write(".weave-static", "");
+    for argument in [".", ".."] {
+        fails_with(&demo.build(&["--out", argument]), "is the project");
+    }
+    assert_eq!(demo.read("app/Cargo.toml"), "[package]");
+}
+
 #[test]
 fn a_failed_export_leaves_the_old_output() {
     let demo = Demo::new("failed");
     demo.write("out/.weave-static", "");
     demo.write("out/index.html", "old");
     demo.server("#!/bin/sh\nmkdir \"$WEAVE_STATIC_DIR\"\nprintf half > \"$WEAVE_STATIC_DIR/index.html\"\nexit 3\n");
+    fails_with(&demo.build(&["--out", "../out"]), "the export failed");
+    assert_eq!(demo.read("out/index.html"), "old");
+    // A server that fails after it wrote all files.
+    demo.server(
+        "#!/bin/sh\nmkdir \"$WEAVE_STATIC_DIR\"\n: > \"$WEAVE_STATIC_DIR/.nojekyll\"\nexit 3\n",
+    );
     fails_with(&demo.build(&["--out", "../out"]), "the export failed");
     assert_eq!(demo.read("out/index.html"), "old");
     // A server that stops with success without all files.
