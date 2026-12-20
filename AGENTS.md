@@ -48,7 +48,7 @@ Every change follows this order. A step starts when the step before it is comple
   - `cargo fmt --all -- --check`
   - `cargo clippy --workspace --all-targets --locked -- -D warnings`
   - `cargo test --workspace --locked`
-  - `cargo test -p weave-browser-test -p todos -p hello -p events --locked -- --include-ignored`. It needs Chromium or Google Chrome, and `wasm-opt` of binaryen. If the machine has none, say so.
+  - `cargo test -p weave-browser-test -p todos -p hello -p events -p guide --locked -- --include-ignored`. It needs Chromium or Google Chrome, and `wasm-opt` of binaryen. If the machine has none, say so.
   - `cargo check -p hello --lib --target wasm32-unknown-unknown --no-default-features --features hydrate --locked`
 - A test that needs a browser has `#[ignore = "needs Chromium"]`. CI runs it in the job `test: browser`.
 - Code that runs only in the browser is behind `cfg(target_arch = "wasm32")`. The native tests do not run it.

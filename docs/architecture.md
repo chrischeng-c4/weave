@@ -244,7 +244,7 @@ The script of a part moves the nodes of `<weave-part>` into the `<weave-suspense
 
 A failed check shows the address and the HTML of the page, the fields, the requests, the console and the violations. The browser job discovers every package with tests marked
 `#[ignore = "needs Chromium"]`. It checks the test driver, the todos form,
-the hello hydration and keyed updates, and the Surface showcase under a base path. [Operations](operations/README.md#browser-tests) says how to run them.
+the hello hydration and keyed updates, the static export of the guide from a plain file server, and the Surface showcase under a base path. [Operations](operations/README.md#browser-tests) says how to run them.
 
 ## Thread model
 
