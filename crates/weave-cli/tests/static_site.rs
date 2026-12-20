@@ -503,3 +503,19 @@ fn a_server_that_does_not_end_after_the_export_is_stopped() {
         .unwrap();
     assert!(!alive.status.success(), "the server still runs");
 }
+
+#[test]
+fn the_old_output_is_back_also_when_cargo_fails() {
+    let demo = Demo::new("recover-cargo");
+    stopped_between_the_renames(&demo);
+    executable(
+        &demo.0.join("cargo"),
+        &format!(
+            "#!/bin/sh\ncase \"$1\" in\n    metadata) cat '{}' ;;\n    *) exit 1 ;;\nesac\n",
+            demo.app().join("metadata.json").display()
+        ),
+    );
+    let out = demo.build(&["--out", "../out"]);
+    assert!(!out.status.success(), "{out:?}");
+    assert_eq!(demo.read("out/index.html"), "old");
+}
