@@ -53,6 +53,8 @@ pub(super) struct Asked {
 struct Page {
     document: Document,
     parts: Option<stream::Parts>,
+    /// The parts that failed, when the document has their error view.
+    broken: Vec<String>,
 }
 
 impl From<Document> for Page {
@@ -60,6 +62,7 @@ impl From<Document> for Page {
         Self {
             document,
             parts: None,
+            broken: Vec::new(),
         }
     }
 }
@@ -100,12 +103,13 @@ async fn html(
     head.extend(page);
     // A HEAD request never waits for a part.
     let wait = !shared.streaming && !head_only;
-    stream::settle(&mut view, wait, deadline, path).await;
+    let mut broken = stream::settle(&mut view, wait, deadline, path).await;
     let bare = shared.security.strict_style_attributes();
     let mut ids = stream::ids();
     let streamed = weave_view::render_streamed(view, head, bare, &mut ids);
     stream::report_dropped(streamed.dropped, path);
     stream::report(&streamed.messages, path);
+    broken.extend(stream::parts_that_failed(streamed.messages));
     let rendered = streamed.rendered;
     if meta.is_some() && !rendered.html.contains("</head>") {
         eprintln!("weave: {path}: the document has no <head>, so the metadata is not written");
@@ -126,13 +130,17 @@ async fn html(
         },
     );
     if !streams {
-        return document.into();
+        return Page {
+            broken,
+            ..document.into()
+        };
     }
     let parts = stream::Parts::new(streamed.waiting, ids, &document, late_loader, path)
         .limits(deadline, bare);
     Page {
         document,
         parts: Some(parts),
+        broken,
     }
 }
 
@@ -145,7 +153,11 @@ fn answer(
     request: &HeaderMap,
     shared: &Shared,
 ) -> Response {
-    let Page { document, parts } = page;
+    let Page {
+        document,
+        parts,
+        broken,
+    } = page;
     let own = headers.contains_key(CONTENT_SECURITY_POLICY)
         || headers.contains_key(CONTENT_SECURITY_POLICY_REPORT_ONLY);
     let policy = if own {
@@ -166,6 +178,9 @@ fn answer(
     };
     if let Some((name, value)) = policy {
         response.headers_mut().insert(name, value);
+    }
+    if !broken.is_empty() {
+        response.extensions_mut().insert(Broken(broken));
     }
     with(private(response, request, headers, shared), headers)
 }
@@ -244,6 +259,7 @@ pub(super) async fn respond(
         // static file gets its turn before the 404 page.
         Outcome::NotFound => {
             if !action
+                && shared.public_files
                 && let Some(file) =
                     assets::public_file(&shared.public_dir, &again.path, &again.headers).await
             {
@@ -284,7 +300,7 @@ fn with(mut response: Response, headers: &HeaderMap) -> Response {
 /// The page of the app for a status, inside the layout of the app. Only a
 /// view counts: a redirect or an error from this page gives `None`. The
 /// response has the headers of this page.
-async fn special(
+pub(super) async fn special(
     handler: Option<&Handler>,
     request: PageRequest,
     status: StatusCode,
@@ -341,6 +357,28 @@ async fn failed(
     head: bool,
 ) -> Response {
     eprintln!("weave: {}: {error}", request.path);
+    let failure = Failure(error.to_owned());
+    let mut response = error_page(request, shared, deadline, head).await;
+    // The static export says why a page failed.
+    response.extensions_mut().insert(failure);
+    response
+}
+
+/// Why a response is the error page.
+#[derive(Clone)]
+pub(super) struct Failure(pub(super) String);
+
+/// The parts of the page that failed: the static export does not publish
+/// their error views.
+#[derive(Clone)]
+pub(super) struct Broken(pub(super) Vec<String>);
+
+async fn error_page(
+    request: PageRequest,
+    shared: &Shared,
+    deadline: Option<Instant>,
+    head: bool,
+) -> Response {
     let status = StatusCode::INTERNAL_SERVER_ERROR;
     let asked = request.headers.clone();
     let page = shared.error.as_ref();

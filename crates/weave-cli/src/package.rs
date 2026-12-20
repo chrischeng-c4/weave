@@ -19,7 +19,7 @@ const HASH_LENGTH: usize = 16;
 /// Makes the package folder and locks it, so that one build at a time writes
 /// into it. It waits for another build. The lock ends when the file is
 /// dropped, and the system ends it when the process ends.
-fn lock(pkg: &Path) -> Result<File> {
+pub(crate) fn lock(pkg: &Path) -> Result<File> {
     fs::create_dir_all(pkg).with_context(|| format!("cannot make {}", pkg.display()))?;
     let path = pkg.join(LOCK);
     let cannot_lock = || format!("cannot lock {}", path.display());

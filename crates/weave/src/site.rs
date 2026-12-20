@@ -12,7 +12,7 @@ use axum::routing::get;
 
 use crate::base_path;
 use crate::robots::Robots;
-use crate::sitemap::Sitemap;
+use crate::sitemap::{Sitemap, Written};
 use crate::url;
 
 /// The public URL of a site and the settings that search engines see.
@@ -125,6 +125,17 @@ impl Site {
         self
     }
 
+    /// The files that [`Site::router`] serves.
+    pub(crate) fn files(&self) -> Vec<&'static str> {
+        [
+            ("sitemap.xml", self.sitemap.is_some()),
+            ("robots.txt", self.robots.is_some()),
+        ]
+        .into_iter()
+        .filter_map(|(name, has)| has.then_some(name))
+        .collect()
+    }
+
     /// The routes of the files above. `pages` are the paths of the app that
     /// have no parameter. `limit` is the time limit of the app.
     pub(crate) fn router(
@@ -132,6 +143,7 @@ impl Site {
         pages: Vec<String>,
         limit: Option<Duration>,
         prefix: &str,
+        written: Option<Arc<Written>>,
     ) -> Router {
         let mut router = Router::new();
         if let Some(sitemap) = self.sitemap.clone() {
@@ -142,9 +154,13 @@ impl Site {
             let answer = move |Query(query): Query<HashMap<String, String>>| {
                 let (site, sitemap) = (Arc::clone(&site), Arc::clone(&sitemap));
                 let (pages, prefix) = (Arc::clone(&pages), Arc::clone(&prefix));
+                let written = written.clone();
                 async move {
                     let page = query.get("page").map(String::as_str);
-                    sitemap.respond(&site, &pages, page, limit, &prefix).await
+                    let written = written.as_deref();
+                    sitemap
+                        .respond(&site, &pages, page, limit, &prefix, written)
+                        .await
                 }
             };
             router = router.route("/sitemap.xml", get(answer));

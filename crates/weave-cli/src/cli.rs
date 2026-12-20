@@ -10,6 +10,7 @@ use crate::bundle::{self, Mode};
 use crate::docs;
 use crate::optimize::WasmOpt;
 use crate::project::Project;
+use crate::static_site;
 use crate::watch;
 
 #[derive(Parser)]
@@ -57,6 +58,13 @@ struct BuildCommand {
     /// Whether a release build makes the WebAssembly file smaller with `wasm-opt`.
     #[arg(long, value_enum, default_value_t)]
     wasm_opt: WasmOpt,
+    /// Also write the pages as files, for a static host.
+    #[arg(long = "static")]
+    static_site: bool,
+    /// The folder of the static site. It is replaced as a whole. The default
+    /// is `<target-dir>/weave/<app>/site`.
+    #[arg(long, value_name = "DIR", requires = "static_site")]
+    out: Option<PathBuf>,
 }
 
 #[derive(Args)]
@@ -91,12 +99,26 @@ fn run_once(project: &Project) -> Result<()> {
 
 pub(crate) fn run() -> Result<()> {
     match Cli::parse().command {
-        Commands::Build(BuildCommand { app, wasm_opt }) => {
+        Commands::Build(BuildCommand {
+            app,
+            wasm_opt,
+            static_site: export,
+            out,
+        }) => {
             if wasm_opt == WasmOpt::Require && !app.release {
                 bail!("`--wasm-opt require` needs `--release`: a debug build is not optimized");
             }
             let project = Project::load(&app)?;
+            // Before the build, which takes a long time.
+            let out = export
+                .then(|| static_site::output(&project, out.as_deref()))
+                .transpose()?;
             bundle::build(&project, Mode::Release(wasm_opt))?;
+            if let Some(out) = out {
+                static_site::export(&project, &out)?;
+                println!("static site: {}", out.display());
+                return Ok(());
+            }
             println!("browser package: {}", project.package_dir().display());
             println!("server: {}", project.server_binary().display());
             println!(

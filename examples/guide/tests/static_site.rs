@@ -1,0 +1,146 @@
+//! The output of `weave build --static` in a real browser, from a file server
+//! that does not use the router of weave (ADR 0021). Run with:
+//! `cargo test -p guide --test static_site -- --include-ignored`
+
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+
+use axum::Router;
+use axum::extract::Request;
+use axum::http::StatusCode;
+use axum::http::header::CONTENT_TYPE;
+use axum::response::IntoResponse;
+use weave_browser_test::{Page, TestServer};
+
+/// Sends the files of `root` below `prefix`, and nothing else.
+fn file_server(root: PathBuf, prefix: &'static str) -> Router {
+    Router::new().fallback(move |request: Request| {
+        let root = root.clone();
+        async move {
+            let path = request.uri().path();
+            let Some(path) = path.strip_prefix(prefix) else {
+                return StatusCode::NOT_FOUND.into_response();
+            };
+            let mut file = root.join(path.trim_start_matches('/'));
+            if file.is_dir() {
+                file = file.join("index.html");
+            }
+            let kind = match file.extension().and_then(|kind| kind.to_str()) {
+                Some("html") => "text/html",
+                Some("js") => "text/javascript",
+                Some("wasm") => "application/wasm",
+                Some("css") => "text/css",
+                _ => "application/octet-stream",
+            };
+            match std::fs::read(file) {
+                Ok(bytes) => ([(CONTENT_TYPE, kind)], bytes).into_response(),
+                Err(_) => StatusCode::NOT_FOUND.into_response(),
+            }
+        }
+    })
+}
+
+fn workspace() -> &'static Path {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .ancestors()
+        .nth(2)
+        .expect("the workspace")
+}
+
+fn cargo() -> Command {
+    let mut command = Command::new(std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into()));
+    command.current_dir(workspace());
+    command
+}
+
+/// A folder that is removed at the end.
+struct Temp(PathBuf);
+
+impl Drop for Temp {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+/// Runs `weave build --static` for the guide into a new folder.
+fn build(name: &str) -> Temp {
+    let temp = Temp(
+        std::env::temp_dir().join(format!("weave-guide-static-{name}-{}", std::process::id())),
+    );
+    std::fs::create_dir(&temp.0).expect("a new folder");
+    let status = cargo()
+        .args([
+            "run",
+            "--locked",
+            "-p",
+            "weave-cli",
+            "--",
+            "build",
+            "--locked",
+        ])
+        .args([
+            "--manifest-path",
+            "examples/guide/Cargo.toml",
+            "--static",
+            "--out",
+        ])
+        .arg(temp.0.join("site"))
+        // On standard output it would break the line of this test, which
+        // `scripts/check-browser.py` reads.
+        .stdout(Stdio::null())
+        .status()
+        .expect("cargo runs");
+    assert!(status.success(), "weave build --static failed");
+    temp
+}
+
+/// The package folder of `weave build`.
+fn package_dir() -> PathBuf {
+    let output = cargo()
+        .args(["metadata", "--locked", "--no-deps", "--format-version", "1"])
+        .output()
+        .expect("cargo metadata");
+    let metadata: serde_json::Value = serde_json::from_slice(&output.stdout).expect("JSON");
+    let target = metadata["target_directory"].as_str().expect("the folder");
+    Path::new(target).join("weave/guide/pkg")
+}
+
+/// The island of `/controls` answers a click, and the policy blocks nothing.
+async fn island_works(root: &Path, prefix: &'static str) {
+    let server = TestServer::start(file_server(root.to_owned(), prefix)).await;
+    let page = Page::open().await;
+    page.goto(&server.url(&format!("{prefix}/controls/"))).await;
+    page.expect(
+        "a policy",
+        "document.querySelector('meta[http-equiv=content-security-policy]')",
+    )
+    .await;
+    page.click("#toggle").await;
+    page.wait_for(
+        "the island answers",
+        "document.getElementById('toggle').disabled",
+    )
+    .await;
+    assert!(page.violations().is_empty(), "{}", page.describe().await);
+}
+
+#[tokio::test]
+#[ignore = "needs Chromium"]
+async fn the_island_works_from_a_file_server() {
+    let built = build("root");
+    island_works(&built.0.join("site"), "").await;
+
+    // The same app under a base path, from the package that was built.
+    let under = built.0.join("under");
+    guide::app()
+        .site(guide::site::site())
+        .security(guide::security::security())
+        .static_site(guide::export::static_site())
+        .package_dir(package_dir())
+        .public_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join("public"))
+        .base_path("/guide")
+        .export(&under)
+        .await
+        .expect("the export");
+    island_works(&under, "/guide").await;
+}

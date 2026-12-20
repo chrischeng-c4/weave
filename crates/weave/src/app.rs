@@ -1,11 +1,13 @@
 //! Configure the application, its routes and shared request state.
 
+mod export;
 mod multipart;
 mod request;
 mod response;
 mod router;
 mod stream;
 
+pub use export::ExportError;
 use std::future::Future;
 use std::path::PathBuf;
 use std::pin::Pin;
@@ -22,6 +24,7 @@ use crate::security::Security;
 use crate::server_fn::ServerFnRoute;
 use crate::session::Sessions;
 use crate::site::Site;
+use crate::static_site::StaticSite;
 use crate::{base_path, dev};
 
 type PageFuture = Pin<Box<dyn Future<Output = PageResult> + Send>>;
@@ -77,6 +80,7 @@ pub struct App {
     file_limit: Option<usize>,
     part_limit: usize,
     sessions: Option<Sessions>,
+    static_site: StaticSite,
 }
 
 impl Default for App {
@@ -107,6 +111,8 @@ struct Shared {
     file_limit: Option<usize>,
     part_limit: usize,
     sessions: Option<Sessions>,
+    /// Whether the files of `public_dir` are served. A static export copies them.
+    public_files: bool,
 }
 
 fn folder(variable: &str, default: &str) -> PathBuf {
@@ -144,6 +150,7 @@ impl App {
             file_limit: None,
             part_limit: PART_LIMIT,
             sessions: None,
+            static_site: StaticSite::new(),
         }
     }
 
@@ -372,6 +379,13 @@ impl App {
     #[must_use]
     pub fn site(mut self, site: Site) -> Self {
         self.site = Some(site);
+        self
+    }
+
+    /// Sets what [`App::export`] writes: see [`StaticSite`].
+    #[must_use]
+    pub fn static_site(mut self, static_site: StaticSite) -> Self {
+        self.static_site = static_site;
         self
     }
 

@@ -41,3 +41,6 @@
 | Signed cookie | A cookie whose value has a signature of the server and an expiry. The client can read the value, but cannot change it. |
 | Session | A signed value in one cookie that says who the user is. Weave keeps no copy on the server. |
 | Signing key | The secret of the server that makes and checks signatures. |
+| Static export | Writing the pages of an app as files, so that a static file host can serve them without the server. |
+| Static entry | A path that `StaticSite::entries` returns, for a page route with a parameter. |
+| Output mark | The file `.weave-static` in a folder that `weave build --static` wrote. The CLI replaces only a folder that is empty or has it. |

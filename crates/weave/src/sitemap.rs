@@ -1,11 +1,11 @@
 //! `/sitemap.xml`: the pages that a search engine should know.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fmt::{Display, Write};
 use std::future::Future;
 use std::panic::AssertUnwindSafe;
 use std::pin::Pin;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use axum::http::StatusCode;
@@ -219,8 +219,13 @@ impl Sitemap {
         self
     }
 
-    /// The static pages, then the entries, without a path two times.
-    async fn collect(&self, pages: &[String]) -> Result<Vec<SitemapEntry>, String> {
+    /// The static pages, then the entries, without a path two times. With
+    /// `written`, only what a static export writes.
+    async fn collect(
+        &self,
+        pages: &[String],
+        written: Option<&Written>,
+    ) -> Result<Vec<SitemapEntry>, String> {
         let mut found: Vec<SitemapEntry> = Vec::new();
         let mut places: HashMap<String, usize> = HashMap::new();
         let mut add = |entry: SitemapEntry| match places.get(&url::encode(&entry.path)) {
@@ -231,14 +236,23 @@ impl Sitemap {
             }
         };
         if self.static_pages {
-            pages.iter().map(SitemapEntry::new).for_each(&mut add);
+            pages
+                .iter()
+                .filter(|path| written.is_none_or(|written| written.has(path)))
+                .map(SitemapEntry::new)
+                .for_each(&mut add);
         }
         for provider in &self.providers {
             let entries = AssertUnwindSafe(async { provider().await })
                 .catch_unwind()
                 .await
                 .map_err(|_| "a function for the entries panicked".to_owned())??;
-            entries.into_iter().for_each(&mut add);
+            for entry in entries {
+                match written {
+                    Some(written) if !written.has(&entry.path) => written.leave_out(entry.path),
+                    _ => add(entry),
+                }
+            }
         }
         let excluded: Vec<String> = self.excluded.iter().map(|path| url::encode(path)).collect();
         found.retain(|entry| !excluded.contains(&url::encode(&entry.path)));
@@ -253,12 +267,13 @@ impl Sitemap {
         page: Option<&str>,
         limit: Option<Duration>,
         prefix: &str,
+        written: Option<&Written>,
     ) -> Response {
         let collected = match limit {
-            Some(limit) => tokio::time::timeout(limit, self.collect(pages))
+            Some(limit) => tokio::time::timeout(limit, self.collect(pages, written))
                 .await
                 .unwrap_or_else(|_| Err("the entries did not finish in time".to_owned())),
-            None => self.collect(pages).await,
+            None => self.collect(pages, written).await,
         };
         let entries = match collected {
             Ok(entries) => entries,
@@ -283,6 +298,39 @@ impl Sitemap {
             None => index(site, prefix, files.len()),
         };
         ([(CONTENT_TYPE, "application/xml; charset=utf-8")], body).into_response()
+    }
+}
+
+/// The paths that a static export writes, and the entries that it left out.
+pub(crate) struct Written {
+    paths: HashSet<String>,
+    left_out: Mutex<Vec<String>>,
+}
+
+impl Written {
+    pub(crate) fn new(paths: impl IntoIterator<Item = String>) -> Self {
+        Self {
+            paths: paths.into_iter().map(|path| url::encode(&path)).collect(),
+            left_out: Mutex::default(),
+        }
+    }
+
+    fn has(&self, path: &str) -> bool {
+        self.paths.contains(&url::encode(path))
+    }
+
+    fn leave_out(&self, path: String) {
+        self.left_out
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push(path);
+    }
+
+    pub(crate) fn left_out(&self) -> Vec<String> {
+        self.left_out
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
     }
 }
 

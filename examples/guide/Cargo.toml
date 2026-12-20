@@ -40,6 +40,12 @@ web-sys = { workspace = true, features = [
   "Window",
 ] }
 
+[dev-dependencies]
+# Only for the browser test of the static export.
+serde_json = { workspace = true }
+tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
+weave-browser-test = { workspace = true }
+
 [build-dependencies]
 weave-build = { workspace = true }
 

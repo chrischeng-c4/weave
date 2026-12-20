@@ -168,6 +168,7 @@ The server reads these environment variables:
 | `WEAVE_ADDR` | `127.0.0.1:3000` | The address of the server |
 | `WEAVE_PKG_DIR` | `pkg` | The folder with the browser package. `weave build` prints it. Deploy the whole folder. |
 | `WEAVE_PUBLIC_DIR` | `public` | The folder with the static files. `weave dev` sets it to the `public` folder of the app. |
+| `WEAVE_STATIC_DIR` | not set | `weave build --static` sets it. `weave::serve` then writes the static files into this folder and returns. |
 | `WEAVE_DEV_BUILD` | not set | `weave dev` sets it. Every page then gets the script that loads the page again after a build. Do not set it in production. |
 
 ## SEO
@@ -256,6 +257,41 @@ A `noindex` is not access control. Protect a private site with a password.
 - `PageResult` is `#[non_exhaustive]`. A `match` on it needs a `_` arm.
 
 The reasons are in [ADR 0004](docs/adr/0004-seo.md).
+
+## Static sites
+
+A site whose pages are the same for every visitor can be written as files, for a static file host:
+
+```rust
+use weave::StaticSite;
+
+async fn posts() -> Result<Vec<String>, std::io::Error> {
+    Ok(vec!["/blog/first".to_owned()])
+}
+
+let app = my_app::app().static_site(
+    StaticSite::new()
+        .entries(posts)
+        .exclude(&["/search", "/admin/{id}"]),
+);
+weave::serve(app).await
+```
+
+```bash
+weave build --release --static              # into <target>/weave/<app>/site
+weave build --release --static --out dist
+```
+
+- `weave build --static` builds as usual, then runs the server binary with `WEAVE_STATIC_DIR` set. `weave::serve` then writes the files and returns. An app without `weave::serve` calls `App::export(dir)`.
+- Each page route without a parameter is exported, and each path that `entries` returns. A route with a parameter needs an entry or an `exclude`. An `exclude` is a path or the pattern of a route.
+- Exclude the pages that need a server: a route with an action, a redirect, a page with cookies, an error status or a `<Suspense>` that fails. Each one is a problem that stops the export, and all problems are listed together.
+- The sitemap lists only the pages that were written.
+- The output folder is replaced as a whole. The CLI refuses a folder that holds a file that it did not write.
+- The output has `index.html` for each page, `404.html`, `sitemap.xml` and `robots.txt` of `App::site`, the files of `public/`, the browser package and `.nojekyll`. `StaticSite::html_files()` writes `about.html` instead of `about/index.html`.
+- A content security policy and `noindex` become `<meta>` elements. The host must set the other headers: see [static hosts](docs/operations/README.md#static-hosts).
+- Server functions, actions, event streams, sessions and middleware need a server. A page is made once, without cookies, a query or a signed-in user.
+
+The rules are in [ADR 0021](docs/adr/0021-static-site-generation.md). The example is [`examples/guide`](examples/guide): see `src/export.rs`.
 
 ## Security
 
@@ -660,7 +696,7 @@ The reasons are in [ADR 0003](docs/adr/0003-firebase-crate.md).
 - Unmount from the generated start function. The generated start function handles form swaps. For manual control, an app can call `mount_islands_with_handles` and `Mounted::unmount` itself ([ADR 0007](docs/adr/0007-island-mount-hook.md)).
 - Hot module replacement. `weave dev` loads the whole page again, so the state of the islands is lost.
 - WebSocket, sending data to the server over an event stream, a broadcast helper on the server, and one shared event stream for all tabs ([ADR 0019](docs/adr/0019-server-sent-events.md))
-- Static generation (SSG, ISR)
+- ISR: making a static page again after a time. Also: making only the pages that changed, redirects as files, configuration files for one host, and a preview server ([ADR 0021](docs/adr/0021-static-site-generation.md))
 - A CSS pipeline. Static files in `public/` are served as they are.
 - A store of sessions on the server, encrypted cookies, sliding expiry and CSRF tokens ([ADR 0020](docs/adr/0020-sessions-and-signed-cookies.md))
 - JSON bodies for form actions. For uploads: streaming to the disk or to a store, and a progress bar
@@ -691,6 +727,7 @@ The reasons are in [ADR 0003](docs/adr/0003-firebase-crate.md).
 - [ADR 0017: hashed browser package and wasm-opt](docs/adr/0017-hashed-browser-package.md)
 - [ADR 0019: server-sent events in islands](docs/adr/0019-server-sent-events.md)
 - [ADR 0020: signed cookies and sessions](docs/adr/0020-sessions-and-signed-cookies.md)
+- [ADR 0021: static site generation](docs/adr/0021-static-site-generation.md)
 - [Contributing](CONTRIBUTING.md)
 
 ## License

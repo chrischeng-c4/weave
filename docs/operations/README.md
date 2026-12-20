@@ -21,6 +21,41 @@ The server reads the manifest of the package folder when it starts. After a new 
 
 Two builds of one app in the same target folder wait for each other.
 
+## Static hosts
+
+`weave build --release --static` writes the site into `<target-dir>/weave/<app>/site`, or into `--out <dir>`. Upload the content of that folder to the root of the host, also the hidden file `.nojekyll`. With `App::base_path`, serve the folder at that prefix. The rules are in [ADR 0021](../adr/0021-static-site-generation.md).
+
+- The CLI replaces the whole output folder. It lists the files that it wrote in `.weave-static`. When the folder holds another file or folder, for example one that you added, the next build refuses and names it. Move it away: a file that the site needs belongs in `public/`.
+- A build that was stopped while it replaced the folder can leave the old files in `.<name>.weave-staging-<number>` beside it. The next build puts them back.
+- Each page has the time limit `App::timeout`. The export as a whole has no other limit. After the last file, `main` has 30 seconds to end (`WEAVE_STATIC_END_SECS`), or the CLI stops it and the build fails.
+- In CI with a cache of `target/`, give `--out` a folder outside `target/`. A cache action such as `Swatinem/rust-cache` removes the files there and keeps the folders. The next build then finds a folder that is not empty and has no `.weave-static`, and refuses it. Delete that folder once, or use `--out`.
+- `main` runs during the build. Set the variables that it needs, for example the URL of a content server.
+- `404.html` must be the page of the host for a path without a file. GitHub Pages and many hosts use it by its name.
+
+**What goes into `public/`.**
+
+- A custom domain of GitHub Pages: put the file `CNAME` into `public/`. A file that you add to the output stops the next build.
+- A name that starts with `.` is not copied, as on the server: also `.well-known/`. Add such files at the host, or in a step after the build.
+- A symbolic link in `public/` is followed. Its target is published, also when it is outside the project.
+
+**A site below a path,** for example a project site of GitHub Pages at `https://<user>.github.io/<repo>/`: call `app.base_path("/<repo>")`. Without it, the pages ask for `/_weave/…`, `/style.css` and other paths at the root of the host. They get 404: the islands do not start, and the links leave the site. A URL that your own view writes as text does not get the prefix: use `PageRequest::href`.
+
+**The files of a page.** `about/index.html` works on every file server. Many hosts redirect `/about` to `/about/` for it, and the canonical URL of Weave has no `/` at the end. A host that serves `about.html` as `/about` needs `StaticSite::html_files()`, and then has no redirect.
+
+**Headers.** A file cannot set a response header. Set these at the host:
+
+| Header | Value of the server |
+|---|---|
+| `x-content-type-options` | `nosniff` |
+| `referrer-policy` | `strict-origin-when-cross-origin` |
+| `x-frame-options`, or `frame-ancestors` in a policy header | `SAMEORIGIN`, or `'self'` |
+| `strict-transport-security` | only when the app calls `Security::hsts` |
+| `cache-control` for `_weave/<hash>/` | `public, max-age=31536000, immutable` |
+
+- A policy in a `<meta>` cannot have `frame-ancestors`, `report-uri` or `sandbox`, and a report-only policy does not work there.
+- A `noindex` of `Site::indexable(false)` reaches the pages as `<meta name="robots">`, but not the files of `public/`. To keep those out too, send `x-robots-tag: noindex` at the host.
+- The host must send `.wasm` as `application/wasm`, or the islands do not start.
+
 ## Sizes of the WebAssembly files
 
 A baseline for [ADR 0017](../adr/0017-hashed-browser-package.md), measured on 2026-12-19 with Rust 1.99.1 and `wasm-opt` version 133. Both columns of an app are `weave build --release` of the same commit, with `--wasm-opt off` and `--wasm-opt require`. gzip and Brotli are the bytes that the server of the app sends with its own compression.
@@ -85,6 +120,19 @@ openssl rand -base64 32
 With one server, or when a short sign-out of some users is no problem, step 1 is not needed.
 
 **When the key leaked,** use `Sessions::new(new)` at once, without `also_accept`. All users are signed out.
+
+## Upgrading to the next release
+
+No code change is needed. Check this first:
+
+- **Your own items can have the same names.** If your app has a type with the name `StaticSite` or `ExportError` and also imports `weave::*`, your own item wins. Check that the code still uses the item you mean.
+- **`WEAVE_STATIC_DIR` now has a meaning.** With this variable set, `weave::serve` writes files and returns, and does not listen. Do not set it for a server.
+
+New:
+
+- **Static site generation.** `weave build --static` writes the pages as files for a static host. `App::static_site`, `StaticSite` and `App::export` are the parts of the library. See [static hosts](#static-hosts) and [ADR 0021](../adr/0021-static-site-generation.md).
+
+Not in this work: ISR, only the pages that changed, redirects as files, configuration files for one host, and a preview server.
 
 ## Upgrading to v0.11.0
 
@@ -356,4 +404,7 @@ server rendering it includes the response status, body and headers.
 | `WEAVE_PKG_DIR` | The folder with the `.wasm` file and its loader. | `pkg` |
 | `WEAVE_PUBLIC_DIR` | The folder with the static files of the app. | `public` |
 | `WEAVE_CHROMIUM` | Only for the browser tests: the browser program. | an installed Chromium or Google Chrome |
+| `WEAVE_STATIC_DIR` | `weave::serve` writes the static files into this folder and returns. `weave build --static` sets it. | not set |
+| `WEAVE_STATIC_START_SECS` | How long `weave build --static` waits for the export to start. | `60` |
+| `WEAVE_STATIC_END_SECS` | How long `weave build --static` waits for the server to end after the export. | `30` |
 | `WEAVE_DEV_BUILD` | The build number of `weave dev`. It turns on the reload script. | not set |

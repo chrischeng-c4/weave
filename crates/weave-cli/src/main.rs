@@ -6,6 +6,7 @@ mod docs;
 mod optimize;
 mod package;
 mod project;
+mod static_site;
 mod watch;
 
 use std::process::ExitCode;
