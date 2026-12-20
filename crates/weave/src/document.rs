@@ -22,16 +22,18 @@ pub(crate) const NO_SCRIPT_STYLE: &str = "weave-suspense[data-weave-id]{display:
 
 /// The JavaScript function `css(id, text)`, which adds a component style that
 /// the page does not have. `window.__weaveCss` holds the ids, as for the
-/// browser package (ADR 0023).
+/// browser package (ADR 0023). It never throws: the content must arrive also in
+/// a browser that cannot add the sheet. Its syntax is no newer than that of the
+/// scripts, since one unknown syntax stops a whole script.
 macro_rules! adopt_css {
     () => {
         concat!(
-            "const css=(i,t)=>{",
-            "const w=window.__weaveCss??={};",
+            "const css=(i,t)=>{try{",
+            "const w=window.__weaveCss||(window.__weaveCss={});",
             "if(w[i]||document.querySelector(`style[data-weave-css=\"${i}\"]`))return;",
-            "w[i]=1;const n=new CSSStyleSheet();n.replaceSync(t);",
+            "const n=new CSSStyleSheet();n.replaceSync(t);",
             "document.adoptedStyleSheets=[...document.adoptedStyleSheets,n];",
-            "};"
+            "w[i]=1}catch{}};"
         )
     };
 }

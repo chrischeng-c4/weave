@@ -115,6 +115,13 @@ pub(crate) struct CssError {
 pub(crate) fn compile(css: &str, krate: &str, path: &str) -> Result<Compiled, CssError> {
     let css = css.strip_prefix('\u{feff}').unwrap_or(css);
     let css = css.replace("\r\n", "\n").replace('\r', "\n");
+    if let Some(at) = css.find('\0') {
+        return Err(error(
+            &css,
+            at,
+            "a NUL character cannot be in a `<style>` of a page",
+        ));
+    }
     if let Some(at) = css.to_ascii_lowercase().find("</style") {
         return Err(error(
             &css,
@@ -126,6 +133,7 @@ pub(crate) fn compile(css: &str, krate: &str, path: &str) -> Result<Compiled, Cs
     urls(&css, &nodes)?;
     let mut sheet = Sheet {
         css: &css,
+        nested: false,
         renames: Vec::new(),
         removes: Vec::new(),
     };
@@ -406,6 +414,8 @@ struct Found {
 
 struct Sheet<'a> {
     css: &'a str,
+    /// The selector that is read now is inside a style rule.
+    nested: bool,
     /// The place and the name of each class of a selector.
     renames: Vec<(Range<usize>, String)>,
     /// `:global(` and its `)`.
@@ -418,6 +428,11 @@ fn item(nodes: &[Node]) -> usize {
         .iter()
         .position(|node| matches!(node.kind, Kind::Semicolon | Kind::Curly(_)))
         .map_or(nodes.len(), |at| at + 1)
+}
+
+/// The selectors of a list in a function.
+fn choices(nodes: &[Node]) -> impl Iterator<Item = &[Node]> {
+    nodes.split(|node| matches!(node.kind, Kind::Comma))
 }
 
 /// A custom property can hold a `{}` block, so its value ends only at `;`.
@@ -451,7 +466,7 @@ impl Sheet<'_> {
             let Some((at, Kind::Curly(inner))) = block.map(|at| (at, &nodes[at].kind)) else {
                 return self.fail(first, "this rule is not complete: it has no `{` block");
             };
-            self.selectors(&nodes[..at], Some(false))?;
+            self.selectors(&nodes[..at], &nodes[at], false)?;
             self.declarations(inner, true)?;
             nodes = &nodes[at + 1..];
         }
@@ -483,7 +498,7 @@ impl Sheet<'_> {
             }) = one.last()
                 && !custom
             {
-                self.selectors(&one[..one.len() - 1], nested.then_some(true))?;
+                self.selectors(&one[..one.len() - 1], &one[one.len() - 1], nested)?;
                 self.declarations(inner, true)?;
             } else if !one.iter().any(|node| matches!(node.kind, Kind::Colon)) {
                 return self.fail(first, "this is not complete: no `:` and no `{` block");
@@ -522,12 +537,30 @@ impl Sheet<'_> {
                 }
             }
             ("scope", Some(inner)) => {
-                for node in &nodes[1..nodes.len() - 1] {
-                    if let Kind::Paren(selectors) = &node.kind {
-                        self.walk(selectors, &mut Found::default())?;
+                let block = &nodes[nodes.len() - 1];
+                let mut prelude = nodes[1..nodes.len() - 1]
+                    .iter()
+                    .filter(|node| !node.is_blank());
+                let Some(Node {
+                    kind: Kind::Paren(root),
+                    ..
+                }) = prelude.next()
+                else {
+                    return self.fail(
+                        first,
+                        "`@scope` needs a root, such as `@scope (.card)`: without one it is \
+                         about the parent of the `<style>`",
+                    );
+                };
+                self.selectors(root, block, inside == Some(true))?;
+                // The limit after `to` only takes elements away.
+                for node in prelude {
+                    if let Kind::Paren(limit) = &node.kind {
+                        self.walk(limit, &mut Found::default())?;
                     }
                 }
-                self.declarations(inner, inside.is_some_and(|nested| nested))
+                // The root has a class, so the rules are like nested rules.
+                self.declarations(inner, true)
             }
             (
                 "keyframes"
@@ -552,13 +585,13 @@ impl Sheet<'_> {
         }
     }
 
-    /// A selector list. `nested` is `Some(true)` inside a style rule, where a
-    /// selector is inside its parent already.
-    fn selectors(&mut self, nodes: &[Node], nested: Option<bool>) -> Result<(), CssError> {
-        let nested = nested == Some(true);
+    /// A selector list, before `block`. `nested` is true inside a style rule,
+    /// where a selector is inside its parent already.
+    fn selectors(&mut self, nodes: &[Node], block: &Node, nested: bool) -> Result<(), CssError> {
+        self.nested = nested;
         for one in nodes.split(|node| matches!(node.kind, Kind::Comma)) {
             let Some(first) = one.iter().find(|node| !node.is_blank()) else {
-                return self.fail(&nodes[0], "an empty selector");
+                return self.fail(nodes.first().unwrap_or(block), "an empty selector");
             };
             let mut found = Found::default();
             self.walk(one, &mut found)?;
@@ -594,8 +627,9 @@ impl Sheet<'_> {
                     }
                 }
                 Kind::Delim('&') => {
+                    // At the top level `&` is the root of the document.
                     found.parent = true;
-                    found.needed = true;
+                    found.needed |= self.nested;
                 }
                 Kind::Colon => match next.map(|next| &next.kind) {
                     Some(Kind::Function(name, inner)) if name == "global" => {
@@ -615,13 +649,35 @@ impl Sheet<'_> {
                         ) =>
                     {
                         let mut all = true;
-                        for choice in inner.split(|node| matches!(node.kind, Kind::Comma)) {
+                        for choice in choices(inner) {
                             let mut one = Found::default();
                             self.walk(choice, &mut one)?;
-                            all &= one.needed;
-                            found.add(&one);
+                            all &= one.needed || (one.global && one.class);
+                            found.parent |= one.parent;
                         }
                         found.needed |= all;
+                        at += 1;
+                    }
+                    // What it names is not what the selector matches.
+                    Some(Kind::Function(name, inner)) if name == "not" => {
+                        let mut one = Found::default();
+                        self.walk(inner, &mut one)?;
+                        found.parent |= one.parent;
+                        at += 1;
+                    }
+                    // A class here counts only beside `:global`.
+                    Some(Kind::Function(name, inner))
+                        if matches!(name.as_str(), "has" | "nth-child" | "nth-last-child") =>
+                    {
+                        let mut all = true;
+                        for choice in choices(inner) {
+                            let mut one = Found::default();
+                            self.walk(choice, &mut one)?;
+                            all &= one.class;
+                            found.global |= one.global;
+                            found.parent |= one.parent;
+                        }
+                        found.class |= all;
                         at += 1;
                     }
                     _ => {}

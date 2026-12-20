@@ -229,9 +229,12 @@ fn load(sheet: &'static StyleSheet) {
     }
     let id = sheet.id.into();
     let in_page = format!("style[data-weave-css=\"{}\"]", sheet.id);
-    if Reflect::get(&known, &id).is_ok_and(|found| found.is_truthy())
-        || matches!(document.query_selector(&in_page), Ok(Some(_)))
-    {
+    if Reflect::get(&known, &id).is_ok_and(|found| found.is_truthy()) {
+        return;
+    }
+    // The next class of the file does not search the page again.
+    if matches!(document.query_selector(&in_page), Ok(Some(_))) {
+        let _ = Reflect::set(&known, &id, &true.into());
         return;
     }
     let Ok(added) = web_sys::CssStyleSheet::new() else {
@@ -240,12 +243,17 @@ fn load(sheet: &'static StyleSheet) {
     if added.replace_sync(sheet.css).is_err() {
         return;
     }
-    let _ = Reflect::set(&known, &id, &true.into());
     let adopted = "adoptedStyleSheets".into();
     let Ok(sheets) = Reflect::get(&document, &adopted) else {
         return;
     };
+    if !sheets.is_object() {
+        return;
+    }
     let sheets = Array::from(&sheets);
     sheets.push(&added);
-    let _ = Reflect::set(&document, &adopted, &sheets);
+    // Only an added sheet has its id recorded.
+    if Reflect::set(&document, &adopted, &sheets).is_ok_and(|set| set) {
+        let _ = Reflect::set(&known, &id, &true.into());
+    }
 }
