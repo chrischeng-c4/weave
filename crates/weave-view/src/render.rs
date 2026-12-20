@@ -9,8 +9,7 @@ use crate::head;
 #[cfg(not(target_arch = "wasm32"))]
 use crate::into_view::IntoView;
 #[cfg(not(target_arch = "wasm32"))]
-use crate::style;
-use crate::style::StyleSheet;
+use crate::style::{self, StyleSheet};
 #[cfg(not(target_arch = "wasm32"))]
 use crate::suspense::{FAILED, content_of};
 use crate::view::{AttrValue, Element, View};
@@ -74,7 +73,9 @@ pub struct Rendered {
     pub body_end: Option<usize>,
     /// The files of the component styles of the classes in [`Rendered::html`],
     /// each one time, ordered by [`StyleSheet::id`]. The HTML has no `<style>`
-    /// of them: a server of weave adds them.
+    /// of them: a server of weave adds them. The browser has no such field: there
+    /// a class brings its file itself.
+    #[cfg(not(target_arch = "wasm32"))]
     pub sheets: Vec<&'static StyleSheet>,
 }
 
@@ -221,6 +222,7 @@ fn render_state<'a>(
                 styles: Vec::new(),
                 head_end: None,
                 body_end: None,
+                #[cfg(not(target_arch = "wasm32"))]
                 sheets: Vec::new(),
             },
         };
@@ -232,8 +234,12 @@ fn render_state<'a>(
             Some(error) => write_content(view, error, &mut state, Text::Escaped),
             _ => write(view, &mut state, Text::Escaped),
         }
-        state.rendered.sheets.sort_by_key(|sheet| sheet.id());
-        state.rendered.sheets.dedup_by_key(|sheet| sheet.id());
+        // Only the server collects files. The sort would add to the browser package.
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            state.rendered.sheets.sort_by_key(|sheet| sheet.id());
+            state.rendered.sheets.dedup_by_key(|sheet| sheet.id());
+        }
         (state.rendered, state.boundaries)
     })
 }
