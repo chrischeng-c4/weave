@@ -276,6 +276,7 @@ struct State<'a> {
     /// The items for the first `<head>` element. `None` after it.
     head: Option<Vec<View>>,
     /// What the first `<head>` element gets when it has none of the kind.
+    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
     defaults: Vec<View>,
     /// True while writing inside a `<weave-island>`.
     in_island: bool,

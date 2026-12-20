@@ -435,7 +435,7 @@ async fn a_static_export_writes_the_manifest_and_the_hashed_icons() {
 async fn refused(name: &str, file: &str, bytes: &[u8], said: &str) {
     let temp = icons(name);
     write(&temp, &format!("public/{file}"), bytes);
-    let web_app = || web_app().icon(&format!("/{file}"));
+    let web_app = || web_app().icon(format!("/{file}"));
     let found = problems(&temp, app(&temp, web_app())).await;
     assert_eq!(found.len(), 1, "{found:?}");
     assert!(found[0].contains(&format!("/{file}")), "{found:?}");
