@@ -452,6 +452,8 @@ async fn a_wrong_type_is_reported() {
     refused("svg-png", "x.png", SVG.as_bytes(), "not a PNG").await;
     refused("png-svg", "x.svg", &good, "not an SVG").await;
     refused("html-svg", "x.svg", b"<html><p>", "not an SVG").await;
+    let inside = b"<!DOCTYPE html><html><svg></svg></html>";
+    refused("svg-inside", "x.svg", inside, "not an SVG").await;
     let late = format!("<!--{}-->{SVG}", " ".repeat(5000));
     refused("late-svg", "x.svg", late.as_bytes(), "not an SVG").await;
 }
@@ -459,6 +461,10 @@ async fn a_wrong_type_is_reported() {
 #[tokio::test]
 async fn a_broken_or_odd_png_is_reported() {
     let good = png(48, 48);
+    // Long enough for both chunks, but the last one is gone.
+    let mut middle = good.clone();
+    middle.splice(33..33, [0; 100]);
+    refused("tail", "x.png", &middle[..120], "not a complete PNG").await;
     refused(
         "cut",
         "x.png",
@@ -491,6 +497,11 @@ async fn an_icon_that_is_not_a_public_file_is_reported() {
     write(&temp, "secret.png", &png(48, 48));
     write(&temp, "public/.hidden.png", &png(48, 48));
     fs::create_dir(temp.join("public/folder.png")).expect("a folder");
+    // A browser reads what follows `?` or `#` as no part of the name.
+    #[cfg(unix)]
+    for file in ["public/q?.png", "public/h#.png"] {
+        write(&temp, file, &png(48, 48));
+    }
     let paths = [
         "/missing.png",
         "/../secret.png",
@@ -501,6 +512,8 @@ async fn an_icon_that_is_not_a_public_file_is_reported() {
         "//example.com/a.png",
         "https://example.com/a.png",
         "/a192.png?v=1",
+        "/q?.png",
+        "/h#.png",
     ];
     let web_app = || {
         paths
@@ -522,10 +535,12 @@ async fn an_icon_that_is_not_a_public_file_is_reported() {
 async fn the_sizes_that_an_app_needs_are_reported() {
     let temp = icons("needed");
     write(&temp, "public/big.png", &png(1024, 1024));
+    write(&temp, "public/more.png", &png(600, 600));
     // A larger icon, a maskable one and an SVG do not count.
     write(&temp, "public/logo.svg", SVG.as_bytes());
     let web_app = WebApp::new("A")
         .icon("/big.png")
+        .icon("/more.png")
         .icon("/logo.svg")
         .maskable_icon("/a192.png")
         .maskable_icon("/a512.png");
