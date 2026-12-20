@@ -14,6 +14,7 @@ mod sessions;
 mod static_export;
 mod streaming;
 mod strict_style;
+mod styles;
 mod unchanged;
 mod upload;
 

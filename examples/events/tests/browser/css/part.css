@@ -1,0 +1,2 @@
+.part { color: rgb(20, 0, 0) }
+.quote::after { content: "\"<&>'" }

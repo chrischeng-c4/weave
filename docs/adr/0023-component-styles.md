@@ -25,7 +25,7 @@ pub fn Card(title: String, children: View) -> View {
 }
 ```
 
-1. **`styles!` makes a module with one constant for each class of the file.** The path starts at the folder of the source file and must stay inside the crate. A class that the file does not have is a compile error. `pub` in front of the name makes the module public. `.card-title` is `style::card_title`. A class with the name of a Rust keyword is `style::r#type`. Two classes with one Rust name are an error, and so is a class that cannot be a Rust name, such as `.self`.
+1. **`styles!` makes a module with one constant for each class of the file.** The path starts at the folder of the source file. A class that the file does not have is a compile error. `pub` in front of the name makes the module public. `.card-title` is `style::card_title`. A class with the name of a Rust keyword is `style::r#type`. Two classes with one Rust name are an error, and so is a class that cannot be a Rust name, such as `.self`.
 2. **To render a class is to use its file.** There is no list to keep and no element to add. A page that renders no `Card` has nothing of `card.css`.
 3. **A class is a value of the type `weave::Class`, and counts when it is an attribute value:** `class=style::card`, a list `class=[style::card, "wide", open.then_some(style::open)]`, or a closure such as `class=move || if open.get() { style::open } else { style::closed }`. `view!` rewrites an array literal in `class=` into a list, because a Rust array has one type. Text that is made from a class, with `format!` or `to_string()`, has the name but does not load the file.
 

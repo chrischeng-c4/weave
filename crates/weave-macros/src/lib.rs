@@ -3,6 +3,7 @@
 
 mod component;
 mod server;
+mod styles;
 mod view;
 
 use proc_macro::TokenStream;

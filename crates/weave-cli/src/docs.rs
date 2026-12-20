@@ -46,7 +46,7 @@ const TOPICS: &[Topic] = &[
         "styles",
         "styles per component with styles!",
         "# Component styles\n\n\
-- `weave::styles!(style, \"card.css\");` in `src/components/card.rs` reads `src/components/card.css`. The file must be inside the crate. `pub style` makes the module public.\n\
+- `weave::styles!(style, \"card.css\");` in `src/components/card.rs` reads `src/components/card.css`. `pub style` makes the module public.\n\
 - The module has one `weave::Class` for each class: `.card-title` is `style::card_title`, `.type` is `style::r#type`. A missing class is a compile error.\n\
 - `class=style::card`, `class=[style::card, \"wide\", open.then_some(style::open)]` or `class=move || if open.get() { style::open } else { style::closed }`. Only a class as an attribute value loads its file. `format!` and `to_string()` give the name without the file.\n\
 - A page has one `<style data-weave-css>` for each used file at the end of `<head>`. It works with `Csp`, `<Suspense>`, enhanced forms, islands and static sites. Without JavaScript a late part misses the files that the first part did not have.\n\

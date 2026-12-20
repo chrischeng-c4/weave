@@ -1,6 +1,6 @@
 [package]
 name = "events"
-description = "Only for tests: islands that use `event_source`, and their browser tests."
+description = "Only for tests: islands that use `event_source` or component styles, and their browser tests."
 version.workspace = true
 edition.workspace = true
 license.workspace = true
