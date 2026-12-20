@@ -95,4 +95,4 @@ The line is an island, and a page with an island loads the loader script and the
 ## Consequences
 
 - `weave` has the new items `App::version`, `Version` and `new_version`. There is no new dependency.
-- An app without `App::version` sends the same bytes as before, and an app that does not call `new_version` has none of its code in the `.wasm` file that `weave build` ships: for `examples/hello`, a release build with `wasm-opt` is the same, byte for byte, as before this work. The file that Cargo writes, before wasm-bindgen, is about 9 kB larger: it has the descriptions of the new browser bindings, which wasm-bindgen removes.
+- An app without `App::version` sends the same bytes as before, and an app that does not call `new_version` has none of its code in the `.wasm` file that `weave build` ships: for `examples/hello`, a release build with `wasm-opt` had 266,058 bytes before this work and 266,055 after, with the same imports and exports. The rest differs in hashes of names and in their order. The file that Cargo writes, before wasm-bindgen, is about 9 kB larger: it has the descriptions of the new browser bindings, which wasm-bindgen removes.
