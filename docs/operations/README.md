@@ -123,29 +123,30 @@ With one server, or when a short sign-out of some users is no problem, step 1 is
 
 **When the key leaked,** use `Sessions::new(new)` at once, without `also_accept`. All users are signed out.
 
-## Upgrading to the next release
+## Upgrading to v0.15.0
 
-No change is needed. An app without `App::web_app` and `App::version` sends the same bytes as before, unless it has more than one `theme-color`:
+Check these points first: they can need a change in your code or in your deployment. An app without `App::web_app` and `App::version` sends the same bytes as before, unless it has more than one `theme-color`.
 
-- **`theme-color` elements with different `media`** in one `Head`, or in the `<head>` of the layout, are now all sent. Before, only the last one was.
-- **The `theme-color` elements of a later `Head`** replace all the earlier ones, also when the case of the name differs. Write a light and a dark element together, not in two `Head`s.
-
-To tell an open page about a new version, see [the README](../../README.md#a-new-version-of-the-app). Check these points:
-
-- **A middleware that asks for a login** should let `/_weave/version.txt` pass. A redirect counts as no answer.
+- **A route with the path `/manifest.webmanifest`,** of a page or of `App::merge`, makes `App::into_router` panic when the app has `web_app`. Remove the route.
+- **A middleware that asks for a login** must let `/manifest.webmanifest` pass. A browser fetches the manifest without cookies, so the login is never sent for it. See [the home screen section of the README](../../README.md#an-app-on-the-home-screen).
+- **A middleware that asks for a login** must also let `/_weave/version.txt` pass, or the signal has no answer. The island sends the cookies of the same origin. A login that has expired sends a redirect, and a redirect counts as no answer. See [the new-version section of the README](../../README.md#a-new-version-of-the-app).
+- **A `manifest.webmanifest` in `public/` wins** over the manifest that Weave makes. Remove it to use `web_app`.
+- **Remove the elements that you wrote by hand** for the manifest, `theme-color` and `apple-touch-icon`, or keep them: an element of your own wins over the one of Weave.
+- **`theme-color` elements with different `media`** in one `Head`, or in the `<head>` of the layout, are now all sent. Before, only the last one was. **The `theme-color` elements of a later `Head`** replace all the earlier ones, also when the case of the name differs. Write a light and a dark element together, not in two `Head`s.
+- **A static export now stops** for a problem of the icons or the colors of `web_app`. With `version`, it writes `_weave/version.txt`: upload the folder `_weave` with the pages.
 - **A CDN that keeps `/_weave/version.txt`** delays the signal. The server sends `cache-control: no-store`.
-- **A static export now writes** `_weave/version.txt` when the app has `version`. Upload the folder `_weave` with the pages.
 - **A change of content alone** does not change `Version::build()`. Use `Version::new` for such content.
 - **Your own items can have the same names.** If your app has a type `Version` or a function `new_version`, and also imports `weave::*`, your own item wins.
 
+New in v0.15.0: an app can be put on the home screen with its own name and icons ([ADR 0025](../adr/0025-web-app-manifest.md)), and an app can show that a new version is there ([ADR 0026](../adr/0026-new-version-signal.md)). The home screen is described in [the home screen section of the README](../../README.md#an-app-on-the-home-screen), and the new-version signal in [the new-version section of the README](../../README.md#a-new-version-of-the-app).
 
-To put an app on the home screen, see [the README](../../README.md#an-app-on-the-home-screen). Check these points:
+Known limits:
 
-- **Remove the elements that you wrote by hand** for the manifest, `theme-color` and `apple-touch-icon`, or keep them: an element of your own wins over the one of Weave.
-- **A `manifest.webmanifest` in `public/` wins** over the manifest that Weave makes. Remove it to use `web_app`.
-- **A route with the path `/manifest.webmanifest`,** of a page or of `App::merge`, makes `App::into_router` panic when the app has `web_app`.
-- **A middleware that asks for a login** must let `/manifest.webmanifest` pass. A browser fetches it without cookies.
-- **A static export now stops** for a problem of the icons or the colors of `web_app`.
+- **Firefox, Safari, Windows, a real iPhone and an Android phone were not tested.** The browser checks used headless Chromium only. Nobody has checked the look of the icons on a phone.
+- **The new-version signal was not tested on a slow real deployment or behind a CDN.** The browser tests use a test clock and answers that the test chooses.
+- **The signal says "another version", not "a newer one".** After a rollback it is `true` on the pages of the version that was rolled back. A slow roll-out that runs two versions can make it `true` before the roll-out ends.
+
+Surface is unchanged: v0.1.139 from `https://github.com/chrischeng-c4/surface`, revision `905d876d4531fa86897ed37e33eb602aadc3a5f5`, as in v0.14.0.
 
 ## Upgrading to v0.14.0
 
