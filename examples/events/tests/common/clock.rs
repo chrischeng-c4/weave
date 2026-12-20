@@ -11,7 +11,7 @@ pub const CLOCK: &str = r"(() => {
     const cancel = window.clearTimeout.bind(window);
     window.setTimeout = (run, delay, ...rest) => {
         if (!(delay >= 1000)) return later(run, delay, ...rest);
-        timers.set(++id, { at: now + delay, run });
+        timers.set(++id, { at: now + delay, delay, run });
         return id;
     };
     window.clearTimeout = (which) => { if (!timers.delete(which)) cancel(which); };
@@ -36,6 +36,7 @@ pub const CLOCK: &str = r"(() => {
         // Time passes while the page sleeps: no timer runs.
         sleep(ms) { now += ms; },
         visibility(value) { shown = value; document.dispatchEvent(new Event('visibilitychange')); },
-        timers() { return timers.size; },
+        // Without the time limit of a question, which is 10 seconds.
+        timers() { return [...timers.values()].filter((t) => t.delay !== 10000).length; },
     };
 })();";

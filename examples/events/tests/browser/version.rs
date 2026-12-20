@@ -39,6 +39,8 @@ enum Says {
     Redirect,
     /// A connection that breaks.
     Broken,
+    /// No answer at all.
+    Hang,
 }
 
 #[derive(Clone)]
@@ -86,6 +88,7 @@ impl Route {
             Says::Raw(status, kind, body) => {
                 (status, [(header::CONTENT_TYPE, kind)], body).into_response()
             }
+            Says::Hang => std::future::pending().await,
             Says::Redirect => {
                 (StatusCode::FOUND, [(header::LOCATION, "/elsewhere")]).into_response()
             }
@@ -478,4 +481,40 @@ async fn a_static_export_shows_a_new_version_of_its_file() {
     advance(&page, 30 * SECOND).await;
     asked(&page, &route, 4).await;
     shows(&page, "one", "new").await;
+}
+
+#[tokio::test]
+#[ignore = "needs Chromium"]
+async fn a_question_without_an_answer_ends_after_10_seconds() {
+    let (_server, page, route) = start().await;
+    route.say(Says::Hang);
+    advance(&page, 5 * MINUTE).await;
+    asked(&page, &route, 1).await;
+    page.expect("no next question yet", "window.__clock.timers() === 0")
+        .await;
+    advance(&page, 10 * SECOND).await;
+    waiting(&page).await;
+    three(&page, &route, 1).await;
+}
+
+/// `AbortSignal.timeout` came with Chrome 124, Firefox 100 and Safari 16. A
+/// browser without it must not lose the islands of the page.
+#[tokio::test]
+#[ignore = "needs Chromium"]
+async fn a_browser_without_abort_signal_timeout_works_the_same() {
+    let route = Route::new();
+    let router = route.wrap(app().into_router());
+    let router = router.route("/favicon.ico", get(|| async { StatusCode::NO_CONTENT }));
+    let server = TestServer::start(router).await;
+    let page = Page::open().await;
+    page.run_before_load(CLOCK).await;
+    page.run_before_load("delete AbortSignal.timeout;").await;
+    page.goto(&server.url("/v")).await;
+    waiting(&page).await;
+    three(&page, &route, 0).await;
+    // The other islands of the page still work.
+    page.click("#two-toggle").await;
+    page.wait_for("the part is gone", "!document.getElementById('two')")
+        .await;
+    clean(&page, &[]).await;
 }
