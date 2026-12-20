@@ -75,6 +75,7 @@ Scope:
 
 - True hydration: an island keeps the DOM nodes that the server sent and attaches listeners and reactive anchors in place. Done.
 - Reactive conditions (`<Show>`, `show`) and keyed lists (`<For>`). Done.
+- An item of `<For>` shows its new value and keeps its focus, through its signal. Done in v0.14.0: see [ADR 0024](adr/0024-keyed-list-items.md). Before, a new value under the same key was dropped.
 - State that islands share (`shared_signal`). Done.
 - Head management: a page sets its own `<title>` and `<meta>`. Done ahead of the version, with the component `Head`.
 - A DOM node hook (`on:mount`), `on_cleanup` and `Mounted::unmount` for islands. Done ahead of the version: see [ADR 0007](adr/0007-island-mount-hook.md).

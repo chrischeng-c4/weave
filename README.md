@@ -210,7 +210,7 @@ Up to v0.13.0, an item kept its first value, and an app had to build the whole l
 - Each binding of an item runs when any field changes, and writes to the DOM only when its result changes. For an expensive part, use `memo`.
 - The signal of an item ends with the item. Code that runs later, such as after an `await` or in a timer, copies what it needs before it waits. A read of the signal of a removed item panics.
 - A handler can write the list inside `task.with(…)`: effects run when the outermost `with` ends.
-- Text that the user selected in an item without the focus can be lost when that item moves.
+- An item without the focus can lose its scroll position and the text that the user selected in it when it moves. An `<iframe>` in such an item loads again.
 - An `<input>` that the user edited keeps the typed text: `value=` sets the attribute, not the property.
 - A test without a browser can make a `signal`, pass the read half to the item function, render it, and write to it.
 
