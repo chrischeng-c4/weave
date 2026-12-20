@@ -10,6 +10,11 @@ use std::time::{Duration, Instant};
 
 const MARK: &str = ".weave-static";
 
+/// The mark of an output with these files.
+fn mark(files: &[&str]) -> String {
+    serde_json::json!({ "version": 1, "files": files }).to_string()
+}
+
 struct Demo(PathBuf);
 
 impl Demo {
@@ -73,6 +78,7 @@ impl Demo {
             .env_remove("WEAVE_DEV_BUILD")
             .env_remove("WEAVE_STATIC_DIR")
             .env_remove("WEAVE_STATIC_START_SECS")
+            .env_remove("WEAVE_STATIC_END_SECS")
             .args(["build", "--static"])
             .args(arguments)
             .output()
@@ -151,7 +157,7 @@ fn the_default_output_is_in_the_target_folder_and_has_the_mark() {
 fn an_empty_or_marked_folder_is_replaced() {
     let demo = Demo::new("replace");
     fs::create_dir(demo.0.join("empty")).unwrap();
-    demo.write("old/.weave-static", "");
+    demo.write("old/.weave-static", &mark(&["gone.html"]));
     demo.write("old/gone.html", "old");
     // `--out` is relative to the current folder.
     for (argument, folder) in [
@@ -230,7 +236,7 @@ fn the_project_is_refused_without_a_public_folder() {
 #[test]
 fn a_failed_export_leaves_the_old_output() {
     let demo = Demo::new("failed");
-    demo.write("out/.weave-static", "");
+    demo.write("out/.weave-static", &mark(&["index.html"]));
     demo.write("out/index.html", "old");
     demo.server("#!/bin/sh\nmkdir \"$WEAVE_STATIC_DIR\"\nprintf half > \"$WEAVE_STATIC_DIR/index.html\"\nexit 3\n");
     fails_with(&demo.build(&["--out", "../out"]), "the export failed");
@@ -313,4 +319,187 @@ fn a_folder_that_a_stopped_build_left_is_removed() {
     succeeds(&demo.build(&["--out", "../out"]));
     assert!(!demo.0.join(".out.weave-staging-1").exists());
     assert_eq!(demo.read(".out.weave-staging-2/keep.txt"), "mine");
+}
+
+/// Writes each file, then the mark of an output with these files.
+fn old_output(demo: &Demo, folder: &str, files: &[&str]) {
+    for file in files {
+        demo.write(&format!("{folder}/{file}"), "old");
+    }
+    demo.write(&format!("{folder}/{MARK}"), &mark(files));
+}
+
+#[test]
+fn the_mark_lists_the_files_that_weave_wrote() {
+    let demo = Demo::new("list");
+    demo.server(
+        "#!/bin/sh\nd=\"$WEAVE_STATIC_DIR\"\nmkdir -p \"$d/b/c\"\nprintf 1 > \"$d/z.html\"\n\
+         printf 2 > \"$d/b/c/a.html\"\n: > \"$d/.nojekyll\"\n",
+    );
+    succeeds(&demo.build(&["--out", "../out"]));
+    let first = demo.read("out/.weave-static");
+    let found: serde_json::Value = serde_json::from_str(&first).expect("JSON");
+    assert_eq!(
+        found,
+        serde_json::json!({"version": 1, "files": [".nojekyll", "b/c/a.html", "z.html"]})
+    );
+    succeeds(&demo.build(&["--out", "../out"]));
+    assert_eq!(demo.read("out/.weave-static"), first);
+}
+
+#[test]
+fn an_output_with_a_file_of_the_user_is_refused() {
+    let demo = Demo::new("own-files");
+    for (case, own, named) in [
+        ("cname", "CNAME", "CNAME"),
+        ("git", ".git/config", ".git"),
+        ("nested", "docs/mine.txt", "docs/mine.txt"),
+    ] {
+        old_output(&demo, case, &["index.html", "docs/index.html"]);
+        demo.write(&format!("{case}/{own}"), "mine");
+        let out = demo.build(&["--out", &format!("../{case}")]);
+        fails_with(&out, named);
+        fails_with(&out, "did not write");
+        assert_eq!(demo.read(&format!("{case}/{own}")), "mine");
+        assert_eq!(demo.read(&format!("{case}/index.html")), "old");
+    }
+    // An empty folder that weave did not make.
+    old_output(&demo, "folder", &["index.html"]);
+    fs::create_dir(demo.0.join("folder/uploads")).unwrap();
+    fails_with(&demo.build(&["--out", "../folder"]), "uploads");
+    assert!(demo.0.join("folder/uploads").is_dir());
+    // A link, also at the place of a file of weave.
+    old_output(&demo, "link", &["index.html"]);
+    demo.write("target-of-link", "mine");
+    fs::remove_file(demo.0.join("link/index.html")).unwrap();
+    symlink(
+        demo.0.join("target-of-link"),
+        demo.0.join("link/index.html"),
+    )
+    .unwrap();
+    fails_with(&demo.build(&["--out", "../link"]), "symbolic link");
+    assert_eq!(demo.read("target-of-link"), "mine");
+    assert!(!demo.0.join("seen").exists(), "the app does not run");
+}
+
+#[test]
+fn a_changed_or_missing_file_and_ds_store_are_no_reason_to_refuse() {
+    let demo = Demo::new("changed");
+    old_output(&demo, "out", &["index.html", "docs/index.html"]);
+    demo.write("out/index.html", "changed by the user");
+    fs::remove_file(demo.0.join("out/docs/index.html")).unwrap();
+    demo.write("out/.DS_Store", "finder");
+    demo.write("out/docs/.DS_Store", "finder");
+    succeeds(&demo.build(&["--out", "../out"]));
+    assert_eq!(demo.list("out"), [".nojekyll", MARK, "index.html"]);
+    // A folder that only the Finder touched is empty.
+    demo.write("new/.DS_Store", "finder");
+    succeeds(&demo.build(&["--out", "../new"]));
+}
+
+#[test]
+fn an_output_with_a_broken_mark_is_refused() {
+    let demo = Demo::new("broken-mark");
+    let large = format!("{}{}", mark(&["index.html"]), " ".repeat(16 * 1024 * 1024));
+    for (case, text) in [
+        ("empty", ""),
+        ("text", "not JSON"),
+        ("version", r#"{"version":2,"files":["index.html"]}"#),
+        ("shape", r#"{"version":1,"files":[7]}"#),
+        ("large", large.as_str()),
+    ] {
+        demo.write(&format!("{case}/index.html"), "old");
+        demo.write(&format!("{case}/{MARK}"), text);
+        fails_with(&demo.build(&["--out", &format!("../{case}")]), MARK);
+        assert_eq!(demo.read(&format!("{case}/index.html")), "old", "{case}");
+    }
+    // A path in the mark never removes a file.
+    demo.write("outside.txt", "mine");
+    old_output(&demo, "out", &["index.html"]);
+    demo.write(
+        "out/.weave-static",
+        &mark(&["index.html", "../outside.txt"]),
+    );
+    succeeds(&demo.build(&["--out", "../out"]));
+    assert_eq!(demo.read("outside.txt"), "mine");
+}
+
+#[test]
+fn a_file_that_appears_during_the_build_is_kept() {
+    let demo = Demo::new("during");
+    old_output(&demo, "out", &["index.html"]);
+    demo.server(&format!(
+        "{EXPORTS}printf mine > '{}'\n",
+        demo.0.join("out/CNAME").display()
+    ));
+    fails_with(&demo.build(&["--out", "../out"]), "CNAME");
+    assert_eq!(demo.read("out/CNAME"), "mine");
+    assert_eq!(demo.read("out/index.html"), "old");
+}
+
+/// What a build leaves when it is stopped between the two renames.
+fn stopped_between_the_renames(demo: &Demo) {
+    demo.write(".out.weave-staging-1/.weave-staging", "");
+    old_output(demo, ".out.weave-staging-1/old", &["index.html"]);
+    demo.write(
+        ".out.weave-staging-1/site/index.html",
+        "new and not published",
+    );
+}
+
+#[test]
+fn the_old_output_of_a_stopped_build_is_put_back() {
+    let demo = Demo::new("recover");
+    stopped_between_the_renames(&demo);
+    demo.server("#!/bin/sh\nexit 3\n");
+    fails_with(&demo.build(&["--out", "../out"]), "the export failed");
+    assert_eq!(demo.read("out/index.html"), "old");
+    assert_eq!(demo.list("."), ["app", "cargo", "out", "target"]);
+}
+
+#[test]
+fn a_build_after_a_stopped_build_replaces_the_old_output() {
+    let demo = Demo::new("recover-ok");
+    stopped_between_the_renames(&demo);
+    succeeds(&demo.build(&["--out", "../out"]));
+    assert_eq!(demo.read("out/index.html"), "new");
+    assert_eq!(demo.list("."), ["app", "cargo", "out", "seen", "target"]);
+}
+
+#[test]
+fn the_old_output_of_a_stopped_build_stays_beside_an_unmarked_folder() {
+    let demo = Demo::new("recover-unmarked");
+    stopped_between_the_renames(&demo);
+    demo.write("out/keep.txt", "mine");
+    fails_with(&demo.build(&["--out", "../out"]), "not empty");
+    // Also when the folder can be replaced, but has no mark.
+    fs::remove_file(demo.0.join("out/keep.txt")).unwrap();
+    demo.server("#!/bin/sh\nexit 3\n");
+    fails_with(&demo.build(&["--out", "../out"]), "the export failed");
+    assert_eq!(demo.read(".out.weave-staging-1/old/index.html"), "old");
+}
+
+#[test]
+fn a_server_that_does_not_end_after_the_export_is_stopped() {
+    let demo = Demo::new("no-end");
+    old_output(&demo, "out", &["index.html"]);
+    demo.server(&format!("{EXPORTS}echo $$ > \"$SEEN\"\nexec sleep 60\n"));
+    let start = Instant::now();
+    let out = Command::new(env!("CARGO_BIN_EXE_weave"))
+        .current_dir(demo.app())
+        .env("CARGO", demo.0.join("cargo"))
+        .env("SEEN", demo.0.join("seen"))
+        .env("WEAVE_STATIC_END_SECS", "1")
+        .args(["build", "--static", "--out", "../out"])
+        .output()
+        .unwrap();
+    fails_with(&out, "did not end");
+    assert!(start.elapsed() < Duration::from_secs(30));
+    assert_eq!(demo.read("out/index.html"), "old");
+    let id = demo.read("seen");
+    let alive = Command::new("kill")
+        .args(["-0", id.trim()])
+        .output()
+        .unwrap();
+    assert!(!alive.status.success(), "the server still runs");
 }

@@ -1052,3 +1052,124 @@ async fn a_tag_with_a_bracket_in_a_value_does_not_hide_the_charset() {
     );
     assert_eq!(html.matches("<meta charset").count(), 1, "{html}");
 }
+
+#[tokio::test]
+async fn the_sitemap_lists_only_what_is_written() {
+    let temp = Temp::new("sitemap-written");
+    temp.write("public/paper.pdf", "pdf");
+    let site = Site::new("https://example.com")
+        .expect("an origin")
+        .sitemap(Sitemap::new().static_pages().entries(|| async {
+            Ok::<_, String>(
+                ["/blog/first", "/paper.pdf", "/blog/gone", "/account"]
+                    .map(weave::SitemapEntry::new)
+                    .to_vec(),
+            )
+        }));
+    let app = base(&temp)
+        .public_dir(temp.join("public"))
+        .site(site)
+        .route("/", text)
+        .route("/about", text)
+        .route("/account", text)
+        .route("/blog/{slug}", text)
+        .static_site(entries(&["/blog/first"]).exclude(&["/account"]));
+    app.export(temp.join("out")).await.expect("the export");
+    let sitemap = temp.read("out/sitemap.xml");
+    let listed: Vec<&str> = sitemap
+        .split("<loc>https://example.com")
+        .skip(1)
+        .filter_map(|rest| rest.split("</loc>").next())
+        .collect();
+    assert_eq!(
+        listed,
+        ["/", "/about", "/blog/first", "/paper.pdf"],
+        "{sitemap}"
+    );
+}
+
+#[tokio::test]
+async fn a_part_that_fails_is_a_problem() {
+    fn broken() -> View {
+        let content = async { Err::<View, _>("the database is down") };
+        view! { <Suspense fallback="wait" content={content}/> }
+    }
+    let temp = Temp::new("part-failed");
+    let app = base(&temp)
+        .route("/", text)
+        .route("/part", |_: PageRequest| async {
+            view! { <div>{broken()}</div> }
+        })
+        .route("/nested", |_: PageRequest| async {
+            let content = async {
+                view! { <div>{broken()}</div> }
+            };
+            view! { <Suspense fallback="wait" content={content}/> }
+        })
+        .not_found(|_: PageRequest| async { broken() });
+    let found = problems(app, &temp).await;
+    for path in ["/part", "/nested", "/404.html"] {
+        has(&found, path, "a part failed");
+    }
+    assert_eq!(found.len(), 3, "{found:#?}");
+}
+
+#[tokio::test]
+async fn a_document_without_a_charset_gets_one() {
+    fn without(page: View) -> View {
+        view! { <html><head><title>"T"</title></head><body>{page}</body></html> }
+    }
+    fn no_head(page: View) -> View {
+        view! { <html><body>{page}</body></html> }
+    }
+    fn equivalent(page: View) -> View {
+        view! {
+            <html>
+                <head><meta http-equiv="Content-Type" content="text/html; charset=utf-8"/></head>
+                <body>{page}</body>
+            </html>
+        }
+    }
+    let temp = Temp::new("charset");
+    let app = base(&temp)
+        .layout(without)
+        .route("/", text)
+        .page("/bare", text, &[no_head])
+        .page("/equivalent", text, &[equivalent]);
+    app.export(temp.join("plain")).await.expect("the export");
+    let html = temp.read("plain/index.html");
+    assert!(html.contains("<head><meta charset=\"utf-8\">"), "{html}");
+
+    let app = base(&temp)
+        .layout(without)
+        .security(Security::new().csp(Csp::new()))
+        .route("/", text);
+    app.export(temp.join("policy")).await.expect("the export");
+    let html = temp.read("policy/index.html");
+    assert!(
+        html.contains("<head><meta charset=\"utf-8\"><meta http-equiv=\"content-security-policy\""),
+        "{html}"
+    );
+
+    let app = base(&temp).layout(no_head).route("/", text);
+    app.export(temp.join("bare")).await.expect("the export");
+    let html = temp.read("bare/index.html");
+    assert!(html.contains("<html><meta charset=\"utf-8\">"), "{html}");
+
+    let app = base(&temp).layout(equivalent).route("/", text);
+    app.export(temp.join("equivalent"))
+        .await
+        .expect("the export");
+    let html = temp.read("equivalent/index.html");
+    assert!(!html.contains("<meta charset"), "{html}");
+}
+
+#[tokio::test]
+async fn a_policy_header_that_is_not_text_is_a_problem() {
+    let temp = Temp::new("odd-policy");
+    let app = base(&temp).route("/", |_: PageRequest| async {
+        PageResult::from(view! { <p>"x"</p> })
+            .header("content-security-policy", "default-src '\u{e9}'")
+    });
+    has(&problems(app, &temp).await, "/", "content-security-policy");
+}
