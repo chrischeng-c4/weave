@@ -5,7 +5,7 @@ use std::cell::RefCell;
 use std::marker::PhantomData;
 use std::rc::Rc;
 
-use crate::batch;
+use crate::batch::{self, Borrow, Borrowed};
 use crate::runtime::{self, Id, Owner};
 
 /// The read half of a signal. It is a `Copy` handle, so a closure can capture it by value.
@@ -76,6 +76,12 @@ pub(crate) fn signal_in_owner<T: 'static>(
     pair(id)
 }
 
+impl<T> ReadSignal<T> {
+    pub(crate) fn id(self) -> Id {
+        self.id
+    }
+}
+
 pub(crate) fn pair<T>(id: Id) -> (ReadSignal<T>, WriteSignal<T>) {
     (
         ReadSignal {
@@ -91,18 +97,22 @@ pub(crate) fn pair<T>(id: Id) -> (ReadSignal<T>, WriteSignal<T>) {
     )
 }
 
-fn value_of(id: Id, track: bool) -> Rc<RefCell<dyn Any>> {
+fn value_of(id: Id, track: bool, borrow: Borrow) -> (Rc<RefCell<dyn Any>>, Borrowed) {
     runtime::with(|runtime| {
         if track {
             runtime.track(id);
         }
-        runtime.signals.get(&id).map(|slot| Rc::clone(&slot.value))
+        let value = runtime.signals.get(&id).map(|slot| Rc::clone(&slot.value));
+        value.map(|value| (value, Borrowed::count(runtime, borrow)))
     })
     .expect("the signal was read or written after its scope was disposed")
 }
 
 impl<T: 'static> ReadSignal<T> {
     /// Reads the value by reference. The running effect subscribes to the signal.
+    ///
+    /// Effects that a write inside `f` would run wait until the outermost
+    /// `with` ends. Memos run at once, except one whose own value `f` reads.
     ///
     /// # Panics
     ///
@@ -117,11 +127,14 @@ impl<T: 'static> ReadSignal<T> {
     }
 
     fn read<R>(&self, track: bool, f: impl FnOnce(&T) -> R) -> R {
-        let value = value_of(self.id, track);
-        let value = value.borrow();
-        f(value
+        let (value, borrowed) = value_of(self.id, track, Borrow::Read);
+        let result = f(value
+            .borrow()
             .downcast_ref::<T>()
-            .expect("a signal keeps the type it was made with"))
+            .expect("a signal keeps the type it was made with"));
+        drop(borrowed);
+        batch::flush();
+        result
     }
 }
 
@@ -144,18 +157,20 @@ impl<T: 'static> WriteSignal<T> {
     }
 
     /// Changes the value in place, then runs the effects that read the signal.
+    /// Effects and memos that a write inside `f` would run wait until `f` ends.
     ///
     /// # Panics
     ///
     /// Panics if the scope that owns the signal was disposed.
     pub fn update(&self, f: impl FnOnce(&mut T)) {
-        let value = value_of(self.id, false);
+        let (value, borrowed) = value_of(self.id, false, Borrow::Write);
         {
             let mut value = value.borrow_mut();
             f(value
                 .downcast_mut::<T>()
                 .expect("a signal keeps the type it was made with"));
         }
+        drop(borrowed);
         runtime::with(|runtime| runtime.enqueue_subscribers(self.id));
         batch::flush();
     }

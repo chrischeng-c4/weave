@@ -2,10 +2,8 @@
 
 #[cfg(target_arch = "wasm32")]
 use std::any::Any;
-#[cfg(not(target_arch = "wasm32"))]
 use std::cell::Cell;
 use std::fmt::Display;
-#[cfg(not(target_arch = "wasm32"))]
 use std::rc::Rc;
 
 use weave_reactive::ReadSignal;
@@ -348,13 +346,18 @@ pub(crate) struct ForItem {
     pub(crate) value: Box<dyn Any>,
 }
 
+/// Builds the view of an item.
+#[cfg(target_arch = "wasm32")]
+pub(crate) type ItemRender = Box<dyn FnOnce() -> View>;
+
 /// Gives a new value to an item that was built.
 #[cfg(target_arch = "wasm32")]
 pub(crate) type ItemUpdate = Box<dyn Fn(Box<dyn Any>)>;
 
-/// Builds an item from its first value. Call it inside the scope of the item.
+/// Makes the signal of an item from its first value. The current owner gets the
+/// signal; the render function builds the view that reads it.
 #[cfg(target_arch = "wasm32")]
-pub(crate) type ItemMount = Box<dyn Fn(Box<dyn Any>) -> (View, ItemUpdate)>;
+pub(crate) type ItemMount = Box<dyn Fn(Box<dyn Any>) -> (ItemRender, ItemUpdate)>;
 
 /// Writes `next` to the signal of an item, only when it is a new value.
 #[cfg(any(test, target_arch = "wasm32"))]
@@ -390,15 +393,17 @@ pub struct ForProps<T> {
     pub children: ForChildren<T>,
 }
 
-/// Builds the view of one item on the server, from a signal in its own scope.
+/// Makes a signal in a scope of its own with `make`, and gives it to `used`.
 ///
 /// That scope ends with the owner of the list, such as an island, so that the
 /// cleanups of the item run when the HTML is written already and can still read
-/// the signal. A page has no owner: there it ends with this function. The view
-/// is `Send`, so it cannot hold the signal.
-#[cfg(not(target_arch = "wasm32"))]
-fn build_on_server<T: 'static>(item: T, children: &ForChildren<T>) -> View {
-    let (read, scope) = weave_reactive::scope(|| weave_reactive::signal(item).0);
+/// the signal. A page or an event handler has no owner: there it ends when
+/// `used` returns.
+pub(crate) fn in_item_scope<S: 'static, R>(
+    make: impl FnOnce() -> S,
+    used: impl FnOnce(S) -> R,
+) -> R {
+    let (made, scope) = weave_reactive::scope(make);
     let scope = Rc::new(Cell::new(Some(scope)));
     let at_end = Rc::clone(&scope);
     // Before the item is built: cleanups run newest first.
@@ -407,14 +412,14 @@ fn build_on_server<T: 'static>(item: T, children: &ForChildren<T>) -> View {
             scope.dispose();
         }
     });
-    let view = (children.render)(read);
+    let result = used(made);
     // Without an owner, `on_cleanup` dropped its function.
     if Rc::strong_count(&scope) == 1
         && let Some(scope) = scope.take()
     {
         scope.dispose();
     }
-    view
+    result
 }
 
 /// Renders a keyed reactive list.
@@ -436,7 +441,12 @@ pub fn For<T: PartialEq + 'static>(props: ForProps<T>) -> View {
             .into_iter()
             .map(|item| {
                 let key = (props.key.key)(&item);
-                (key, build_on_server(item, &props.children))
+                // The view is `Send`, so it cannot hold the signal.
+                let view = in_item_scope(
+                    || weave_reactive::signal(item).0,
+                    |read| (props.children.render)(read),
+                );
+                (key, view)
             })
             .collect();
         View::For(ForView { items })
@@ -445,7 +455,7 @@ pub fn For<T: PartialEq + 'static>(props: ForProps<T>) -> View {
     {
         let each = props.each.each;
         let key_fn = props.key.key;
-        let render = props.children.render;
+        let render = Rc::new(props.children.render);
         View::For(ForView {
             each: Box::new(move || {
                 each()
@@ -463,7 +473,8 @@ pub fn For<T: PartialEq + 'static>(props: ForProps<T>) -> View {
                     let next = *next.downcast::<T>().expect("a list keeps its item type");
                     set_if_changed(read, write, next);
                 });
-                (render(read), update)
+                let render = Rc::clone(&render);
+                (Box::new(move || render(read)), update)
             }),
         })
     }

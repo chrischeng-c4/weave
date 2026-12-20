@@ -30,6 +30,7 @@ pub fn memo<T: Clone + PartialEq + 'static>(compute: impl Fn() -> T + 'static) -
                 None => {
                     let pair = signal::signal_in_owner(next, outer_owner);
                     handle_in_effect.set(Some(pair));
+                    runtime::with(|runtime| runtime.set_output(pair.0.id()));
                 }
                 Some((read, write)) => {
                     let changed = read.with_untracked(|current| *current != next);

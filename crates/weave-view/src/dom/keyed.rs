@@ -26,6 +26,10 @@ struct ForState {
     ns: Ns,
     end_marker: Node,
     entries: Vec<KeyedEntry>,
+    /// False while the list hydrates: it changes nothing then.
+    ready: bool,
+    /// The newest items that came while the list was not ready.
+    missed: Option<Vec<ForItem>>,
 }
 
 fn dispose_entries(entries: Vec<KeyedEntry>) {
@@ -48,63 +52,66 @@ pub(super) fn hydrate_for(
         ns,
         end_marker,
         entries: Vec::new(),
+        ready: false,
+        missed: None,
     }));
     let item_mount: Rc<ItemMount> = Rc::new(for_view.mount);
 
-    // In a batch, a write of an item to the list runs the effect of the list
-    // after all items are there.
-    weave_reactive::batch(|| {
-        let initial_items =
-            register_for_lifecycle(Rc::clone(&state), for_view.each, Rc::clone(&item_mount));
-        let mut entries: Vec<KeyedEntry> = Vec::with_capacity(initial_items.len());
-        let mut pending_hooks: Vec<DeferredHook> = Vec::new();
+    let initial_items =
+        register_for_lifecycle(Rc::clone(&state), for_view.each, Rc::clone(&item_mount));
+    let mut entries: Vec<KeyedEntry> = Vec::with_capacity(initial_items.len());
+    let mut pending_hooks: Vec<DeferredHook> = Vec::new();
 
-        for ForItem { key, value } in initial_items {
-            let expected_open = format!("weave:k:{}", escape::escape_comment_key(&key));
-            let Ok((key_start, key_end)) = list_cursor.take_region(
-                &expected_open,
-                |data| data.starts_with("weave:k:"),
-                "/weave:k",
-            ) else {
-                dispose_entries(entries);
-                return Err(HydrationMismatch);
-            };
-            let mut update = None;
-            let Ok((mut branch, inner_hooks)) =
-                list_cursor.hydrate_branch(&key_start, &key_end, &mount.document, ns, || {
-                    let (view, item_update) = item_mount(value);
-                    update = Some(item_update);
-                    view
-                })
-            else {
-                dispose_entries(entries);
-                return Err(HydrationMismatch);
-            };
-            let Some(update) = update else {
-                dispose_entries(entries);
-                return Err(HydrationMismatch);
-            };
-            // Each key's markers move together with its DOM nodes during reorder.
-            branch.nodes.insert(0, key_start);
-            branch.nodes.push(key_end);
-            let branch_rc = Rc::new(RefCell::new(Some(branch)));
-            push_scoped_hooks(&mut pending_hooks, &branch_rc, inner_hooks);
-            entries.push(KeyedEntry {
-                key,
-                mount: branch_rc,
-                update,
-            });
-        }
-
-        if !list_cursor.is_at_end() {
+    for ForItem { key, value } in initial_items {
+        let expected_open = format!("weave:k:{}", escape::escape_comment_key(&key));
+        let Ok((key_start, key_end)) = list_cursor.take_region(
+            &expected_open,
+            |data| data.starts_with("weave:k:"),
+            "/weave:k",
+        ) else {
             dispose_entries(entries);
             return Err(HydrationMismatch);
-        }
+        };
+        let mut update = None;
+        let Ok((mut branch, inner_hooks)) =
+            list_cursor.hydrate_branch(&key_start, &key_end, &mount.document, ns, || {
+                let (render, item_update) = item_mount(value);
+                update = Some(item_update);
+                render()
+            })
+        else {
+            dispose_entries(entries);
+            return Err(HydrationMismatch);
+        };
+        let Some(update) = update else {
+            dispose_entries(entries);
+            return Err(HydrationMismatch);
+        };
+        // Each key's markers move together with its DOM nodes during reorder.
+        branch.nodes.insert(0, key_start);
+        branch.nodes.push(key_end);
+        let branch_rc = Rc::new(RefCell::new(Some(branch)));
+        push_scoped_hooks(&mut pending_hooks, &branch_rc, inner_hooks);
+        entries.push(KeyedEntry {
+            key,
+            mount: branch_rc,
+            update,
+        });
+    }
 
-        mount.hooks.extend(pending_hooks);
-        state.borrow_mut().entries = entries;
-        Ok(())
-    })
+    if !list_cursor.is_at_end() {
+        dispose_entries(entries);
+        return Err(HydrationMismatch);
+    }
+
+    state.borrow_mut().entries = entries;
+    // The list starts to change when the whole island has hydrated. A
+    // mismatch drops the hooks, so the list then builds nothing more.
+    mount.hooks.push(Box::new(move || {
+        weave_reactive::batch(|| activate(&state, &item_mount));
+    }));
+    mount.hooks.extend(pending_hooks);
+    Ok(())
 }
 
 pub(super) fn build_for_before(
@@ -123,9 +130,13 @@ pub(super) fn build_for_before(
         ns,
         end_marker: end_marker.clone(),
         entries: Vec::new(),
+        ready: true,
+        missed: None,
     }));
     let item_mount: Rc<ItemMount> = Rc::new(for_view.mount);
 
+    // In a batch, a write of an item to the list runs the effect of the list
+    // after all items are there.
     weave_reactive::batch(|| {
         let initial_items =
             register_for_lifecycle(Rc::clone(&state), for_view.each, Rc::clone(&item_mount));
@@ -160,9 +171,9 @@ fn build_item(
     let end: Node = document.create_comment("/weave:k").into();
     let _ = parent.insert_before(&start, Some(before));
     let ((update, listeners, inner_hooks), item_scope) = weave_reactive::scope(|| {
-        let (view, update) = item_mount(value);
+        let (render, update) = item_mount(value);
         let (_, listeners, hooks) =
-            build_before_with_nodes(view, parent, Some(before), document.clone(), ns);
+            build_before_with_nodes(render(), parent, Some(before), document.clone(), ns);
         (update, listeners, hooks)
     });
     let _ = parent.insert_before(&end, Some(before));
@@ -189,7 +200,11 @@ fn register_for_lifecycle(
 ) -> Vec<ForItem> {
     let cleanup_state = Rc::clone(&state);
     weave_reactive::on_cleanup(move || {
-        let entries = std::mem::take(&mut cleanup_state.borrow_mut().entries);
+        let (entries, missed) = {
+            let mut st = cleanup_state.borrow_mut();
+            (std::mem::take(&mut st.entries), st.missed.take())
+        };
+        drop(missed);
         dispose_entries(entries);
     });
 
@@ -202,9 +217,25 @@ fn register_for_lifecycle(
             first_items.replace(Some(next_items));
             return;
         }
+        if !state.borrow().ready {
+            state.borrow_mut().missed = Some(next_items);
+            return;
+        }
         reconcile_for(&state, next_items, &item_mount);
     });
     initial.take().unwrap_or_default()
+}
+
+/// Ends the hydration of a list, and shows the items that came during it.
+fn activate(state: &Rc<RefCell<ForState>>, item_mount: &ItemMount) {
+    let missed = {
+        let mut st = state.borrow_mut();
+        st.ready = true;
+        st.missed.take()
+    };
+    if let Some(items) = missed {
+        reconcile_for(state, items, item_mount);
+    }
 }
 
 enum ForSlot {
@@ -276,7 +307,9 @@ fn reconcile_for(state: &Rc<RefCell<ForState>>, next_items: Vec<ForItem>, item_m
     // The effects that read an item run after this function returns.
     let mut positions = Vec::new();
     let mut pinned = None;
-    let active = focused(&end_marker);
+    // `activeElement` is nearly always set: only look at the items when the
+    // focus is inside the parent of the list.
+    let active = focused(&end_marker).filter(|node| parent.contains(Some(node)));
     let slots: Vec<_> = slots
         .into_iter()
         .map(|slot| match slot {
@@ -303,14 +336,19 @@ fn reconcile_for(state: &Rc<RefCell<ForState>>, next_items: Vec<ForItem>, item_m
             Ok(entry) => {
                 let in_place = stays.pop().unwrap_or(false);
                 if let Some(branch) = entry.mount.borrow().as_ref() {
-                    let nodes = branch.live_nodes();
-                    if !in_place {
+                    // An item that stays needs only its first node.
+                    if in_place {
+                        if let Some(first) = branch.nodes.first() {
+                            anchor = first.clone();
+                        }
+                    } else {
+                        let nodes = branch.live_nodes();
                         for node in &nodes {
                             let _ = parent.insert_before(node, Some(&anchor));
                         }
-                    }
-                    if let Some(first) = nodes.first() {
-                        anchor = first.clone();
+                        if let Some(first) = nodes.first() {
+                            anchor = first.clone();
+                        }
                     }
                 }
                 entry

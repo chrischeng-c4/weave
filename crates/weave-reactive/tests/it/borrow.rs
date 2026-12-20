@@ -122,7 +122,8 @@ fn a_with_inside_an_effect_leaves_the_order_of_effects_as_it_is() {
         // The first run is outside of a flush, the next one is inside.
         effect(move || {
             let next = start.get() + 1;
-            copy.with(|_| set_source.set(next));
+            // Untracked: the mirror writes `copy` again each time.
+            copy.with_untracked(|_| set_source.set(next));
         });
         assert_eq!(copy.get(), 1);
         set_start.set(4);

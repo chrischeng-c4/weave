@@ -41,6 +41,8 @@ pub(crate) struct EffectSlot {
     /// The effect is currently executing.
     pub(crate) running: bool,
     pub(crate) kind: EffectKind,
+    /// The signal that a memo writes.
+    pub(crate) output: Option<Id>,
 }
 
 /// The signals and effects that one scope or one effect made.
@@ -81,6 +83,10 @@ pub(crate) struct Runtime {
     pub(crate) batch_depth: usize,
     /// True while draining pending effects.
     pub(crate) flushing: bool,
+    /// Number of `with` calls that borrow a signal now. Effects wait for them.
+    pub(crate) reading: usize,
+    /// Number of `update` closures that run now. Effects and memos wait.
+    pub(crate) updating: usize,
     /// Deferred effects ordered by `(kind.priority(), id)` so memos settle
     /// before regular effects and earlier nodes settle before later ones.
     pending_heap: BinaryHeap<Reverse<(u8, Id)>>,
@@ -145,6 +151,7 @@ impl Runtime {
             stopped: false,
             running: false,
             kind,
+            output: None,
         };
         self.effects.insert(id, slot);
         id
@@ -184,13 +191,52 @@ impl Runtime {
         }
     }
 
+    /// The next effect that may run now. While a signal is read, only memos
+    /// run, and not a memo whose own value is borrowed.
     pub(crate) fn pop_pending(&mut self) -> Option<Id> {
-        while let Some(Reverse((_, id))) = self.pending_heap.pop() {
-            if self.pending_set.remove(&id) {
-                return Some(id);
-            }
+        if self.updating > 0 {
+            return None;
         }
-        None
+        let reading = self.reading > 0;
+        let mut waiting = Vec::new();
+        let mut found = None;
+        while let Some(&Reverse((priority, id))) = self.pending_heap.peek() {
+            if reading && priority != EffectKind::Memo.priority() {
+                break;
+            }
+            self.pending_heap.pop();
+            if !self.pending_set.contains(&id) {
+                continue;
+            }
+            if reading && self.output_is_borrowed(id) {
+                waiting.push(Reverse((priority, id)));
+                continue;
+            }
+            self.pending_set.remove(&id);
+            found = Some(id);
+            break;
+        }
+        self.pending_heap.extend(waiting);
+        found
+    }
+
+    fn output_is_borrowed(&self, effect: Id) -> bool {
+        self.effects
+            .get(&effect)
+            .and_then(|slot| slot.output)
+            .and_then(|output| self.signals.get(&output))
+            .is_some_and(|signal| signal.value.try_borrow_mut().is_err())
+    }
+
+    /// Records that the running memo writes `signal`.
+    pub(crate) fn set_output(&mut self, signal: Id) {
+        if let Some(slot) = self.observer.and_then(|id| self.effects.get_mut(&id)) {
+            slot.output = Some(signal);
+        }
+    }
+
+    pub(crate) fn has_pending(&self) -> bool {
+        !self.pending_set.is_empty()
     }
 
     pub(crate) fn clear_pending(&mut self) {
