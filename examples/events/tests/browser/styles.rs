@@ -40,6 +40,16 @@ fn colour(id: &str, red: u8, green: u8, blue: u8) -> String {
     )
 }
 
+/// A page script for a browser without constructable style sheets.
+const WITHOUT_SHEETS: &str = "delete window.CSSStyleSheet;";
+
+fn without_sheets(bare: bool) -> Option<View> {
+    bare.then(|| view! { <script>{WITHOUT_SHEETS}</script> })
+}
+
+/// The condition: no id is recorded, since no sheet was added.
+const NO_ID: &str = "Object.keys(window.__weaveCss || {}).length === 0";
+
 /// Records the colour of `#<id>` when its region is swapped in.
 async fn at_swap(page: &Page, id: &str) {
     page.eval(&format!(
@@ -63,7 +73,7 @@ fn sheets(count: usize) -> String {
 }
 
 /// A page with a part that waits for `gate`.
-fn streamed(gate: Arc<Notify>) -> App {
+fn streamed(gate: Arc<Notify>, bare: bool) -> App {
     app().route("/styles", move |_: PageRequest| {
         let gate = Arc::clone(&gate);
         let content = async move {
@@ -76,6 +86,7 @@ fn streamed(gate: Arc<Notify>) -> App {
         };
         async move {
             document(view! {
+                {without_sheets(bare)}
                 <p id="first" class=shell::shell>"first"</p>
                 <Suspense fallback="Loading" content={content}/>
             })
@@ -98,7 +109,7 @@ async fn begin(app: App) -> (TestServer, Page) {
 #[ignore = "needs Chromium"]
 async fn the_first_part_and_a_late_part_have_their_styles() {
     let gate = Arc::new(Notify::new());
-    let (_server, page) = begin(streamed(Arc::clone(&gate))).await;
+    let (_server, page) = begin(streamed(Arc::clone(&gate), false)).await;
     page.wait_for("the first style", &colour("first", 10, 0, 0))
         .await;
     at_swap(&page, "late").await;
@@ -119,10 +130,11 @@ async fn the_first_part_and_a_late_part_have_their_styles() {
 }
 
 /// A page with a form whose answer has a class that the page does not.
-fn form(streams: bool) -> App {
+fn form(streams: bool, bare: bool) -> App {
     app()
-        .route("/styles", |_: PageRequest| async {
+        .route("/styles", move |_: PageRequest| async move {
             document(view! {
+                {without_sheets(bare)}
                 <p id="first" class=shell::shell>"first"</p>
                 <form method="post"><button id="send">"Send"</button></form>
             })
@@ -144,7 +156,7 @@ fn form(streams: bool) -> App {
 #[tokio::test]
 #[ignore = "needs Chromium"]
 async fn the_answer_to_an_enhanced_form_has_its_styles() {
-    let (_server, page) = open(form(false).into_router(), "/styles").await;
+    let (_server, page) = open(form(false, false).into_router(), "/styles").await;
     page.wait_for("the first style", &colour("first", 10, 0, 0))
         .await;
     at_swap(&page, "answer").await;
@@ -162,7 +174,7 @@ async fn the_answer_to_an_enhanced_form_has_its_styles() {
 #[tokio::test]
 #[ignore = "needs Chromium"]
 async fn a_streamed_answer_to_an_enhanced_form_has_its_styles() {
-    let (_server, page) = open(form(true).into_router(), "/styles").await;
+    let (_server, page) = open(form(true, false).into_router(), "/styles").await;
     at_swap(&page, "slow").await;
     page.click("#send").await;
     seen(&page, "rgb(40, 0, 0)").await;
@@ -185,6 +197,12 @@ async fn an_island_brings_the_files_of_classes_that_appear_later() {
     page.wait_for(
         "the island",
         "performance.getEntriesByType('resource').some(e => e.name.endsWith('.wasm'))",
+    )
+    .await;
+    // The package records the id of a `<style>` of the page.
+    page.wait_for(
+        "the id of the style of the page",
+        "window.__weaveCss && window.__weaveCss[document.querySelector('style[data-weave-css]').dataset.weaveCss]",
     )
     .await;
     page.expect("nothing adopted at the start", &sheets(0))
@@ -228,5 +246,68 @@ async fn hydration_of_a_styled_island_changes_no_node() {
     }
     page.expect("no node was removed by hydration", "window.before === 0")
         .await;
+    clean(&page, &["favicon"]).await;
+}
+
+#[tokio::test]
+#[ignore = "needs Chromium"]
+async fn a_late_part_arrives_also_without_constructable_sheets() {
+    let gate = Arc::new(Notify::new());
+    let (_server, page) = begin(streamed(Arc::clone(&gate), true)).await;
+    gate.notify_one();
+    page.wait_for(
+        "the content in its place",
+        "document.getElementById('late') && !document.querySelector('weave-part') \
+         && !document.querySelector('main').textContent.includes('Loading')",
+    )
+    .await;
+    page.wait_for("the style of the first part", &colour("first", 10, 0, 0))
+        .await;
+    page.expect("no style of the late file", &colour("late", 0, 0, 0))
+        .await;
+    page.expect("no id", NO_ID).await;
+    clean(&page, &["favicon"]).await;
+}
+
+#[tokio::test]
+#[ignore = "needs Chromium"]
+async fn a_form_answer_arrives_also_without_constructable_sheets() {
+    let (_server, page) = open(form(true, true).into_router(), "/styles").await;
+    page.mark_window().await;
+    page.click("#send").await;
+    page.wait_for(
+        "the answer and its part",
+        "document.getElementById('answer') && document.getElementById('slow')",
+    )
+    .await;
+    page.ensure(page.window_is_marked().await, "no new page load")
+        .await;
+    page.expect("no style of the answer", &colour("answer", 0, 0, 0))
+        .await;
+    page.expect("no id", NO_ID).await;
+    clean(&page, &[]).await;
+}
+
+#[tokio::test]
+#[ignore = "needs Chromium"]
+async fn an_island_runs_also_without_constructable_sheets() {
+    let app = app().route("/styles", |_: PageRequest| async {
+        document(view! { {without_sheets(true)}<Styled/> })
+    });
+    let (_server, page) = open(app.into_router(), "/styles").await;
+    for _ in 0..50 {
+        page.click("#toggle").await;
+        if page.eval("!!document.getElementById('shown')").await == true {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
+    page.expect("the new element", "!!document.getElementById('shown')")
+        .await;
+    page.expect(
+        "no id of a later file",
+        "Object.keys(window.__weaveCss || {}).length === 1",
+    )
+    .await;
     clean(&page, &["favicon"]).await;
 }

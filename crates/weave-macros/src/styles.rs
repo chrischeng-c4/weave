@@ -792,12 +792,95 @@ mod tests {
         same(".a:global(.open) {}", ".a-S.open {}");
         same(".a:global(:hover) {}", ".a-S:hover {}");
         same(":global(body):has(.a) {}", "body:has(.a-S) {}");
-        same(":global(h2):not(.a) {}", "h2:not(.a-S) {}");
+        same(".a:not(:global(.x)) {}", ".a-S:not(.x) {}");
         assert_eq!(names(":global(.dark) .a {}"), ["a"]);
         fails(".a:global(div) {}", 1, ":global");
         fails(":global(h2, h3) .a {}", 1, ":global");
         fails(":global .a {}", 1, ":global");
         fails(":global() .a {}", 1, ":global");
+    }
+
+    #[test]
+    fn a_class_inside_not_never_counts() {
+        fails(":global(h2):not(.a) {}", 1, "class of this file");
+        fails(":global(body):not(.a) p {}", 1, "class of this file");
+        ok(".a:not(.b) {}");
+    }
+
+    #[test]
+    fn each_choice_of_a_list_is_checked_on_its_own() {
+        for css in [
+            ":where(.a, :global(h2)) {}",
+            ":is(:global(h2), .a) {}",
+            ":global(body) :is(.a, h2) {}",
+            ":global(body):has(.a, h2) {}",
+            ":global(li):nth-child(1 of .a, li) {}",
+        ] {
+            fails(css, 1, "class of this file");
+        }
+        for css in [
+            ":where(.a, :global(body):has(.b)) {}",
+            ".b:where(.a, :global(h2)) {}",
+            ":global(body):has(> .a, .b) {}",
+            ":global(li):nth-child(1 of .a) {}",
+        ] {
+            ok(css);
+        }
+    }
+
+    #[test]
+    fn the_parent_at_the_top_level_is_not_a_parent() {
+        for css in [
+            "& {}",
+            "& h2 {}",
+            "@media print { & p {} }",
+            "@supports (display: grid) { & p {} }",
+        ] {
+            fails(css, 1, "class of this file");
+        }
+        ok("& .a {}");
+        ok(".a { @media print { & p {} } }");
+    }
+
+    #[test]
+    fn an_empty_selector_is_an_error() {
+        fails("{}", 1, "empty selector");
+        fails(".a {}\n{}", 2, "empty selector");
+        fails(".a {\n {} }", 2, "empty selector");
+        fails("@media print {\n\n {} }", 3, "empty selector");
+        fails(".a, {}", 1, "empty selector");
+        fails("@scope () {}", 1, "empty selector");
+    }
+
+    #[test]
+    fn a_scope_with_a_root_of_the_file_holds_nested_rules() {
+        same("@scope (.a) { img {} }", "@scope (.a-S) { img {} }");
+        same(
+            "@scope (.a, .b) to (img) { :scope { x: y } p {} }",
+            "@scope (.a-S, .b-S) to (img) { :scope { x: y } p {} }",
+        );
+        ok("@scope (.a) { color: red }");
+        ok("@media print { @scope (.a) { p {} } }");
+        ok(".a { @scope (img) { b {} } }");
+        for css in [
+            "@scope (img) { .a {} }",
+            "@scope (.a, img) { p {} }",
+            "@scope (div) { color: red }",
+        ] {
+            fails(css, 1, "class of this file");
+        }
+        for css in [
+            "@scope { .a {} }",
+            "@scope to (.a) { .a {} }",
+            ".a { @scope { p {} } }",
+        ] {
+            fails(css, 1, "needs a root");
+        }
+    }
+
+    #[test]
+    fn a_nul_character_is_an_error() {
+        fails(".a {}\n.b { content: \"\0\" }", 2, "NUL");
     }
 
     #[test]
