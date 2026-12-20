@@ -912,3 +912,16 @@ async fn serve_exports_and_returns_when_the_variable_is_set() {
     let printed = child(name, "fails", &[("WEAVE_STATIC_DIR", &temp.join("fails"))]);
     assert!(printed.contains("/: the status is 404"), "{printed}");
 }
+
+// The server sends the file of `public/` when a page has nothing for a path. An
+// export must not take that file for the page.
+#[tokio::test]
+async fn a_page_without_content_does_not_take_a_public_file() {
+    let temp = Temp::new("fallback");
+    temp.write("public/logo.svg", "<svg/>");
+    let app = base(&temp)
+        .public_dir(temp.join("public"))
+        .route("/{name}", |_: PageRequest| async { PageResult::NotFound })
+        .static_site(entries(&["/logo.svg"]));
+    has(&problems(app, &temp).await, "/logo.svg", "the status is 404");
+}
