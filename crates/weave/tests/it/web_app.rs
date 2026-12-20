@@ -642,3 +642,90 @@ fn a_server_writes_each_problem_once_at_the_start() {
         assert_eq!(errors.matches(said).count(), 1, "{said}: {errors}");
     }
 }
+
+const LIGHT: &str = "(prefers-color-scheme: light)";
+const DARK: &str = "(prefers-color-scheme: dark)";
+
+fn theme(color: &str, media: &str) -> String {
+    format!("<meta name=\"theme-color\" content=\"{color}\" media=\"{media}\">")
+}
+
+fn pair_layout(page: View) -> View {
+    view! {
+        <html lang="en">
+            <head>
+                <meta charset="utf-8"/>
+                <meta name="theme-color" content="#111111" media="(prefers-color-scheme: light)"/>
+                <meta name="theme-color" content="#222222" media="(prefers-color-scheme: dark)"/>
+            </head>
+            <body>{page}</body>
+        </html>
+    }
+}
+
+fn inner_layout(page: View) -> View {
+    view! {
+        <Head>
+            <meta name="theme-color" content="#333333" media="(prefers-color-scheme: light)"/>
+            <meta name="theme-color" content="#444444" media="(prefers-color-scheme: dark)"/>
+        </Head>
+        {page}
+    }
+}
+
+#[allow(non_snake_case)]
+fn Color() -> View {
+    view! { <Head><meta name="theme-color" content="#555555"/></Head> }
+}
+
+fn themes(body: &str) -> usize {
+    body.matches("name=\"theme-color\"").count()
+}
+
+/// Both elements of a layout are sent, over those of `web_app`.
+#[tokio::test]
+async fn two_elements_of_the_app_win_over_web_app() {
+    let temp = icons("pair-wins");
+    let app = App::new()
+        .layout(pair_layout)
+        .route("/", |_| page())
+        .public_dir(temp.join("public"))
+        .web_app(web_app().theme_color_dark("#10141c"));
+    let body = html(app).await;
+    let pair = theme("#111111", LIGHT) + &theme("#222222", DARK);
+    assert!(body.contains(&pair), "{body}");
+    assert_eq!(themes(&body), 2, "{body}");
+}
+
+/// The order of the sources: the root layout, the inner layout, the page. A
+/// `Head` of a component is a source too.
+#[tokio::test]
+async fn theme_colors_follow_the_order_of_the_layouts() {
+    async fn own() -> View {
+        view! {
+            <Head><meta name="theme-color" content="#666666"/></Head>
+            <h1>"Own"</h1>
+        }
+    }
+    async fn component() -> View {
+        view! { <h1>"Component"</h1> {Color()} }
+    }
+    let temp = icons("nested-themes");
+    let app = || {
+        App::new()
+            .page("/inner", |_| page(), &[pair_layout, inner_layout])
+            .page("/own", |_| own(), &[pair_layout, inner_layout])
+            .page("/component", |_| component(), &[pair_layout, inner_layout])
+            .public_dir(temp.join("public"))
+    };
+    let body = send(app(), "/inner", &[]).await.body;
+    let pair = theme("#333333", LIGHT) + &theme("#444444", DARK);
+    assert!(body.contains(&pair), "{body}");
+    assert_eq!(themes(&body), 2, "{body}");
+    for (path, color) in [("/own", "#666666"), ("/component", "#555555")] {
+        let body = send(app(), path, &[]).await.body;
+        let element = format!("<meta name=\"theme-color\" content=\"{color}\">");
+        assert!(body.contains(&element), "{path}: {body}");
+        assert_eq!(themes(&body), 1, "{path}: {body}");
+    }
+}
