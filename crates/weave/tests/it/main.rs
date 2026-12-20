@@ -10,6 +10,7 @@ mod package;
 mod response_edges;
 mod seo;
 mod sessions;
+mod static_export;
 mod streaming;
 mod strict_style;
 mod unchanged;

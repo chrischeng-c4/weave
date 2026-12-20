@@ -1419,9 +1419,11 @@ dependencies = [
  "axum",
  "futures-util",
  "serde",
+ "serde_json",
  "tokio",
  "wasm-bindgen",
  "weave",
+ "weave-browser-test",
  "weave-build",
  "web-sys",
 ]

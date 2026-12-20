@@ -20,6 +20,8 @@ mod dev;
 mod document;
 mod event_source;
 #[cfg(feature = "ssr")]
+mod export;
+#[cfg(feature = "ssr")]
 mod forms;
 #[cfg(feature = "ssr")]
 mod metadata;
@@ -43,6 +45,8 @@ mod site;
 #[cfg(feature = "ssr")]
 mod sitemap;
 #[cfg(feature = "ssr")]
+mod static_site;
+#[cfg(feature = "ssr")]
 mod url;
 
 #[cfg(feature = "ssr")]
@@ -51,6 +55,8 @@ pub use base_path::{join_base_path, normalize_base_path};
 #[cfg(feature = "ssr")]
 pub use cookie::{Cookie, SameSite};
 pub use event_source::{EventSource, SourceEvent, SourceState, event_source};
+#[cfg(feature = "ssr")]
+pub use export::ExportError;
 #[cfg(feature = "ssr")]
 pub use metadata::{Metadata, escape_json_ld};
 #[cfg(feature = "ssr")]
@@ -72,6 +78,8 @@ pub use session::{KeyError, SessionError, Sessions, SigningKey};
 pub use site::{Site, SiteError};
 #[cfg(feature = "ssr")]
 pub use sitemap::{Sitemap, SitemapEntry, SitemapIndex};
+#[cfg(feature = "ssr")]
+pub use static_site::StaticSite;
 pub use weave_macros::{component, island, server, view};
 pub use weave_reactive::{
     ReadSignal, Scope, WriteSignal, batch, effect, memo, on_cleanup, reset_shared_signals, scope,
