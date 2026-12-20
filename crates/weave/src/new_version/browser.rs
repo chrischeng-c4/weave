@@ -12,7 +12,7 @@ use wasm_bindgen_futures::{JsFuture, spawn_local};
 use weave_reactive::{WriteSignal, on_cleanup};
 use web_sys::js_sys::Date;
 use web_sys::{
-    AbortSignal, Document, PageTransitionEvent, RequestCache, RequestInit, RequestRedirect,
+    AbortController, Document, PageTransitionEvent, RequestCache, RequestInit, RequestRedirect,
     Response, VisibilityState, Window,
 };
 
@@ -20,7 +20,7 @@ use super::{PATH, Watch, read_answer, valid};
 use crate::base_path;
 
 /// How long one question can take.
-const TIMEOUT: u32 = 10_000;
+const TIMEOUT: i32 = 10_000;
 
 /// The listeners and the timer, while a signal is there.
 struct Live {
@@ -212,13 +212,28 @@ fn answered(answer: Option<&str>) {
 
 /// The version that the server says, or `None`.
 async fn fetch() -> Option<String> {
+    let window = web_sys::window()?;
+    // Not `AbortSignal.timeout`: it came with Chrome 124, and a call of a
+    // function that is not there would leave the Rust code half way.
+    let limit = AbortController::new().ok()?;
+    let controller = limit.clone();
+    let abort = Closure::once_into_js(move || controller.abort());
+    let timer = window
+        .set_timeout_with_callback_and_timeout_and_arguments_0(abort.unchecked_ref(), TIMEOUT)
+        .ok()?;
+    let version = ask(&window, &limit).await;
+    window.clear_timeout_with_handle(timer);
+    version
+}
+
+async fn ask(window: &Window, limit: &AbortController) -> Option<String> {
     let init = RequestInit::new();
     init.set_cache(RequestCache::NoStore);
     // A login page is not an answer.
     init.set_redirect(RequestRedirect::Error);
-    init.set_signal(Some(&AbortSignal::timeout_with_u32(TIMEOUT)));
+    init.set_signal(Some(&limit.signal()));
     let url = base_path::in_browser(PATH);
-    let promise = web_sys::window()?.fetch_with_str_and_init(&url, &init);
+    let promise = window.fetch_with_str_and_init(&url, &init);
     let response: Response = JsFuture::from(promise).await.ok()?.dyn_into().ok()?;
     let content_type = response.headers().get("content-type").ok().flatten();
     let body = JsFuture::from(response.text().ok()?)

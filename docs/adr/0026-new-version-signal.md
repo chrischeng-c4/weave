@@ -44,7 +44,7 @@ view! {
 11. A page has `<meta name="weave-version" content="…">` in `<head>`. A document without `<head>` has none, and its signal stays `false`. An enhanced form changes `<main>` and not `<head>`, and the islands stay those of the old build, so the old value is the right one.
 12. `GET /_weave/version.txt` answers with the value, `text/plain; charset=utf-8`, `cache-control: no-store`. The name has an extension because a static host picks the `content-type` by it: a file without one arrives as `application/octet-stream`, and the island would refuse it. The route goes through the middleware of the app and gets the security headers, as each response.
 13. **A static export writes the file** `_weave/version.txt` with the same value as its pages. The program of the export is hashed, so the value can change with a build that changes nothing that a reader sees.
-14. **The island counts only** an answer with status 200, the type `text/plain`, no redirect, and a text that decision 9 allows, after white space at its ends is removed. A request has a time limit of 10 seconds. A login page, an error page, a captive portal, a redirect or no network is "no answer".
+14. **The island counts only** an answer with status 200, the type `text/plain`, no redirect, and a text that decision 9 allows, after white space at its ends is removed. A request has a time limit of 10 seconds, with an `AbortController` and a timer. A login page, an error page, a captive portal, a redirect or no network is "no answer".
 
 ### The signal
 
@@ -61,13 +61,19 @@ view! {
 
 ### Tests in a browser
 
-22. The browser tests add a script over the DevTools protocol, with a new method of the test-only crate `weave-browser-test`. It replaces `Date.now` and the long timers of `setTimeout` with a clock that the test moves, and it lets the test set `document.visibilityState`. So no test waits 30 seconds, and `weave` has no option or function for tests. The back/forward cache, the requests and the DOM are real.
+22. The browser tests add a script over the DevTools protocol, with a new method of the test-only crate `weave-browser-test`. It replaces `Date.now` and the long timers of `setTimeout` with a clock that the test moves, and it lets the test set `document.visibilityState`. Its count of timers leaves out the one of the 10 seconds time limit. So no test waits 30 seconds, and `weave` has no option or function for tests. The back/forward cache, the requests and the DOM are real.
 
 ## What an app must do
 
 - **Let `/_weave/version.txt` pass** a middleware that asks for a login, when the signal must work for a page whose session ended. The browser sends the cookies, and a redirect counts as no answer.
 - **Check the policy.** `connect-src` of `Csp` allows the same origin at the start.
 - **Check the caches.** A CDN that keeps the file delays the signal. A cache that keeps a page keeps its old version: the signal becomes `true`, and a reload gives the same page until the cache ends.
+
+### Older browsers
+
+The package that `weave build` makes already needs the WebAssembly reference types: Chrome 96, Firefox 79 or Safari 15 ([webassembly.org](https://webassembly.org/features/)). `new_version` asks for nothing newer: `AbortController` came with Chrome 66, Firefox 57 and Safari 12.1, and the `cache` option of a request with Chrome 64 ([MDN compatibility data](https://github.com/mdn/browser-compat-data)).
+
+`AbortSignal.timeout` is newer: Chrome 124, Firefox 100 and Safari 16. The first code used it. In a browser without it, the call threw an exception through the WebAssembly code, which does not run cleanup on the way out. So Weave does not use it, and a browser test removes it from the page. Browsers older than the three above were not tried.
 
 ## Where the island goes
 
