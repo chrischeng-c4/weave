@@ -258,6 +258,18 @@ mod tests {
     }
 
     #[test]
+    fn app_topic_describes_the_signal_for_a_new_version() {
+        assert!(render("app", "md").is_ok_and(|text| {
+            text.contains("app().version(Version::build())")
+                && text.contains("Version::new(")
+                && text.contains("new_version()")
+                && text.contains("/_weave/version.txt")
+                && text.contains("three answers in a row")
+                && text.contains("never loads the page again")
+        }));
+    }
+
+    #[test]
     fn app_topic_describes_a_keyed_list_with_a_signal_of_each_item() {
         assert!(render("app", "md").is_ok_and(|text| {
             text.contains("children=|item: ReadSignal<Item>|")

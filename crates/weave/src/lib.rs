@@ -28,6 +28,7 @@ mod forms;
 mod icon;
 #[cfg(feature = "ssr")]
 mod metadata;
+mod new_version;
 #[cfg(feature = "ssr")]
 mod page;
 #[cfg(not(feature = "ssr"))]
@@ -52,6 +53,8 @@ mod static_site;
 #[cfg(feature = "ssr")]
 mod url;
 #[cfg(feature = "ssr")]
+mod version;
+#[cfg(feature = "ssr")]
 mod web_app;
 
 #[cfg(feature = "ssr")]
@@ -63,6 +66,7 @@ pub use cookie::{Cookie, SameSite};
 pub use event_source::{EventSource, SourceEvent, SourceState, event_source};
 #[cfg(feature = "ssr")]
 pub use metadata::{Metadata, escape_json_ld};
+pub use new_version::new_version;
 #[cfg(feature = "ssr")]
 pub use page::{PageRequest, PageResult, UploadedFile};
 #[cfg(not(feature = "ssr"))]
@@ -84,6 +88,8 @@ pub use site::{Site, SiteError};
 pub use sitemap::{Sitemap, SitemapEntry, SitemapIndex};
 #[cfg(feature = "ssr")]
 pub use static_site::StaticSite;
+#[cfg(feature = "ssr")]
+pub use version::Version;
 pub use weave_macros::{component, island, server, styles, view};
 pub use weave_reactive::{
     ReadSignal, Scope, WriteSignal, batch, effect, memo, on_cleanup, reset_shared_signals, scope,

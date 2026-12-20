@@ -10,6 +10,7 @@ mod hub;
 mod pkg;
 mod styles;
 mod tasks;
+mod version;
 
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
