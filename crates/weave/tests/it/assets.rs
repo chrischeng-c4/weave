@@ -838,6 +838,7 @@ async fn an_export_writes_the_name_that_the_url_decodes_to() {
         ("/%E5%9C%96%20%E6%AA%94.css", "c{}"),
         ("/css%2Fsite.min.css", "a{}"),
         ("/css/site%2Emin.css", "a{}"),
+        ("/css//site.min.css", "a{}"),
     ];
     temp.write("public/a.css", "a{}");
     let app = app(&temp).route("/", move |request: PageRequest| async move {
@@ -850,7 +851,8 @@ async fn an_export_writes_the_name_that_the_url_decodes_to() {
     let urls = values(&index, "data-urls").remove(0);
     for (url, (path, content)) in urls.split('|').zip(cases) {
         assert!(url.contains(&hash(content)), "{path}: {url}");
-        let name = decode(url.trim_start_matches('/'));
+        // A file system has one `/` where the URL has two.
+        let name = decode(url.trim_start_matches('/')).replace("//", "/");
         assert_eq!(
             out.get(&name).map(Vec::as_slice),
             Some(content.as_bytes()),
