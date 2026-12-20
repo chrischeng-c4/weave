@@ -5,6 +5,7 @@ use weave::{View, island, show, signal, view};
 
 weave::styles!(style, "styled.css");
 weave::styles!(later, "later.css");
+weave::styles!(shown, "shown.css");
 
 #[island]
 pub fn Styled() -> View {
@@ -14,7 +15,7 @@ pub fn Styled() -> View {
         <p id="state" class=move || if on.get() { later::active } else { style::idle }>"state"</p>
         {show(
             move || on.get(),
-            || view! { <p id="shown" class=[later::shown, "plain"]>"shown"</p> },
+            || view! { <p id="shown" class=[shown::shown, "plain"]>"shown"</p> },
             (),
         )}
     }

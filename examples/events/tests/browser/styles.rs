@@ -200,8 +200,8 @@ async fn an_island_brings_the_files_of_classes_that_appear_later() {
         .await;
     page.wait_for("the style of the new element", &colour("shown", 4, 4, 4))
         .await;
-    // Both classes are of one file.
-    page.expect("one adopted sheet", &sheets(1)).await;
+    // One file for the closure and one for the branch.
+    page.expect("two adopted sheets", &sheets(2)).await;
     clean(&page, &["favicon"]).await;
 }
 
