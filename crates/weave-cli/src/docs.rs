@@ -243,6 +243,19 @@ mod tests {
     }
 
     #[test]
+    fn app_topic_describes_the_app_on_the_home_screen() {
+        assert!(render("app", "md").is_ok_and(|text| {
+            text.contains("app().web_app(")
+                && text.contains("/manifest.webmanifest")
+                && text.contains("192 x 192")
+                && text.contains("512 x 512")
+                && text.contains("180 x 180")
+                && text.contains("wins")
+                && text.contains("no service worker")
+        }));
+    }
+
+    #[test]
     fn app_topic_describes_a_keyed_list_with_a_signal_of_each_item() {
         assert!(render("app", "md").is_ok_and(|text| {
             text.contains("children=|item: ReadSignal<Item>|")
