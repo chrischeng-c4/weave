@@ -287,6 +287,37 @@ The page has `/style.0123456789abcdef.css`. The server sends that name with `cac
 
 The rules are in [ADR 0022](docs/adr/0022-hashed-static-files.md).
 
+## Component styles
+
+A component can have a stylesheet of its own. A page sends only the styles of what it renders.
+
+```css
+/* src/components/card.css */
+.card { padding: 1rem }
+.card .title { font-weight: 600 }
+```
+
+```rust
+weave::styles!(style, "card.css"); // beside this source file
+
+#[component]
+pub fn Card(title: String, children: View) -> View {
+    view! { <section class=style::card><h2 class=style::title>{title}</h2>{children}</section> }
+}
+```
+
+- `styles!` makes a module with one constant for each class. A class that the file does not have is a compile error. `.card-title` is `style::card_title`.
+- `class=` takes a class, a list such as `[style::card, "wide", open.then_some(style::open)]`, or a closure that gives a class. Only a class in an attribute loads its file: text made with `format!` or `to_string()` does not.
+- Each class name gets a suffix of hex digits, so two files can use one name. Each selector must have a class of the file. `:global(…)` marks the parts that are not of this component.
+- Not separated: the names of `@keyframes`, `@font-face`, `@layer`, `@property`, custom properties and ids. A selector such as `.card h2` also reaches the `h2` of a child component.
+- `@import`, `</style`, a relative `url()`, an unknown at-rule and incomplete CSS are compile errors. A `url()` that starts with `/` does not get the base path.
+- The page has one `<style>` for each used file, at the end of `<head>`. It works with `Csp`, with `<Suspense>`, with enhanced forms, in islands and in static sites.
+- Without JavaScript, a late part of `<Suspense>` is shown without the styles that the first part did not have.
+- There is no order between the files of two components: do not give one element classes of two files that set the same property.
+- A browser does not keep these styles by themselves. For large styles that all pages use, put a file in `public/` and link it with `asset`.
+
+The rules are in [ADR 0023](docs/adr/0023-component-styles.md). The example is the card in `examples/guide`.
+
 ## Static sites
 
 A site whose pages are the same for every visitor can be written as files, for a static file host:
@@ -726,7 +757,7 @@ The reasons are in [ADR 0003](docs/adr/0003-firebase-crate.md).
 - Hot module replacement. `weave dev` loads the whole page again, so the state of the islands is lost.
 - WebSocket, sending data to the server over an event stream, a broadcast helper on the server, and one shared event stream for all tabs ([ADR 0019](docs/adr/0019-server-sent-events.md))
 - ISR: making a static page again after a time. Also: making only the pages that changed, redirects as files, configuration files for one host, and a preview server ([ADR 0021](docs/adr/0021-static-site-generation.md))
-- A CSS pipeline. Static files in `public/` are served as they are.
+- A CSS pipeline: a preprocessor, Tailwind or minifying. Static files in `public/` are served as they are, and [component styles](#component-styles) get only scoped class names ([ADR 0023](docs/adr/0023-component-styles.md))
 - A store of sessions on the server, encrypted cookies, sliding expiry and CSRF tokens ([ADR 0020](docs/adr/0020-sessions-and-signed-cookies.md))
 - JSON bodies for form actions. For uploads: streaming to the disk or to a store, and a progress bar
 - Rewriting `url()` and `@import` inside CSS files to the hashed names, `cache-control` for the plain names, `last-modified`, subresource integrity and minifying ([ADR 0022](docs/adr/0022-hashed-static-files.md))
@@ -758,6 +789,7 @@ The reasons are in [ADR 0003](docs/adr/0003-firebase-crate.md).
 - [ADR 0020: signed cookies and sessions](docs/adr/0020-sessions-and-signed-cookies.md)
 - [ADR 0021: static site generation](docs/adr/0021-static-site-generation.md)
 - [ADR 0022: content hashes and caching for the files of `public/`](docs/adr/0022-hashed-static-files.md)
+- [ADR 0023: styles per component](docs/adr/0023-component-styles.md)
 - [Contributing](CONTRIBUTING.md)
 
 ## License

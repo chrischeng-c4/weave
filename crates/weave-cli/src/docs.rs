@@ -33,6 +33,7 @@ const TOPICS: &[Topic] = &[
 - `public/<file>` is served as `/<file>`. A page has priority over a file. A page that returns `PageResult::NotFound` gives the file its turn, so a route `/{name}` does not hide the files.\n\
 - A static file has an `etag`, and `if-none-match` with that tag gets the status 304.\n\
 - `href=asset(\"/style.css\")` (import `weave::asset`) names a file of `public/` with a hash of its content, `/style.<hash>.css`, which the server sends as immutable. `request.asset(path)` gives the URL as a `String`. It adds the base path. In an island and in `weave dev` it gives the plain name. A missing file gives the plain URL and one message.\n\
+- `weave::styles!(style, \"card.css\");` beside a component reads a CSS file next to the source file. `class=style::card` (or `[style::card, \"wide\"]`, or a closure) loads that file into the page, one `<style>` for each used file. A missing class is a compile error. Run `weave llm --topic styles`.\n\
 - The server compresses responses with Brotli or gzip when the request accepts it. `App::compression(false)` turns it off.\n\
 - `App::merge(router)` adds your own axum routes. The compression applies to them.\n\
 - `<Head>…</Head>` in a page, a layout or a component puts its children into the `<head>` of the root layout. Import `weave::{Head, HeadProps}`. The page wins over a layout for `<title>`, `<meta name|property|http-equiv>`, `<base>` `<link rel=\"canonical\">` and `<link rel=\"alternate\">` with the same `hreflang`, `type` and `media`. `<html lang=\"de\"/>` inside `Head` sets the attributes of the `<html>` element.\n\
@@ -40,6 +41,19 @@ const TOPICS: &[Topic] = &[
 - `<Suspense fallback=\"Loading\" content={load()} error=\"Failed\"/>` in a page or a layout streams a slow part. `load()` is an `async fn` that gives a view or a `Result` of one. Import `weave::{Suspense, SuspenseProps}`. The status, headers and `Head` come from the page function. In an island, in the fallback of another boundary, in `<head>`, or in `title`, `textarea`, `script` or `style`, a boundary writes only its fallback. In `table`, `tbody`, `tr` or `select` the HTML parser moves a boundary out of the element, so put the boundary around the whole element.\n\
 - `App::timeout` counts for all boundaries from the start of the request. `App::streaming(false)` sends one document. A proxy that buffers responses blocks streaming.\n\
 - A late boundary runs in another task: move task-local values from the page function into the future.\n",
+    ),
+    Topic::new(
+        "styles",
+        "styles per component with styles!",
+        "# Component styles\n\n\
+- `weave::styles!(style, \"card.css\");` in `src/components/card.rs` reads `src/components/card.css`. The file must be inside the crate. `pub style` makes the module public.\n\
+- The module has one `weave::Class` for each class: `.card-title` is `style::card_title`, `.type` is `style::r#type`. A missing class is a compile error.\n\
+- `class=style::card`, `class=[style::card, \"wide\", open.then_some(style::open)]` or `class=move || if open.get() { style::open } else { style::closed }`. Only a class as an attribute value loads its file. `format!` and `to_string()` give the name without the file.\n\
+- A page has one `<style data-weave-css>` for each used file at the end of `<head>`. It works with `Csp`, `<Suspense>`, enhanced forms, islands and static sites. Without JavaScript a late part misses the files that the first part did not have.\n\
+- Each class gets a suffix, the same on the server and in the browser. Each selector must have a class of the file: `h2 {}` alone is an error. Use `:global(…)` for a part that is not of this component.\n\
+- Not separated: the names of `@keyframes`, `@font-face`, `@layer`, `@property`, custom properties and ids. `.card h2` also reaches the `h2` of a child component.\n\
+- Errors: `@import`, `</style`, a relative `url()`, an unknown at-rule, incomplete CSS. A `url()` that starts with `/` does not get the base path.\n\
+- No order between two files: do not set one property from classes of two files. No preprocessor, Tailwind or minifying. Large shared styles are better in `public/` with `asset`.\n",
     ),
     Topic::new(
         "events",

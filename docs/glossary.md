@@ -10,6 +10,7 @@
 | Static file | A file in the `public` folder of an app. The server serves it from the root of the site. |
 | Hashed name | The name of a static file with a hash of its content, for example `style.0123456789abcdef.css`. `asset` gives it. |
 | Development mode | The mode that `weave dev` turns on. Each page gets the script that loads the page again after a build. |
+| Component style | The CSS file of a component, read by `styles!`. A page sends it when it renders one of its classes. |
 | Head | The component `Head`. Its children go into the `<head>` element of the document. |
 | Site | The value `Site`: the public URL of a site and the settings that search engines see. |
 | Metadata | The value `Metadata`: the title, the description and the links of one page. Weave writes them into the `<head>`. |
