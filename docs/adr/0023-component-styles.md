@@ -62,6 +62,6 @@ pub fn Card(title: String, children: View) -> View {
 - A class inside a component still selects what is below it, also the elements of a child component: `.card h2` reaches the `h2` of a child.
 - A `url()` that starts with `/` is from the root of the host. The base path is not added to it.
 - There is no nesting or variables beyond what browsers do, no preprocessor, no Tailwind and no minifying.
-- `weave::render` gives the used files in `Rendered::sheets` and writes no `<style>`.
+- `weave::render` gives the used files in `Rendered::sheets`, on the server only, and writes no `<style>`.
 - A class cannot be a prop of an island, because it has no JSON form.
 - The part script and the form script changed, so their hashes changed.

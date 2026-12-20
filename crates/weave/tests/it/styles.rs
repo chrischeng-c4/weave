@@ -370,3 +370,27 @@ fn cargo_builds_again_when_a_css_file_changes() {
         assert!(list.contains(file.to_str().expect("UTF-8")), "{list}");
     }
 }
+
+#[tokio::test]
+async fn a_list_takes_strings_and_lists_and_a_closure_can_give_one() {
+    let page = body(app(|| {
+        let more = weave::ClassList::new()
+            .with(list::on)
+            .with(String::from("s"));
+        view! {
+            <p class=[list::wide, more.clone()]></p>
+            <span class=move || weave::ClassList::new().with(other::other).with("c")></span>
+        }
+    }))
+    .await;
+    let id = id_of(list::wide);
+    assert!(
+        page.contains(&format!("<p class=\"wide-{id} on-{id} s\"></p>")),
+        "{page}"
+    );
+    assert!(
+        page.contains(&format!("<span class=\"{} c\"></span>", other::other)),
+        "{page}"
+    );
+    assert!(page.contains(&style_of(other::other)), "{page}");
+}
