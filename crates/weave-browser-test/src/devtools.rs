@@ -215,15 +215,24 @@ fn text(value: &Value) -> String {
 }
 
 impl Record {
-    /// One line for each request: method, URL and how far it got.
+    /// One line for each request: method, URL and how far it got. A request
+    /// that still sends its answer, such as an event stream, is not finished.
     pub(crate) fn request_lines(&self) -> Vec<String> {
         self.requests
             .iter()
-            .map(|request| {
+            .enumerate()
+            .map(|(at, request)| {
+                // The hops of a redirect have one network id, and its events
+                // are about the last one.
+                let redirected = !request.network_id.is_empty()
+                    && self.requests[at + 1..]
+                        .iter()
+                        .any(|later| later.network_id == request.network_id);
                 let state = match self.ended.get(&request.network_id) {
+                    _ if redirected => "redirected",
                     Some(false) => "done",
                     Some(true) => "failed",
-                    None => "no answer yet",
+                    None => "not finished",
                 };
                 format!("{} {} ({state})", request.method, request.url)
             })

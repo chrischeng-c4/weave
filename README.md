@@ -177,7 +177,7 @@ The server reads these environment variables:
 
 The server sends the HTML of an island. The browser can draw it before the WebAssembly has loaded and the island has taken over. In that time:
 
-- A click on a part with `on:click` does nothing, and Weave does not send it to the island later.
+- An `on:click` handler does not run for a click, and Weave does not run it later. The browser still does its own action of the element: it submits a form, follows a link or checks a checkbox.
 - Text in a field and a choice in a `<select>` stay in the page, but the `on:input` and `on:change` handlers did not run for them.
 - Links and POST forms work, also a form that Weave [enhances](#forms-and-data). The island takes over the content that the answer brought.
 
