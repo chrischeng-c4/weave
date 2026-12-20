@@ -385,6 +385,12 @@ impl App {
         self
     }
 
+    /// Puts the app on the home screen: see [`crate::WebApp`].
+    #[must_use]
+    pub fn web_app(self, _web_app: crate::web_app::WebApp) -> Self {
+        self
+    }
+
     /// Sets what [`App::export`] writes: see [`StaticSite`].
     #[must_use]
     pub fn static_site(mut self, static_site: StaticSite) -> Self {

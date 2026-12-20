@@ -9,5 +9,7 @@ pub mod security;
 pub mod sessions;
 #[cfg(feature = "ssr")]
 pub mod site;
+#[cfg(feature = "ssr")]
+pub mod web_app;
 
 weave::app!();
