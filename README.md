@@ -173,6 +173,33 @@ The server reads these environment variables:
 | `WEAVE_STATIC_DIR` | not set | `weave build --static` sets it. `weave::serve` then writes the static files into this folder and returns, and does not listen. Do not set it for a server. |
 | `WEAVE_DEV_BUILD` | not set | `weave dev` sets it. Every page then gets the script that loads the page again after a build. Do not set it in production. |
 
+## Before an island is ready
+
+The server sends the HTML of an island. The browser can draw it before the WebAssembly has loaded and the island has taken over. In that time:
+
+- A click on a part with `on:click` does nothing, and Weave does not send it to the island later.
+- Text in a field and a choice in a `<select>` stay in the page, but the `on:input` and `on:change` handlers did not run for them.
+- Links and POST forms work, also a form that Weave [enhances](#forms-and-data). The island takes over the content that the answer brought.
+
+If the WebAssembly does not load, the page stays in this state. So use a link or a form for an important action. When a button can only work in the island, the server can send it as `disabled`, and `on:mount` enables it:
+
+```rust
+let (ready, set_ready) = signal(false);
+view! {
+    <button
+        disabled=move || !ready.get()
+        on:mount=move |_| set_ready.set(true)
+        on:click=move |_| set_count.update(|count| *count += 1)
+    >
+        "Add"
+    </button>
+}
+```
+
+Without JavaScript this button stays disabled.
+
+An `on:mount` hook runs after the island has its event listeners. A browser test waits for a mark that the hook sets, for example `data-hydrated`, before it clicks.
+
 ## Lists
 
 In an island, `<For>` keeps one item for each key. `children` gets a signal of the item:
