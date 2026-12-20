@@ -979,3 +979,18 @@ fn the_html_attributes_of_each_source_are_kept() {
         rendered.html
     );
 }
+
+/// The other elements of a source do not count: its first `theme-color` still
+/// replaces the earlier ones.
+#[test]
+fn other_elements_before_a_theme_color_do_not_keep_the_earlier_ones() {
+    let layout = vec![theme("#222", LIGHT), theme("#333", DARK)];
+    let page = source(vec![
+        el("title").child("x").into_view(),
+        theme("#111", DARK),
+    ]);
+    assert_eq!(
+        head_of(layout, vec![page]),
+        written("#111", DARK) + "<title>x</title>"
+    );
+}
