@@ -888,7 +888,7 @@ dependencies = [
 
 [[package]]
 name = "desktop"
-version = "0.10.0"
+version = "0.11.0"
 dependencies = [
  "surface",
  "surface-app",
@@ -1047,7 +1047,7 @@ dependencies = [
 
 [[package]]
 name = "events"
-version = "0.10.0"
+version = "0.11.0"
 dependencies = [
  "axum",
  "futures-util",
@@ -1087,7 +1087,7 @@ checksum = "f35b0b9b788e7109a8eb0607f5c8a13495edee3ef8e246f60f0664a7cd25b277"
 
 [[package]]
 name = "firebase"
-version = "0.10.0"
+version = "0.11.0"
 dependencies = [
  "axum",
  "tokio",
@@ -1414,7 +1414,7 @@ checksum = "36119f3a540b086b4e436bb2b588cf98a68863470e0e880f4d0842f112a3183a"
 
 [[package]]
 name = "guide"
-version = "0.10.0"
+version = "0.11.0"
 dependencies = [
  "axum",
  "futures-util",
@@ -1460,7 +1460,7 @@ checksum = "2304e00983f87ffb38b55b444b5e3b60a884b5d30c0fca7d82fe33449bbe55ea"
 
 [[package]]
 name = "hello"
-version = "0.10.0"
+version = "0.11.0"
 dependencies = [
  "axum",
  "tokio",
@@ -3663,7 +3663,7 @@ dependencies = [
 
 [[package]]
 name = "surface-showcase"
-version = "0.10.0"
+version = "0.11.0"
 dependencies = [
  "axum",
  "http-body-util",
@@ -3883,7 +3883,7 @@ checksum = "fd3ca314f692efd6c868f8408f53fe444634a845f96c028b97d35f6a1f79f0ee"
 
 [[package]]
 name = "todos"
-version = "0.10.0"
+version = "0.11.0"
 dependencies = [
  "tokio",
  "weave",
@@ -4520,7 +4520,7 @@ dependencies = [
 
 [[package]]
 name = "weave"
-version = "0.10.0"
+version = "0.11.0"
 dependencies = [
  "axum",
  "base64 0.23.1",
@@ -4555,7 +4555,7 @@ dependencies = [
 
 [[package]]
 name = "weave-browser-test"
-version = "0.10.0"
+version = "0.11.0"
 dependencies = [
  "axum",
  "base64 0.23.1",
@@ -4568,14 +4568,14 @@ dependencies = [
 
 [[package]]
 name = "weave-build"
-version = "0.10.0"
+version = "0.11.0"
 dependencies = [
  "syn 3.0.10",
 ]
 
 [[package]]
 name = "weave-cli"
-version = "0.10.0"
+version = "0.11.0"
 dependencies = [
  "anyhow",
  "build-stamp",
@@ -4589,7 +4589,7 @@ dependencies = [
 
 [[package]]
 name = "weave-desktop"
-version = "0.10.0"
+version = "0.11.0"
 dependencies = [
  "surface",
  "surface-app",
@@ -4598,7 +4598,7 @@ dependencies = [
 
 [[package]]
 name = "weave-firebase"
-version = "0.10.0"
+version = "0.11.0"
 dependencies = [
  "axum",
  "base64 0.23.1",
@@ -4621,7 +4621,7 @@ dependencies = [
 
 [[package]]
 name = "weave-macros"
-version = "0.10.0"
+version = "0.11.0"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -4631,11 +4631,11 @@ dependencies = [
 
 [[package]]
 name = "weave-reactive"
-version = "0.10.0"
+version = "0.11.0"
 
 [[package]]
 name = "weave-surface"
-version = "0.10.0"
+version = "0.11.0"
 dependencies = [
  "axum",
  "http-body-util",
@@ -4655,7 +4655,7 @@ dependencies = [
 
 [[package]]
 name = "weave-view"
-version = "0.10.0"
+version = "0.11.0"
 dependencies = [
  "serde",
  "serde_json",
