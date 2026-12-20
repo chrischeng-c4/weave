@@ -20,6 +20,7 @@ use weave_view::View;
 use crate::page::{PageRequest, PageResult};
 use crate::security::Security;
 use crate::server_fn::ServerFnRoute;
+use crate::session::Sessions;
 use crate::site::Site;
 use crate::{base_path, dev};
 
@@ -376,6 +377,12 @@ impl App {
     #[must_use]
     pub fn security(mut self, security: Security) -> Self {
         self.security = security;
+        self
+    }
+
+    /// Gives the app signed cookies and sessions: see [`Sessions`].
+    #[must_use]
+    pub fn sessions(self, _sessions: Sessions) -> Self {
         self
     }
 

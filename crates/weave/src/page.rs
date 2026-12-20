@@ -13,6 +13,9 @@ use crate::base_path;
 use crate::cookie::{self, Cookie};
 use crate::metadata::Metadata;
 use crate::redirect::Kind;
+use crate::session::SessionError;
+use serde::Serialize;
+use serde::de::DeserializeOwned;
 
 const X_ROBOTS_TAG: HeaderName = HeaderName::from_static("x-robots-tag");
 
@@ -175,6 +178,31 @@ impl PageRequest {
     /// with [`PageResult::cookie`].
     pub fn cookie(&self, name: &str) -> Option<String> {
         cookie::read(&self.headers, name)
+    }
+
+    /// The session of the request.
+    pub fn session<T: DeserializeOwned>(&self) -> Option<T> {
+        None
+    }
+
+    /// The cookie that starts a session.
+    pub fn start_session<T: Serialize>(&self, _value: &T) -> Result<Cookie, SessionError> {
+        Err(SessionError::NotConfigured)
+    }
+
+    /// The cookie that ends the session.
+    pub fn end_session(&self) -> Cookie {
+        Cookie::new("stub", "")
+    }
+
+    /// Signs the value of a cookie.
+    pub fn sign(&self, _cookie: Cookie) -> Result<Cookie, SessionError> {
+        Err(SessionError::NotConfigured)
+    }
+
+    /// The value of a signed cookie.
+    pub fn signed_cookie(&self, _name: &str) -> Option<String> {
+        None
     }
 
     /// The value that [`crate::App::state`] stored for the type `T`.

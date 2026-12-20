@@ -37,6 +37,8 @@ mod security;
 mod serve;
 mod server_fn;
 #[cfg(feature = "ssr")]
+mod session;
+#[cfg(feature = "ssr")]
 mod site;
 #[cfg(feature = "ssr")]
 mod sitemap;
@@ -64,6 +66,8 @@ pub use serve::serve;
 pub use server_fn::ServerFnError;
 #[cfg(feature = "ssr")]
 pub use server_fn::ServerFnRoute;
+#[cfg(feature = "ssr")]
+pub use session::{KeyError, SessionError, Sessions, SigningKey};
 #[cfg(feature = "ssr")]
 pub use site::{Site, SiteError};
 #[cfg(feature = "ssr")]
