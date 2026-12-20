@@ -331,6 +331,35 @@ The page has `/style.0123456789abcdef.css`. The server sends that name with `cac
 
 The rules are in [ADR 0022](docs/adr/0022-hashed-static-files.md).
 
+## An app on the home screen
+
+`web_app` gives an app its name, colors and icons for the home screen of a phone. Weave serves `/manifest.webmanifest` and writes the elements of `<head>`: the manifest, `theme-color` and `apple-touch-icon`.
+
+```rust
+use weave::WebApp;
+
+app().web_app(
+    WebApp::new("Example Tasks")
+        .short_name("Tasks")
+        .theme_color("#2456a6")
+        .theme_color_dark("#10141c")
+        .background_color("#ffffff")
+        .icon("/icons/app-192.png")
+        .icon("/icons/app-512.png")
+        .maskable_icon("/icons/maskable-512.png")
+        .apple_touch_icon("/icons/apple-180.png"),
+)
+```
+
+- The icons are files of `public/`, PNG or SVG. Weave reads their type and size. It needs a PNG of 192 x 192 and one of 512 x 512; `apple_touch_icon` is a PNG of 180 x 180. Weave does not make images.
+- A problem, for example a missing file or a wrong size, goes to standard error when the server starts, and the icon is left out. A static export stops.
+- The URLs have the base path, and the icons have their hashed names ([Cached static files](#cached-static-files)).
+- An element of the same kind in a layout or a page wins. A file `public/manifest.webmanifest` wins too.
+- The browser fetches the manifest without cookies: a middleware that asks for a login must let it pass.
+- A headless Chrome reads the manifest without an error. No real iPhone or Android phone was tried.
+
+There is no service worker and no offline page. The rules are in [ADR 0025](docs/adr/0025-web-app-manifest.md).
+
 ## Component styles
 
 A component can have a stylesheet of its own. A page sends only the styles of what it renders.
@@ -806,6 +835,7 @@ The reasons are in [ADR 0003](docs/adr/0003-firebase-crate.md).
 - JSON bodies for form actions. For uploads: streaming to the disk or to a store, and a progress bar
 - Rewriting `url()` and `@import` inside CSS files to the hashed names, `cache-control` for the plain names, `last-modified`, subresource integrity and minifying ([ADR 0022](docs/adr/0022-hashed-static-files.md))
 - Preload hints, and more than one WebAssembly file
+- For an app on the home screen: a service worker, offline pages, push messages, a signal for a new version, icons that weave makes, and a manifest in more than one language ([ADR 0025](docs/adr/0025-web-app-manifest.md))
 - `weave upgrade` and `weave issue`
 - For SEO: routes for more than one language, a component for JSON-LD, share images that weave makes, one form of a URL (the `/` at the end, upper case), and a command that checks the pages.
 - For security: a nonce, a `Csp` value for one page, a limit for the time that a client takes to send a request, rate limits, and a check for the origin of the routes of `App::merge`.
