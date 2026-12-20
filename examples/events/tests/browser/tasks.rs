@@ -246,6 +246,29 @@ async fn a_removed_item_runs_no_code_again() {
 
 #[tokio::test]
 #[ignore = "needs Chromium"]
+async fn a_removed_item_of_a_list_built_in_the_browser_runs_no_code_again() {
+    let (_server, page) = open().await;
+    click(&page, "fresh").await;
+    page.wait_for(
+        "the list",
+        "document.querySelectorAll('#late > li').length === 5",
+    )
+    .await;
+    click(&page, "report").await;
+    click(&page, "remove-2").await;
+    is(&page, "the list", ORDER, "1345").await;
+    click(&page, "report").await;
+    page.expect(
+        "nothing of the removed item ran",
+        "(ran => ran.includes('late:1') && !ran.includes('late:2')) \
+         (document.getElementById('ran').textContent.split(';'))",
+    )
+    .await;
+    clean(&page, &[]).await;
+}
+
+#[tokio::test]
+#[ignore = "needs Chromium"]
 async fn items_with_the_same_key_are_matched_in_their_order() {
     let (_server, page) = open().await;
     click(&page, "twins").await;

@@ -7,7 +7,8 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use weave::{
-    For, ForProps, ReadSignal, Show, ShowProps, View, WriteSignal, island, on_cleanup, signal, view,
+    For, ForProps, ReadSignal, Show, ShowProps, View, WriteSignal, island, on_cleanup, show,
+    signal, view,
 };
 
 #[derive(Clone, PartialEq)]
@@ -90,6 +91,34 @@ pub fn Tasks() -> View {
     let (log, set_log) = signal(String::new());
     let ran: Ran = Rc::default();
     let report = Rc::clone(&ran);
+    let (fresh, set_fresh) = signal(false);
+    let late = Rc::clone(&ran);
+    // Built in the browser only, after a click.
+    let late_list = show(
+        move || fresh.get(),
+        move || {
+            let ran = Rc::clone(&late);
+            view! {
+                <ul id="late">
+                    <For
+                        each=move || tasks.get()
+                        key=|task: &Task| task.id
+                        children=move |item: ReadSignal<Task>| {
+                            let id = item.with(|task| task.id);
+                            let ran = Rc::clone(&ran);
+                            view! {
+                                <li title=move || {
+                                    ran.borrow_mut().push(format!("late:{id}"));
+                                    tasks.with(|_| "all")
+                                }>{id}</li>
+                            }
+                        }
+                    />
+                </ul>
+            }
+        },
+        (),
+    );
     view! {
         <section id="tasks-root" on:mount=mark_hydrated>
             {button("status-2", set_tasks, |tasks| tasks[1].status = "done".to_owned())}
@@ -132,6 +161,10 @@ pub fn Tasks() -> View {
             }>
                 "report"
             </button>
+            <button id="fresh" type="button" on:click=move |_| set_fresh.set(true)>
+                "fresh"
+            </button>
+            {late_list}
             <p id="ran">{log}</p>
             <ul id="tasks">
                 <For
