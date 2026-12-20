@@ -15,6 +15,8 @@ ssr = [
     "dep:base64",
     "dep:form_urlencoded",
     "dep:futures-util",
+    "dep:getrandom",
+    "dep:hmac",
     "dep:http-body-util",
     "dep:memchr",
     "dep:multer",
@@ -37,6 +39,8 @@ axum = { workspace = true, optional = true }
 base64 = { workspace = true, optional = true }
 form_urlencoded = { workspace = true, optional = true }
 futures-util = { workspace = true, optional = true }
+getrandom = { workspace = true, optional = true }
+hmac = { workspace = true, optional = true }
 http-body-util = { workspace = true, optional = true }
 memchr = { workspace = true, optional = true }
 multer = { workspace = true, optional = true }

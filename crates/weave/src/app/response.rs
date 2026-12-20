@@ -138,7 +138,13 @@ async fn html(
 
 /// The response for a document: its content security policy, then the headers
 /// of the page. A page that sets a policy header gets no policy of weave.
-fn answer(status: StatusCode, page: Page, headers: &HeaderMap, shared: &Shared) -> Response {
+fn answer(
+    status: StatusCode,
+    page: Page,
+    headers: &HeaderMap,
+    request: &HeaderMap,
+    shared: &Shared,
+) -> Response {
     let Page { document, parts } = page;
     let own = headers.contains_key(CONTENT_SECURITY_POLICY)
         || headers.contains_key(CONTENT_SECURITY_POLICY_REPORT_ONLY);
@@ -161,7 +167,26 @@ fn answer(status: StatusCode, page: Page, headers: &HeaderMap, shared: &Shared) 
     if let Some((name, value)) = policy {
         response.headers_mut().insert(name, value);
     }
-    with(response, headers)
+    with(private(response, request, headers, shared), headers)
+}
+
+/// A response that can belong to one user is not kept: the request carries the
+/// session or a signed cookie, or the response sets one. A `cache-control` of the page replaces
+/// this one, so call it before [`with`].
+fn private(
+    mut response: Response,
+    request: &HeaderMap,
+    headers: &HeaderMap,
+    shared: &Shared,
+) -> Response {
+    if let Some(sessions) = &shared.sessions
+        && sessions.is_private(request, headers)
+    {
+        response
+            .headers_mut()
+            .insert(CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    }
+    response
 }
 
 pub(super) async fn respond(
@@ -181,7 +206,7 @@ pub(super) async fn respond(
             let meta = meta.as_deref();
             let page = html(view, layouts, meta, path, shared, deadline, head).await;
             let status = status.unwrap_or(StatusCode::OK);
-            let mut response = answer(status, page, &headers, shared);
+            let mut response = answer(status, page, &headers, &again.headers, shared);
             if action {
                 // The answer to a post is for one user at one time.
                 response
@@ -207,7 +232,10 @@ pub(super) async fn respond(
                 kind => kind,
             };
             match redirect::response(&target, external, kind, &shared.base_path) {
-                Ok(response) => with(response, &headers),
+                Ok(response) => with(
+                    private(response, &again.headers, &headers, shared),
+                    &headers,
+                ),
                 Err(error) => failed(again, &error, shared, deadline, head).await,
             }
         }
@@ -221,7 +249,19 @@ pub(super) async fn respond(
             {
                 return file;
             }
-            with(not_found(again, shared, deadline, head).await, &headers)
+            let mut response = not_found(again, shared, deadline, head).await;
+            // The 404 page cannot let a cache keep a cookie of the page. Its
+            // own `cache-control` of the page still wins in `with`.
+            if shared
+                .sessions
+                .as_ref()
+                .is_some_and(|sessions| sessions.sets_private(&headers))
+            {
+                response
+                    .headers_mut()
+                    .insert(CACHE_CONTROL, HeaderValue::from_static("no-store"));
+            }
+            with(response, &headers)
         }
         Outcome::Error(error) => failed(again, &error, shared, deadline, head).await,
     }
@@ -253,6 +293,7 @@ async fn special(
     head: bool,
 ) -> Option<Response> {
     let path = request.path.clone();
+    let asked = request.headers.clone();
     let (outcome, headers, meta) = run(handler?, request, deadline).await.into_parts();
     let view = match outcome {
         Outcome::View(view, _) => view,
@@ -265,7 +306,7 @@ async fn special(
     let layouts: Vec<Layout> = shared.layout.into_iter().collect();
     let meta = meta.as_deref();
     let page = html(view, &layouts, meta, &path, shared, deadline, head).await;
-    Some(answer(status, page, &headers, shared))
+    Some(answer(status, page, &headers, &asked, shared))
 }
 
 pub(super) async fn not_found(
@@ -275,6 +316,7 @@ pub(super) async fn not_found(
     head: bool,
 ) -> Response {
     let status = StatusCode::NOT_FOUND;
+    let asked = request.headers.clone();
     let page = shared.not_found.as_ref();
     match special(page, request, status, shared, deadline, head).await {
         Some(page) => page,
@@ -284,7 +326,7 @@ pub(super) async fn not_found(
                 shared.dev.as_deref(),
                 &shared.base_path,
             );
-            answer(status, page.into(), &HeaderMap::new(), shared)
+            answer(status, page.into(), &HeaderMap::new(), &asked, shared)
         }
     }
 }
@@ -300,12 +342,13 @@ async fn failed(
 ) -> Response {
     eprintln!("weave: {}: {error}", request.path);
     let status = StatusCode::INTERNAL_SERVER_ERROR;
+    let asked = request.headers.clone();
     let page = shared.error.as_ref();
     match special(page, request, status, shared, deadline, head).await {
         Some(page) => page,
         None => {
             let page = document::plain(document::ERROR, shared.dev.as_deref(), &shared.base_path);
-            answer(status, page.into(), &HeaderMap::new(), shared)
+            answer(status, page.into(), &HeaderMap::new(), &asked, shared)
         }
     }
 }

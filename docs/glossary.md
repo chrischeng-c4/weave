@@ -38,3 +38,6 @@
 | Streaming | Sending the page before all its data is ready, and each part when it is. |
 | Event stream | A response of the type `text/event-stream` that stays open. The server sends events on it (server-sent events). |
 | Event source | The value of `event_source`: the connection of an island to an event stream. |
+| Signed cookie | A cookie whose value has a signature of the server and an expiry. The client can read the value, but cannot change it. |
+| Session | A signed value in one cookie that says who the user is. Weave keeps no copy on the server. |
+| Signing key | The secret of the server that makes and checks signatures. |

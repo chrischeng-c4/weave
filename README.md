@@ -42,7 +42,7 @@ Then open `http://127.0.0.1:3000/`.
 - `/blog/abc` shows the path parameter `abc`.
 - `/counter` has one island. The button counts in the browser.
 
-[`examples/guide`](examples/guide) shows the other features: a layout in a folder, a catch-all route, static files, the 404 page and the error page, a redirect, a query parameter, a component, the metadata, sitemap and `robots.txt` of the [SEO](#seo) section, and the content security policy of the [Security](#security) section. [`examples/todos`](examples/todos) shows a form that works without JavaScript, enhances without a full reload when JavaScript is on, and exposes `#[server]` functions. [`examples/surface-showcase`](examples/surface-showcase) shows `weave-surface` with Material 3 HTML components, Light-DOM Web Components, `base_path`, `#[server]`, true hydration, `<Show>`, `<For>` and `shared_signal`.
+[`examples/guide`](examples/guide) shows the other features: a layout in a folder, a catch-all route, static files, the 404 page and the error page, a redirect, a query parameter, a component, a session, the metadata, sitemap and `robots.txt` of the [SEO](#seo) section, and the content security policy of the [Security](#security) section. [`examples/todos`](examples/todos) shows a form that works without JavaScript, enhances without a full reload when JavaScript is on, and exposes `#[server]` functions. [`examples/surface-showcase`](examples/surface-showcase) shows `weave-surface` with Material 3 HTML components, Light-DOM Web Components, `base_path`, `#[server]`, true hydration, `<Show>`, `<For>` and `shared_signal`.
 
 `weave dev` builds the app and runs it. It watches `src/`, `public/`, `Cargo.toml` and `build.rs` of the app.
 After a change it builds again, starts the server again, and the browser loads the page again.
@@ -380,7 +380,50 @@ pub async fn action(request: PageRequest) -> PageResult {
 
 **Cookies.** `request.cookie(name)` reads a cookie. `PageResult::cookie(Cookie::new(name, value))` sets one. A cookie is `HttpOnly; Secure; SameSite=Lax; Path=/` at the start. Change that with `.path(..)`, `.max_age(..)`, `.same_site(..)`, `.script_readable()` and `.not_secure()`. `Cookie::remove(name)` removes one: give it the same path. A name or a path that cannot be sent makes the page an error. `SameSite=None` needs `Secure`.
 A cookie with `Secure` may not work on a plain HTTP address that is not `localhost`, and Safari may drop it on `localhost` too. Use `.not_secure()` on your own machine only.
-A cookie is not signed or encrypted. Do not trust its value: it comes from the client.
+A cookie of `request.cookie` is not signed or encrypted. Do not trust its value: it comes from the client. For a value that the client must not change, sign it, or use a session.
+
+**Sessions and signed cookies.** Give the app a key, then start a session in an action:
+
+```rust
+use serde::{Deserialize, Serialize};
+use weave::{PageRequest, PageResult, Sessions, SigningKey};
+
+#[derive(Serialize, Deserialize)]
+struct Login {
+    user: String,
+}
+
+// main.rs
+let key = SigningKey::from_env("APP_KEY")?; // base64, at least 32 bytes
+let app = my_app::app().sessions(Sessions::new(key));
+
+// the action, after it checked the password
+pub async fn action(request: PageRequest) -> Result<PageResult, weave::SessionError> {
+    let user = check_password(&request);
+    Ok(PageResult::Redirect("/".into()).cookie(request.start_session(&Login { user })?))
+}
+
+// a page or a server function
+let login: Option<Login> = request.session();
+// the action that signs out
+PageResult::Redirect("/".into()).cookie(request.end_session())
+```
+
+- The session is in the cookie `__Host-session`, signed with HMAC-SHA256. There is no store on the server. It is **not encrypted**: the user can read it, so do not put a secret in it.
+- It lives 7 days from its start. Change that with `Sessions::max_age`. It does not slide.
+- A wrong signature, an expired session and a value that does not fit the type read as `None`.
+- `request.sign(Cookie::new(name, value))` signs a cookie of your own, and `request.signed_cookie(name)` reads it. The signature covers the name, **not the path**.
+- Another subdomain can set a cookie without the `__Host-` prefix, so it can give the user an older or another valid value of the same name. A name such as `__Host-cart` prevents this. Such a cookie needs `Secure` and `Path=/`, or `sign` returns an error.
+- With several cookies of one name, the first valid one counts.
+- A route of `App::merge` and a middleware use the same `Sessions`: `sessions.read::<Login>(&headers)`.
+- A page has `cache-control: no-store` when the request carries the session cookie or a signed cookie, or the response sets one, unless the page sets `cache-control` itself. A cookie that is not signed changes nothing.
+- **A copy of the cookie works until it expires**, also after the user signs out. To end a session at once, keep an ID in it and look it up.
+- A GET must not change data: `SameSite=Lax` sends the cookie with a link from another site. The routes of `App::merge` have no check of the origin.
+- A server function can read a session but cannot start or end one: use an action.
+- `Sessions::not_secure()` is for plain HTTP on an address other than `localhost`. `SigningKey::random()` is for tests and development.
+- To change the key, see [operations](docs/operations/README.md#the-key-of-the-sessions).
+
+The reasons are in [ADR 0020](docs/adr/0020-sessions-and-signed-cookies.md). The example is `/account` in `examples/guide`.
 
 **Middleware.** `app().middleware(|router| router.layer(..))` wraps the whole router with an axum layer. It covers pages, actions, static files, the routes of `App::merge`, the 404 page and the 405 answer. It runs after the router picked the route, so it cannot change the path. A layer can put a value in the request extensions, and a page reads it with `request.extension::<T>()`. The time limit of a page does not include the middleware.
 
@@ -619,7 +662,7 @@ The reasons are in [ADR 0003](docs/adr/0003-firebase-crate.md).
 - WebSocket, sending data to the server over an event stream, a broadcast helper on the server, and one shared event stream for all tabs ([ADR 0019](docs/adr/0019-server-sent-events.md))
 - Static generation (SSG, ISR)
 - A CSS pipeline. Static files in `public/` are served as they are.
-- Sessions, signed cookies and CSRF tokens
+- A store of sessions on the server, encrypted cookies, sliding expiry and CSRF tokens ([ADR 0020](docs/adr/0020-sessions-and-signed-cookies.md))
 - JSON bodies for form actions. For uploads: streaming to the disk or to a store, and a progress bar
 - A content hash in the names of the files of `public/`, `cache-control` for them, and `last-modified` (the browser package has a hash, and so do the Surface assets of `weave-surface::assets_router`).
 - Preload hints, and more than one WebAssembly file
@@ -647,6 +690,7 @@ The reasons are in [ADR 0003](docs/adr/0003-firebase-crate.md).
 - [ADR 0016: file uploads in form actions](docs/adr/0016-file-uploads.md)
 - [ADR 0017: hashed browser package and wasm-opt](docs/adr/0017-hashed-browser-package.md)
 - [ADR 0019: server-sent events in islands](docs/adr/0019-server-sent-events.md)
+- [ADR 0020: signed cookies and sessions](docs/adr/0020-sessions-and-signed-cookies.md)
 - [Contributing](CONTRIBUTING.md)
 
 ## License

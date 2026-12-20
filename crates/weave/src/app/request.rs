@@ -34,6 +34,7 @@ pub(super) fn page_request(
         state: Arc::clone(&shared.state),
         extensions: Arc::new(extensions),
         form: Arc::new(form),
+        sessions: shared.sessions.clone(),
     }
 }
 

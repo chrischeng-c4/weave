@@ -9,6 +9,7 @@ mod events;
 mod package;
 mod response_edges;
 mod seo;
+mod sessions;
 mod streaming;
 mod strict_style;
 mod unchanged;

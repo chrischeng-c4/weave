@@ -57,6 +57,7 @@ impl App {
             body_limit: self.body_limit,
             file_limit: self.file_limit,
             part_limit: self.part_limit,
+            sessions: self.sessions,
         });
         let mut router = Router::new();
         if let Some(build) = self.dev {

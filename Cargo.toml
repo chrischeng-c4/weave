@@ -41,6 +41,8 @@ surface-platform = { git = "https://github.com/chrischeng-c4/surface", rev = "90
 base64 = "0.23"
 axum = { version = "0.8", default-features = false, features = ["http1", "tokio", "query"] }
 form_urlencoded = "1"
+getrandom = "0.4"
+hmac = "0.13"
 futures-util = { version = "0.3", default-features = false, features = ["std"] }
 memchr = "2"
 multer = { version = "3.1", default-features = false }
