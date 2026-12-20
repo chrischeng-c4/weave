@@ -26,6 +26,7 @@ Two builds of one app in the same target folder wait for each other.
 `weave build --release --static` writes the site into `<target-dir>/weave/<app>/site`, or into `--out <dir>`. Upload the content of that folder to the root of the host, also the hidden file `.nojekyll`. With `App::base_path`, serve the folder at that prefix. The rules are in [ADR 0021](../adr/0021-static-site-generation.md).
 
 - The CLI replaces the whole output folder. Do not keep other files in it.
+- In CI with a cache of `target/`, give `--out` a folder outside `target/`. A cache action such as `Swatinem/rust-cache` removes the files there and keeps the folders. The next build then finds a folder that is not empty and has no `.weave-static`, and refuses it. Delete that folder once, or use `--out`.
 - `main` runs during the build. Set the variables that it needs, for example the URL of a content server.
 - `404.html` must be the page of the host for a path without a file. GitHub Pages and many hosts use it by its name.
 

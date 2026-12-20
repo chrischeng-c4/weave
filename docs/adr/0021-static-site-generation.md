@@ -63,6 +63,7 @@ weave build --release --static --out dist
 - A page is made once, at the build: without cookies, a query, a session or a signed-in user. Do not export a page that shows data of one user.
 - `main` runs during the build, so the variables that it needs must be set there.
 - Server functions, actions, event streams, sessions and middleware need a server. Middleware runs at the build.
+- A tool that removes files from `target/` but keeps its folders, such as a cache action of CI, also removes the mark of the default output. The next build refuses that folder (decision 19). Give `--out` a folder outside `target/` there.
 - `request.path()` and the other inputs of a page are those of a plain GET.
 
 ## Not in this work

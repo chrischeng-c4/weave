@@ -82,7 +82,7 @@ jobs:
           echo "$RUNNER_TEMP/binaryen-version_133/bin" >> "$GITHUB_PATH"
       - run: cargo run --locked -p weave-cli -- build --release --wasm-opt require --manifest-path examples/hello/Cargo.toml
       - run: cargo check -p guide --lib --target wasm32-unknown-unknown --no-default-features --features hydrate --locked
-      - run: cargo run --locked -p weave-cli -- build --manifest-path examples/guide/Cargo.toml --static
+      - run: cargo run --locked -p weave-cli -- build --manifest-path examples/guide/Cargo.toml --static --out "$RUNNER_TEMP/guide-site"
       - run: cargo check -p firebase --lib --target wasm32-unknown-unknown --no-default-features --features hydrate --locked
       - run: cargo check -p todos --lib --target wasm32-unknown-unknown --no-default-features --features hydrate --locked
       - run: cargo run --locked -p weave-cli -- build --manifest-path examples/firebase/Cargo.toml
