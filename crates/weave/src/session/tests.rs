@@ -329,7 +329,7 @@ fn an_old_key_reads_until_it_is_removed() {
 }
 
 #[test]
-fn the_first_cookie_with_a_right_signature_counts() {
+fn the_first_valid_cookie_counts() {
     let sessions = sessions();
     let grace = Login {
         user: "grace".to_owned(),
@@ -348,9 +348,96 @@ fn the_first_cookie_with_a_right_signature_counts() {
     let mut headers = cookies(&junk);
     headers.append(COOKIE, HeaderValue::from_str(&second).unwrap());
     assert_eq!(sessions.read_at(&headers, at(NOW)), Some(grace));
-    // An expired one has a right signature, so it decides.
+}
+
+#[test]
+fn an_expired_cookie_does_not_hide_a_later_one() {
+    let sessions = sessions();
     let expired = started(&sessions, NOW - WEEK);
-    assert_eq!(read(&sessions, &format!("{expired}; {first}"), NOW), None);
+    let fresh = started(&sessions, NOW);
+    assert_eq!(
+        read(&sessions, &format!("{expired}; {fresh}"), NOW),
+        Some(ada())
+    );
+    assert_eq!(read(&sessions, &format!("{expired}; {expired}"), NOW), None);
+
+    let sign = |value: &str, now: u64| {
+        let cookie = sessions.sign_at(Cookie::new("a", value), at(now));
+        pair(&cookie.expect("a cookie"))
+    };
+    let (old, new) = (sign("old", NOW - WEEK), sign("new", NOW));
+    let headers = cookies(&format!("{old}; {new}"));
+    assert_eq!(
+        sessions.signed_cookie_at(&headers, "a", at(NOW)).as_deref(),
+        Some("new")
+    );
+    let headers = cookies(&format!("{old}; {old}"));
+    assert_eq!(sessions.signed_cookie_at(&headers, "a", at(NOW)), None);
+}
+
+#[test]
+fn a_session_of_another_type_does_not_hide_a_later_one() {
+    let sessions = sessions();
+    let number = pair(&sessions.start_at(&7_u32, at(NOW)).expect("a session"));
+    let login = started(&sessions, NOW);
+    assert_eq!(
+        read(&sessions, &format!("{number}; {login}"), NOW),
+        Some(ada())
+    );
+    assert_eq!(read(&sessions, &format!("{number}; {number}"), NOW), None);
+}
+
+#[test]
+fn a_host_name_can_be_signed() {
+    let sessions = sessions();
+    let cookie = sessions
+        .sign_at(Cookie::new("__Host-cart", "3"), at(NOW))
+        .expect("a cookie");
+    let header = cookie.header().expect("a valid cookie");
+    assert!(header.contains("; Path=/; ") && header.contains("; Secure"));
+    let headers = cookies(&pair(&cookie));
+    assert_eq!(
+        sessions
+            .signed_cookie_at(&headers, "__Host-cart", at(NOW))
+            .as_deref(),
+        Some("3")
+    );
+}
+
+#[test]
+fn a_host_name_that_the_browser_drops_is_an_error() {
+    for cookie in [
+        Cookie::new("__Host-a", "1").not_secure(),
+        Cookie::new("__Host-a", "1").path("/x"),
+        // A browser reads the prefix in any case of letters.
+        Cookie::new("__host-a", "1").path("/x"),
+        Cookie::remove("__Host-a").not_secure(),
+    ] {
+        let result = sessions().sign_at(cookie, at(NOW));
+        assert!(matches!(result, Err(SessionError::Cookie(_))), "{result:?}");
+    }
+    assert!(
+        sessions()
+            .sign_at(Cookie::remove("__Host-a"), at(NOW))
+            .is_ok()
+    );
+    let other = Cookie::new("a", "1").not_secure().path("/x");
+    assert!(sessions().sign_at(other, at(NOW)).is_ok());
+}
+
+#[test]
+fn a_value_that_cannot_be_json_is_an_error() {
+    struct Refused;
+    impl Serialize for Refused {
+        fn serialize<S: serde::Serializer>(&self, _: S) -> Result<S::Ok, S::Error> {
+            Err(serde::ser::Error::custom("refused"))
+        }
+    }
+    let error = sessions()
+        .start_at(&Refused, at(NOW))
+        .expect_err("no session");
+    assert!(matches!(error, SessionError::Value(_)));
+    assert!(error.to_string().contains("refused"));
 }
 
 #[test]

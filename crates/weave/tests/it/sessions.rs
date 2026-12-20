@@ -402,11 +402,103 @@ async fn a_signed_cookie_goes_there_and_back() {
         .expect("a pair")
         .to_owned();
     assert!(cookie.starts_with("theme=v1."), "{cookie}");
-    // It is not a session, so it changes nothing about the cache.
     let page = visit("/theme", &cookie).await;
     assert!(page.body.contains("theme=dark"));
-    assert_eq!(page.cache(), None);
+    assert_eq!(page.cache(), Some("no-store"));
     assert!(!visit("/theme", "theme=dark").await.body.contains("dark"));
+}
+
+/// A signed cookie of the app, as the browser sends it back.
+async fn themed() -> String {
+    let answer = ask(app(), Method::POST, "/theme", "", "a=1").await;
+    answer
+        .cookie()
+        .split(';')
+        .next()
+        .expect("a pair")
+        .to_owned()
+}
+
+#[tokio::test]
+async fn every_page_for_a_signed_cookie_is_not_kept() {
+    let cookie = themed().await;
+    for path in [
+        "/", "/theme", "/go", "/moved", "/missing", "/nothing", "/fail", "/stream",
+    ] {
+        let answer = visit(path, &format!("a=1; {cookie}")).await;
+        assert_eq!(answer.cache(), Some("no-store"), "{path}");
+    }
+    assert_eq!(
+        visit("/own", &cookie).await.cache(),
+        Some("public, max-age=60")
+    );
+    for path in ["/style.css", "/_weave/app.js"] {
+        assert_eq!(visit(path, &cookie).await.cache(), None, "{path}");
+    }
+}
+
+#[tokio::test]
+async fn a_cookie_that_is_not_signed_changes_nothing() {
+    for value in [
+        "", "v", "v1", "v1.", "v1.x", "v1..", "v1.12", "v1.1x.a", "v1.x.1.", "v2.1.a.b", "xv1.1.a",
+        "1.1.a.b",
+    ] {
+        let answer = visit("/", &format!("plain={value}; {value}; =")).await;
+        assert_eq!(answer.cache(), None, "{value:?}");
+    }
+}
+
+/// Pages that set a cookie, for the cache rules of the answer.
+fn setting() -> App {
+    async fn signed(request: &PageRequest) -> Cookie {
+        request.sign(Cookie::new("theme", "dark")).expect("a key")
+    }
+    app()
+        .route("/sign-view", |request: PageRequest| async move {
+            let cookie = signed(&request).await;
+            PageResult::from(view! { <p>"set"</p> }).cookie(cookie)
+        })
+        .route("/sign-go", |request: PageRequest| async move {
+            let cookie = signed(&request).await;
+            PageResult::Redirect("/".to_owned()).cookie(cookie)
+        })
+        .route("/sign-missing", |request: PageRequest| async move {
+            let cookie = signed(&request).await;
+            PageResult::NotFound.cookie(cookie)
+        })
+        .route("/sign-own", |request: PageRequest| async move {
+            let cookie = signed(&request).await;
+            PageResult::from(view! { <p>"own"</p> })
+                .cookie(cookie)
+                .header("cache-control", "public, max-age=60")
+        })
+        .route("/plain-set", |_request: PageRequest| async move {
+            PageResult::from(view! { <p>"plain"</p> }).cookie(Cookie::new("theme", "v1.x"))
+        })
+}
+
+#[tokio::test]
+async fn a_response_that_sets_a_signed_cookie_is_not_kept() {
+    for (path, cache) in [
+        ("/sign-view", Some("no-store")),
+        ("/sign-go", Some("no-store")),
+        ("/sign-missing", Some("no-store")),
+        ("/sign-own", Some("public, max-age=60")),
+        ("/plain-set", None),
+    ] {
+        let answer = ask(setting(), Method::GET, path, "", "").await;
+        assert!(answer.cookie().starts_with("theme="), "{path}");
+        assert_eq!(answer.cache(), cache, "{path}");
+    }
+}
+
+#[tokio::test]
+async fn an_app_without_sessions_keeps_its_headers() {
+    let cookie = themed().await;
+    for path in ["/", "/theme", "/missing", "/go"] {
+        let answer = ask(plain(), Method::GET, path, &cookie, "").await;
+        assert_eq!(answer.cache(), None, "{path}");
+    }
 }
 
 #[tokio::test]
