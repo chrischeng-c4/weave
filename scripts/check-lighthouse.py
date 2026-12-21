@@ -67,7 +67,8 @@ def size_kind(mime, resource_type):
 def read_report(report):
     """The scores, the sizes and the failed audits of one JSON report.
 
-    Fields: `runtimeError.code`, `categories.<id>.score` (0 to 1),
+    Fields: `runtimeError.code`, `requestedUrl`, `finalDisplayedUrl`,
+    `categories.<id>.score` (0 to 1),
     `categories.<id>.auditRefs[].{id,weight}`, `audits.<id>.score`, and
     `audits.network-requests.details.items[].{url,mimeType,resourceType,
     resourceSize,statusCode}`.
@@ -75,13 +76,19 @@ def read_report(report):
     error = report.get("runtimeError")
     if error and error.get("code") not in (None, "NO_ERROR"):
         raise CheckError(f"{error['code']}: {error.get('message', '')}")
+    # The other page could meet the limits of this one.
+    asked, shown = report.get("requestedUrl"), report.get("finalDisplayedUrl")
+    if asked != shown:
+        raise CheckError(f"{asked} was redirected to {shown}")
 
     scores, failed = {}, {}
     for name in CATEGORIES:
         category = report.get("categories", {}).get(name, {})
-        if category.get("score") is None:
+        score = category.get("score")
+        # Performance has no limit, so a run without its score still counts.
+        if score is None and name in SCORED:
             raise CheckError(f"no score for {name}")
-        scores[name] = math.floor(category["score"] * 100 + 0.5)
+        scores[name] = None if score is None else math.floor(score * 100 + 0.5)
         failed[name] = [
             ref["id"]
             for ref in category.get("auditRefs", [])
@@ -100,13 +107,14 @@ def read_report(report):
         url = item["url"]
         if url.startswith("data:"):
             continue
-        kind = size_kind(item.get("mimeType", ""), item.get("resourceType", ""))
-        if not kind:
-            continue
-        # A file that is missing would make the page smaller and pass.
-        if item.get("statusCode", 200) >= 400:
+        # A file that is missing would make the page smaller and pass. The
+        # answer is often an HTML page, so every type counts. The browser asks
+        # for `/favicon.ico` by itself; best practices counts that one.
+        if item.get("statusCode", 200) >= 400 and not url.endswith("/favicon.ico"):
             raise CheckError(f"{item['statusCode']} for {url}")
-        sizes[kind] += item["resourceSize"]
+        kind = size_kind(item.get("mimeType", ""), item.get("resourceType", ""))
+        if kind:
+            sizes[kind] += item["resourceSize"]
     return {"scores": scores, "sizes": sizes, "failed": failed}
 
 
@@ -265,6 +273,9 @@ def measure(binary, url, output):
 
 def row(target, path, results, problems):
     def span(values):
+        values = [value for value in values if value is not None]
+        if not values:
+            return "n/a"
         low, high = min(values), max(values)
         return str(low) if low == high else f"{low}–{high}"
 

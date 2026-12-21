@@ -10,7 +10,7 @@ It needs Node 22.19 or newer with npm, Google Chrome or Chromium, `wasm-opt` of 
 CARGO_TARGET_DIR=/tmp/cargo-target/weave python3 scripts/check-lighthouse.py
 ```
 
-It builds `guide` and `surface-showcase` for release, installs Lighthouse of `scripts/lighthouse/package-lock.json` below the work folder, and measures each page of `scripts/lighthouse/limits.json`. It exits with 1 when a page breaks a limit or cannot be measured. The browser is headless with a temporary profile. Set `WEAVE_CHROMIUM` to use another program.
+It builds `guide` and `surface-showcase` for release, installs Lighthouse of `scripts/lighthouse/package-lock.json` below the work folder, and measures each page of `scripts/lighthouse/limits.json`. It exits with 1 when a page breaks a limit or cannot be measured. A page cannot be measured when it redirects, or when a file that it asks for is missing (except `/favicon.ico`). The browser is headless with a temporary profile. Set `WEAVE_CHROMIUM` to use another program.
 
 | Option | What it does |
 |---|---|
@@ -35,6 +35,7 @@ This is all that the script uses. It is one block in `scripts/check-lighthouse.p
 | Flags | `--output=json`, `--output-path=<file>`, `--only-categories=performance,accessibility,best-practices,seo`, `--chrome-flags=--headless=new`, `--no-enable-error-reporting`, `--quiet` |
 | Browser | the variable `CHROME_PATH` |
 | Failed run | `runtimeError.code`, `runtimeError.message` |
+| Redirect | `requestedUrl`, `finalDisplayedUrl` |
 | Scores | `categories.<id>.score`, from 0 to 1 |
 | Failed audits | `categories.<id>.auditRefs[].id` and `.weight`, `audits.<id>.score` |
 | Sizes | `audits["network-requests"].details.items[]`: `url`, `mimeType`, `resourceType`, `resourceSize`, `statusCode` |
@@ -43,7 +44,7 @@ This is all that the script uses. It is one block in `scripts/check-lighthouse.p
 
 Measured on 2026-12-21 on a Mac (Apple silicon), with Lighthouse 13.9.1 and Chrome 159, five runs of each page. Other work ran on the machine, with a load of about 10.
 
-**No value changed between the five runs,** neither a score nor a size. The limits are therefore the measured scores, and the measured sizes plus 10 %. This does not show that the values stay the same on another machine or with another Chrome.
+**No value changed between the five runs,** neither a score nor a size. The limits are therefore the measured scores, and the measured sizes plus 10 %, rounded up to a whole KiB. This does not show that the values stay the same on another machine or with another Chrome.
 
 `guide` from its server (S) and as a static site (F). The two have the same values for each page that both have. Performance is 100 on every page of the three targets.
 

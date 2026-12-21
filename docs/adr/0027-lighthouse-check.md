@@ -52,7 +52,7 @@ Nothing measured the pages of Weave the way a browser audit does. A change could
 - **A complete check of accessibility.** Lighthouse checks a part of the rules that a program can check. It does not use the page with a keyboard or a screen reader.
 - **The speed for real users.** It is one simulated phone on the machine of the check.
 - **Other states of a page.** It loads each page once. It does not open a menu, send a form or change the theme. It checks the light theme only.
-- **A rise within the margin.** A page can grow by almost 10 % before the check fails.
+- **A rise within the margin.** A size can grow by 10 % and the round-up to a whole KiB before the check fails. For content below 1 KiB that is several times its size: 181 bytes of CSS have a limit of 1024.
 
 ## Consequences
 
