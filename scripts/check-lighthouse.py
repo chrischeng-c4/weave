@@ -11,6 +11,8 @@ import json
 import math
 import os
 import re
+import shutil
+import signal
 import subprocess
 import sys
 import threading
@@ -254,22 +256,56 @@ def install(work):
     return folder / BINARY
 
 
+def stop_tree(process):
+    """Kill a Lighthouse run with its browser, and remove the browser profile.
+
+    chrome-launcher starts Chrome in a process group of its own, so the group
+    of Lighthouse does not hold it. The processes are found by their parents.
+    """
+    listed = subprocess.run(
+        ["ps", "-A", "-ww", "-o", "pid=,ppid=,args="],
+        stdout=subprocess.PIPE, text=True, errors="replace", check=True,
+    ).stdout
+    rows = [line.split(None, 2) for line in listed.splitlines()]
+    tree, found = [process.pid], {}
+    for parent in tree:
+        for fields in rows:
+            if int(fields[1]) == parent:
+                tree.append(int(fields[0]))
+                found[int(fields[0])] = fields[2] if len(fields) > 2 else ""
+    for pid in tree:
+        with contextlib.suppress(ProcessLookupError):
+            os.kill(pid, signal.SIGKILL)
+    process.communicate()
+    for args in found.values():
+        profile = re.search(r"--user-data-dir=(\S+)", args)
+        # Only a profile that chrome-launcher made.
+        if profile and Path(profile[1]).name.startswith("lighthouse."):
+            shutil.rmtree(profile[1], ignore_errors=True)
+
+
 def measure(binary, url, output):
     environment = dict(os.environ)
     if browser := os.environ.get("WEAVE_CHROMIUM"):
         environment[BROWSER_VARIABLE] = browser
     # A report of an earlier run must not be read as this one.
     output.write_text("")
+    process = subprocess.Popen(
+        command(binary, url, output),
+        env=environment, stderr=subprocess.PIPE, text=True, start_new_session=True,
+    )
     try:
-        done = subprocess.run(
-            command(binary, url, output),
-            env=environment, stderr=subprocess.PIPE, text=True, timeout=TIMEOUT,
-        )
+        _, stderr = process.communicate(timeout=TIMEOUT)
     except subprocess.TimeoutExpired:
+        stop_tree(process)
         raise CheckError(f"Lighthouse did not end in {TIMEOUT} seconds") from None
+    except BaseException:
+        # Its own session does not get the Ctrl-C of the terminal.
+        stop_tree(process)
+        raise
     text = output.read_text()
     if not text:
-        raise CheckError(f"Lighthouse stopped with {done.returncode}: {done.stderr[-2000:]}")
+        raise CheckError(f"Lighthouse stopped with {process.returncode}: {stderr[-2000:]}")
     try:
         return read_report(json.loads(text))
     except (json.JSONDecodeError, KeyError, TypeError, AttributeError) as error:
