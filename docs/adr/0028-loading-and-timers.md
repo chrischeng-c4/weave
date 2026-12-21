@@ -294,7 +294,7 @@ The page clock that the tests of [ADR 0026](0026-new-version-signal.md) had was 
 47. **A test decides the order of the answers.** `Calls::new().function()` is a function for a load or a write. `next()` gives the oldest call that the test has not taken: its input, its `Cancel`, and `answer(result)`. The test can hold several calls and answer them in any order. Nothing depends on the speed of the machine.
 48. A callback that sets a timer of zero without an end would hold `advance`. So would a future that always wakes itself. After 100,000 steps at one time it panics with a message. (Not in the sketch.)
 49. Without a `TestClock`, a native test sees what the server does: nothing runs.
-    - A panic in a callback or a future goes to the caller of `advance`, as from an effect, and the clock stays usable. Other futures that were ready in the same step are polled at the next `advance`, so no answer is lost. A load whose future panicked gets `TimedOut` at its limit. A `write` whose function panics in `run` can run again. In the browser, a panic in WebAssembly ends the app, as today.
+    - A panic in a callback or a future goes to the caller of `advance`, as from an effect, and the clock stays usable. Other futures that were ready in the same step are polled at the next `advance`, so no answer is lost. A load whose future panicked gets `TimedOut` at its limit. A `write` whose function panics in `run` can run again. In the browser, a panic in WebAssembly ends the app, as today: on `wasm32` it aborts, so no `catch_unwind` and no `Drop` of a run takes place, the run stays marked as going on, and the driver of the page does nothing more.
 
 ### During server rendering
 
