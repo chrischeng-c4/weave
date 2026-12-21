@@ -195,35 +195,123 @@ fn a_function_that_clears_its_own_slot_leaves_its_scope() {
     owner.dispose();
 }
 
-/// The scope that gives way at the end of `enter` runs its cleanups then, and
-/// one of them enters the slot again. No scope may be left without an owner.
+/// The scope that gives way at the end of `enter` runs its cleanups then. It
+/// cannot take the slot back, so the outer scope stays.
 #[test]
-fn a_cleanup_of_the_inner_scope_that_enters_again_leaves_no_scope_behind() {
+fn a_cleanup_of_the_replaced_scope_cannot_enter_or_clear_the_slot() {
     let log = Log::default();
     let (slot, owner) = owned_slot();
     let outer = Rc::clone(&log);
     slot.enter(|| {
         on_cleanup(push(&outer, "outer ends"));
         let again = Rc::clone(&outer);
-        slot.enter(|| on_cleanup(move || enter_named(slot, &again, "last ends")));
+        slot.enter(|| {
+            on_cleanup(move || {
+                if slot.enter(|| again.borrow_mut().push("ran")).is_none() {
+                    again.borrow_mut().push("refused");
+                }
+                slot.clear();
+            });
+        });
     });
-    // The cleanup is the last call, so its scope takes the place of the outer one.
+    assert_eq!(taken(&log), ["refused"]);
+    slot.clear();
     assert_eq!(taken(&log), ["outer ends"]);
     owner.dispose();
-    assert_eq!(taken(&log), ["last ends"]);
+}
+
+/// The limit keeps the test from a stack overflow when the slot recurses.
+fn arm(slot: ScopeSlot, runs: &Rc<Cell<u32>>) {
+    let runs = Rc::clone(runs);
+    slot.enter(|| {
+        on_cleanup(move || {
+            runs.set(runs.get() + 1);
+            if runs.get() < 50 {
+                arm(slot, &runs);
+            }
+        });
+    });
 }
 
 #[test]
-fn a_cleanup_of_the_inner_scope_that_clears_the_slot_ends_the_outer_one() {
-    let log = Log::default();
+fn a_cleanup_that_always_enters_again_does_not_recurse_without_end() {
+    let runs = Rc::new(Cell::new(0));
     let (slot, owner) = owned_slot();
-    slot.enter(|| {
-        on_cleanup(push(&log, "outer ends"));
-        slot.enter(|| on_cleanup(move || slot.clear()));
+    arm(slot, &runs);
+    slot.clear();
+    assert_eq!(runs.get(), 1);
+    arm(slot, &runs);
+    assert_eq!(runs.get(), 3);
+    owner.dispose();
+    // The end of the owner runs it one time more, and `enter` is refused.
+    assert_eq!(runs.get(), 4);
+}
+
+/// The scope that gives way at the end of `enter` cannot take the slot back.
+/// An effect that its cleanup starts runs after that, and can.
+#[test]
+fn an_effect_that_a_replaced_scope_wakes_can_enter_the_slot() {
+    let log = Log::default();
+    let seen: Rc<Cell<Option<Option<()>>>> = Rc::default();
+    let ((), owner) = scope(|| {
+        let slot = scope_slot();
+        let (closed, set_closed) = signal(false);
+        let (entered, result) = (Rc::clone(&log), Rc::clone(&seen));
+        effect(move || {
+            if closed.get() {
+                let line = push(&entered, "from the effect ends");
+                result.set(Some(slot.enter(|| on_cleanup(line))));
+            }
+        });
+        slot.enter(|| {
+            on_cleanup(push(&log, "outer ends"));
+            slot.enter(|| on_cleanup(move || set_closed.set(true)));
+        });
     });
+    assert_eq!(seen.get(), Some(Some(())));
     assert_eq!(taken(&log), ["outer ends"]);
     owner.dispose();
-    assert!(taken(&log).is_empty());
+    assert_eq!(taken(&log), ["from the effect ends"]);
+}
+
+#[test]
+fn a_cleanup_of_the_scope_before_that_ends_the_owner_stops_the_function() {
+    let (slot, owner) = owned_slot();
+    slot.enter(|| on_cleanup(move || owner.dispose()));
+    let ran = Cell::new(false);
+    assert_eq!(slot.enter(|| ran.set(true)), None);
+    assert!(!ran.get());
+}
+
+/// As for the effects of the owner itself, also in a slot inside a slot and
+/// for a slot that an effect owns.
+#[test]
+fn the_effects_in_a_slot_stop_before_the_cleanups_of_its_owner_run() {
+    let seen = Rc::new(RefCell::new(Vec::new()));
+    let ((), owner) = scope(|| {
+        let (value, set_value) = signal(0);
+        let watch = |name: &'static str| {
+            let seen = Rc::clone(&seen);
+            move || effect(move || seen.borrow_mut().push((name, value.get())))
+        };
+        let outer = scope_slot();
+        let inner = outer.enter(scope_slot).expect("a slot in a slot");
+        outer.enter(watch("outer"));
+        let part = outer.enter(scope_slot).expect("a new one");
+        part.enter(watch("part"));
+        assert_eq!(inner.enter(|| ()), None);
+        let mut of_scope = Some(watch("effect"));
+        let in_effect = Cell::new(false);
+        effect(move || {
+            if !in_effect.replace(true) {
+                let slot = scope_slot();
+                slot.enter(of_scope.take().expect("one run"));
+            }
+        });
+        on_cleanup(move || set_value.set(1));
+    });
+    owner.dispose();
+    assert_eq!(*seen.borrow(), [("outer", 0), ("part", 0), ("effect", 0)]);
 }
 
 #[test]
