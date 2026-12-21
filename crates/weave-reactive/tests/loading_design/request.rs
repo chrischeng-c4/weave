@@ -16,6 +16,8 @@ pub struct Cancel(Rc<CancelInner>);
 #[derive(Default)]
 struct CancelInner {
     cancelled: Cell<bool>,
+    /// There is an answer: the signal does nothing any more.
+    answered: Cell<bool>,
     hooks: RefCell<Vec<Box<dyn FnOnce()>>>,
 }
 
@@ -28,7 +30,7 @@ impl Cancel {
     pub fn on_cancel(&self, f: impl FnOnce() + 'static) {
         if self.is_cancelled() {
             f();
-        } else {
+        } else if !self.0.answered.get() {
             self.0.hooks.borrow_mut().push(Box::new(f));
         }
     }
@@ -37,6 +39,12 @@ impl Cancel {
         self.0.cancelled.set(true);
         let hooks = self.0.hooks.take();
         hooks.into_iter().for_each(|hook| hook());
+    }
+
+    fn answered(&self) {
+        self.0.answered.set(true);
+        let hooks = self.0.hooks.take();
+        drop(hooks);
     }
 }
 
@@ -66,7 +74,7 @@ impl<T, E> Clone for State<T, E> {
 }
 impl<T, E> Copy for State<T, E> {}
 
-impl<T: PartialEq + 'static, E: 'static> State<T, E> {
+impl<T: 'static, E: 'static> State<T, E> {
     fn new() -> Self {
         Self {
             value: signal(None),
@@ -81,7 +89,10 @@ impl<T: PartialEq + 'static, E: 'static> State<T, E> {
         }
     }
 
-    fn set_value(self, value: Option<T>) {
+    fn set_value(self, value: Option<T>)
+    where
+        T: PartialEq,
+    {
         if self.value.0.with_untracked(|old| *old != value) {
             self.value.1.set(value);
         }
@@ -123,7 +134,9 @@ impl Call {
     /// The call is over: with an answer, or because nobody waits for it.
     fn end(self, driver: &Driver, answered: bool) {
         driver.remove(self.limit);
-        if !answered {
+        if answered {
+            self.cancel.answered();
+        } else {
             self.cancel.cancel();
         }
         driver.cancel(self.task);
@@ -150,6 +163,9 @@ pub struct LoadCore<K, T, E> {
     gather: Cell<Duration>,
     key: RefCell<Option<K>>,
     phase: RefCell<Phase>,
+    /// Goes up with each stop: another key, an edit, the end of the scope.
+    /// Code of the app runs at the end of a call and can cause one.
+    stops: Cell<u64>,
     state: State<T, E>,
 }
 
@@ -185,11 +201,14 @@ where
         gather: Cell::new(Duration::ZERO),
         key: RefCell::new(None),
         phase: RefCell::new(Phase::Idle),
+        stops: Cell::new(0),
         state: State::new(),
     });
     let state = core.state;
     let watched = Rc::clone(&core);
-    let handle = Handle::new(core, |core| core.stop());
+    let (handle, _) = Handle::new(core, |core| {
+        core.stop();
+    });
     effect(move || {
         let key = key();
         untrack(|| watched.change_key(key));
@@ -213,7 +232,9 @@ where
         let some = key.is_some();
         let old = self.key.replace(key);
         drop(old);
-        self.stop();
+        if !self.stop() {
+            return;
+        }
         batch(|| {
             self.state.set_value(None);
             self.state.set_error(None);
@@ -230,7 +251,10 @@ where
         if let Some(driver) = &self.driver {
             let core = Rc::clone(self);
             let key = driver.at(after, move || core.start());
-            self.phase.replace(Phase::Due(key));
+            // A cancel hook can have asked for a request already.
+            if let Phase::Due(old) = self.phase.replace(Phase::Due(key)) {
+                driver.remove(old);
+            }
         }
     }
 
@@ -239,6 +263,7 @@ where
         let (Some(driver), Some(key)) = (&self.driver, key) else {
             return;
         };
+        let stops = self.stops.get();
         let core = Rc::clone(self);
         let call = Call::start(
             driver,
@@ -246,19 +271,29 @@ where
             |cancel| (self.fetch)(key, cancel),
             move |answer| core.finish(answer),
         );
-        self.phase.replace(Phase::Running { call, again: false });
+        if self.stops.get() == stops {
+            self.phase.replace(Phase::Running { call, again: false });
+        } else {
+            // The function ended its own scope or changed its key.
+            call.end(driver, false);
+        }
     }
 
-    fn stop(&self) {
+    /// Ends what waits or runs. `false` when code of the app stopped the load
+    /// once more in the meantime: the caller must not go on then.
+    fn stop(&self) -> bool {
+        let stops = self.stops.get() + 1;
+        self.stops.set(stops);
         let phase = self.phase.replace(Phase::Idle);
         let Some(driver) = &self.driver else {
-            return;
+            return true;
         };
         match phase {
             Phase::Idle => {}
             Phase::Due(timer) => driver.remove(timer),
             Phase::Running { call, .. } => call.end(driver, false),
         }
+        self.stops.get() == stops
     }
 
     fn finish(self: &Rc<Self>, answer: Option<Result<T, E>>) {
@@ -268,7 +303,11 @@ where
         let Phase::Running { call, again } = self.phase.replace(Phase::Idle) else {
             return;
         };
+        let stops = self.stops.get();
         call.end(driver, answer.is_some());
+        if self.stops.get() != stops {
+            return;
+        }
         if again {
             self.schedule(self.gather.get());
         }
@@ -281,7 +320,9 @@ where
                 Some(Err(error)) => self.state.set_error(Some(Failure::Failed(error))),
                 None => self.state.set_error(Some(Failure::TimedOut)),
             }
-            self.state.set_running(again);
+            // A cancel hook can have asked for a request too.
+            let due = matches!(&*self.phase.borrow(), Phase::Due(_));
+            self.state.set_running(due);
         });
     }
 
@@ -350,17 +391,20 @@ where
         let Some(core) = self.core.get() else {
             return;
         };
+        if self.state.value.0.with_untracked(Option::is_none) {
+            return;
+        }
         if matches!(&*core.phase.borrow(), Phase::Running { .. }) {
-            core.stop();
+            if !core.stop() {
+                return;
+            }
             core.schedule(Duration::ZERO);
         }
-        if self.state.value.0.with_untracked(Option::is_some) {
-            self.state.value.1.update(|value| {
-                if let Some(value) = value {
-                    f(value);
-                }
-            });
-        }
+        self.state.value.1.update(|value| {
+            if let Some(value) = value {
+                f(value);
+            }
+        });
     }
 }
 
@@ -371,6 +415,8 @@ pub struct WriteCore<I, T, E> {
     send: Function<I, T, E>,
     limit: Cell<Duration>,
     call: RefCell<Option<Call>>,
+    /// From the start of `run` to the end of the call.
+    busy: Cell<bool>,
     done: Done<T, E>,
     /// The scope is there, and with it the signals.
     alive: Cell<bool>,
@@ -394,7 +440,7 @@ impl<I, T, E> Copy for Write<I, T, E> {}
 pub fn write<I, T, E, F>(send: impl Fn(I, Cancel) -> F + 'static) -> Write<I, T, E>
 where
     I: 'static,
-    T: PartialEq + 'static,
+    T: 'static,
     E: 'static,
     F: Future<Output = Result<T, E>> + 'static,
 {
@@ -403,13 +449,14 @@ where
         send: Box::new(move |input, cancel| Box::pin(send(input, cancel))),
         limit: Cell::new(Duration::from_secs(60)),
         call: RefCell::new(None),
+        busy: Cell::new(false),
         done: RefCell::new(None),
         alive: Cell::new(true),
         state: State::new(),
     });
     let state = core.state;
     // The request goes on: to stop it here would not undo it on the server.
-    let handle = Handle::new(core, |core| {
+    let (handle, _) = Handle::new(core, |core| {
         core.alive.set(false);
         let done = core.done.take();
         drop(done);
@@ -420,7 +467,7 @@ where
     }
 }
 
-impl<I: 'static, T: PartialEq + 'static, E: 'static> Write<I, T, E> {
+impl<I: 'static, T: 'static, E: 'static> Write<I, T, E> {
     pub fn on_done(self, f: impl FnMut(&Result<T, Failure<E>>) + 'static) -> Self {
         if let Some(core) = self.core.get() {
             core.done.replace(Some(Box::new(f)));
@@ -444,7 +491,7 @@ impl<I: 'static, T: PartialEq + 'static, E: 'static> Write<I, T, E> {
         let Some(driver) = &core.driver else {
             return false;
         };
-        if core.call.borrow().is_some() {
+        if core.busy.replace(true) {
             return false;
         }
         let finished = Rc::clone(&core);
@@ -455,8 +502,11 @@ impl<I: 'static, T: PartialEq + 'static, E: 'static> Write<I, T, E> {
             move |answer| finished.finish(answer),
         );
         core.call.replace(Some(call));
+        if !core.alive.get() {
+            return true;
+        }
         batch(|| {
-            self.state.set_value(None);
+            self.state.value.1.set(None);
             self.state.set_error(None);
             self.state.set_running(true);
         });
@@ -464,12 +514,13 @@ impl<I: 'static, T: PartialEq + 'static, E: 'static> Write<I, T, E> {
     }
 }
 
-impl<I: 'static, T: PartialEq + 'static, E: 'static> WriteCore<I, T, E> {
+impl<I: 'static, T: 'static, E: 'static> WriteCore<I, T, E> {
     fn finish(&self, answer: Option<Result<T, E>>) {
         let call = self.call.take();
         if let (Some(call), Some(driver)) = (call, &self.driver) {
             call.end(driver, answer.is_some());
         }
+        self.busy.set(false);
         if !self.alive.get() {
             return;
         }
@@ -487,9 +538,10 @@ impl<I: 'static, T: PartialEq + 'static, E: 'static> WriteCore<I, T, E> {
                     self.done.replace(Some(done));
                 }
             }
-            if self.alive.get() {
+            // `done` can also start the next run, whose state is newer.
+            if self.alive.get() && !self.busy.get() {
                 match result {
-                    Ok(value) => self.state.set_value(Some(value)),
+                    Ok(value) => self.state.value.1.set(Some(value)),
                     Err(error) => self.state.set_error(Some(error)),
                 }
             }

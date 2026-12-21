@@ -49,24 +49,24 @@ fn a_reload_and_a_failed_reload_keep_the_old_value() {
         };
         assert_eq!(state(), (None, None, true));
         assert!(api.next().is_none(), "no request while the island is built");
-        clock.settle();
+        clock.run_due();
         api.next().unwrap().answer(Ok(1));
-        clock.settle();
+        clock.run_due();
         assert_eq!(state(), (Some(1), None, false));
 
         tasks.reload();
-        clock.settle();
+        clock.run_due();
         assert_eq!(state(), (Some(1), None, true), "old value, reload runs");
         api.next().unwrap().answer(Err("offline"));
-        clock.settle();
+        clock.run_due();
         let failed = Some(Failure::Failed("offline"));
         assert_eq!(state(), (Some(1), failed.clone(), false), "reload failed");
 
         tasks.reload();
-        clock.settle();
+        clock.run_due();
         assert_eq!(state(), (Some(1), failed, true), "the error stays too");
         api.next().unwrap().answer(Ok(2));
-        clock.settle();
+        clock.run_due();
         assert_eq!(state(), (Some(2), None, false));
     });
     owner.dispose();
@@ -79,24 +79,24 @@ fn another_key_cancels_the_request_and_forgets_the_value() {
     let ((), owner) = scope(|| {
         let (selected, select) = signal(Some("a"));
         let messages = load(move || selected.get(), api.function());
-        clock.settle();
+        clock.run_due();
         let first = api.next().unwrap();
         select.set(Some("b"));
         assert!(first.cancel.is_cancelled());
         first.answer(Ok(1));
-        clock.settle();
+        clock.run_due();
         assert_eq!(messages.value().get(), None, "a late answer is dropped");
         let second = api.next().unwrap();
         assert_eq!(second.input, "b");
         second.answer(Ok(2));
-        clock.settle();
+        clock.run_due();
         assert_eq!(messages.value().get(), Some(2));
 
         select.set(Some("b"));
-        clock.settle();
+        clock.run_due();
         assert!(api.next().is_none(), "the same key is no trigger");
         select.set(None);
-        clock.settle();
+        clock.run_due();
         assert_eq!(messages.value().get(), None);
         assert!(!messages.running().get());
         assert!(api.next().is_none());
@@ -110,20 +110,20 @@ fn triggers_during_a_request_give_one_more_and_its_answer_is_used() {
     let api = Api::new();
     let ((), owner) = scope(|| {
         let tasks = load(|| Some("tasks"), api.function());
-        clock.settle();
+        clock.run_due();
         let first = api.next().unwrap();
         for _ in 0..5 {
             tasks.reload();
         }
-        clock.settle();
+        clock.run_due();
         assert!(api.next().is_none(), "one request at a time");
         assert!(!first.cancel.is_cancelled());
         first.answer(Ok(1));
-        clock.settle();
+        clock.run_due();
         assert_eq!(tasks.value().get(), Some(1), "the answer is not wasted");
         assert!(tasks.running().get());
         api.next().unwrap().answer(Ok(2));
-        clock.settle();
+        clock.run_due();
         assert_eq!(tasks.value().get(), Some(2));
         assert!(api.next().is_none(), "five triggers, one request");
     });
@@ -136,9 +136,9 @@ fn a_reload_gathers_triggers_and_a_steady_flow_does_not_hold_it() {
     let api = Api::new();
     let ((), owner) = scope(|| {
         let tasks = load(|| Some("tasks"), api.function()).gather(secs(2));
-        clock.settle();
+        clock.run_due();
         api.next().unwrap().answer(Ok(0));
-        clock.settle();
+        clock.run_due();
         tasks.reload();
         clock.advance(secs(1));
         tasks.reload();
@@ -155,7 +155,7 @@ fn a_time_limit_cancels_the_call_and_the_next_trigger_works() {
     let api = Api::new();
     let ((), owner) = scope(|| {
         let tasks = load(|| Some("tasks"), api.function()).time_limit(secs(10));
-        clock.settle();
+        clock.run_due();
         let call = api.next().unwrap();
         let (aborted, abort) = log();
         call.cancel.on_cancel(move || abort(1));
@@ -166,7 +166,7 @@ fn a_time_limit_cancels_the_call_and_the_next_trigger_works() {
         clock.advance(secs(600));
         assert!(api.next().is_none(), "no retry by itself");
         tasks.reload();
-        clock.settle();
+        clock.run_due();
         api.next().unwrap().answer(Ok(1));
         clock.advance(secs(10));
         assert_eq!(tasks.value().get(), Some(1), "the answer comes first");
@@ -181,22 +181,22 @@ fn an_edit_wins_over_a_request_that_started_before_it() {
     let api = Api::new();
     let ((), owner) = scope(|| {
         let tasks = load(|| Some("tasks"), api.function());
-        clock.settle();
+        clock.run_due();
         api.next().unwrap().answer(Ok(1));
-        clock.settle();
+        clock.run_due();
         tasks.edit(|value| *value = 5);
-        clock.settle();
+        clock.run_due();
         assert!(api.next().is_none(), "an edit alone is no trigger");
         tasks.reload();
-        clock.settle();
+        clock.run_due();
         let old = api.next().unwrap();
         tasks.edit(|value| *value = 6);
         assert!(old.cancel.is_cancelled());
         old.answer(Ok(1));
-        clock.settle();
+        clock.run_due();
         assert_eq!(tasks.value().get(), Some(6));
         api.next().unwrap().answer(Ok(7));
-        clock.settle();
+        clock.run_due();
         assert_eq!(tasks.value().get(), Some(7));
     });
     owner.dispose();
@@ -233,7 +233,7 @@ fn a_slot_ends_the_requests_and_timers_of_the_dialog_before() {
         })
     };
     let first = open("a", 1).unwrap();
-    clock.settle();
+    clock.run_due();
     let call = api.next().unwrap();
     open("b", 2).unwrap();
     assert!(call.cancel.is_cancelled());
@@ -304,7 +304,7 @@ fn a_write_goes_on_when_its_dialog_closes_and_tells_nobody() {
     dialog.clear();
     assert!(!call.cancel.is_cancelled());
     call.answer(Ok(1));
-    clock.settle();
+    clock.run_due();
     owner.dispose();
 }
 
@@ -324,7 +324,7 @@ fn a_clock_that_ends_drops_the_write_that_nobody_ends() {
         });
         save.run(());
     });
-    clock.settle();
+    clock.run_due();
     owner.dispose();
     assert_eq!(Rc::strong_count(&held), 3, "it still runs");
     drop(clock);
@@ -337,9 +337,9 @@ fn a_write_can_close_its_own_dialog_and_update_the_list() {
     let api = Api::new();
     let ((), owner) = scope(|| {
         let list = load(|| Some("list"), api.function());
-        clock.settle();
+        clock.run_due();
         api.next().unwrap().answer(Ok(1));
-        clock.settle();
+        clock.run_due();
         let dialog = scope_slot();
         let close = dialog.clone();
         let save = dialog.enter(|| {
@@ -353,7 +353,7 @@ fn a_write_can_close_its_own_dialog_and_update_the_list() {
         });
         save.unwrap().run("save");
         api.next().unwrap().answer(Ok(2));
-        clock.settle();
+        clock.run_due();
         assert_eq!(list.value().get(), Some(2));
         assert_eq!(api.next().unwrap().input, "list");
     });
@@ -367,13 +367,13 @@ fn a_test_answers_two_loads_in_the_order_it_wants() {
     let ((), owner) = scope(|| {
         let tasks = load(|| Some("tasks"), api.function());
         let agents = load(|| Some("agents"), api.function());
-        clock.settle();
+        clock.run_due();
         let (first, second) = (api.next().unwrap(), api.next().unwrap());
         second.answer(Ok(2));
-        clock.settle();
+        clock.run_due();
         assert_eq!((tasks.value().get(), agents.value().get()), (None, Some(2)));
         first.answer(Ok(1));
-        clock.settle();
+        clock.run_due();
         assert_eq!(tasks.value().get(), Some(1));
     });
     owner.dispose();
@@ -391,9 +391,9 @@ fn a_reader_never_sees_a_half_written_state() {
             let state = (tasks.value().get(), tasks.running().get());
             states.borrow_mut().push(state);
         });
-        clock.settle();
+        clock.run_due();
         api.next().unwrap().answer(Ok(1));
-        clock.settle();
+        clock.run_due();
         assert_eq!(*seen.borrow(), [(None, true), (Some(1), false)]);
     });
     owner.dispose();
@@ -442,6 +442,161 @@ fn a_paused_timeout_keeps_the_time_left() {
         notice.restart();
         clock.advance(secs(6));
         assert_eq!(seen.borrow().len(), 2);
+    });
+    owner.dispose();
+}
+
+#[test]
+fn a_cancel_hook_that_reloads_does_not_make_a_second_request() {
+    let clock = TestClock::install();
+    let api = Api::new();
+    let ((), owner) = scope(|| {
+        let (selected, select) = signal(Some("a"));
+        let messages = load(move || selected.get(), api.function()).time_limit(secs(5));
+        clock.run_due();
+        let first = api.next().unwrap();
+        first.cancel.on_cancel(move || messages.reload());
+        select.set(Some("b"));
+        clock.run_due();
+        let second = api.next().unwrap();
+        assert_eq!(second.input, "b");
+        assert!(api.next().is_none(), "one request at a time");
+        second.cancel.on_cancel(move || messages.reload());
+        messages.reload();
+        clock.advance(secs(5));
+        assert!(messages.running().get());
+        assert!(api.next().is_some());
+        assert!(api.next().is_none(), "also after a time limit");
+    });
+    owner.dispose();
+}
+
+#[test]
+fn a_cancel_hook_can_change_the_key_or_end_the_scope() {
+    let clock = TestClock::install();
+    let api = Api::new();
+    let ((), owner) = scope(|| {
+        let (selected, select) = signal(Some("a"));
+        let messages = load(move || selected.get(), api.function()).time_limit(secs(5));
+        clock.run_due();
+        let call = api.next().unwrap();
+        call.cancel.on_cancel(move || select.set(Some("b")));
+        clock.advance(secs(5));
+        assert_eq!(messages.error().get(), None, "the error was that of `a`");
+        assert_eq!(api.next().unwrap().input, "b");
+
+        let slot = scope_slot();
+        let (key, set_key) = signal(Some("c"));
+        slot.enter(|| load(move || key.get(), api.function()));
+        clock.run_due();
+        let close = slot.clone();
+        api.next().unwrap().cancel.on_cancel(move || close.clear());
+        set_key.set(Some("d"));
+        clock.run_due();
+        assert!(api.next().is_none());
+    });
+    owner.dispose();
+}
+
+#[test]
+fn a_function_that_changes_its_own_key_loads_only_the_new_one() {
+    let clock = TestClock::install();
+    let calls = Api::new();
+    let ((), owner) = scope(|| {
+        let (selected, select) = signal(Some("old"));
+        let api = calls.function();
+        let messages = load(
+            move || selected.get(),
+            move |key, cancel| {
+                if key == "old" {
+                    select.set(Some("new"));
+                }
+                api(key, cancel)
+            },
+        );
+        clock.run_due();
+        let old = calls.next().unwrap();
+        assert!(old.cancel.is_cancelled());
+        old.answer(Ok(1));
+        calls.next().unwrap().answer(Ok(2));
+        clock.run_due();
+        assert_eq!(messages.value().get(), Some(2));
+        assert!(calls.next().is_none());
+    });
+    owner.dispose();
+}
+
+#[test]
+fn a_finished_call_and_a_finished_timer_keep_nothing() {
+    let clock = TestClock::install();
+    let api = Api::new();
+    let held = Rc::new(());
+    let ((), owner) = scope(|| {
+        load(|| Some("tasks"), api.function());
+        clock.run_due();
+        let call = api.next().unwrap();
+        let (cancel, kept) = (call.cancel.clone(), Rc::clone(&held));
+        cancel.on_cancel(move || drop(kept));
+        call.answer(Ok(1));
+        clock.run_due();
+        assert_eq!(Rc::strong_count(&held), 1);
+        cancel.on_cancel(|| panic!("the call is over"));
+    });
+    owner.dispose();
+
+    // As in an event handler: no scope owns the timer.
+    let kept = Rc::clone(&held);
+    timeout(secs(1), move || assert_eq!(Rc::strong_count(&kept), 2));
+    clock.advance(secs(1));
+    assert_eq!(Rc::strong_count(&held), 1);
+}
+
+#[test]
+fn an_edit_without_a_value_does_nothing() {
+    let clock = TestClock::install();
+    let api = Api::new();
+    let ((), owner) = scope(|| {
+        let tasks = load(|| Some("tasks"), api.function());
+        clock.run_due();
+        let call = api.next().unwrap();
+        tasks.edit(|_| panic!("there is no value"));
+        assert!(!call.cancel.is_cancelled());
+        call.answer(Ok(1));
+        clock.run_due();
+        assert_eq!(tasks.value().get(), Some(1));
+    });
+    owner.dispose();
+}
+
+#[test]
+fn a_write_that_runs_again_from_its_own_code_keeps_the_newer_state() {
+    let clock = TestClock::install();
+    let api = Api::new();
+    let ((), owner) = scope(|| {
+        let slot = Rc::new(Cell::new(None));
+        let (inner, again) = (Rc::clone(&slot), Rc::clone(&slot));
+        let send = api.function();
+        let save = write(move |input, cancel| {
+            let nested = inner
+                .get()
+                .is_some_and(|save: request::Write<_, _, _>| save.run("no"));
+            assert!(!nested, "it runs already");
+            send(input, cancel)
+        })
+        .on_done(move |result| {
+            if result.is_err() {
+                assert!(again.get().unwrap().run("again"));
+            }
+        });
+        slot.set(Some(save));
+        save.run("one");
+        api.next().unwrap().answer(Err("offline"));
+        clock.run_due();
+        assert_eq!((save.error().get(), save.running().get()), (None, true));
+        api.next().unwrap().answer(Ok(1));
+        clock.run_due();
+        assert!(!save.running().get());
+        slot.set(None);
     });
     owner.dispose();
 }

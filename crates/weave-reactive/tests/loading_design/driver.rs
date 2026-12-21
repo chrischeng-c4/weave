@@ -165,7 +165,7 @@ impl TestClock {
     }
 
     /// Runs what is due now.
-    pub fn settle(&self) {
+    pub fn run_due(&self) {
         self.advance(Duration::ZERO);
     }
 }
@@ -197,7 +197,8 @@ impl<C> Copy for Handle<C> {}
 impl<C: 'static> Handle<C> {
     /// `end` runs when the scope ends. Without a driver nothing is kept: a
     /// server has no use for the value, and no scope may ever end there.
-    pub fn new(value: Rc<C>, end: impl FnOnce(&Rc<C>) + 'static) -> Self {
+    /// The second value says whether a scope owns it.
+    pub fn new(value: Rc<C>, end: impl FnOnce(&Rc<C>) + 'static) -> (Self, bool) {
         let id = NEXT.get() + 1;
         NEXT.set(id);
         let handle = Self {
@@ -205,10 +206,14 @@ impl<C: 'static> Handle<C> {
             ty: PhantomData,
         };
         if current().is_none() {
-            return handle;
+            return (handle, false);
         }
         HANDLES.with_borrow_mut(|handles| handles.insert(id, value));
+        // Outside a scope, `on_cleanup` drops its function at once.
+        let owned = Rc::new(());
+        let held = Rc::downgrade(&owned);
         on_cleanup(move || {
+            drop(owned);
             let value = handle.get();
             let old = HANDLES.with_borrow_mut(|handles| handles.remove(&id));
             drop(old);
@@ -216,7 +221,13 @@ impl<C: 'static> Handle<C> {
                 end(&value);
             }
         });
-        handle
+        (handle, held.strong_count() > 0)
+    }
+
+    /// Forgets the value before the end of a scope.
+    pub fn release(self) {
+        let old = HANDLES.with_borrow_mut(|handles| handles.remove(&self.id));
+        drop(old);
     }
 
     pub fn get(self) -> Option<Rc<C>> {

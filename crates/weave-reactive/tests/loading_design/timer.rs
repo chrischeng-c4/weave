@@ -13,6 +13,8 @@ pub struct TimerCore {
     after: Duration,
     run: RefCell<Box<dyn FnMut()>>,
     state: Cell<State>,
+    /// Set when no scope owns the timer: it goes away after it ran.
+    ownerless: Cell<Option<Timer>>,
 }
 
 #[derive(Clone, Copy)]
@@ -29,9 +31,14 @@ pub fn timeout(after: Duration, f: impl FnMut() + 'static) -> Timer {
         after,
         run: RefCell::new(Box::new(f)),
         state: Cell::new(State::Done),
+        ownerless: Cell::new(None),
     });
     core.start(after);
-    Handle::new(core, |core| core.stop(State::Done))
+    let (timer, owned) = Handle::new(Rc::clone(&core), |core| core.stop(State::Done));
+    if !owned {
+        core.ownerless.set(Some(timer));
+    }
+    timer
 }
 
 impl TimerCore {
@@ -42,6 +49,10 @@ impl TimerCore {
             let key = driver.at(after, move || {
                 core.state.set(State::Done);
                 (core.run.borrow_mut())();
+                // It can have started itself again.
+                if let (State::Done, Some(timer)) = (core.state.get(), core.ownerless.get()) {
+                    timer.release();
+                }
             });
             self.state.set(State::Due(key));
         }
