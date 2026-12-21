@@ -25,14 +25,14 @@ weave = { workspace = true }
 # The lab fires the event of a form swap itself. Browser only.
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 wasm-bindgen = { workspace = true }
-# `spawn` of the driver, which no app has yet (issue 146).
-weave-async = { workspace = true, features = ["browser-test-hooks"] }
 web-sys = { workspace = true, features = [
+  "AbortSignal",
   "Document",
   "Element",
   "Event",
   "EventInit",
   "EventTarget",
+  "Node",
   "Window",
 ] }
 
