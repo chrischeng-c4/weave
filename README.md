@@ -887,7 +887,8 @@ The reasons are in [ADR 0003](docs/adr/0003-firebase-crate.md).
 
 ## Not in the MVP
 
-- Streaming in the order of the document, and loading data in islands. `<Suspense>` streams a part when it is ready ([ADR 0018](docs/adr/0018-streaming-suspense.md))
+- Streaming in the order of the document. `<Suspense>` streams a part when it is ready ([ADR 0018](docs/adr/0018-streaming-suspense.md))
+- In islands, a helper for writing data (`write`) and for HTTP requests. `load` gets data ([ADR 0028](docs/adr/0028-loading-and-timers.md))
 - Unmount from the generated start function. The generated start function handles form swaps. For manual control, an app can call `mount_islands_with_handles` and `Mounted::unmount` itself ([ADR 0007](docs/adr/0007-island-mount-hook.md)).
 - Hot module replacement. `weave dev` loads the whole page again, so the state of the islands is lost.
 - WebSocket, sending data to the server over an event stream, a broadcast helper on the server, and one shared event stream for all tabs ([ADR 0019](docs/adr/0019-server-sent-events.md))
