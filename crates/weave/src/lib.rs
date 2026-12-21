@@ -90,7 +90,10 @@ pub use sitemap::{Sitemap, SitemapEntry, SitemapIndex};
 pub use static_site::StaticSite;
 #[cfg(feature = "ssr")]
 pub use version::Version;
-pub use weave_async::{Debounce, Driver, Host, Timer, debounce, interval, testing, timeout};
+pub use weave_async::{
+    Cancel, CancelFlag, Debounce, Driver, Failure, Host, Load, Timer, debounce, interval, load,
+    testing, timeout,
+};
 pub use weave_macros::{component, island, server, styles, view};
 pub use weave_reactive::{
     ReadSignal, Scope, ScopeSlot, WriteSignal, batch, effect, memo, on_cleanup,

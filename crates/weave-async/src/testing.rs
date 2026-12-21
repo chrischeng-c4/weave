@@ -1,10 +1,16 @@
-//! For native tests: a clock that moves only when the test says so.
+//! For native tests: a clock that moves only when the test says so, and calls
+//! that the test answers.
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
+use std::collections::VecDeque;
+use std::future::{Future, poll_fn};
+use std::pin::Pin;
 use std::rc::Rc;
 use std::sync::Arc;
+use std::task::{Poll, Waker};
 use std::time::Duration;
 
+use crate::cancel::Cancel;
 use crate::driver::{Current, Driver, Host};
 use crate::handle;
 
@@ -105,4 +111,84 @@ impl Drop for TestClock {
 #[must_use]
 pub fn kept() -> usize {
     handle::kept() + Driver::current().map_or(0, |driver| driver.kept())
+}
+
+/// The answer of one call, and the waker of the future that waits for it.
+type Slot<R> = Rc<RefCell<(Option<R>, Option<Waker>)>>;
+
+/// A call of the function of [`Calls`] that waits for its answer.
+pub struct Call<I, R> {
+    /// What the function got.
+    pub input: I,
+    /// The cancel signal that the function got.
+    pub cancel: Cancel,
+    answer: Slot<R>,
+}
+
+impl<I, R> Call<I, R> {
+    /// Gives the answer. The clock delivers it at its next step. After a
+    /// cancel nobody gets it.
+    pub fn answer(self, result: R) {
+        let waker = {
+            let mut answer = self.answer.borrow_mut();
+            answer.0 = Some(result);
+            answer.1.take()
+        };
+        if let Some(waker) = waker {
+            waker.wake();
+        }
+    }
+}
+
+/// A function for a load in a test: the test holds each call and answers it,
+/// in any order.
+pub struct Calls<I, R>(Rc<RefCell<VecDeque<Call<I, R>>>>);
+
+impl<I, R> Clone for Calls<I, R> {
+    fn clone(&self) -> Self {
+        Self(Rc::clone(&self.0))
+    }
+}
+
+impl<I, R> Default for Calls<I, R> {
+    fn default() -> Self {
+        Self(Rc::default())
+    }
+}
+
+impl<I: 'static, R: 'static> Calls<I, R> {
+    /// No call yet.
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// The function to give to a load.
+    pub fn function(&self) -> impl Fn(I, Cancel) -> Pin<Box<dyn Future<Output = R>>> + 'static {
+        let calls = Rc::clone(&self.0);
+        move |input, cancel| {
+            let answer = Slot::<R>::default();
+            let waits = Rc::clone(&answer);
+            calls.borrow_mut().push_back(Call {
+                input,
+                cancel,
+                answer,
+            });
+            Box::pin(poll_fn(move |cx| {
+                let mut waits = waits.borrow_mut();
+                if let Some(result) = waits.0.take() {
+                    return Poll::Ready(result);
+                }
+                waits.1 = Some(cx.waker().clone());
+                Poll::Pending
+            }))
+        }
+    }
+
+    /// The oldest call that the test did not take yet.
+    #[allow(clippy::should_implement_trait)]
+    #[must_use]
+    pub fn next(&self) -> Option<Call<I, R>> {
+        self.0.borrow_mut().pop_front()
+    }
 }
