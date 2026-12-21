@@ -4650,6 +4650,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "weave-async"
+version = "0.15.0"
+dependencies = [
+ "weave-reactive",
+ "weave-view",
+]
+
+[[package]]
 name = "weave-browser-test"
 version = "0.15.0"
 dependencies = [

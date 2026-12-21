@@ -1,0 +1,17 @@
+[package]
+name = "weave-async"
+description = "Timers and futures for weave: one driver for each platform, and a test clock."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+
+[dependencies]
+weave-reactive = { workspace = true }
+
+[dev-dependencies]
+weave-view = { workspace = true }
+
+[lints]
+workspace = true

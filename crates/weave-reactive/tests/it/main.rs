@@ -1,6 +1,7 @@
 //! Integration tests of the signal runtime.
 
 mod borrow;
+mod detached;
 mod lifecycle;
 mod scope_slot;
 
