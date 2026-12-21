@@ -231,7 +231,7 @@ fn the_same_key_does_nothing_and_none_clears_the_state() {
 }
 
 #[test]
-fn the_key_runs_one_time_at_the_start_and_one_time_for_each_change() {
+fn the_key_runs_one_time_and_looks_again_after_it_ended_a_call() {
     with_clock(|clock, api| {
         let (selected, select) = signal(Some("a"));
         let (runs, note) = log();
@@ -243,9 +243,13 @@ fn the_key_runs_one_time_at_the_start_and_one_time_for_each_change() {
             api.function(),
         );
         assert_eq!(runs.borrow().len(), 1);
-        clock.run_due();
+        // No request runs yet: no code of the app can write the key.
         select.set(Some("b"));
         assert_eq!(runs.borrow().len(), 2);
+        clock.run_due();
+        // The change cancels a request, which runs code of the app.
+        select.set(Some("c"));
+        assert_eq!(runs.borrow().len(), 4);
     });
 }
 

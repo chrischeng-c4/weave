@@ -164,7 +164,8 @@ where
     }
     effect(move || {
         // A function of `on_cancel` can write the key while this effect runs,
-        // and a running effect is not queued again. So it looks once more.
+        // and a running effect is not queued again. So after the end of a call
+        // it looks once more.
         while untrack({
             let key = key();
             || core.change_key(key)
@@ -182,7 +183,8 @@ where
     T: PartialEq + 'static,
     E: 'static,
 {
-    /// `true` when the key changed and nothing stopped the load meanwhile.
+    /// `true` when the change ended a call, so that code of the app ran, and
+    /// nothing stopped the load meanwhile.
     fn change_key(self: &Rc<Self>, key: Option<K>) -> bool {
         if *self.key.borrow() == key {
             return false;
@@ -191,6 +193,7 @@ where
         let old = self.key.replace(key);
         drop(old);
         self.tries.set(0);
+        let ends_a_call = matches!(*self.phase.borrow(), Phase::Running { .. });
         if !self.stop() {
             return false;
         }
@@ -203,7 +206,7 @@ where
         if some {
             self.schedule(Duration::ZERO, Phase::Due);
         }
-        true
+        ends_a_call
     }
 
     /// Takes `phase`, and removes the timer of the one before.
