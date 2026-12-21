@@ -1,8 +1,17 @@
 #!/usr/bin/env python3
 """Tests of the parts of check-lighthouse.py that need no browser."""
+import contextlib
 import importlib.util
+import io
+import json
+import os
+import signal
+import sys
+import tempfile
+import time
 import unittest
 from pathlib import Path
+from unittest import mock
 
 SPEC = importlib.util.spec_from_file_location(
     "check_lighthouse", Path(__file__).with_name("check-lighthouse.py")
@@ -205,6 +214,62 @@ class NewLimits(unittest.TestCase):
         )
 
 
+@contextlib.contextmanager
+def serving():
+    yield "http://h"
+
+
+def run_main(limits, *args, measure=None, servers=serving):
+    """Run `main` without a build, a server or a browser.
+
+    Returns the exit status, the text of the limits file, the summary and the
+    output paths that `measure` got.
+    """
+    outputs = []
+
+    def measured(_binary, _url, output):
+        outputs.append(output)
+        if measure:
+            return measure(_url)
+        return check.read_report(report())
+
+    with tempfile.TemporaryDirectory() as folder:
+        root = Path(folder).resolve()
+        (root / "limits.json").write_text(json.dumps(limits))
+        summary = root / "summary.md"
+        with (
+            mock.patch.multiple(
+                check,
+                ROOT=root,
+                LIMITS=root / "limits.json",
+                install=lambda work: Path("lighthouse"),
+                target_dir=lambda: root,
+                build=lambda *_: None,
+                app_server=lambda app, *_: servers(),
+                file_server=lambda *_: serving(),
+                measure=measured,
+            ),
+            mock.patch.dict(os.environ, {"GITHUB_STEP_SUMMARY": str(summary)}),
+            mock.patch.object(sys, "argv", ["check", "--work-dir", str(root), *args]),
+            contextlib.redirect_stdout(io.StringIO()),
+        ):
+            status = check.main()
+        return (
+            status,
+            (root / "limits.json").read_text(),
+            summary.read_text() if summary.is_file() else "",
+            outputs,
+        )
+
+
+def alive(pid):
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    return True
+
+
 class Command(unittest.TestCase):
     def test_the_command_is_headless_and_asks_for_json(self):
         command = check.command("lighthouse", "http://127.0.0.1:1/", "/tmp/r.json")
@@ -213,6 +278,33 @@ class Command(unittest.TestCase):
         self.assertIn("--output-path=/tmp/r.json", command)
         self.assertIn("--no-enable-error-reporting", command)
         self.assertTrue(any("--headless" in part for part in command))
+
+
+class Run(unittest.TestCase):
+    def test_new_limits_are_not_written_when_a_page_cannot_be_measured(self):
+        def measure(url):
+            if url.endswith("/b"):
+                raise check.CheckError("no answer")
+            return check.read_report(report())
+
+        limits = {"guide": {"/a": {}, "/b": {}}}
+        status, text, _, _ = run_main(limits, "--update-limits", measure=measure)
+        self.assertEqual(status, 1)
+        self.assertEqual(json.loads(text), limits)
+
+    def test_a_server_that_does_not_start_fails_only_its_pages(self):
+        @contextlib.contextmanager
+        def broken():
+            raise check.CheckError("the server did not start")
+            yield
+
+        limits = {"guide": {"/a": LIMITS, "/b": LIMITS}, "guide-static": {"/c": LIMITS}}
+        status, _, summary, outputs = run_main(limits, servers=broken)
+        self.assertEqual(status, 1)
+        self.assertEqual(len(outputs), 1)
+        for row in ("| guide | `/a` |", "| guide | `/b` |", "| guide-static | `/c` |"):
+            self.assertIn(row, summary)
+        self.assertEqual(summary.count("the server did not start"), 2)
 
 
 if __name__ == "__main__":
