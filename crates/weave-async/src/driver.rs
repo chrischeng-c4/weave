@@ -97,21 +97,27 @@ impl Wake for TaskWaker {
 }
 
 thread_local! {
-    static CURRENT: RefCell<Option<Driver>> = const { RefCell::new(None) };
+    /// The drivers that are set, the newest last: it is the one of the thread.
+    static CURRENT: RefCell<Vec<Driver>> = const { RefCell::new(Vec::new()) };
 }
 
-/// The driver of the thread until it is dropped, then the one before.
-pub(crate) struct Current(Option<Driver>);
+/// The driver of the thread until it is dropped. A drop removes its own entry,
+/// so the order of the drops does not matter.
+pub(crate) struct Current(Driver);
 
 impl Current {
     pub(crate) fn set(driver: Driver) -> Self {
-        Self(CURRENT.replace(Some(driver)))
+        CURRENT.with_borrow_mut(|set| set.push(driver.clone()));
+        Self(driver)
     }
 }
 
 impl Drop for Current {
     fn drop(&mut self) {
-        let old = CURRENT.replace(self.0.take());
+        let old = CURRENT.with_borrow_mut(|set| {
+            let at = set.iter().rposition(|driver| driver.is(&self.0));
+            at.map(|at| set.remove(at))
+        });
         drop(old);
     }
 }
@@ -177,7 +183,7 @@ impl Driver {
     /// The driver of the thread. `None` on a server and in a native test
     /// without a clock: nothing runs then.
     pub(crate) fn current() -> Option<Self> {
-        CURRENT.with_borrow(Clone::clone)
+        CURRENT.with_borrow(|set| set.last().cloned())
     }
 
     /// The time, which stands still during a run.
@@ -223,7 +229,7 @@ impl Driver {
         let Some(run) = due else {
             return false;
         };
-        self.enter(|| detached(|| batch(run)));
+        self.call(run);
         true
     }
 
@@ -244,8 +250,10 @@ impl Driver {
         }));
         let polled = catch_unwind(AssertUnwindSafe(|| {
             let mut context = Context::from_waker(&waker);
-            self.enter(|| detached(|| batch(|| future.as_mut().poll(&mut context))))
+            self.call(|| future.as_mut().poll(&mut context))
         }));
+        // A future that goes away holds code of the app: it is dropped as a
+        // callback runs.
         match polled {
             Ok(Poll::Pending) => {
                 // It can have cancelled itself: it is then dropped here,
@@ -257,15 +265,25 @@ impl Driver {
                     }
                     None => Some(future),
                 };
-                drop(cancelled);
+                self.call(|| drop(cancelled));
             }
-            Ok(Poll::Ready(())) => self.cancel(task),
+            Ok(Poll::Ready(())) => {
+                self.cancel(task);
+                self.call(|| drop(future));
+            }
             Err(panic) => {
                 self.cancel(task);
+                self.call(|| drop(future));
                 resume_unwind(panic);
             }
         }
         true
+    }
+
+    /// Runs code of the app as a callback: in a batch, with this driver,
+    /// outside any scope and with no reader.
+    pub(crate) fn call<R>(&self, f: impl FnOnce() -> R) -> R {
+        self.enter(|| detached(|| batch(f)))
     }
 
     fn number(&self) -> u64 {
@@ -283,10 +301,14 @@ impl Driver {
     }
 
     /// Outside a run the host hears of a new next due time. A run tells it at
-    /// its end.
+    /// its end. While a future is ready, a run is asked for already, and a
+    /// later time must not take its place.
     fn rearm(&self) {
+        if self.is_running() || !self.0.queue.lock().ready.is_empty() {
+            return;
+        }
         let due = self.next_due();
-        if !self.is_running() && due != self.0.armed.get() {
+        if due != self.0.armed.get() {
             self.arm(due);
         }
     }

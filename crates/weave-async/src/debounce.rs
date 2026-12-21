@@ -4,8 +4,6 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::time::Duration;
 
-use weave_reactive::{batch, detached};
-
 use crate::driver::{Driver, TimerKey};
 use crate::handle::Handle;
 
@@ -94,7 +92,7 @@ impl<V: 'static> Debounce<V> {
     /// does nothing.
     pub fn flush(self) {
         if let Some(core) = self.0.get() {
-            core.driver.enter(|| detached(|| batch(|| core.deliver())));
+            core.driver.call(|| core.deliver());
         }
     }
 

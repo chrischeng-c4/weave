@@ -31,7 +31,7 @@ impl Host for Time {
 pub struct TestClock {
     driver: Driver,
     now: Rc<Cell<Duration>>,
-    _current: Current,
+    current: Option<Current>,
 }
 
 impl TestClock {
@@ -40,7 +40,7 @@ impl TestClock {
         let now = Rc::<Cell<Duration>>::default();
         let driver = Driver::new(Time(Rc::clone(&now)));
         Self {
-            _current: Current::set(driver.clone()),
+            current: Some(Current::set(driver.clone())),
             driver,
             now,
         }
@@ -91,6 +91,9 @@ impl TestClock {
 
 impl Drop for TestClock {
     fn drop(&mut self) {
+        // The clock is not the one of the thread any more when the code of the
+        // app is dropped: it cannot add to what goes away.
+        self.current = None;
         // A timer and a future that still wait hold the driver itself.
         self.driver.clear();
     }

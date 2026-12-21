@@ -73,6 +73,18 @@ fn start(after: Duration, repeats: bool, run: Box<dyn FnMut(Timer)>) -> Timer {
     timer
 }
 
+/// Frees a timeout without a scope when it is over after its function.
+struct ReleaseWhenDone<'a>(&'a Core, Timer);
+
+impl Drop for ReleaseWhenDone<'_> {
+    fn drop(&mut self) {
+        let Self(core, timer) = self;
+        if !core.owned.get() && matches!(core.state.get(), State::Done) {
+            timer.0.release();
+        }
+    }
+}
+
 /// The first tick after `now` of the grid that has `due`.
 fn next_tick(due: Duration, every: Duration, now: Duration) -> Duration {
     let into = now.saturating_sub(due).as_nanos() % every.as_nanos();
@@ -101,10 +113,9 @@ impl Core {
         if self.repeats {
             self.start_at(timer, next_tick(due, self.after, self.driver.now()));
         }
+        // Also after a panic of `f`.
+        let _after = ReleaseWhenDone(self, timer);
         (self.run.borrow_mut())(timer);
-        if !self.owned.get() && matches!(self.state.get(), State::Done) {
-            timer.0.release();
-        }
     }
 
     fn stop(&self, state: State) {
