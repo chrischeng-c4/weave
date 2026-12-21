@@ -1,6 +1,6 @@
 # ADR 0028: data loading and timers in islands
 
-Status: proposed (2026-12-21, [issue 141](https://github.com/chrischeng-c4/weave/issues/141), epic [140](https://github.com/chrischeng-c4/weave/issues/140)). Nothing of this is built yet.
+Status: accepted (2026-12-21, [issue 141](https://github.com/chrischeng-c4/weave/issues/141), epic [140](https://github.com/chrischeng-c4/weave/issues/140)). Nothing of this is built yet: see [the implementation issues](#the-implementation-issues).
 
 ## Context
 
@@ -32,13 +32,17 @@ pub fn Workspace() -> View {
     // The selected item. Another key cancels the old request.
     let messages = load(move || selected.get(), |id, cancel| api::messages(id, cancel));
 
-    // A write, and what follows it.
-    let approve = write(|id, cancel| api::approve(id, cancel)).on_done(move |result| {
-        if let Ok(task) = result {
-            tasks.edit(|list| replace(list, task));
-        }
-        tasks.reload();
-    });
+    // A write for each task: several tasks at a time, each one once.
+    let decide = write_each(|d: &Decision| d.task.clone(), |d, cancel| api::decide(d, cancel))
+        .on_done(move |decision, result| {
+            match result {
+                Ok(task) => tasks.edit(|list| replace(list, task)),
+                Err(error) => set_message.set(failed(decision, error)),
+            }
+            tasks.reload();
+        });
+    // on:click=move |_| { decide.run(Decision { … }); }
+    // A card reads `decide.running(&task.id)`.
 
     // A dialog has a scope of its own, inside the island.
     let dialog = scope_slot();
@@ -46,7 +50,7 @@ pub fn Workspace() -> View {
     let close = move |_| dialog.clear();
 
     // A notice that waits while the pointer is on it.
-    let notice = timeout(Duration::from_secs(6), move || set_notice.set(None));
+    let notice = timeout(Duration::from_secs(6), move |_| set_notice.set(None));
     // on:pointerenter=move |_| notice.pause()  on:pointerleave=move |_| notice.resume()
     …
 }
@@ -60,7 +64,7 @@ The semantics below are in a sketch that compiles against `weave-reactive` as it
 
 ### Where each part lives
 
-1. **A new crate, `weave-async`, holds the core:** the driver, the timers, `load`, `write`, `Cancel` and the module `testing`. It depends on `weave-reactive`. For `wasm32` it also depends on `web-sys` and `wasm-bindgen-futures`, which `weave` uses already.
+1. **A new crate, `weave-async`, holds the core:** the driver, the timers, `load`, `write`, `write_each`, `Cancel` and the module `testing`. It depends on `weave-reactive`. For `wasm32` it also depends on `web-sys` and `wasm-bindgen-futures`, which `weave` uses already.
 2. **`scope_slot` goes into `weave-reactive`,** because it is only about scopes.
 3. **The HTTP helper goes into `weave`,** because it is browser code and knows the base path. The core does not know HTTP.
 4. **The desktop clock goes into `weave-desktop`.**
@@ -68,7 +72,7 @@ The semantics below are in a sketch that compiles against `weave-reactive` as it
 | Part | Crate | Runs in |
 |---|---|---|
 | `scope_slot`, `ScopeSlot` | `weave-reactive` | everywhere |
-| Driver, trait `Host`, `timeout`, `interval`, `debounce`, `load`, `write`, `Failure`, `Cancel` | `weave-async` | everywhere |
+| Driver, trait `Host`, `timeout`, `interval`, `debounce`, `load`, `write`, `write_each`, `Failure`, `Cancel` | `weave-async` | everywhere |
 | `testing::TestClock`, `testing::Calls` | `weave-async` | native tests |
 | The browser host, `Cancel::abort_signal` | `weave-async`, only `wasm32` | browser |
 | `http::Request`, `http::HttpError` | `weave`; `send` works only on `wasm32` | browser |
@@ -159,13 +163,27 @@ All eight cases happen, so a type that has exactly these eight is the right one.
 22. **A write is never sent again by Weave.** `send` is called in one place only: in `run`, one time for each `run` that gives `true`. (When `send` itself ends the scope, `run` still gives `true`: the request is on its way.) `Write` has no `retry`, no `reload`, no `gather` and no key, so there is no setting that could do it. A test and a `compile_fail` example keep it so. (`cancel`, `time_limit` and the example are not in the sketch.)
     - A time limit does not say that the server did nothing. The state is `TimedOut`, and the app should load again to see.
     - The browser itself can repeat a request on a broken connection, which Weave does not see. A server that must not do a thing twice needs a key for the request from the app.
-23. **`run` gives `false` while the last one runs.** This is the double click. For more than one at a time, make one `write` for each item, in the scope of the item, or one in each slot.
+23. **`run` gives `false` while the last one runs.** This is the double click. For several things at a time there is `write_each`.
+    - **`write_each(key, send)`** is one write for many things. `key` gives the key of an input, from `Fn(&I) -> K`. One key runs once at a time, and different keys run together. `run(input)` gives `false` while the same key runs.
+    - `running(&key)` gives `Option<I>`: the input that is on its way for this key. So a card can show which action runs, and not only that one runs. It is tracked, and `K` is `Clone + PartialEq`.
+    - It is made in the island or in the slot of a session, not in the item. When a filter takes the card away, the write goes on and `on_done` still gets the result.
+    - It has `on_done`, `time_limit` and `cancel(&key)`. It has no signals `value` and `error`, because there is no single last result: `on_done` gets each one with its input. The rules of decisions 22 and 24 to 26 are the same. (`cancel` and `time_limit` are not in the sketch.)
+
+| Option for many writes | Why not, or why |
+|---|---|
+| One `write` in the scope of each item | The scope ends when the item leaves the list. A write that then fails tells nobody. |
+| One `write` in the island | The second task must wait for the first. |
+| A `write` that takes any number of runs | A double click sends twice, and the app must keep the set of the running ones, as Ember does today. |
+| A map in the app from the key to a `write` in a scope of its own | It works with the parts above. But the app must decide when each entry goes, which is the bookkeeping that this design removes. |
+| `write` always with a key | One function less. But a dialog with one button then needs a key, and it loses the signals `value`, `error` and `running`. |
+| **`write_each`, beside `write`** | Each has the state that fits. Both use the same call, limit and cancel. |
+
 24. **`run` starts at once and clears the last `value` and `error`.** It is a call from an event, so it needs no later step. `T` needs no `PartialEq`.
-25. **`on_done(f)`** runs one time for each result, also for a time limit, inside the batch of the state. It can reload a list, close its own dialog, and call `run` again: the state is then that of the newer run. `value` and `error` get the result after `on_done`, in the same batch.
+25. **`on_done(f)`** runs one time for each result, also for a time limit, inside the batch of the state. `f` gets `&I` and `&Result<T, Failure<E>>`: the input says which thing it was, and `TimedOut` has nothing from the app. So `I` is `Clone`. Put a large input into an `Rc`. It can reload a list, close its own dialog, and call `run` again: the state is then that of the newer run. `value` and `error` get the result after `on_done`, in the same batch.
 26. **The end of the scope does not cancel a write.** The request goes on to its answer or its time limit, and nobody is told. `cancel()` stops it.
     - Reason: to cancel does not undo what the server did. It can stop a request that the user believes is sent: a click on "Approve", then a change of the screen.
     - So the function of a write takes what it needs from its input. It must not read a signal of its scope after an `await`: that scope can be gone.
-    - Where the answer matters after the dialog closes, make the write in the island, not in the dialog.
+    - Where the answer matters after the dialog closes, make the write in the island, not in the dialog. An example is a new API key: the answer has the key, and the server shows it only this one time. The old key does not work any more. When the dialog owns the write and closes first, nobody gets the new key, and it is lost.
     - On the desktop, the end of the app drops it.
 
 | Option at the end of the scope | Why not, or why |
@@ -212,7 +230,9 @@ async fn tasks(cancel: Cancel) -> Result<Vec<Task>, ApiError> {
 34. **`timeout(after, f)`, `interval(every, f)` and `debounce(after, f)`** give `Copy` handles. Each stops at the end of its scope. (`interval` and `debounce` are not in the sketch.)
 35. `timeout` and `interval` give a `Timer`:
     - `pause()` stops the time and keeps what is left. `resume()` goes on with it.
-    - `restart()` starts with the whole time, also after a timeout ran. So a notice can also give the whole time again.
+    - `restart()` starts with the whole time, also after a timeout ran. So a notice can also give the whole time again. It ends a pause: the timer runs, and a later `resume` does nothing.
+    - The function gets its own `Timer`: `timeout(after, move |timer| …)`. It can call `restart` on it. The timeout then runs again after the whole time, and an interval has its next tick one `every` later. Without the argument the app would need a cell, because the timer is not there yet when its function is made.
+    - This is needed for a notice that appears below a pointer that does not move: the browser sends no `pointerenter`. So the function looks at the pointer when the time is over, and restarts while the pointer is on the notice.
     - `cancel()` stops it. A second call of each does nothing.
 36. **An interval that is late runs one time,** not one time for each tick that it missed. The next tick is a multiple of `every` from its start. An interval of zero is one millisecond.
 37. **`Debounce<V>::call(value)`** runs `f` with the last value when no call came for `after`. `flush()` runs it now when a value waits. `cancel()` drops the value. The end of the scope drops it too: an app that must not lose it calls `flush` before.
@@ -311,6 +331,34 @@ let task: Task = Request::post("/api/v1/tasks/7/decide")
     - an app that uses only `new_version` then gets the driver in its `.wasm` file. Measure it.
 57. The two work together with a load without new code: a handler of `event_source` calls `reload`, and `gather` joins many events into one request.
 
+### Sign-out and another account
+
+58. **The time of one sign-in is a scope in a `scope_slot`.** There is no new part for it. The loads, writes and timers of the account are made in the slot (a sketch):
+
+```rust
+let account = scope_slot();
+let (session, set_session) = signal(None::<Session>);   // handles made in the slot; `Session` is `Copy`
+
+let change = move |user: Option<User>| {
+    set_session.set(None);      // first the view lets go of the old signals
+    account.clear();            // loads and timers end, writes go on in silence
+    if let Some(user) = user {
+        let new = account.enter(|| Session::new(user));
+        set_session.set(new);
+    }
+};
+```
+
+   - The write of the old account goes to its end, and `on_done` does not run. A late answer writes nothing into the state of the new account. The old handles do nothing.
+   - The view reads the handles only through the signal of the session. A part of the view that keeps an old handle panics when it reads it after `clear`. A `show()` on "signed in" alone is not enough: from one account to another, its condition stays `true`.
+   - **Weave does not know whose login a request carries.** A write that gets its token after an `await` can get the one of the new account, or none. So the input or the closure of `send` has the account, and the function gets the token of that account or gives an error. A login in a cookie has the same problem: the browser takes the cookie of the moment when it sends. Then change the cookie only after the running writes are done, or let the server compare the account.
+
+| Option | Why not, or why |
+|---|---|
+| The account in the key of each load, and one write for all accounts | The loads are right. But `on_done` then tells the new account about the old one, unless each one compares. |
+| Cancel the writes at the sign-out | It loses what the user did just before. |
+| **A slot for the sign-in** | One place ends everything, and the rule for writes is decision 26 as it is. |
+
 ## The needs of the epic
 
 | Need | Decision |
@@ -329,7 +377,7 @@ let task: Task = Request::post("/api/v1/tasks/7/decide")
 ## Left out
 
 - **The value of an old key while the new one loads,** for example for a list with a filter. It is a setting that can come later without a break.
-- **A first value from the props of the island,** so that a page with data in its HTML does not load again. It can come later too.
+- **A first value from the props of the island,** so that a page with data in its HTML does not load again. It comes later (decision of the maintainer).
 - **Progress of an upload,** paging, and a stream as the answer.
 - **A request that goes on when the page closes** (`keepalive`).
 - **A public `spawn` or `sleep`.** A `write` runs an async function from an event.
@@ -357,7 +405,8 @@ In this order. 1 and 2 need nothing and can run at the same time. 3 and 4 need 2
 ### 2. The crate `weave-async`: driver, test clock and timers
 
 - [ ] Timers run by due time, then by age. A timer that a timer sets runs in the same `advance` when it is due.
-- [ ] `pause`, `resume`, `restart` and `cancel` work as in decision 35, also after the timer ran and after the end of the scope.
+- [ ] `pause`, `resume`, `restart` and `cancel` work as in decision 35, also after the timer ran and after the end of the scope. `restart` ends a pause, and a later `resume` changes nothing.
+- [ ] The function of a timer gets the timer and can restart it. A notice of 6 seconds that looks at the pointer stays while the pointer is on it, without any pointer event, and goes away after it left. An interval that restarts itself has its next tick one whole time later.
 - [ ] An interval that is late by five ticks runs one time, and its next tick is on the old grid.
 - [ ] `debounce` runs with the last value. `flush` and `cancel` work. The end of the scope drops the value.
 - [ ] The end of a scope stops its timers. A callback can end its own scope.
@@ -389,15 +438,18 @@ In this order. 1 and 2 need nothing and can run at the same time. 3 and 4 need 2
 - [ ] `render` of an island with a load calls no function, and its HTML is the one of the loading state. In Chromium, the hydration keeps the nodes, also when `on:mount` sets the key, and `abort_signal()` is aborted at a cancel.
 - [ ] A reader of two signals of the state never sees a mix.
 
-### 5. `write`
+### 5. `write` and `write_each`
 
 - [ ] `send` runs one time for each `run` that gives `true`, also after a time limit, an error and one hour of time.
 - [ ] `run` during a run gives `false`.
-- [ ] `on_done` runs once for each result, can close its own slot, and does not run after the end of its scope or after `cancel`.
+- [ ] `on_done` gets the input and the result, also for a time limit. It runs once for each result, can close its own slot, and does not run after the end of its scope or after `cancel`.
 - [ ] The end of the scope does not cancel the call, and `cancel()` does.
 - [ ] After a panic in the function, `run` works again. A load whose future panicked is `TimedOut` at its limit.
 - [ ] `run` from its own function gives `false`. `run` from `on_done` works, and the state is that of the new run.
-- [ ] A `compile_fail` example shows that `Write` has no `retry`.
+- [ ] `write_each`: two keys run together, and one key runs once at a time, also with another input. `running(&key)` gives the input of the key and is `None` after its result. An effect that reads it runs again.
+- [ ] `write_each`: an item that leaves a `<For>` during its write does not stop it, and `on_done` in the island gets the failure with the input.
+- [ ] Each criterion above for `write` holds for one key of `write_each` too, apart from the signals `value` and `error`. `cancel(&key)` stops only this key.
+- [ ] A `compile_fail` example for each shows that `Write` and `WriteEach` have no `retry`.
 - [ ] The sketch in `crates/weave-reactive/tests/loading_design` is gone. Each of its tests exists in 1, 2, 4 or here.
 
 ### 6. `http::Request`, and the abort of a `#[server]` call
@@ -419,7 +471,9 @@ In this order. 1 and 2 need nothing and can run at the same time. 3 and 4 need 2
 
 - [ ] A page of an example has a list, a selected item, a dialog with a write, and a notice that pauses, with a small API of its own that the test can hold.
 - [ ] Native tests use `TestClock` and `Calls`. A browser test holds the answer of the first item, selects the second, and never sees the first.
-- [ ] The README explains the API, the children of `<Show>`, and what a write does at the end of its scope. "Not in the MVP" no longer lists the loading of data in islands.
+- [ ] The list has a filter, and two items can be written at the same time. A browser test holds a write, filters its item away, lets the write fail, and sees a message that names the item.
+- [ ] The example has two accounts, in a slot as in decision 58. A test signs out, and then changes the account, during a load and a write: the load is cancelled, the server gets the write one time with the login of the first account, and the second account sees no message and no data of it.
+- [ ] The README explains the API, the children of `<Show>`, the sign-out, and what a write does at the end of its scope, with the example of the new API key. "Not in the MVP" no longer lists the loading of data in islands.
 
 ### 9. Later: `new_version` on the driver
 
@@ -427,10 +481,14 @@ In this order. 1 and 2 need nothing and can run at the same time. 3 and 4 need 2
 - [ ] A native test runs the whole watcher with `TestClock` and `Calls`.
 - [ ] The size of the `.wasm` file of an app that uses only `new_version` is in the pull request. If it grows by more than the browser code that goes away, the issue is closed without a change.
 
-## Questions for the maintainer
+## Decisions of the maintainer
 
-1. **A write goes on when its scope ends** (decision 26). Is that right, or should it end like a load?
-2. **A new crate** (decision 1), or a module of `weave-reactive` with a dependency for `wasm32`?
-3. **30 and 60 seconds** as the default time limits (decision 31)?
-4. **The HTTP helper in Weave** (decision 53), or only in the documentation?
-5. **A first value from the props:** in the first release, or later?
+On 2026-12-21:
+
+1. **A write goes on when its scope ends, and nobody is told** (decision 26).
+2. **The core is a new crate, `weave-async`** (decision 1).
+3. **The default time limits are 30 seconds for a load and 60 seconds for a write** (decision 31).
+4. **Weave has `weave::http::Request`** (decision 53).
+5. **A first value from the props comes later** (see "Left out"). Ember does not need it now.
+
+Ember then read the draft against its own code. From that come `write_each` and the input in `on_done` (decisions 23 and 25), the timer in its own function (decision 35), the example of a new API key (decision 26) and the sign-out (decision 58).

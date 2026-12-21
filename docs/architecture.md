@@ -212,7 +212,7 @@ Without `WEAVE_DEV_BUILD`, Weave omits the reload script and the event stream. T
 Nothing of this section is built yet. [ADR 0028](adr/0028-loading-and-timers.md) gives the design.
 
 - `weave-reactive` gets `scope_slot`: a scope that is smaller than an island, for a dialog or a screen.
-- A new crate `weave-async` gets the driver of timers and futures, `timeout`, `interval`, `debounce`, `load`, `write`, the cancel signal and the test clock. `weave` re-exports it.
+- A new crate `weave-async` gets the driver of timers and futures, `timeout`, `interval`, `debounce`, `load`, `write`, `write_each`, the cancel signal and the test clock. `weave` re-exports it.
 - One driver runs on all platforms. The browser, the desktop and a test give it a clock. The server gives none, so nothing runs there, and the HTML shows the loading state.
 - `weave` gets a small request helper for the async functions of an app.
 - `weave-desktop` runs the driver in its `wake`, and its `Harness` can move the time.

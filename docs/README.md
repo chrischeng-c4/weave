@@ -25,6 +25,6 @@
   - [ADR 0025](adr/0025-web-app-manifest.md): Web manifest, icons and head elements of an app on the home screen
   - [ADR 0026](adr/0026-new-version-signal.md): A signal for a new version of the app
   - [ADR 0027](adr/0027-lighthouse-check.md): A Lighthouse check of the example pages
-  - [ADR 0028](adr/0028-loading-and-timers.md): Data loading and timers in islands (proposed)
+  - [ADR 0028](adr/0028-loading-and-timers.md): Data loading and timers in islands
 - [domain/](domain/): the rules of each part of the framework.
 - [operations/](operations/): how to build and run an app.
