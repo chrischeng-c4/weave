@@ -88,6 +88,7 @@ The semantics below are in a sketch that compiles against `weave-reactive` as it
    - `clear()` ends the scope in the slot.
    - The end of the owner ends the scope in the slot. After that `enter` does not run `f` and gives `None`.
    - `f` or a cleanup can enter or clear the same slot. The slot never holds two scopes, and no borrow is held while code of the app runs. When `f` enters the slot itself, the outer scope stays.
+   - `ScopeSlot` is `Copy`, so several handlers can hold it. (In the sketch it is only `Clone`: a `Copy` one needs the private part of `weave-reactive`.)
 7. **The key of a load is the scope of "the selected item".** Another key ends the request of the old one. So the most common case needs no slot.
 
 | Option for a smaller scope | Why not, or why |
@@ -130,7 +131,7 @@ All eight cases happen, so a type that has exactly these eight is the right one.
 
 ### Load
 
-13. **`load(key, fetch)`.** `key` is a closure that gives `Option<K>` and is tracked like an effect. `fetch(key, cancel)` gives a future. `K` is `Clone + PartialEq`. The same key again is no trigger.
+13. **`load(key, fetch)`.** `key` is a closure that gives `Option<K>` and is tracked like an effect. `fetch(key, cancel)` gives a future. `K` is `Clone + PartialEq`. The same key again is no trigger. The function must be safe to call many times: a trigger, an edit and a retry call it again. An API that reads with a POST can be a load. Anything that changes data is a `write`.
 14. **`Load` is a `Copy` handle,** as a signal is. After the end of its scope, `reload` and `edit` do nothing. A read of its signals panics then, as for each signal.
 15. **A request never starts at once.** It starts in a later step of the driver, so an island hydrates with the state that the server wrote, and settings after `load(…)` count for the first request. `running` is `true` from the start when there is a key.
 16. **One load has at most one request at a time.** This gives the order of the answers:
@@ -138,6 +139,8 @@ All eight cases happen, so a type that has exactly these eight is the right one.
     - Triggers while a request runs give one more request after it. That one starts after the last trigger, so it sees what caused it.
     - The answer of the running request is used.
     - Another key, or the end of the scope, cancels the request. Its answer is never used.
+    - So after a trigger, the screen can first show an answer that is older than the trigger, and then the new one, with `running` still `true`. That answer is newer than the value it replaces, so nothing goes back in time. When the app has changed the value itself, that is an `edit`, and decision 18 keeps the older answer out.
+    - Code of the app can run at the end of a call: a function of `on_cancel`, or the drop of the future. It can call `reload` and `edit`, change the key, or end the scope. The load still has one request, and an error of the old key is not written to the new one.
 
 | Option for the order | Why not, or why |
 |---|---|
@@ -146,19 +149,19 @@ All eight cases happen, so a type that has exactly these eight is the right one.
 | **One at a time, and one more after it** | No answer can be late, and data arrives under constant triggers. A new trigger waits for the running request, at most for its time limit. |
 
 17. **`gather(window)`** makes a `reload` wait for `window` after the first trigger. More triggers in that time join it. The window does not start again with each trigger, so a steady flow does not hold it back. The first load and another key do not wait. The default is no window: triggers in one step join anyway.
-18. **`edit(f)`** changes the value in place, for example with the answer of a write. A request that is on its way does not know the change, so it is cancelled and starts again. Without a running request, `edit` starts none.
+18. **`edit(f)`** changes the value in place, for example with the answer of a write. A request that is on its way does not know the change, so it is cancelled and starts again. Without a running request, `edit` starts none. Without a value it does nothing, and the first load goes on. Edits that come faster than the answers hold the answers back: the value is then the last edit, and `running` stays `true`. For a stream of events, call `reload` with `gather` in place of `edit`.
 19. **No retry by default.** `retry(f)` takes `Fn(&Failure<E>, u32) -> Option<Duration>`: the error, the number of the failed tries, and the time to wait, or `None` to stop. So the app can use `Retry-After`. While the load waits, `running` stays `true`, and `error` changes only when it gives up. `reload` during the wait starts now and counts again from zero. Another key ends the wait. (Not in the sketch.)
 20. **Nothing else triggers.** There is no reload when the page gets the focus or the network comes back, no cache, no store for the page and no error screen. An app that wants one of them calls `reload` in its own listener, or writes a `shared_signal` in an effect.
 
 ### Write
 
 21. **`write(send)`** gives a `Copy` handle with `run(input) -> bool`, `on_done`, `cancel`, `time_limit`, and the three signals of decision 8.
-22. **A write is never sent again by Weave.** `send` is called in one place only: in `run`, one time for each `run` that gives `true`. `Write` has no `retry`, no `reload`, no `gather` and no key, so there is no setting that could do it. A test and a `compile_fail` example keep it so. (`cancel` and the example are not in the sketch.)
+22. **A write is never sent again by Weave.** `send` is called in one place only: in `run`, one time for each `run` that gives `true`. `Write` has no `retry`, no `reload`, no `gather` and no key, so there is no setting that could do it. A test and a `compile_fail` example keep it so. (`cancel`, `time_limit` and the example are not in the sketch.)
     - A time limit does not say that the server did nothing. The state is `TimedOut`, and the app should load again to see.
     - The browser itself can repeat a request on a broken connection, which Weave does not see. A server that must not do a thing twice needs a key for the request from the app.
 23. **`run` gives `false` while the last one runs.** This is the double click. For more than one at a time, make one `write` for each item, in the scope of the item, or one in each slot.
-24. **`run` starts at once and clears the last `value` and `error`.** It is a call from an event, so it needs no later step.
-25. **`on_done(f)`** runs one time for each result, also for a time limit, inside the batch of the state. It can reload a list and can close its own dialog.
+24. **`run` starts at once and clears the last `value` and `error`.** It is a call from an event, so it needs no later step. `T` needs no `PartialEq`.
+25. **`on_done(f)`** runs one time for each result, also for a time limit, inside the batch of the state. It can reload a list, close its own dialog, and call `run` again: the state is then that of the newer run. `value` and `error` get the result after `on_done`, in the same batch.
 26. **The end of the scope does not cancel a write.** The request goes on to its answer or its time limit, and nobody is told. `cancel()` stops it.
     - Reason: to cancel does not undo what the server did. It can stop a request that the user believes is sent: a click on "Approve", then a change of the screen.
     - So the function of a write takes what it needs from its input. It must not read a signal of its scope after an `await`: that scope can be gone.
@@ -178,7 +181,7 @@ All eight cases happen, so a type that has exactly these eight is the right one.
     - `abort_signal()` gives a `web_sys::AbortSignal` for `fetch`. Only on `wasm32`. (Not in the sketch.)
     - `flag()` gives a `CancelFlag`, which is `Send + Sync`, for a thread of a desktop app. (Not in the sketch.)
 28. **The order at a cancel:** the flag, then the functions of `on_cancel` in the order in which they were added, then the drop of the future. No borrow of Weave is held.
-29. **After an answer the signal does nothing.** The functions of `on_cancel` are dropped.
+29. **After an answer the signal does nothing.** The functions of `on_cancel` are dropped, and a later `on_cancel` keeps nothing.
 30. A future that ends its own scope while it runs is dropped at its next `await`. Until then, a read of a signal of that scope panics, as in decision 10 of [ADR 0019](0019-server-sent-events.md).
 
 | Option for the signal | Why not, or why |
@@ -214,8 +217,10 @@ async fn tasks(cancel: Cancel) -> Result<Vec<Task>, ApiError> {
 36. **An interval that is late runs one time,** not one time for each tick that it missed. The next tick is a multiple of `every` from its start. An interval of zero is one millisecond.
 37. **`Debounce<V>::call(value)`** runs `f` with the last value when no call came for `after`. `flush()` runs it now when a value waits. `cancel()` drops the value. The end of the scope drops it too: an app that must not lose it calls `flush` before.
 38. **Each callback runs in a `batch`,** outside any scope and with no reader. A signal or a timer that it makes has no owner, as in an event handler. Use a slot there.
-39. Made outside a scope, a timeout runs one time, and an interval runs until `cancel`.
+39. Made outside a scope, a timeout runs one time, and an interval runs until `cancel`. After a timeout ran, its function is freed, and `restart` does nothing. In a scope it stays until the scope ends, because `restart` needs it. A load or a write outside a scope stays as long as the page, as a signal does. Make it in the island.
 40. A hidden page slows its timers, and the browser decides how much. Weave does not pause them. A timer can be late, never early.
+    - The time is `performance.now`, and browsers differ in whether it counts the sleep of the computer. After a sleep, or when a page comes back from the back/forward cache, a timer can be due at once.
+    - A time limit can then end a request that would still get its answer. The state is `TimedOut`, and the old value stays. An answer that is already there counts first. Weave does not load again by itself: an app that wants that calls `reload` on `pageshow`.
 
 ### The clock
 
@@ -243,26 +248,31 @@ pub trait Host {
 | Browser | `performance.now`, one `setTimeout` for the next due time, a microtask for `waker` | real |
 | Server | none | nothing runs |
 | Native test | `testing::TestClock` | moves only when the test says so |
-| Browser test | the browser host. The test replaces `performance.now` and `setTimeout` in the page, in the way of decision 22 of [ADR 0026](0026-new-version-signal.md) | the page clock of the test |
+| Browser test | the browser host. A new page clock in `weave-browser-test` replaces `performance.now`, `Date.now` and `setTimeout` with any delay | the page clock of the test |
 | Desktop app | `Instant`, one thread that sleeps until the next due time and calls the wake function of the app | real |
 | Desktop test | `TestClock`, and `Harness::advance`, which wakes and draws the app at each due time | moves only when the test says so |
 
+The page clock of today, in `examples/events/tests/common/clock.rs`, is not enough: it does not replace `performance.now`, and it leaves timers below one second real. The new one takes its place, also for the tests of [ADR 0026](0026-new-version-signal.md).
+
 42. **The host of a thread is a value that is set for a time,** as the owner of a scope is. In the browser it is there from the start. `WeaveApp` sets its own while its code runs, so two apps in one test thread do not mix. A timer keeps the driver that it was made with.
-43. **On a real host, one run takes the timers that were due when it started.** A timer of zero that sets itself again waits for the next run, so it does not block the page. A time that is longer than `setTimeout` can take, about 24 days, is split.
-44. **On the desktop, `WeaveApp::wake` runs the driver** in the same batch as the receivers, before `after_change`. A timer or an answer then builds the view as a message of a thread does. This needs no change in Surface. A load of the view function would start again at each build: make it in `setup`.
+43. **The order is the same on each host: poll the futures that are ready, run one timer that is due, and start again.** On a real host, one run takes only the futures and the timers that were ready or due when it started. What they start or wake again waits for the next run, and the browser gets its turn between two runs. So neither a timer of zero that sets itself again nor a future that wakes itself blocks the page. A time that is longer than `setTimeout` can take, about 24 days, is split.
+44. **On the desktop, `WeaveApp::wake` runs the driver** in the same batch as the receivers, before `after_change`. A timer or an answer then builds the view as a message of a thread does. This needs no change in Surface. The wake is the one that a `Sender` uses, so with `wake_on_redraw` it waits for the next frame, and in a hidden window the host runs it at most about 60 times a second. A load of the view function would start again at each build: make it in `setup`.
 45. **A future of the desktop** can wait for anything that takes a `Waker`, for example a channel from a thread, or a task of a `tokio` runtime that the app starts. Weave brings no HTTP client for the desktop.
 
 ### Tests of an app
 
-46. **`TestClock::install()`** sets the clock of the thread until it is dropped. `advance(time)` goes from one due time to the next. At each, it first polls the futures that are ready, then runs one timer, and so on, in the order they are due. A timer that a timer sets runs too, when it is due in that time. `settle()` is `advance` of zero.
+46. **`TestClock::install()`** sets the clock of the thread until it is dropped. `advance(time)` goes from one due time to the next. At each, it first polls the futures that are ready, then runs one timer, and so on, in the order they are due. A timer that a timer sets runs too, when it is due in that time. `run_due()` is `advance` of zero. `testing::kept()` gives the number of timers, futures and handles, to check that nothing is left.
+    - A `WeaveApp` that is made while a `TestClock` is installed uses that clock in place of its own. `Harness::advance` moves it.
 47. **A test decides the order of the answers.** `Calls::new().function()` is a function for a load or a write. `next()` gives the oldest call that the test has not taken: its input, its `Cancel`, and `answer(result)`. The test can hold several calls and answer them in any order. Nothing depends on the speed of the machine.
-48. A callback that sets a timer of zero without an end would hold `advance`. After 100,000 callbacks at one time it panics with a message. (Not in the sketch.)
+48. A callback that sets a timer of zero without an end would hold `advance`. So would a future that always wakes itself. After 100,000 steps at one time it panics with a message. (Not in the sketch.)
 49. Without a `TestClock`, a native test sees what the server does: nothing runs.
+    - A panic in a callback or a future goes to the caller of `advance`, as from an effect, and the clock stays usable. A load whose future panicked gets `TimedOut` at its limit. In the browser, a panic in WebAssembly ends the app, as today.
 
 ### During server rendering
 
 50. **Nothing runs.** The server has no host. `fetch` and `send` are never called, no future is made, no timer is kept, and `run` gives `false`. The function `key` runs one time, as the other effects of an island do in a render.
 51. **The state is that of the browser before the first request:** `value` and `error` are empty, and `running` is `true` when there is a key. So the server writes the loading view, and the hydration finds the same nodes.
+    - This holds when `key` gives the same on both sides at the first build. So it must depend only on the props and on signals whose first value is fixed. A login from `localStorage` is not known to the server: write it to its signal in `on:mount` ([ADR 0007](0007-island-mount-hook.md)), and the key changes after the hydration. Otherwise the nodes differ, and the island is built again.
 52. A page that needs its data in the HTML loads it in the page function, or with `<Suspense>` ([ADR 0018](0018-streaming-suspense.md)). This does not change.
 
 ### Requests over HTTP
@@ -294,9 +304,10 @@ let task: Task = Request::post("/api/v1/tasks/7/decide")
 ### `event_source` and `new_version`
 
 55. **`event_source` does not change.** It has no timer. Its `setTimeout` calls only free closures or write a state in a later task.
-56. **`new_version` can use the driver later,** in an issue of its own. It has two timers by hand, for the next question and for the 10 seconds limit. Its rules are a pure function with tests already, so the gain is less browser code and a native test of the whole watcher. Three points need care:
+56. **`new_version` can use the driver later,** in an issue of its own. It has two timers by hand, for the next question and for the 10 seconds limit. Its rules are a pure function with tests already, so the gain is less browser code and a native test of the whole watcher. Four points need care:
     - the watcher belongs to the page and not to the island that starts it, so its timer needs a scope that is never disposed;
     - its browser tests replace `Date.now` and count the timers of the page;
+    - it asks only while the page is visible, and it uses the time of day, so that the sleep of the computer counts. The driver does neither, so the watcher keeps its own `Date.now` and its listeners;
     - an app that uses only `new_version` then gets the driver in its `.wasm` file. Measure it.
 57. The two work together with a load without new code: a handler of `event_source` calls `reload`, and `gather` joins many events into one request.
 
@@ -333,7 +344,7 @@ let task: Task = Request::post("/api/v1/tasks/7/decide")
 
 ## The implementation issues
 
-In this order. 1 and 2 can run at the same time, as can 6 and 7. Each issue also updates `docs/architecture.md`, and removes the word "planned" there for its part.
+In this order. 1 and 2 need nothing and can run at the same time. 3 and 4 need 2, and 4 also needs 3 for its browser test. 5 needs 1 and 4. 6 and 7 need 5 and can run at the same time. 8 needs all before it, apart from 7. 9 needs 6. Each issue also updates `docs/architecture.md`, and removes the word "planned" there for its part.
 
 ### 1. `scope_slot` in `weave-reactive`
 
@@ -346,18 +357,20 @@ In this order. 1 and 2 can run at the same time, as can 6 and 7. Each issue also
 ### 2. The crate `weave-async`: driver, test clock and timers
 
 - [ ] Timers run by due time, then by age. A timer that a timer sets runs in the same `advance` when it is due.
-- [ ] `pause`, `resume`, `restart` and `cancel` as in decision 35, also after the timer ran and after the end of the scope.
+- [ ] `pause`, `resume`, `restart` and `cancel` work as in decision 35, also after the timer ran and after the end of the scope.
 - [ ] An interval that is late by five ticks runs one time, and its next tick is on the old grid.
 - [ ] `debounce` runs with the last value. `flush` and `cancel` work. The end of the scope drops the value.
 - [ ] The end of a scope stops its timers. A callback can end its own scope.
-- [ ] Without a host nothing runs and nothing is kept: a test renders an island 1,000 times and counts the entries.
-- [ ] An endless timer of zero panics with a message in `advance`.
-- [ ] The sketch in `crates/weave-reactive/tests/loading_design` is replaced: each of its tests exists in this issue, in 1, 4 or 5.
+- [ ] A timeout outside a scope frees its function after it ran.
+- [ ] Without a host nothing runs and nothing is kept: a test renders an island 1,000 times, and `testing::kept()` is zero.
+- [ ] An endless timer of zero and a future that always wakes itself panic with a message in `advance`. After a panic in a callback, the clock still works.
+- [ ] A test host with a time of its own shows the rule of decision 43: what a run wakes or sets waits for the next run.
 
 ### 3. The browser host, and the re-export in `weave`
 
-- [ ] In headless Chromium, with the page clock of the test: a timeout, an interval and a pause work in an island.
-- [ ] An unmount and a form swap stop the timers of the island: the test counts the timers of the page.
+- [ ] First, `weave-browser-test` gets the page clock of decision 41. The browser tests of ADR 0026 use it and pass.
+- [ ] In headless Chromium, with that clock: a timeout, an interval and a pause work in an island.
+- [ ] An unmount and a form swap stop the timers of the island: the page has no `setTimeout` left. The driver sets one for the next due time and none when no timer is left.
 - [ ] A timer of zero that sets itself again does not block the page: a click still works.
 - [ ] A time of 30 days does not run at once.
 - [ ] `examples/hello`, which uses none of it, has the same imports and exports in its release `.wasm` file as before. The issue notes the size.
@@ -367,12 +380,13 @@ In this order. 1 and 2 can run at the same time, as can 6 and 7. Each issue also
 - [ ] A test for each row of the table in decision 8.
 - [ ] Another key cancels, forgets the value and drops the old answer. The same key does nothing. `None` clears the state.
 - [ ] Five triggers during a request give one more request, and the answer of the first is used. With a trigger in each step, answers still arrive.
+- [ ] An `on_cancel` function that reloads, changes the key or ends the scope, and a function that ends its own scope: never two requests, no panic.
 - [ ] `gather` waits from the first trigger.
 - [ ] The time limit cancels, then `reload` works. An answer in the same step as the limit counts.
-- [ ] `edit` during a request cancels it and starts again. Without a request it starts none.
+- [ ] `edit` during a request cancels it and starts again. Without a request it starts none, and without a value it does nothing. With an edit before each answer, no answer replaces an edit.
 - [ ] `retry` waits as the function says, stops with `None`, and never runs without `retry`. `reload` during the wait starts now.
 - [ ] The end of the scope runs `on_cancel`, drops the future and writes nothing.
-- [ ] `render` of an island with a load calls no function, and its HTML is the one of the loading state. In Chromium, the hydration keeps the nodes, and `abort_signal()` is aborted at a cancel.
+- [ ] `render` of an island with a load calls no function, and its HTML is the one of the loading state. In Chromium, the hydration keeps the nodes, also when `on:mount` sets the key, and `abort_signal()` is aborted at a cancel.
 - [ ] A reader of two signals of the state never sees a mix.
 
 ### 5. `write`
@@ -381,7 +395,9 @@ In this order. 1 and 2 can run at the same time, as can 6 and 7. Each issue also
 - [ ] `run` during a run gives `false`.
 - [ ] `on_done` runs once for each result, can close its own slot, and does not run after the end of its scope or after `cancel`.
 - [ ] The end of the scope does not cancel the call, and `cancel()` does.
+- [ ] `run` from its own function gives `false`. `run` from `on_done` works, and the state is that of the new run.
 - [ ] A `compile_fail` example shows that `Write` has no `retry`.
+- [ ] The sketch in `crates/weave-reactive/tests/loading_design` is gone. Each of its tests exists in 1, 2, 4 or here.
 
 ### 6. `http::Request`, and the abort of a `#[server]` call
 
@@ -393,10 +409,10 @@ In this order. 1 and 2 can run at the same time, as can 6 and 7. Each issue also
 ### 7. The desktop host and `Harness::advance`
 
 - [ ] A timeout and an answer from a thread change the view with no input, in `Harness`, without real time.
-- [ ] The real host wakes an app at a due time, and not again when no timer is left.
+- [ ] The real host, with real timers of some milliseconds: it wakes the app, never before the due time, and not again when no timer is left. The test has no upper limit for the time, only one against a hang.
 - [ ] A timer that is removed, or an earlier one that is added, changes the next wake.
 - [ ] `after_change` and `title_from` run after a timer. The end of the app drops the timers and the running writes, and ends the thread.
-- [ ] Two harnesses in one thread do not share a clock.
+- [ ] Two harnesses in one thread, each made with its own `TestClock`: `advance` of one does not run the timers of the other.
 
 ### 8. An example and the guide
 
