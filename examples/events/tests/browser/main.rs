@@ -11,6 +11,7 @@ mod pkg;
 mod slot;
 mod styles;
 mod tasks;
+mod timers;
 mod version;
 
 use std::path::PathBuf;

@@ -7,6 +7,10 @@ license.workspace = true
 authors.workspace = true
 repository.workspace = true
 
+[features]
+# Only for the browser tests of this repository: `hooks::spawn`. Not a public API.
+browser-test-hooks = []
+
 [dependencies]
 weave-reactive = { workspace = true }
 

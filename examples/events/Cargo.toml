@@ -1,6 +1,6 @@
 [package]
 name = "events"
-description = "Only for tests: islands that use `event_source`, `scope_slot` or component styles, and their browser tests."
+description = "Only for tests: islands that use `event_source`, `scope_slot`, timers or component styles, and their browser tests."
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -25,6 +25,8 @@ weave = { workspace = true }
 # The lab fires the event of a form swap itself. Browser only.
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 wasm-bindgen = { workspace = true }
+# `spawn` of the driver, which no app has yet (issue 146).
+weave-async = { workspace = true, features = ["browser-test-hooks"] }
 web-sys = { workspace = true, features = [
   "Document",
   "Element",
