@@ -111,10 +111,12 @@ def read_report(report):
         if url.startswith("data:"):
             continue
         # A file that is missing would make the page smaller and pass. The
-        # answer is often an HTML page, so every type counts. The browser asks
+        # answer is often an HTML page, so every type counts. A request that
+        # the network lost has the status -1. The browser asks
         # for `/favicon.ico` by itself; best practices counts that one.
-        if item.get("statusCode", 200) >= 400 and not url.endswith("/favicon.ico"):
-            raise CheckError(f"{item['statusCode']} for {url}")
+        status = item.get("statusCode", -1)
+        if not 200 <= status < 400 and not url.endswith("/favicon.ico"):
+            raise CheckError(f"status {status} for {url}")
         kind = size_kind(item.get("mimeType", ""), item.get("resourceType", ""))
         if kind:
             sizes[kind] += item["resourceSize"]
