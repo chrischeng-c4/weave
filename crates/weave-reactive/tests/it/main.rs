@@ -3,6 +3,7 @@
 mod borrow;
 mod detached;
 mod lifecycle;
+mod scope_slot;
 
 use std::cell::Cell;
 use std::panic::{AssertUnwindSafe, catch_unwind};
