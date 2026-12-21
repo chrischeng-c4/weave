@@ -10,7 +10,7 @@ Weave renders pages on the server. Only islands run in the browser.
 | `weave` | The crate an app depends on. It re-exports the other crates and holds the server: `App` (including `base_path`, `base_path_nested`, `server_fn`, `enhance_forms`), `PageRequest`, `PageResult`, `ServerFnError`, `ServerFnRoute`, `serve`, `event_source` for islands ([ADR 0019](adr/0019-server-sent-events.md)), `Version` and `new_version` for the signal of a new version ([ADR 0026](adr/0026-new-version-signal.md)), the SEO types `Site`, `Metadata`, `Sitemap`, `SitemapIndex` and `Robots`, the function `escape_json_ld`, `Security` and `Csp`, `Cookie`, and `Sessions` and `SigningKey` for signed cookies ([ADR 0020](adr/0020-sessions-and-signed-cookies.md)). |
 | `weave-view` | The `View` tree (including `Show`, `For` and `Suspense`), HTML escaping, `render`, and the values of component styles (`Class`, `StyleSheet`). For `wasm32` it performs true hydration on server-rendered DOM nodes and mounts islands. |
 | `weave-reactive` | Signals, memos, effects, panic-safe nested `batch`, scopes, scope slots, `detached` and cross-island `shared_signal`. It has no dependency and runs on one thread; `ReadSignal` and `WriteSignal` are `!Send + !Sync`. |
-| `weave-async` | The driver of timers and futures of one thread, `timeout`, `interval`, `debounce` and the test clock ([ADR 0028](adr/0028-loading-and-timers.md)). It depends only on `weave-reactive` and has no host of its own for the browser or the desktop yet. See [Timers](#timers). |
+| `weave-async` | The driver of timers and futures of one thread, `timeout`, `interval`, `debounce`, the host of the browser and the test clock ([ADR 0028](adr/0028-loading-and-timers.md)). Of the other crates of Weave it depends only on `weave-reactive`, and `weave` re-exports it. It has no host for the desktop yet. See [Timers](#timers). |
 | `weave-macros` | The macros `view!`, `#[component]`, `#[island]`, `#[server]` and `styles!`. `styles!` reads a CSS file with `cssparser` and gives each class a name with a suffix ([ADR 0023](adr/0023-component-styles.md)). |
 | `weave-build` | The library for an app's `build.rs`. It reads `src/routes`, `src/islands`, `src/server` and `#[server]` items and writes `weave_app.rs`. |
 | `weave-firebase` | Firebase for an app: the script for Google Analytics and App Check, the check of App Check tokens and of Firebase Auth ID tokens ([ADR 0015](adr/0015-firebase-auth.md)) on axum routes, and the token for islands. An app adds it by itself. |
@@ -46,7 +46,7 @@ The server converts the HTML nodes to a Weave view. Browser islands
 hydrate those nodes and update affected parts as individual signals change.
 The browser controls layout, rasterization and compositing. The HTML path
 needs no Taffy, native Surface runtime or wgpu dependency.
-`weave` depends on `weave-view` and `weave-reactive`. The optional Firebase
+`weave` depends on `weave-view`, `weave-reactive` and `weave-async`. The optional Firebase
 and Surface adapters depend on the view layer. Apps opt into each adapter.
 
 In `crates/weave/src/app`, `router.rs` assembles middleware and routes,
@@ -216,14 +216,16 @@ Without `WEAVE_DEV_BUILD`, Weave omits the reload script and the event stream. T
 
 `weave-async` holds one `Driver` for all platforms. It keeps the timers, sorted by due time and then by age, and the futures, which it polls itself. A `Host` gives it three things: the time, a call at a time and a call soon from any thread. One run polls the futures that are ready, runs one timer that is due, and starts again. It stops after 1,000 steps and asks the host for another run.
 
-A timer belongs to the scope that made it, and keeps the driver that was set for the thread then. Without a driver, as on a server, nothing runs and nothing is kept. A callback runs in a `batch`, outside any scope. `weave_async::testing::TestClock` is the host of a native test: time moves only when the test says so.
+A timer belongs to the scope that made it, and keeps the driver that was set for the thread then. Without a driver, as on a server, nothing runs and nothing is kept. A callback runs in a `batch`, outside any scope. `weave_async::testing::TestClock` is the host of a native test: time moves only when the test says so. `weave` re-exports these names, and the module as `weave::testing`.
+
+In the browser the host of the page is there from the start: an island only calls `timeout`. It reads `performance.now`, keeps one `setTimeout` for the next due time and none when no timer is left, and polls a future that is new or woken in a microtask. A time of more than about 24 days, which `setTimeout` cannot take, is split. The driver of the page is made at its first use and never released: the end of a scope removes its timers. An app that uses none of this has none of it in its `.wasm` file.
 
 ## Planned: loading data in islands
 
 [ADR 0028](adr/0028-loading-and-timers.md) gives the design. Its first parts are built: see [Scope slots](#scope-slots) and [Timers](#timers). Nothing below is built yet.
 
-- `weave-async` gets `load`, `write`, `write_each` and the cancel signal. `weave` re-exports it.
-- The browser and the desktop give the driver a host. The server gives none, so the HTML shows the loading state.
+- `weave-async` gets `load`, `write`, `write_each` and the cancel signal.
+- The desktop gives the driver a host. The server gives none, so the HTML shows the loading state.
 - `weave` gets a small request helper for the async functions of an app.
 - `weave-desktop` runs the driver in its `wake`, and its `Harness` can move the time.
 
@@ -269,6 +271,7 @@ The script of a part moves the nodes of `<weave-part>` into the `<weave-suspense
 - read requests, console output and violations of the content security policy
 - hold, fail or answer POST requests (`PostRule`)
 - check that there was no full page load (`mark_window`, `window_is_marked`)
+- move the time of the page: with the script `weave_browser_test::CLOCK` (`Page::run_before_load`), `performance.now`, `Date.now` and each `setTimeout` with a delay wait for the test
 
 A failed check shows the address and the HTML of the page, the fields, the requests, the console and the violations. The browser job discovers every package with tests marked
 `#[ignore = "needs Chromium"]`. It checks the test driver, the todos form,

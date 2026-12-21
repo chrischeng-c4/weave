@@ -14,6 +14,9 @@ use weave_reactive::{batch, detached};
 
 use crate::handle;
 
+#[cfg(target_arch = "wasm32")]
+mod browser;
+
 /// What a platform gives the driver.
 pub trait Host {
     /// The time since any fixed point. It never goes back.
@@ -190,10 +193,15 @@ impl Driver {
         }
     }
 
-    /// The driver of the thread. `None` on a server and in a native test
-    /// without a clock: nothing runs then.
+    /// The driver of the thread. In the browser the one of the page is there
+    /// from the start. `None` on a server and in a native test without a
+    /// clock: nothing runs then.
     pub(crate) fn current() -> Option<Self> {
-        CURRENT.with_borrow(|set| set.last().cloned())
+        let set = CURRENT.with_borrow(|set| set.last().cloned());
+        #[cfg(target_arch = "wasm32")]
+        return set.or_else(browser::driver);
+        #[cfg(not(target_arch = "wasm32"))]
+        set
     }
 
     /// The time, which stands still during a run.
@@ -339,7 +347,7 @@ impl Driver {
 
     /// Polls `future` from the next step on.
     #[cfg_attr(
-        not(test),
+        not(any(test, all(target_arch = "wasm32", feature = "browser-test-hooks"))),
         expect(dead_code, reason = "`load` and `write` make futures (issue 146)")
     )]
     pub(crate) fn spawn(&self, future: impl Future<Output = ()> + 'static) -> u64 {

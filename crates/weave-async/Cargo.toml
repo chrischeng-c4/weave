@@ -1,14 +1,26 @@
 [package]
 name = "weave-async"
-description = "Timers and futures for weave: one driver for each platform, and a test clock."
+description = "Timers and futures for weave: one driver for each platform, the host of the browser, and a test clock."
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 authors.workspace = true
 repository.workspace = true
 
+[features]
+# Only for the browser tests of this repository: `hooks::spawn`. Not a public API.
+# Cargo unifies the features of one build. So a build of several packages for
+# wasm32, for example `-p events -p hello`, turns it on for `hello` too.
+# Issue 146 removes it.
+browser-test-hooks = []
+
 [dependencies]
 weave-reactive = { workspace = true }
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+wasm-bindgen = { workspace = true }
+wasm-bindgen-futures = { workspace = true }
+web-sys = { workspace = true, features = ["Performance", "Window"] }
 
 [dev-dependencies]
 weave-view = { workspace = true }

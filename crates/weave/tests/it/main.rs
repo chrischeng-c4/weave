@@ -15,6 +15,7 @@ mod static_export;
 mod streaming;
 mod strict_style;
 mod styles;
+mod timers;
 mod unchanged;
 mod upload;
 mod version;

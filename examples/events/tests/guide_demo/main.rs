@@ -1,7 +1,5 @@
 //! The demo pages of `examples/guide`, in a headless Chromium.
 
-#[path = "../common/clock.rs"]
-mod clock;
 #[path = "../common/pkg.rs"]
 mod pkg;
 mod session;
@@ -11,7 +9,11 @@ use axum::http::header::CONTENT_TYPE;
 use axum::middleware::{self, Next};
 use axum::response::IntoResponse;
 use weave::Version;
-use weave_browser_test::{Page, TestServer};
+use weave_browser_test::{CLOCK, Page, TestServer};
+
+/// The watcher has one timer: the one of the next question. The time limit of a
+/// question, which is 10 seconds, does not count.
+const WAITS: &str = "window.__clock.delays().filter(d => d !== 10000).length === 1";
 
 #[tokio::test]
 #[ignore = "needs Chromium"]
@@ -55,11 +57,10 @@ async fn the_guide_offers_to_load_a_new_version() {
     ));
     let server = TestServer::start(router).await;
     let page = Page::open().await;
-    page.run_before_load(clock::CLOCK).await;
+    page.run_before_load(CLOCK).await;
     page.goto(&server.url("/search")).await;
     for wait in [300_000, 30_000, 30_000] {
-        page.wait_for("the timer of the watcher", "window.__clock.timers() === 1")
-            .await;
+        page.wait_for("the timer of the watcher", WAITS).await;
         page.expect("no line yet", "!document.querySelector('#new-version p')")
             .await;
         page.eval(&format!("window.__clock.advance({wait})")).await;
