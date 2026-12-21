@@ -5,8 +5,9 @@ use std::cell::{Cell, RefCell};
 use std::marker::PhantomData;
 use std::rc::Rc;
 
+use crate::batch::batch;
 use crate::effect::on_cleanup;
-use crate::runtime::{self, Id};
+use crate::runtime::{self, Child, Id};
 use crate::scope::{Scope, scope};
 
 /// A place for one scope at a time. Make it with [`scope_slot`].
@@ -35,6 +36,10 @@ pub struct ScopeSlot {
 struct State {
     scope: RefCell<Option<Scope>>,
     ended: Cell<bool>,
+    /// The scope that gave way at the end of `enter` runs its cleanups now.
+    replacing: Cell<bool>,
+    /// The scope in the slot, for the runtime.
+    current: Child,
 }
 
 impl State {
@@ -45,6 +50,23 @@ impl State {
             old.dispose();
         }
     }
+
+    /// Ends the scope that the new one replaced. Until its cleanups have run,
+    /// the slot takes no other call: a cleanup that enters again would else do
+    /// so without end. The effects that they wake run after that.
+    fn dispose_replaced(&self, replaced: Scope) {
+        struct Replacing<'a>(&'a Cell<bool>);
+        impl Drop for Replacing<'_> {
+            fn drop(&mut self) {
+                self.0.set(false);
+            }
+        }
+        batch(|| {
+            self.replacing.set(true);
+            let _replacing = Replacing(&self.replacing);
+            replaced.dispose();
+        });
+    }
 }
 
 /// Makes an empty slot, for a scope that is smaller than the running one: a
@@ -52,7 +74,8 @@ impl State {
 ///
 /// The running scope or effect owns the slot, and the scope in it ends when the
 /// owner ends. So call this in the body of the island, not in an event handler.
-/// A slot that is made outside a scope never ends.
+/// The effects in the slot stop when the effects of the owner do, before the
+/// cleanups of the owner run. A slot that is made outside a scope never ends.
 ///
 /// ```
 /// use weave_reactive::{on_cleanup, scope, scope_slot};
@@ -68,7 +91,10 @@ impl State {
 pub fn scope_slot() -> ScopeSlot {
     let state = Rc::new(State::default());
     let value: Rc<RefCell<dyn Any>> = Rc::new(RefCell::new(Rc::clone(&state)));
-    let id = runtime::with(|runtime| runtime.insert_signal(value));
+    let id = runtime::with(|runtime| {
+        runtime.insert_child(Rc::clone(&state.current));
+        runtime.insert_signal(value)
+    });
     on_cleanup(move || {
         state.ended.set(true);
         state.clear();
@@ -98,11 +124,15 @@ impl ScopeSlot {
     /// not run and this gives `None`.
     ///
     /// `f` and the cleanups can call `enter` and [`clear`](Self::clear) on the
-    /// same slot. The scope of this call takes the slot when `f` returns, also
-    /// when `f` entered or cleared it. A scope that was in the slot then ends,
-    /// and what its cleanups do with the slot counts as later.
+    /// same slot, and the slot never keeps two scopes. The scope of this call
+    /// takes the slot when `f` returns, also when `f` entered or cleared it. A
+    /// scope that was in the slot then ends. Its cleanups cannot take the slot
+    /// back: there `enter` gives `None` and `clear` does nothing.
     pub fn enter<R>(&self, f: impl FnOnce() -> R) -> Option<R> {
         let state = self.state()?;
+        if state.replacing.get() {
+            return None;
+        }
         state.clear();
         if state.ended.get() {
             return None;
@@ -111,11 +141,10 @@ impl ScopeSlot {
         if state.ended.get() {
             new.dispose();
         } else {
-            // The new scope takes the slot first: the cleanups of the one that
-            // gives way can enter or clear the slot, and nothing is lost.
-            let other = state.scope.replace(Some(new));
-            if let Some(other) = other {
-                other.dispose();
+            state.current.set(Some(new.id()));
+            let replaced = state.scope.replace(Some(new));
+            if let Some(replaced) = replaced {
+                state.dispose_replaced(replaced);
             }
         }
         Some(result)
@@ -123,7 +152,9 @@ impl ScopeSlot {
 
     /// Ends the scope in the slot, if there is one. Its cleanups run now.
     pub fn clear(&self) {
-        if let Some(state) = self.state() {
+        if let Some(state) = self.state()
+            && !state.replacing.get()
+        {
             state.clear();
         }
     }

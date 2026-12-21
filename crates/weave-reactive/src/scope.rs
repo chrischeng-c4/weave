@@ -36,6 +36,10 @@ pub fn scope<R>(f: impl FnOnce() -> R) -> (R, Scope) {
 }
 
 impl Scope {
+    pub(crate) fn id(&self) -> Id {
+        self.id
+    }
+
     /// Stops the effects of the scope, runs its cleanups, then removes its
     /// signals and effects.
     ///
