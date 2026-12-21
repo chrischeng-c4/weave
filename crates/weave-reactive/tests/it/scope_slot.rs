@@ -124,10 +124,10 @@ fn the_effect_that_made_the_slot_ends_it_before_it_runs_again() {
     let held: Rc<Cell<Option<ScopeSlot>>> = Rc::default();
     let ((), owner) = scope(|| {
         let (value, set_value) = signal(0);
-        let held = Rc::clone(&held);
+        let inside = Rc::clone(&held);
         effect(move || {
             if value.get() == 0 {
-                held.set(Some(scope_slot()));
+                inside.set(Some(scope_slot()));
             }
         });
         let slot = held.get().expect("the slot");
@@ -214,6 +214,19 @@ fn a_cleanup_of_the_inner_scope_that_enters_again_leaves_no_scope_behind() {
     assert_eq!(taken(&log), ["outer ends"]);
     owner.dispose();
     assert_eq!(taken(&log), ["last ends"]);
+}
+
+#[test]
+fn a_cleanup_of_the_inner_scope_that_clears_the_slot_ends_the_outer_one() {
+    let log = Log::default();
+    let (slot, owner) = owned_slot();
+    slot.enter(|| {
+        on_cleanup(push(&log, "outer ends"));
+        slot.enter(|| on_cleanup(move || slot.clear()));
+    });
+    assert_eq!(taken(&log), ["outer ends"]);
+    owner.dispose();
+    assert!(taken(&log).is_empty());
 }
 
 #[test]
