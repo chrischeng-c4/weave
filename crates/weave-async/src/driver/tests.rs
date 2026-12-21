@@ -292,3 +292,90 @@ fn a_handle_can_be_cloned() {
     let handle = crate::handle::Handle::<u32>::new();
     assert!(cloned(&handle).get().is_none());
 }
+
+#[test]
+fn a_timer_that_is_set_or_removed_keeps_the_request_for_a_ready_future() {
+    let host = Manual::default();
+    let driver = Driver::new(host.clone());
+    let count = Rc::new(Cell::new(0));
+    driver.spawn(spinning(&count));
+    driver.run();
+    let at_once = Some(Some(Duration::ZERO));
+    assert_eq!(host.wakes.borrow().last().copied(), at_once);
+    let timer = driver.enter(|| timeout(secs(5), |_| {}));
+    assert_eq!(host.wakes.borrow().last().copied(), at_once);
+    timer.cancel();
+    assert_eq!(host.wakes.borrow().last().copied(), at_once);
+}
+
+#[test]
+fn a_host_polls_the_futures_that_are_ready_before_each_timer_too() {
+    let host = Manual::default();
+    let driver = Driver::new(host);
+    let (seen, note) = log();
+    let answer = Answer::default();
+    let (first, second, give) = (note.clone(), note.clone(), answer.clone());
+    driver.enter(|| {
+        timeout(secs(0), move |_| {
+            first(1);
+            give.give(2);
+        });
+        timeout(secs(0), move |_| second(3));
+    });
+    driver.spawn(noting(&answer, note));
+    driver.run();
+    assert_eq!(*seen.borrow(), [1, 2, 3]);
+}
+
+/// What a future holds, and drops when it is done with it. Its drop writes two
+/// signals and sets a timer.
+struct OnDrop(Option<Box<dyn FnOnce()>>);
+
+impl Drop for OnDrop {
+    fn drop(&mut self) {
+        if let Some(run) = self.0.take() {
+            run();
+        }
+    }
+}
+
+#[test]
+fn a_future_that_goes_away_is_dropped_as_a_callback_runs() {
+    for end in ["ready", "cancel", "panic"] {
+        let clock = TestClock::install();
+        let (seen, note) = log();
+        let (ran, run) = log();
+        let ((), owner) = scope(|| {
+            let (first, set_first) = signal(0);
+            let (second, set_second) = signal(0);
+            effect(move || note(first.get() + second.get()));
+            let guard = OnDrop(Some(Box::new(move || {
+                set_first.set(1);
+                set_second.set(2);
+                timeout(secs(1), move |_| run(1));
+            })));
+            let own = Rc::new(Cell::new(0));
+            let (id, driver) = (Rc::clone(&own), current());
+            own.set(current().spawn(poll_fn(move |_| {
+                let _held = &guard;
+                match end {
+                    "ready" => Poll::Ready(()),
+                    "cancel" => {
+                        driver.cancel(id.get());
+                        Poll::Pending
+                    }
+                    _ => panic!("simulated"),
+                }
+            })));
+        });
+        let ((), inner) = scope(|| {
+            let polled = catch_unwind(AssertUnwindSafe(|| clock.run_due()));
+            assert_eq!(polled.is_err(), end == "panic");
+        });
+        inner.dispose();
+        assert_eq!(*seen.borrow(), [0, 3], "batched: {end}");
+        clock.advance(secs(1));
+        assert_eq!(*ran.borrow(), [1], "no scope owns the timer: {end}");
+        owner.dispose();
+    }
+}

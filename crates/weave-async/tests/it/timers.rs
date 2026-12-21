@@ -513,3 +513,52 @@ fn a_timer_can_be_cloned() {
     clock.advance(secs(5));
     assert!(seen.borrow().is_empty());
 }
+
+#[test]
+fn clocks_that_end_in_the_order_they_came_leave_no_driver_behind() {
+    let first = TestClock::install();
+    let second = TestClock::install();
+    drop(first);
+    let (seen, note) = log();
+    timeout(secs(1), move |_| note(1));
+    second.advance(secs(1));
+    assert_eq!(*seen.borrow(), [1], "the newer clock is still the one");
+    drop(second);
+    timeout(secs(1), |_| {});
+    assert_eq!(kept(), 0, "no driver is left");
+}
+
+#[test]
+fn a_timer_that_is_set_while_the_clock_ends_is_not_kept() {
+    struct SetsATimer(Rc<()>);
+    impl Drop for SetsATimer {
+        fn drop(&mut self) {
+            let held = Rc::clone(&self.0);
+            timeout(secs(1), move |_| drop(held.clone()));
+        }
+    }
+    let held = Rc::new(());
+    {
+        let _clock = TestClock::install();
+        let guard = SetsATimer(Rc::clone(&held));
+        timeout(secs(1), move |_| {
+            let _ = &guard;
+        });
+    }
+    assert_eq!(Rc::strong_count(&held), 1);
+    assert_eq!(kept(), 0);
+}
+
+#[test]
+fn a_timeout_outside_a_scope_that_panics_is_freed_too() {
+    let clock = TestClock::install();
+    let held = Rc::new(());
+    let inside = Rc::clone(&held);
+    timeout(secs(1), move |_| {
+        let _ = &inside;
+        panic!("simulated");
+    });
+    assert!(catch_unwind(AssertUnwindSafe(|| clock.advance(secs(1)))).is_err());
+    assert_eq!(Rc::strong_count(&held), 1);
+    assert_eq!(kept(), 0);
+}
