@@ -29,6 +29,10 @@ struct Core<V> {
 /// Runs `f` with the last value when no call came for `after`. The end of the
 /// running scope drops a value that waits: call [`Debounce::flush`] before,
 /// when the app must not lose it.
+///
+/// Make it in the body of an island, or in a scope of its own, not in an event
+/// handler: outside a scope it stays as long as the page, also after
+/// [`Debounce::cancel`].
 pub fn debounce<V: 'static>(after: Duration, f: impl FnMut(V) + 'static) -> Debounce<V> {
     let handle = Handle::new();
     // Without a driver nothing is kept: `f` is dropped here.

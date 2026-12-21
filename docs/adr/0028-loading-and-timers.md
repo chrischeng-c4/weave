@@ -239,7 +239,7 @@ async fn tasks(cancel: Cancel) -> Result<Vec<Task>, ApiError> {
 36. **An interval that is late runs one time,** not one time for each tick that it missed. The next tick is a multiple of `every` from its start. An interval of zero is one millisecond.
 37. **`Debounce<V>::call(value)`** runs `f` with the last value when no call came for `after`. `flush()` runs it now when a value waits. From inside `f` it does nothing, and a new value waits its time. `cancel()` drops the value. The end of the scope drops it too: an app that must not lose it calls `flush` before.
 38. **Each callback runs in a `batch`,** outside any scope and with no reader. A signal or a timer that it makes has no owner, as in an event handler. Use a slot there. A future is polled in the same way. `weave_reactive::detached` gives this: a test can call `advance` inside a scope, and that scope must not own what a callback makes.
-39. Made outside a scope, a timeout runs one time, and an interval runs until `cancel`. After a timeout ran, its function is freed, and `restart` does nothing. In a scope it stays until the scope ends, because `restart` needs it. A load, a write or a debounce outside a scope stays as long as the page, as a signal does. Make it in the island. A timeout that is paused outside a scope and never goes on stays too.
+39. Made outside a scope, a timeout runs one time, and an interval runs until `cancel`. After a timeout ran, its function is freed, and `restart` does nothing. In a scope it stays until the scope ends, because `restart` needs it. A load, a write or a debounce outside a scope stays as long as the page, as a signal does. Make it in the island, or in a slot, not in an event handler: a handler that makes one for each click keeps each one. `cancel` of a debounce drops only the value, so that the handle works on, inside a scope and outside. A timeout that is paused outside a scope and never goes on stays too.
 40. A hidden page slows its timers, and the browser decides how much. Weave does not pause them. A timer can be late, never early.
     - The time is `performance.now`, and browsers differ in whether it counts the sleep of the computer. After a sleep, or when a page comes back from the back/forward cache, a timer can be due at once.
     - A time limit can then end a request that would still get its answer. The state is `TimedOut`, and the old value stays. An answer that is already there counts first. Weave does not load again by itself: an app that wants that calls `reload` on `pageshow`.
@@ -258,6 +258,8 @@ pub trait Host {
     fn waker(&self) -> Arc<dyn Fn() + Send + Sync>;
 }
 ```
+
+A driver that keeps a timer is not freed when the last `Driver` of it is dropped: the timer holds the driver. Today only `TestClock` empties its driver, and no public function does it. The issues of the browser host and of the desktop host decide how a host releases its driver.
 
 A host makes a `Driver::new(host)`. `driver.enter(f)` makes it the driver of the thread while `f` runs: a timer that `f` makes keeps it. `driver.run()` is one run of decision 43.
 
