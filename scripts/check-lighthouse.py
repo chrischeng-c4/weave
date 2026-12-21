@@ -388,7 +388,9 @@ def main():
                     for number in range(1, args.runs + 1):
                         print(f"{name} {path} (run {number})", flush=True)
                         try:
-                            output = reports / f"{name}-{slug}-{number}.json"
+                            # Two paths can have one slug, so the position is in the name.
+                            position = list(pages).index(path)
+                            output = reports / f"{name}-{position}-{slug}-{number}.json"
                             results.append(measure(binary, origin + path, output))
                         except CheckError as error:
                             problems.append(str(error).replace("\n", " "))
