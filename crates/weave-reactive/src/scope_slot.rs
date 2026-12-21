@@ -87,8 +87,7 @@ impl ScopeSlot {
             let slot = runtime.signals.get(&self.id)?;
             Some(Rc::clone(&slot.value))
         })?;
-        let state = value.borrow().downcast_ref::<Rc<State>>().cloned();
-        state
+        value.borrow().downcast_ref::<Rc<State>>().cloned()
     }
 
     /// Ends the scope in the slot, then runs `f` in a new one, which the slot

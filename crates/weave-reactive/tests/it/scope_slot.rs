@@ -75,10 +75,7 @@ fn the_effects_of_an_ended_scope_do_not_run_again() {
     set_value.set(2);
     slot.clear();
     set_value.set(3);
-    assert_eq!(
-        *seen.borrow(),
-        [("first", 1), ("second", 1), ("second", 2)]
-    );
+    assert_eq!(*seen.borrow(), [("first", 1), ("second", 1), ("second", 2)]);
     owner.dispose();
 }
 
