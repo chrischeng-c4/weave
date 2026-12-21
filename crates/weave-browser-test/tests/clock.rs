@@ -106,3 +106,21 @@ async fn clear_timeout_works_for_both_kinds() {
     page.eval(TURN).await;
     page.expect("neither ran", "__ran === 0").await;
 }
+
+#[tokio::test]
+#[ignore = "needs Chromium"]
+async fn a_timer_that_is_late_after_a_sleep_does_not_move_the_time_back() {
+    let (_server, page) = open().await;
+    page.eval(
+        "window.__start = performance.now(); \
+         window.__seen = []; \
+         setTimeout(() => __seen.push(performance.now() - __start), 2000);",
+    )
+    .await;
+    page.eval("__clock.sleep(10000); __clock.advance(0)").await;
+    page.expect(
+        "the late timer ran at the time after the sleep",
+        "JSON.stringify(__seen) === '[10000]' && performance.now() - __start === 10000",
+    )
+    .await;
+}
