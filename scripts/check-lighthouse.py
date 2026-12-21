@@ -201,7 +201,7 @@ def app_server(app, target, work):
     try:
         deadline = time.monotonic() + 30
         while True:
-            found = re.search(r"listening on (http://\S+)", log.read_text())
+            found = re.search(r"listening on (http://\S+)\n", log.read_text())
             if found:
                 break
             if process.poll() is not None or time.monotonic() > deadline:
