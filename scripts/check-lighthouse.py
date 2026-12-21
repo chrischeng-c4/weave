@@ -15,6 +15,7 @@ import shutil
 import signal
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 from pathlib import Path
@@ -345,14 +346,18 @@ def main():
     parser.add_argument("--update-limits", action="store_true", help="write new limits")
     parser.add_argument("--skip-build", action="store_true", help="use the last build")
     parser.add_argument(
-        "--work-dir", type=Path, default=Path("/tmp/weave-lighthouse"),
-        help="for Lighthouse, the static site and the reports",
+        "--work-dir", type=Path,
+        help="for Lighthouse, the static site and the reports (default: a new one)",
     )
     args = parser.parse_args()
     if args.runs < 1:
         parser.error("--runs is at least 1")
+    if args.skip_build and not args.work_dir:
+        parser.error("--skip-build needs the --work-dir of the last build")
 
-    work = args.work_dir.resolve()
+    # A fixed folder in /tmp could belong to another user of the machine.
+    work = (args.work_dir or Path(tempfile.mkdtemp(prefix="weave-lighthouse-"))).resolve()
+    print(f"work folder: {work}", flush=True)
     reports = work / "reports"
     reports.mkdir(parents=True, exist_ok=True)
     limits = json.loads(LIMITS.read_text())
