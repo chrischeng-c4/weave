@@ -46,7 +46,11 @@ Measured on 2026-12-21 on a Mac (Apple silicon), with Lighthouse 13.9.1 and Chro
 
 **No value changed between the five runs,** neither a score nor a size. The limits are therefore the measured scores, and the measured sizes plus 10 %, rounded up to a whole KiB. This does not show that the values stay the same on another machine or with another Chrome.
 
-`guide` from its server (S) and as a static site (F). The two have the same values for each page that both have. Performance is 100 on every page of the three targets.
+One run in CI on the same day (Ubuntu 24.04, Chrome 158) gave the same three scores for every page. The sizes of CSS were the same. JavaScript differed by 3 bytes on one page and WebAssembly by less than 80 bytes. **The performance score did differ:** 98 for `guide` `/` and 86 for `/console`, where the Mac had 100. This is why it has no limit.
+
+The tables are the Mac values.
+
+`guide` from its server (S) and as a static site (F). The two have the same values for each page that both have. On the Mac, performance is 100 on every page of the three targets.
 
 | Page | In | Accessibility | Best practices | SEO | JS bytes | Wasm bytes | CSS bytes |
 |---|---|---|---|---|---|---|---|
