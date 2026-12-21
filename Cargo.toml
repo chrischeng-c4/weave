@@ -15,6 +15,7 @@ mod_module_files = "deny"
 [workspace.dependencies]
 # Internal crates.
 weave = { path = "crates/weave", default-features = false }
+weave-async = { path = "crates/weave-async" }
 weave-browser-test = { path = "crates/weave-browser-test" }
 weave-build = { path = "crates/weave-build" }
 weave-desktop = { path = "crates/weave-desktop" }

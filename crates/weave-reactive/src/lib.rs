@@ -7,6 +7,7 @@
 //! effects made inside it.
 
 mod batch;
+mod detached;
 mod effect;
 mod memo;
 mod runtime;
@@ -15,6 +16,7 @@ mod shared;
 mod signal;
 
 pub use batch::batch;
+pub use detached::detached;
 pub use effect::{effect, on_cleanup, untrack};
 pub use memo::memo;
 pub use scope::{Scope, scope};
