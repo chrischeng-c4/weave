@@ -209,7 +209,7 @@ Without `WEAVE_DEV_BUILD`, Weave omits the reload script and the event stream. T
 
 ## Scope slots
 
-`scope_slot` in `weave-reactive` makes a scope that is smaller than an island, for a dialog or a screen ([ADR 0028](adr/0028-loading-and-timers.md), decisions 5 to 7). The running scope or effect owns the slot. An event handler calls `enter`, which ends the scope in the slot and runs a function in a new one, or `clear`. The end of the owner, for example the unmount of the island, ends the scope in the slot.
+`scope_slot` in `weave-reactive`, which `weave` re-exports, makes a scope that is smaller than an island, for a dialog or a screen ([ADR 0028](adr/0028-loading-and-timers.md), decisions 5 to 7). The running scope or effect owns the slot. An event handler calls `enter`, which ends the scope in the slot and runs a function in a new one, or `clear`. The end of the owner, for example the unmount of the island, ends the scope in the slot.
 
 ## Planned: loading data and timers in islands
 

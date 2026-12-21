@@ -92,8 +92,8 @@ pub use static_site::StaticSite;
 pub use version::Version;
 pub use weave_macros::{component, island, server, styles, view};
 pub use weave_reactive::{
-    ReadSignal, Scope, WriteSignal, batch, effect, memo, on_cleanup, reset_shared_signals, scope,
-    shared_signal, signal, untrack, with_shared_scope,
+    ReadSignal, Scope, ScopeSlot, WriteSignal, batch, effect, memo, on_cleanup,
+    reset_shared_signals, scope, scope_slot, shared_signal, signal, untrack, with_shared_scope,
 };
 pub use weave_view::{
     AttrValue, Class, ClassList, Condition, DomElement, Element, Event, For, ForChildren, ForEach,
