@@ -150,3 +150,15 @@ fn a_flush_is_batched_has_no_owner_and_no_reader() {
     clock.advance(secs(1));
     assert_eq!(*seen.borrow(), [9]);
 }
+
+#[test]
+fn a_debounce_can_be_cloned() {
+    fn cloned<T: Clone>(value: &T) -> T {
+        value.clone()
+    }
+    let clock = TestClock::install();
+    let (seen, note) = log();
+    cloned(&debounce(secs(1), note)).call(1);
+    clock.advance(secs(1));
+    assert_eq!(*seen.borrow(), [1]);
+}

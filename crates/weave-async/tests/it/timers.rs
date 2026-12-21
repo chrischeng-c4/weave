@@ -485,3 +485,31 @@ fn after_a_panic_in_a_callback_the_clock_works_and_an_interval_goes_on() {
     assert_eq!(*seen.borrow(), [1]);
     owner.dispose();
 }
+
+#[test]
+fn the_clock_cannot_advance_from_inside_its_own_timer() {
+    let clock = Rc::new(TestClock::install());
+    let inner = Rc::clone(&clock);
+    let (seen, note) = log();
+    let ((), owner) = scope(|| {
+        timeout(secs(1), move |_| {
+            let nested = catch_unwind(AssertUnwindSafe(|| inner.advance(secs(1))));
+            note(u32::from(nested.is_err()));
+        });
+    });
+    clock.advance(secs(1));
+    assert_eq!(*seen.borrow(), [1]);
+    owner.dispose();
+}
+
+#[test]
+fn a_timer_can_be_cloned() {
+    fn cloned<T: Clone>(value: &T) -> T {
+        value.clone()
+    }
+    let clock = TestClock::install();
+    let (seen, note) = log();
+    cloned(&timeout(secs(1), move |_| note(1))).cancel();
+    clock.advance(secs(5));
+    assert!(seen.borrow().is_empty());
+}

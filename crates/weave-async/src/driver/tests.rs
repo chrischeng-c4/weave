@@ -283,3 +283,12 @@ fn a_clock_that_ends_drops_the_futures() {
     assert_eq!(Rc::strong_count(&held), 1);
     answer.waker().wake();
 }
+
+#[test]
+fn a_handle_can_be_cloned() {
+    fn cloned<T: Clone>(value: &T) -> T {
+        value.clone()
+    }
+    let handle = crate::handle::Handle::<u32>::new();
+    assert!(cloned(&handle).get().is_none());
+}
