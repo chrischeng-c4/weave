@@ -231,6 +231,25 @@ fn the_same_key_does_nothing_and_none_clears_the_state() {
 }
 
 #[test]
+fn the_key_runs_one_time_at_the_start_and_one_time_for_each_change() {
+    with_clock(|clock, api| {
+        let (selected, select) = signal(Some("a"));
+        let (runs, note) = log();
+        load(
+            move || {
+                note(1);
+                selected.get()
+            },
+            api.function(),
+        );
+        assert_eq!(runs.borrow().len(), 1);
+        clock.run_due();
+        select.set(Some("b"));
+        assert_eq!(runs.borrow().len(), 2);
+    });
+}
+
+#[test]
 fn another_key_before_the_request_starts_loads_only_the_new_one() {
     with_clock(|clock, api| {
         let (selected, select) = signal(Some("a"));
