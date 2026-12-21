@@ -119,6 +119,28 @@ class ReadReport(unittest.TestCase):
         )
         self.assertEqual(check.read_report(page)["sizes"]["js"], 1024)
 
+    def test_a_missing_wasm_file_with_an_html_answer_is_a_failure(self):
+        # A 404 page is `text/html`, so the type does not tell what was asked for.
+        broken = report()
+        broken["audits"]["network-requests"]["details"]["items"].append(
+            request("http://h/gone.wasm", "text/html", "Fetch", 90, status=404)
+        )
+        with self.assertRaisesRegex(check.CheckError, "gone.wasm"):
+            check.read_report(broken)
+
+    def test_a_redirected_page_is_a_failure(self):
+        broken = report(requestedUrl="http://h/a", finalDisplayedUrl="http://h/b")
+        with self.assertRaisesRegex(check.CheckError, "http://h/b"):
+            check.read_report(broken)
+
+    def test_a_missing_performance_score_is_not_a_failure(self):
+        page = report()
+        page["categories"]["performance"]["score"] = None
+        result = check.read_report(page)
+        self.assertIsNone(result["scores"]["performance"])
+        self.assertEqual(check.evaluate([result], LIMITS), [])
+        self.assertIn("| n/a |", check.row("guide", "/", [result], []))
+
     def test_no_requests_is_a_failure(self):
         broken = report()
         broken["audits"]["network-requests"] = {"details": {"items": []}}
