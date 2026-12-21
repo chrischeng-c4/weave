@@ -280,6 +280,43 @@ class Command(unittest.TestCase):
         self.assertTrue(any("--headless" in part for part in command))
 
 
+class Measure(unittest.TestCase):
+    """`measure` with a program in the place of Lighthouse."""
+
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.folder = Path(folder.name).resolve()
+
+    def measure(self, program, *args):
+        def command(_binary, _url, output):
+            return [sys.executable, "-I", "-c", program, str(output), *map(str, args)]
+
+        with mock.patch.object(check, "command", command):
+            return check.measure("lighthouse", "http://h/", self.folder / "r.json")
+
+    def write(self, text):
+        return self.measure(
+            "import sys; open(sys.argv[1], 'w').write(sys.argv[2])", text
+        )
+
+    def test_a_cut_report_is_a_failure_of_the_page(self):
+        with self.assertRaisesRegex(check.CheckError, "report"):
+            self.write('{"categories": ')
+
+    def test_a_report_without_audits_is_a_failure_of_the_page(self):
+        broken = report()
+        del broken["audits"]
+        with self.assertRaisesRegex(check.CheckError, "audits"):
+            self.write(json.dumps(broken))
+
+    def test_a_request_without_a_url_is_a_failure_of_the_page(self):
+        broken = report()
+        del broken["audits"]["network-requests"]["details"]["items"][0]["url"]
+        with self.assertRaisesRegex(check.CheckError, "url"):
+            self.write(json.dumps(broken))
+
+
 class Run(unittest.TestCase):
     def test_new_limits_are_not_written_when_a_page_cannot_be_measured(self):
         def measure(url):
