@@ -20,6 +20,9 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 LIGHTHOUSE = ROOT / "scripts" / "lighthouse"
 LIMITS = LIGHTHOUSE / "limits.json"
+# Seconds for one Lighthouse run, and for a server to stop.
+TIMEOUT = 180
+STOP_TIMEOUT = 10
 
 # ---- The interface to Lighthouse -------------------------------------------
 # Everything that depends on this implementation of Lighthouse is here: how to
@@ -203,7 +206,7 @@ def app_server(app, target, work):
         yield found[1]
     finally:
         process.terminate()
-        process.wait(timeout=10)
+        process.wait(timeout=STOP_TIMEOUT)
 
 
 class QuietHandler(http.server.SimpleHTTPRequestHandler):
@@ -258,10 +261,10 @@ def measure(binary, url, output):
     try:
         done = subprocess.run(
             command(binary, url, output),
-            env=environment, stderr=subprocess.PIPE, text=True, timeout=180,
+            env=environment, stderr=subprocess.PIPE, text=True, timeout=TIMEOUT,
         )
     except subprocess.TimeoutExpired:
-        raise CheckError("Lighthouse did not end in 180 seconds") from None
+        raise CheckError(f"Lighthouse did not end in {TIMEOUT} seconds") from None
     text = output.read_text()
     if not text:
         raise CheckError(f"Lighthouse stopped with {done.returncode}: {done.stderr[-2000:]}")
