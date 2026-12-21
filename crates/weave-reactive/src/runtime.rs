@@ -5,7 +5,7 @@
 //! [`Garbage`], so the caller drops them after the borrow ends.
 
 use std::any::Any;
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::cmp::Reverse;
 use std::collections::{BinaryHeap, HashMap, HashSet};
 use std::rc::Rc;
@@ -52,7 +52,12 @@ pub(crate) struct Owned {
     effects: Vec<Id>,
     /// Cleanup functions with the id they got when they were registered.
     cleanups: Vec<(Id, Cleanup)>,
+    /// One for each scope slot: the scope that is in it. Its effects stop when
+    /// the effects of this owner do.
+    children: Vec<Child>,
 }
+
+pub(crate) type Child = Rc<Cell<Option<Id>>>;
 
 pub(crate) type Cleanup = Box<dyn FnOnce()>;
 
@@ -169,6 +174,13 @@ impl Runtime {
         }
     }
 
+    /// Adds a scope slot to the running scope or effect.
+    pub(crate) fn insert_child(&mut self, child: Child) {
+        if let Some(owned) = self.owned_mut() {
+            owned.children.push(child);
+        }
+    }
+
     /// Queues all live, non-running subscribers of `signal_id` for execution.
     pub(crate) fn enqueue_subscribers(&mut self, signal_id: Id) {
         let Some(subscribers) = self
@@ -256,7 +268,15 @@ impl Runtime {
             return;
         };
         let effects = owned.effects.clone();
+        let children = owned.children.clone();
         self.stop_effects(&effects);
+        self.stop_children(&children);
+    }
+
+    fn stop_children(&mut self, children: &[Child]) {
+        for id in children.iter().filter_map(|child| child.get()) {
+            self.stop_owned(Owner::Scope(id));
+        }
     }
 
     fn stop_effects(&mut self, effects: &[Id]) {
@@ -267,8 +287,10 @@ impl Runtime {
             slot.stopped = true;
             let sources = std::mem::take(&mut slot.sources);
             let inner = slot.owned.effects.clone();
+            let children = slot.owned.children.clone();
             self.unsubscribe(*id, &sources);
             self.stop_effects(&inner);
+            self.stop_children(&children);
         }
     }
 

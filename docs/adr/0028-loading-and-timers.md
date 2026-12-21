@@ -91,7 +91,7 @@ The semantics below are in a sketch that compiles against `weave-reactive` as it
    - `enter(f)` ends the scope in the slot and runs `f` in a new one. It gives `Some` of the result of `f`.
    - `clear()` ends the scope in the slot.
    - The end of the owner ends the scope in the slot. After that `enter` does not run `f` and gives `None`.
-   - `f` or a cleanup can enter or clear the same slot. The slot never holds two scopes, and no borrow is held while code of the app runs. When `f` enters the slot itself, the outer scope stays.
+   - `f` or a cleanup can enter or clear the same slot. The slot never holds two scopes, and no borrow is held while code of the app runs. When `f` enters or clears the slot itself, the outer scope stays: it takes the slot when `f` returns. The scope that was in the slot then ends. Its cleanups cannot take the slot back: there `enter` gives `None` and `clear` does nothing, so a cleanup that always enters again does not go on without end. The effects in a slot stop with those of its owner, before the cleanups of the owner run.
    - `ScopeSlot` is `Copy`, so several handlers can hold it. (In the sketch it is only `Clone`: a `Copy` one needs the private part of `weave-reactive`.)
 7. **The key of a load is the scope of "the selected item".** Another key ends the request of the old one. So the most common case needs no slot.
 
