@@ -230,7 +230,7 @@ def serving():
     yield "http://h"
 
 
-def run_main(limits, *args, measure=None, servers=serving):
+def run_main(limits, *args, measure=None, servers=serving, work_dir=True, works=None):
     """Run `main` without a build, a server or a browser.
 
     Returns the exit status, the text of the limits file, the summary and the
@@ -253,7 +253,7 @@ def run_main(limits, *args, measure=None, servers=serving):
                 check,
                 ROOT=root,
                 LIMITS=root / "limits.json",
-                install=lambda work: Path("lighthouse"),
+                install=lambda work: (works is None or works.append(work)) and None,
                 target_dir=lambda: root,
                 build=lambda *_: None,
                 app_server=lambda app, *_: servers(),
@@ -261,7 +261,10 @@ def run_main(limits, *args, measure=None, servers=serving):
                 measure=measured,
             ),
             mock.patch.dict(os.environ, {"GITHUB_STEP_SUMMARY": str(summary)}),
-            mock.patch.object(sys, "argv", ["check", "--work-dir", str(root), *args]),
+            mock.patch.object(
+                sys, "argv",
+                ["check", *(["--work-dir", str(root)] if work_dir else []), *args],
+            ),
             contextlib.redirect_stdout(io.StringIO()),
         ):
             status = check.main()
@@ -433,6 +436,27 @@ class Run(unittest.TestCase):
         for row in ("| guide | `/a` |", "| guide | `/b` |", "| guide-static | `/c` |"):
             self.assertIn(row, summary)
         self.assertEqual(summary.count("the server did not start"), 2)
+
+
+    def test_each_page_has_its_own_report_files(self):
+        limits = {"guide": {"/docs-intro": LIMITS, "/docs/intro": LIMITS}}
+        _, _, _, outputs = run_main(limits, "--runs", "2")
+        self.assertEqual(len(set(outputs)), 4, outputs)
+
+    def test_the_default_work_folder_is_new_and_private(self):
+        works = []
+        # The new folders are made inside a folder of this test.
+        with tempfile.TemporaryDirectory() as folder:
+            with mock.patch.object(tempfile, "tempdir", str(Path(folder).resolve())):
+                for _ in range(2):
+                    run_main({}, work_dir=False, works=works)
+            self.assertNotEqual(works[0], works[1])
+            self.assertEqual(works[0].parent, Path(folder).resolve())
+            self.assertEqual(works[0].stat().st_mode & 0o077, 0)
+
+    def test_skip_build_needs_the_folder_of_the_build(self):
+        with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+            run_main({}, "--skip-build", work_dir=False)
 
 
 if __name__ == "__main__":
