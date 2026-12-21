@@ -210,7 +210,11 @@ def app_server(app, target, work):
         yield found[1]
     finally:
         process.terminate()
-        process.wait(timeout=STOP_TIMEOUT)
+        try:
+            process.wait(timeout=STOP_TIMEOUT)
+        except subprocess.TimeoutExpired:
+            process.kill()
+            process.wait()
 
 
 class QuietHandler(http.server.SimpleHTTPRequestHandler):
