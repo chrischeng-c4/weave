@@ -16,10 +16,9 @@ fn the_timers_of_weave_run_with_its_test_clock() {
     let ((), owner) = scope(|| {
         let timer: Timer = timeout(Duration::from_secs(1), move |_| once.set(once.get() + 1));
         interval(Duration::from_secs(1), move |_| each.set(each.get() + 10));
-        let search: Debounce<u32> =
-            debounce(Duration::from_secs(1), move |value| {
-                last.set(last.get() + value);
-            });
+        let search: Debounce<u32> = debounce(Duration::from_secs(1), move |value| {
+            last.set(last.get() + value);
+        });
         search.call(100);
         timer.pause();
         timer.resume();

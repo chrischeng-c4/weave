@@ -78,6 +78,16 @@ pub fn Month() -> View {
     }
 }
 
+/// A timeout of one millisecond and a half.
+#[island]
+pub fn Short() -> View {
+    let (done, set_done) = signal(false);
+    timeout(Duration::from_micros(1500), move |_| set_done.set(true));
+    view! {
+        <p id="short" on:mount=mark_ready>{move || done.get().to_string()}</p>
+    }
+}
+
 type Held = Rc<RefCell<Option<Waker>>>;
 
 /// A future of the driver that waits one time. Only the test hooks of

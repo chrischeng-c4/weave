@@ -3,7 +3,7 @@
 
 use axum::Router;
 use events::islands::timers::{
-    Month, MonthProps, Spin, SpinProps, Timers, TimersProps, Wake, WakeProps,
+    Month, MonthProps, Short, ShortProps, Spin, SpinProps, Timers, TimersProps, Wake, WakeProps,
 };
 use weave::{Csp, PageResult, Security, View, view};
 use weave_browser_test::{CLOCK, Page, TestServer};
@@ -166,8 +166,8 @@ async fn a_timer_of_zero_that_sets_itself_again_does_not_block_the_page() {
     let after = page
         .eval("document.getElementById('spins').textContent")
         .await;
-    page.eval("new Promise(done => setTimeout(done, 0))").await;
-    page.eval("new Promise(done => setTimeout(done, 0))").await;
+    // Real time, in which a chain of timers of zero runs many times.
+    tokio::time::sleep(std::time::Duration::from_millis(200)).await;
     let later = page
         .eval("document.getElementById('spins').textContent")
         .await;
@@ -190,6 +190,19 @@ async fn a_time_of_30_days_does_not_run_at_once() {
     text_is(&page, "month", "false").await;
     advance(&page, 1).await;
     text_is(&page, "month", "true").await;
+    delays(&page, &[]).await;
+    clean(&page, &[]).await;
+}
+
+#[tokio::test]
+#[ignore = "needs Chromium"]
+async fn a_time_with_a_part_of_a_millisecond_is_rounded_up() {
+    let (_server, page) = open(|| view! { <Short/> }).await;
+    island_ready(&page, "short").await;
+    // Not 1: the run would be early.
+    delays(&page, &[2]).await;
+    advance(&page, 2).await;
+    text_is(&page, "short", "true").await;
     delays(&page, &[]).await;
     clean(&page, &[]).await;
 }

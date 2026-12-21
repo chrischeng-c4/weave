@@ -43,7 +43,8 @@ pub const CLOCK: &str = r"(() => {
                 const due = [...timers].filter(([, t]) => t.at <= end).sort((a, b) => a[1].at - b[1].at)[0];
                 if (!due) break;
                 timers.delete(due[0]);
-                passed = due[1].at;
+                // After a sleep a timer is late: the time does not go back.
+                passed = Math.max(passed, due[1].at);
                 due[1].run(...due[1].rest);
             }
             passed = end;

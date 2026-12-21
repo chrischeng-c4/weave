@@ -261,7 +261,7 @@ pub trait Host {
 
 A driver that keeps a timer is not freed when the last `Driver` of it is dropped: the timer holds the driver. Today only `TestClock` empties its driver, and no public function does it.
 
-The browser host does not release its driver (issue 145). The driver is the one of the page, is made at its first use and lives as long as the page. The end of a scope, also the unmount of an island, removes the timers of that scope, so then no timer holds anything of it and no `setTimeout` is left. What stays is a timer without a scope, which lives as long as the page by decision 39. A release would have no caller. The issue of the desktop host decides this for the desktop.
+The browser host does not release its driver (issue 145). The driver is the one of the page, is made at its first use and lives as long as the page. The end of a scope, also the unmount of an island, removes the timers of that scope, so then no timer of that scope holds anything and no `setTimeout` is set for one. What stays is a timer without a scope, which lives as long as the page by decision 39. A release would have no caller. The issue of the desktop host decides this for the desktop.
 
 A host makes a `Driver::new(host)`. `driver.enter(f)` makes it the driver of the thread while `f` runs: a timer that `f` makes keeps it. `driver.run()` is one run of decision 43.
 

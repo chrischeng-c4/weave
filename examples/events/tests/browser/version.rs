@@ -212,8 +212,7 @@ async fn three(page: &Page, route: &Route, count: usize) {
 /// The page asks no more, whatever time passes.
 async fn silent(page: &Page, route: &Route) {
     let count = route.asked();
-    page.expect("no timer", &format!("{TIMERS} === 0"))
-        .await;
+    page.expect("no timer", &format!("{TIMERS} === 0")).await;
     advance(page, 60 * MINUTE).await;
     visibility(page, "hidden").await;
     visibility(page, "visible").await;
@@ -325,8 +324,7 @@ async fn the_watcher_ends_with_the_last_island_and_starts_again() {
     // One island still uses it.
     question(&page, &route, 5 * MINUTE, 2).await;
     page.click("#two-toggle").await;
-    page.wait_for("no timer", &format!("{TIMERS} === 0"))
-        .await;
+    page.wait_for("no timer", &format!("{TIMERS} === 0")).await;
     silent(&page, &route).await;
     let count = route.asked();
     page.click("#one-toggle").await;
@@ -396,8 +394,7 @@ async fn a_page_without_a_version_never_asks() {
     page.click("#one-toggle").await;
     page.wait_for("the island works", "!document.getElementById('one')")
         .await;
-    page.expect("no timer", &format!("{TIMERS} === 0"))
-        .await;
+    page.expect("no timer", &format!("{TIMERS} === 0")).await;
     silent(&page, &route).await;
 }
 

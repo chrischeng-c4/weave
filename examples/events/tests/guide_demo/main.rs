@@ -60,8 +60,7 @@ async fn the_guide_offers_to_load_a_new_version() {
     page.run_before_load(CLOCK).await;
     page.goto(&server.url("/search")).await;
     for wait in [300_000, 30_000, 30_000] {
-        page.wait_for("the timer of the watcher", WAITS)
-            .await;
+        page.wait_for("the timer of the watcher", WAITS).await;
         page.expect("no line yet", "!document.querySelector('#new-version p')")
             .await;
         page.eval(&format!("window.__clock.advance({wait})")).await;
