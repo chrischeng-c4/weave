@@ -33,6 +33,12 @@ impl<I, R> Call<I, R> {
 
 pub struct Calls<I, R>(Rc<RefCell<VecDeque<Call<I, R>>>>);
 
+impl<I, R> Clone for Calls<I, R> {
+    fn clone(&self) -> Self {
+        Self(Rc::clone(&self.0))
+    }
+}
+
 impl<I: 'static, R: 'static> Calls<I, R> {
     pub fn new() -> Self {
         Self(Rc::default())

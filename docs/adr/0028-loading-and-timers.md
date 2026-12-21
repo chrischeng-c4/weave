@@ -165,7 +165,7 @@ All eight cases happen, so a type that has exactly these eight is the right one.
     - The browser itself can repeat a request on a broken connection, which Weave does not see. A server that must not do a thing twice needs a key for the request from the app.
 23. **`run` gives `false` while the last one runs.** This is the double click. For several things at a time there is `write_each`.
     - **`write_each(key, send)`** is one write for many things. `key` gives the key of an input, from `Fn(&I) -> K`. One key runs once at a time, and different keys run together. `run(input)` gives `false` while the same key runs.
-    - `running(&key)` gives `Option<I>`: the input that is on its way for this key. So a card can show which action runs, and not only that one runs. It is tracked, and `K` is `Clone + PartialEq`.
+    - `running(&key)` gives `Option<I>`: the input that is on its way for this key. So a card can show which action runs, and not only that one runs. It is tracked, and `K` is `Clone + PartialEq`. All keys share one signal, so each start and end runs the readers of all keys again. That is cheap for the clicks of a user, and a `memo` around it stops what follows. One signal for each key would need a rule for when it goes.
     - It is made in the island or in the slot of a session, not in the item. When a filter takes the card away, the write goes on and `on_done` still gets the result.
     - It has `on_done`, `time_limit` and `cancel(&key)`. It has no signals `value` and `error`, because there is no single last result: `on_done` gets each one with its input. The rules of decisions 22 and 24 to 26 are the same. (`cancel` and `time_limit` are not in the sketch.)
 
@@ -178,12 +178,14 @@ All eight cases happen, so a type that has exactly these eight is the right one.
 | `write` always with a key | One function less. But a dialog with one button then needs a key, and it loses the signals `value`, `error` and `running`. |
 | **`write_each`, beside `write`** | Each has the state that fits. Both use the same call, limit and cancel. |
 
-24. **`run` starts at once and clears the last `value` and `error`.** It is a call from an event, so it needs no later step. `T` needs no `PartialEq`.
+24. **`run` starts at once and clears the last `value` and `error`.** It is a call from an event, so the state needs no later step. `send` is called in `run`, and the future that it gives is polled in the next step of the driver. `T` needs no `PartialEq`.
 25. **`on_done(f)`** runs one time for each result, also for a time limit, inside the batch of the state. `f` gets `&I` and `&Result<T, Failure<E>>`: the input says which thing it was, and `TimedOut` has nothing from the app. So `I` is `Clone`. Put a large input into an `Rc`. It can reload a list, close its own dialog, and call `run` again: the state is then that of the newer run. `value` and `error` get the result after `on_done`, in the same batch.
-26. **The end of the scope does not cancel a write.** The request goes on to its answer or its time limit, and nobody is told. `cancel()` stops it.
+26. **The end of the scope does not cancel a write.** The request goes on to its answer or its time limit, and nobody is told.
+    - `cancel()` stops the call as in decision 28. `running` is then `false`, `value` and `error` stay empty, `on_done` does not run, and `run` works again. `cancel(&key)` does the same for one key: `running(&key)` is `None`, and the key is free. The server can still have done it, as after a time limit. After the end of the scope, both do nothing.
     - Reason: to cancel does not undo what the server did. It can stop a request that the user believes is sent: a click on "Approve", then a change of the screen.
     - So the function of a write takes what it needs from its input. It must not read a signal of its scope after an `await`: that scope can be gone.
     - Where the answer matters after the dialog closes, make the write in the island, not in the dialog. An example is a new API key: the answer has the key, and the server shows it only this one time. The old key does not work any more. When the dialog owns the write and closes first, nobody gets the new key, and it is lost.
+    - The place of the write removes only this one cause. The answer is also lost when the island ends (another page, a sign-out) and at the time limit, and the server may have changed the key. For such a write the app warns before the user leaves while it runs. After `TimedOut` or a lost connection it says that the old key may not work any more, and offers to make another one.
     - On the desktop, the end of the app drops it.
 
 | Option at the end of the scope | Why not, or why |
@@ -232,7 +234,7 @@ async fn tasks(cancel: Cancel) -> Result<Vec<Task>, ApiError> {
     - `pause()` stops the time and keeps what is left. `resume()` goes on with it.
     - `restart()` starts with the whole time, also after a timeout ran. So a notice can also give the whole time again. It ends a pause: the timer runs, and a later `resume` does nothing.
     - The function gets its own `Timer`: `timeout(after, move |timer| …)`. It can call `restart` on it. The timeout then runs again after the whole time, and an interval has its next tick one `every` later. Without the argument the app would need a cell, because the timer is not there yet when its function is made.
-    - This is needed for a notice that appears below a pointer that does not move: the browser sends no `pointerenter`. So the function looks at the pointer when the time is over, and restarts while the pointer is on the notice.
+    - This is needed for a notice that appears below a pointer that does not move: a browser can send no `pointerenter` for it. So the function looks at the pointer when the time is over, and restarts while the pointer is on the notice.
     - `cancel()` stops it. A second call of each does nothing.
 36. **An interval that is late runs one time,** not one time for each tick that it missed. The next tick is a multiple of `every` from its start. An interval of zero is one millisecond.
 37. **`Debounce<V>::call(value)`** runs `f` with the last value when no call came for `after`. `flush()` runs it now when a value waits. `cancel()` drops the value. The end of the scope drops it too: an app that must not lose it calls `flush` before.
@@ -286,7 +288,7 @@ The page clock of today, in `examples/events/tests/common/clock.rs`, is not enou
 47. **A test decides the order of the answers.** `Calls::new().function()` is a function for a load or a write. `next()` gives the oldest call that the test has not taken: its input, its `Cancel`, and `answer(result)`. The test can hold several calls and answer them in any order. Nothing depends on the speed of the machine.
 48. A callback that sets a timer of zero without an end would hold `advance`. So would a future that always wakes itself. After 100,000 steps at one time it panics with a message. (Not in the sketch.)
 49. Without a `TestClock`, a native test sees what the server does: nothing runs.
-    - A panic in a callback or a future goes to the caller of `advance`, as from an effect, and the clock stays usable. A load whose future panicked gets `TimedOut` at its limit. A `write` whose function panics in `run` can run again. In the browser, a panic in WebAssembly ends the app, as today.
+    - A panic in a callback or a future goes to the caller of `advance`, as from an effect, and the clock stays usable. Other futures that were ready in the same step are polled at the next `advance`, so no answer is lost. A load whose future panicked gets `TimedOut` at its limit. A `write` whose function panics in `run` can run again. In the browser, a panic in WebAssembly ends the app, as today.
 
 ### During server rendering
 
@@ -336,22 +338,26 @@ let task: Task = Request::post("/api/v1/tasks/7/decide")
 58. **The time of one sign-in is a scope in a `scope_slot`.** There is no new part for it. The loads, writes and timers of the account are made in the slot (a sketch):
 
 ```rust
-let account = scope_slot();
+let slot = scope_slot();
+let (account, set_account) = signal(None::<Account>);
 let (session, set_session) = signal(None::<Session>);   // handles made in the slot; `Session` is `Copy`
 
-let change = move |user: Option<User>| {
-    set_session.set(None);      // first the view lets go of the old signals
-    account.clear();            // loads and timers end, writes go on in silence
-    if let Some(user) = user {
-        let new = account.enter(|| Session::new(user));
-        set_session.set(new);
+effect(move || {
+    let account = account.get();
+    set_session.set(None);
+    slot.clear();               // loads and timers end, writes go on in silence
+    if let Some(account) = account {
+        set_session.set(slot.enter(|| Session::new(account)));
     }
-};
+});
+// Signing out, also from `on_done` after a 401: set_account.set(None)
 ```
 
    - The write of the old account goes to its end, and `on_done` does not run. A late answer writes nothing into the state of the new account. The old handles do nothing.
+   - **The change is an effect, and an event only writes `set_account`.** `on_done` runs in a batch. When it clears the slot itself, a memo of the view that waits in this batch then reads a signal that is gone, and panics. In the effect, the memos ran before, and the view runs again before the effects inside it. The sketch has a test of a sign-out from `on_done`.
+   - Each write of `account` starts a new session, also with the same value. So a new token must not write it.
    - The view reads the handles only through the signal of the session. A part of the view that keeps an old handle panics when it reads it after `clear`. A `show()` on "signed in" alone is not enough: from one account to another, its condition stays `true`.
-   - **Weave does not know whose login a request carries.** A write that gets its token after an `await` can get the one of the new account, or none. So the input or the closure of `send` has the account, and the function gets the token of that account or gives an error. A login in a cookie has the same problem: the browser takes the cookie of the moment when it sends. Then change the cookie only after the running writes are done, or let the server compare the account.
+   - **Weave does not know whose login a request carries.** A write that gets its token after an `await` can get the one of the new account, or none. So the input or the closure of `send` has the account, and the function gets the token of that account or gives an error. A login in a cookie has the same problem: the browser takes the cookie of the moment when it sends. A write that was sent already is safe. The body of an `async fn` first runs in the next step of the driver, so a write that starts just before the sign-out may not be sent yet. The server can compare the account in the input with the login. Or the app changes the cookie only after its writes are done, which can take until their time limit.
 
 | Option | Why not, or why |
 |---|---|
@@ -412,7 +418,7 @@ In this order. 1 and 2 need nothing and can run at the same time. 3 and 4 need 2
 - [ ] The end of a scope stops its timers. A callback can end its own scope.
 - [ ] A timeout outside a scope frees its function after it ran.
 - [ ] Without a host nothing runs and nothing is kept: a test renders an island 1,000 times, and `testing::kept()` is zero.
-- [ ] An endless timer of zero and a future that always wakes itself panic with a message in `advance`. After a panic in a callback, the clock still works.
+- [ ] An endless timer of zero and a future that always wakes itself panic with a message in `advance`. After a panic in a callback, the clock still works, and another future that was ready in the same step is still polled.
 - [ ] A test host with a time of its own shows decision 43: a run stops after 1,000 steps, asks for another one, and the order is that of `TestClock`.
 
 ### 3. The browser host, and the re-export in `weave`
@@ -449,6 +455,8 @@ In this order. 1 and 2 need nothing and can run at the same time. 3 and 4 need 2
 - [ ] `write_each`: two keys run together, and one key runs once at a time, also with another input. `running(&key)` gives the input of the key and is `None` after its result. An effect that reads it runs again.
 - [ ] `write_each`: an item that leaves a `<For>` during its write does not stop it, and `on_done` in the island gets the failure with the input.
 - [ ] Each criterion above for `write` holds for one key of `write_each` too, apart from the signals `value` and `error`. `cancel(&key)` stops only this key.
+- [ ] After `cancel` and `cancel(&key)`: nothing runs, no value, no error, no `on_done`, and `run` works again.
+- [ ] Two answers of `write_each` arrive in one step, and `on_done` panics for the first: the second still gets its own result, not a time limit.
 - [ ] A `compile_fail` example for each shows that `Write` and `WriteEach` have no `retry`.
 - [ ] The sketch in `crates/weave-reactive/tests/loading_design` is gone. Each of its tests exists in 1, 2, 4 or here.
 
@@ -472,8 +480,8 @@ In this order. 1 and 2 need nothing and can run at the same time. 3 and 4 need 2
 - [ ] A page of an example has a list, a selected item, a dialog with a write, and a notice that pauses, with a small API of its own that the test can hold.
 - [ ] Native tests use `TestClock` and `Calls`. A browser test holds the answer of the first item, selects the second, and never sees the first.
 - [ ] The list has a filter, and two items can be written at the same time. A browser test holds a write, filters its item away, lets the write fail, and sees a message that names the item.
-- [ ] The example has two accounts, in a slot as in decision 58. A test signs out, and then changes the account, during a load and a write: the load is cancelled, the server gets the write one time with the login of the first account, and the second account sees no message and no data of it.
-- [ ] The README explains the API, the children of `<Show>`, the sign-out, and what a write does at the end of its scope, with the example of the new API key. "Not in the MVP" no longer lists the loading of data in islands.
+- [ ] The example has two accounts, in a slot as in decision 58. A test signs out, and then changes the account, during a load and a write: the load is cancelled, the server gets the write one time with the login of the first account, and the second account sees no message and no data of it. Another test signs out from `on_done` after a 401, with a memo and an effect that read the old write: nothing panics.
+- [ ] The README explains the API, the children of `<Show>`, the sign-out, and what a write does at the end of its scope, with the example of the new API key and what the app must do for it. "Not in the MVP" no longer lists the loading of data in islands.
 
 ### 9. Later: `new_version` on the driver
 

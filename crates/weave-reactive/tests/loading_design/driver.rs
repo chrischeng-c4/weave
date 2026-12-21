@@ -85,11 +85,15 @@ impl Driver {
     /// Polls the tasks that were woken, until none is left.
     fn run_ready(&self) {
         loop {
-            let ready = std::mem::take(&mut *lock(&self.ready));
-            if ready.is_empty() {
-                return;
-            }
-            ready.into_iter().for_each(|id| self.poll(id));
+            // One at a time: after a panic in one, the others still wait here.
+            let id = {
+                let mut ready = lock(&self.ready);
+                if ready.is_empty() {
+                    return;
+                }
+                ready.remove(0)
+            };
+            self.poll(id);
         }
     }
 
