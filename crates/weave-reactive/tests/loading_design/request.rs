@@ -210,8 +210,13 @@ where
         core.stop();
     });
     effect(move || {
-        let key = key();
-        untrack(|| watched.change_key(key));
+        // A cancel hook can write the key while this effect runs, and a
+        // running effect is not queued again. So it looks once more. That
+        // ends: after the first turn no call is left whose hook could run.
+        while untrack({
+            let key = key();
+            || watched.change_key(key)
+        }) {}
     });
     Load {
         core: handle,
@@ -225,15 +230,16 @@ where
     T: PartialEq + 'static,
     E: 'static,
 {
-    fn change_key(self: &Rc<Self>, key: Option<K>) {
+    /// Whether the key changed and the scope is still there.
+    fn change_key(self: &Rc<Self>, key: Option<K>) -> bool {
         if *self.key.borrow() == key {
-            return;
+            return false;
         }
         let some = key.is_some();
         let old = self.key.replace(key);
         drop(old);
         if !self.stop() {
-            return;
+            return false;
         }
         batch(|| {
             self.state.set_value(None);
@@ -244,6 +250,7 @@ where
         if some {
             self.schedule(Duration::ZERO);
         }
+        true
     }
 
     /// Never at once: an island can be hydrating now.
@@ -408,6 +415,14 @@ where
     }
 }
 
+struct Starting<'a>(&'a Cell<bool>);
+
+impl Drop for Starting<'_> {
+    fn drop(&mut self) {
+        self.0.set(false);
+    }
+}
+
 type Done<T, E> = RefCell<Option<Box<dyn FnMut(&Result<T, Failure<E>>)>>>;
 
 pub struct WriteCore<I, T, E> {
@@ -494,6 +509,8 @@ impl<I: 'static, T: 'static, E: 'static> Write<I, T, E> {
         if core.busy.replace(true) {
             return false;
         }
+        // `send` is code of the app: a panic there must not block the next run.
+        let starting = Starting(&core.busy);
         let finished = Rc::clone(&core);
         let call = Call::start(
             driver,
@@ -501,6 +518,7 @@ impl<I: 'static, T: 'static, E: 'static> Write<I, T, E> {
             |cancel| (core.send)(input, cancel),
             move |answer| finished.finish(answer),
         );
+        std::mem::forget(starting);
         core.call.replace(Some(call));
         if !core.alive.get() {
             return true;

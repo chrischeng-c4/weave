@@ -156,7 +156,7 @@ All eight cases happen, so a type that has exactly these eight is the right one.
 ### Write
 
 21. **`write(send)`** gives a `Copy` handle with `run(input) -> bool`, `on_done`, `cancel`, `time_limit`, and the three signals of decision 8.
-22. **A write is never sent again by Weave.** `send` is called in one place only: in `run`, one time for each `run` that gives `true`. `Write` has no `retry`, no `reload`, no `gather` and no key, so there is no setting that could do it. A test and a `compile_fail` example keep it so. (`cancel`, `time_limit` and the example are not in the sketch.)
+22. **A write is never sent again by Weave.** `send` is called in one place only: in `run`, one time for each `run` that gives `true`. (When `send` itself ends the scope, `run` still gives `true`: the request is on its way.) `Write` has no `retry`, no `reload`, no `gather` and no key, so there is no setting that could do it. A test and a `compile_fail` example keep it so. (`cancel`, `time_limit` and the example are not in the sketch.)
     - A time limit does not say that the server did nothing. The state is `TimedOut`, and the app should load again to see.
     - The browser itself can repeat a request on a broken connection, which Weave does not see. A server that must not do a thing twice needs a key for the request from the app.
 23. **`run` gives `false` while the last one runs.** This is the double click. For more than one at a time, make one `write` for each item, in the scope of the item, or one in each slot.
@@ -217,7 +217,7 @@ async fn tasks(cancel: Cancel) -> Result<Vec<Task>, ApiError> {
 36. **An interval that is late runs one time,** not one time for each tick that it missed. The next tick is a multiple of `every` from its start. An interval of zero is one millisecond.
 37. **`Debounce<V>::call(value)`** runs `f` with the last value when no call came for `after`. `flush()` runs it now when a value waits. `cancel()` drops the value. The end of the scope drops it too: an app that must not lose it calls `flush` before.
 38. **Each callback runs in a `batch`,** outside any scope and with no reader. A signal or a timer that it makes has no owner, as in an event handler. Use a slot there.
-39. Made outside a scope, a timeout runs one time, and an interval runs until `cancel`. After a timeout ran, its function is freed, and `restart` does nothing. In a scope it stays until the scope ends, because `restart` needs it. A load or a write outside a scope stays as long as the page, as a signal does. Make it in the island.
+39. Made outside a scope, a timeout runs one time, and an interval runs until `cancel`. After a timeout ran, its function is freed, and `restart` does nothing. In a scope it stays until the scope ends, because `restart` needs it. A load or a write outside a scope stays as long as the page, as a signal does. Make it in the island. A timeout that is paused outside a scope and never goes on stays too.
 40. A hidden page slows its timers, and the browser decides how much. Weave does not pause them. A timer can be late, never early.
     - The time is `performance.now`, and browsers differ in whether it counts the sleep of the computer. After a sleep, or when a page comes back from the back/forward cache, a timer can be due at once.
     - A time limit can then end a request that would still get its answer. The state is `TimedOut`, and the old value stays. An answer that is already there counts first. Weave does not load again by itself: an app that wants that calls `reload` on `pageshow`.
@@ -255,18 +255,18 @@ pub trait Host {
 The page clock of today, in `examples/events/tests/common/clock.rs`, is not enough: it does not replace `performance.now`, and it leaves timers below one second real. The new one takes its place, also for the tests of [ADR 0026](0026-new-version-signal.md).
 
 42. **The host of a thread is a value that is set for a time,** as the owner of a scope is. In the browser it is there from the start. `WeaveApp` sets its own while its code runs, so two apps in one test thread do not mix. A timer keeps the driver that it was made with.
-43. **The order is the same on each host: poll the futures that are ready, run one timer that is due, and start again.** On a real host, one run takes only the futures and the timers that were ready or due when it started. What they start or wake again waits for the next run, and the browser gets its turn between two runs. So neither a timer of zero that sets itself again nor a future that wakes itself blocks the page. A time that is longer than `setTimeout` can take, about 24 days, is split.
+43. **The order is the same on each host: poll the futures that are ready, run one timer that is due, and start again.** So an answer that one timer gives counts before the next timer, also when that is the time limit. One run on a real host reads the time once. It stops after 1,000 steps and asks for another run, and the browser gets its turn between the two. So neither a timer of zero that sets itself again nor a future that wakes itself blocks the page. The stop does not change the order. (The real hosts and this stop are not in the sketch.) A time that is longer than `setTimeout` can take, about 24 days, is split.
 44. **On the desktop, `WeaveApp::wake` runs the driver** in the same batch as the receivers, before `after_change`. A timer or an answer then builds the view as a message of a thread does. This needs no change in Surface. The wake is the one that a `Sender` uses, so with `wake_on_redraw` it waits for the next frame, and in a hidden window the host runs it at most about 60 times a second. A load of the view function would start again at each build: make it in `setup`.
 45. **A future of the desktop** can wait for anything that takes a `Waker`, for example a channel from a thread, or a task of a `tokio` runtime that the app starts. Weave brings no HTTP client for the desktop.
 
 ### Tests of an app
 
-46. **`TestClock::install()`** sets the clock of the thread until it is dropped. `advance(time)` goes from one due time to the next. At each, it first polls the futures that are ready, then runs one timer, and so on, in the order they are due. A timer that a timer sets runs too, when it is due in that time. `run_due()` is `advance` of zero. `testing::kept()` gives the number of timers, futures and handles, to check that nothing is left.
-    - A `WeaveApp` that is made while a `TestClock` is installed uses that clock in place of its own. `Harness::advance` moves it.
+46. **`TestClock::install()`** sets the clock of the thread until it is dropped. `advance(time)` goes from one due time to the next. At each, it first polls the futures that are ready, then runs one timer, and so on, in the order they are due. A timer that a timer sets runs too, when it is due in that time. `run_due()` is `advance` of zero. `testing::kept()` gives the number of timers, futures and handles, to check that nothing is left. (`kept` is not in the sketch.)
+    - A `WeaveApp` that is made while a `TestClock` is installed uses that clock in place of its own, so that decision 42 does not hide it. Two apps under one `TestClock` share it, and apps under two do not. `Harness::advance` moves the clock of its app.
 47. **A test decides the order of the answers.** `Calls::new().function()` is a function for a load or a write. `next()` gives the oldest call that the test has not taken: its input, its `Cancel`, and `answer(result)`. The test can hold several calls and answer them in any order. Nothing depends on the speed of the machine.
 48. A callback that sets a timer of zero without an end would hold `advance`. So would a future that always wakes itself. After 100,000 steps at one time it panics with a message. (Not in the sketch.)
 49. Without a `TestClock`, a native test sees what the server does: nothing runs.
-    - A panic in a callback or a future goes to the caller of `advance`, as from an effect, and the clock stays usable. A load whose future panicked gets `TimedOut` at its limit. In the browser, a panic in WebAssembly ends the app, as today.
+    - A panic in a callback or a future goes to the caller of `advance`, as from an effect, and the clock stays usable. A load whose future panicked gets `TimedOut` at its limit. A `write` whose function panics in `run` can run again. In the browser, a panic in WebAssembly ends the app, as today.
 
 ### During server rendering
 
@@ -364,7 +364,7 @@ In this order. 1 and 2 need nothing and can run at the same time. 3 and 4 need 2
 - [ ] A timeout outside a scope frees its function after it ran.
 - [ ] Without a host nothing runs and nothing is kept: a test renders an island 1,000 times, and `testing::kept()` is zero.
 - [ ] An endless timer of zero and a future that always wakes itself panic with a message in `advance`. After a panic in a callback, the clock still works.
-- [ ] A test host with a time of its own shows the rule of decision 43: what a run wakes or sets waits for the next run.
+- [ ] A test host with a time of its own shows decision 43: a run stops after 1,000 steps, asks for another one, and the order is that of `TestClock`.
 
 ### 3. The browser host, and the re-export in `weave`
 
@@ -380,7 +380,7 @@ In this order. 1 and 2 need nothing and can run at the same time. 3 and 4 need 2
 - [ ] A test for each row of the table in decision 8.
 - [ ] Another key cancels, forgets the value and drops the old answer. The same key does nothing. `None` clears the state.
 - [ ] Five triggers during a request give one more request, and the answer of the first is used. With a trigger in each step, answers still arrive.
-- [ ] An `on_cancel` function that reloads, changes the key or ends the scope, and a function that ends its own scope: never two requests, no panic.
+- [ ] An `on_cancel` function that reloads, changes the key (also during a change of the key) or ends the scope, and a function that ends its own scope: never two requests, no panic.
 - [ ] `gather` waits from the first trigger.
 - [ ] The time limit cancels, then `reload` works. An answer in the same step as the limit counts.
 - [ ] `edit` during a request cancels it and starts again. Without a request it starts none, and without a value it does nothing. With an edit before each answer, no answer replaces an edit.
@@ -395,6 +395,7 @@ In this order. 1 and 2 need nothing and can run at the same time. 3 and 4 need 2
 - [ ] `run` during a run gives `false`.
 - [ ] `on_done` runs once for each result, can close its own slot, and does not run after the end of its scope or after `cancel`.
 - [ ] The end of the scope does not cancel the call, and `cancel()` does.
+- [ ] After a panic in the function, `run` works again. A load whose future panicked is `TimedOut` at its limit.
 - [ ] `run` from its own function gives `false`. `run` from `on_done` works, and the state is that of the new run.
 - [ ] A `compile_fail` example shows that `Write` has no `retry`.
 - [ ] The sketch in `crates/weave-reactive/tests/loading_design` is gone. Each of its tests exists in 1, 2, 4 or here.

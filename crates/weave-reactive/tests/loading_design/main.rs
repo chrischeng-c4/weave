@@ -11,6 +11,7 @@ mod scope_slot;
 mod timer;
 
 use std::cell::{Cell, RefCell};
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::rc::Rc;
 use std::time::Duration;
 
@@ -597,6 +598,50 @@ fn a_write_that_runs_again_from_its_own_code_keeps_the_newer_state() {
         clock.run_due();
         assert!(!save.running().get());
         slot.set(None);
+    });
+    owner.dispose();
+}
+
+#[test]
+fn a_key_that_a_cancel_hook_changes_during_a_key_change_is_not_lost() {
+    let clock = TestClock::install();
+    let api = Api::new();
+    let ((), owner) = scope(|| {
+        let (selected, select) = signal(Some("a"));
+        load(move || selected.get(), api.function());
+        clock.run_due();
+        let call = api.next().unwrap();
+        call.cancel.on_cancel(move || select.set(Some("c")));
+        select.set(Some("b"));
+        clock.run_due();
+        assert_eq!(api.next().unwrap().input, "c");
+        assert!(api.next().is_none());
+        select.set(Some("d"));
+        clock.run_due();
+        assert_eq!(api.next().unwrap().input, "d", "it still follows the key");
+    });
+    owner.dispose();
+}
+
+#[test]
+fn a_panic_leaves_the_clock_a_load_and_a_write_usable() {
+    let clock = TestClock::install();
+    let ((), owner) = scope(|| {
+        let save = write(|input, _| {
+            assert_ne!(input, "bad", "simulated");
+            async { Ok::<_, ()>(1) }
+        });
+        assert!(catch_unwind(AssertUnwindSafe(|| save.run("bad"))).is_err());
+        assert!(save.run("good"));
+
+        let broken = load(|| Some(()), |(), _| async { panic!("simulated") });
+        let broken: request::Load<(), u32, ()> = broken.time_limit(secs(5));
+        timeout(secs(1), || panic!("simulated"));
+        assert!(catch_unwind(AssertUnwindSafe(|| clock.run_due())).is_err());
+        assert!(catch_unwind(AssertUnwindSafe(|| clock.advance(secs(1)))).is_err());
+        clock.advance(secs(5));
+        assert_eq!(broken.error().get(), Some(Failure::TimedOut));
+        assert!(!broken.running().get());
     });
     owner.dispose();
 }
