@@ -327,30 +327,43 @@ def main():
         "surface-showcase": lambda: app_server("surface-showcase", target, work),
     }
     rows, failures, measured = [], [], []
+
+    def unmeasured(name, path, problem):
+        rows.append(f"| {name} | `{path}` |" + " |" * 7 + f" {problem} |")
+        failures.append(f"{name} {path}: {problem}")
+
     for name, pages in limits.items():
-        with servers[name]() as origin:
-            for path, page_limits in pages.items():
-                slug = re.sub(r"[^a-z0-9]+", "-", path.lower()).strip("-") or "root"
-                results, problems = [], []
-                for number in range(1, args.runs + 1):
-                    print(f"{name} {path} (run {number})", flush=True)
-                    try:
-                        output = reports / f"{name}-{slug}-{number}.json"
-                        results.append(measure(binary, origin + path, output))
-                    except CheckError as error:
-                        problems.append(str(error).replace("\n", " "))
-                        break
-                if results and not problems:
-                    if args.update_limits:
-                        pages[path] = limits_from(results)
+        waiting = list(pages)
+        try:
+            with servers[name]() as origin:
+                while waiting:
+                    path = waiting[0]
+                    slug = re.sub(r"[^a-z0-9]+", "-", path.lower()).strip("-") or "root"
+                    results, problems = [], []
+                    for number in range(1, args.runs + 1):
+                        print(f"{name} {path} (run {number})", flush=True)
+                        try:
+                            output = reports / f"{name}-{slug}-{number}.json"
+                            results.append(measure(binary, origin + path, output))
+                        except CheckError as error:
+                            problems.append(str(error).replace("\n", " "))
+                            break
+                    if results and not problems:
+                        if args.update_limits:
+                            pages[path] = limits_from(results)
+                        else:
+                            problems = evaluate(results, pages[path])
+                    if results:
+                        rows.append(row(name, path, results, problems))
+                        measured.append({"target": name, "page": path, "runs": results})
+                        failures += [f"{name} {path}: {problem}" for problem in problems]
                     else:
-                        problems = evaluate(results, page_limits)
-                if results:
-                    rows.append(row(name, path, results, problems))
-                    measured.append({"target": name, "page": path, "runs": results})
-                else:
-                    rows.append(f"| {name} | `{path}` |" + " |" * 7 + f" {problems[0]} |")
-                failures += [f"{name} {path}: {problem}" for problem in problems]
+                        unmeasured(name, path, problems[0])
+                    waiting.pop(0)
+        except (CheckError, OSError) as error:
+            # The other targets are still measured.
+            for path in waiting:
+                unmeasured(name, path, str(error).replace("\n", " "))
 
     table = "\n".join([HEADER, *rows])
     print("\n" + table)
