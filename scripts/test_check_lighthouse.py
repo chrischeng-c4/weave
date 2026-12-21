@@ -150,6 +150,17 @@ class ReadReport(unittest.TestCase):
         self.assertEqual(check.evaluate([result], LIMITS), [])
         self.assertIn("| n/a |", check.row("guide", "/", [result], []))
 
+    def test_a_request_that_the_network_lost_is_a_failure(self):
+        # Seen with Lighthouse 13.9.1: a closed connection and a refused one
+        # are -1, with no MIME type and no byte.
+        for status in (-1, 0):
+            broken = report()
+            broken["audits"]["network-requests"]["details"]["items"].append(
+                request("http://h/lost.wasm", "", "Fetch", 0, status=status)
+            )
+            with self.assertRaisesRegex(check.CheckError, "lost.wasm"):
+                check.read_report(broken)
+
     def test_no_requests_is_a_failure(self):
         broken = report()
         broken["audits"]["network-requests"] = {"details": {"items": []}}
