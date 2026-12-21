@@ -1,7 +1,7 @@
 //! The timers and futures of one thread.
 
 use std::cell::{Cell, RefCell};
-use std::collections::{BTreeMap, HashMap, VecDeque};
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::future::Future;
 use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
 use std::pin::Pin;
@@ -59,9 +59,19 @@ struct Queue {
 
 #[derive(Default)]
 struct QueueState {
-    /// The futures to poll, each one once.
+    /// The futures to poll, in the order of their wakes.
     ready: VecDeque<u64>,
+    /// The same ones, so that each is there once.
+    queued: HashSet<u64>,
     running: bool,
+}
+
+impl QueueState {
+    fn pop(&mut self) -> Option<u64> {
+        let task = self.ready.pop_front()?;
+        self.queued.remove(&task);
+        Some(task)
+    }
 }
 
 impl Queue {
@@ -74,7 +84,7 @@ impl Queue {
     fn push(&self, task: u64) {
         let running = {
             let mut state = self.lock();
-            if !state.ready.contains(&task) {
+            if state.queued.insert(task) {
                 state.ready.push_back(task);
             }
             state.running
@@ -212,7 +222,7 @@ impl Driver {
     pub(crate) fn step(&self) -> bool {
         loop {
             // One at a time: after a panic in one, the others still wait here.
-            let task = self.0.queue.lock().ready.pop_front();
+            let task = self.0.queue.lock().pop();
             let Some(task) = task else {
                 break;
             };
