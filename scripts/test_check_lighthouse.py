@@ -291,7 +291,7 @@ class Command(unittest.TestCase):
         self.assertTrue(any("--headless" in part for part in command))
 
 
-class Measure(unittest.TestCase):
+class FakeLighthouse:
     """`measure` with a program in the place of Lighthouse."""
 
     def setUp(self):
@@ -306,6 +306,8 @@ class Measure(unittest.TestCase):
         with mock.patch.object(check, "command", command):
             return check.measure("lighthouse", "http://h/", self.folder / "r.json")
 
+
+class Measure(FakeLighthouse, unittest.TestCase):
     def write(self, text):
         return self.measure(
             "import sys; open(sys.argv[1], 'w').write(sys.argv[2])", text
@@ -326,6 +328,84 @@ class Measure(unittest.TestCase):
         del broken["audits"]["network-requests"]["details"]["items"][0]["url"]
         with self.assertRaisesRegex(check.CheckError, "url"):
             self.write(json.dumps(broken))
+
+
+class Timeout(FakeLighthouse, unittest.TestCase):
+    def test_a_run_that_does_not_end_leaves_no_process_and_no_profile(self):
+        # As chrome-launcher does: a browser in its own process group, with a
+        # temporary profile.
+        program = """
+import subprocess, sys, time
+profile = sys.argv[2]
+child = subprocess.Popen(
+    [sys.executable, "-I", "-c", "import time; time.sleep(30)",
+     "--user-data-dir=" + profile],
+    start_new_session=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+open(sys.argv[3], "w").write(str(child.pid))
+time.sleep(30)
+"""
+        profile = self.folder / "lighthouse.abc123"
+        profile.mkdir()
+        pid_file = self.folder / "pid"
+        with mock.patch.object(check, "TIMEOUT", 2):
+            with self.assertRaisesRegex(check.CheckError, "did not end"):
+                self.measure(program, profile, pid_file)
+        browser = int(pid_file.read_text())
+        deadline = time.monotonic() + 5
+        while alive(browser) and time.monotonic() < deadline:
+            time.sleep(0.05)
+        running = alive(browser)
+        if running:
+            os.kill(browser, signal.SIGKILL)
+        self.assertFalse(running, "the browser still runs")
+        self.assertFalse(profile.exists(), "the profile is still there")
+
+
+@unittest.skipUnless(os.name == "posix", "the fake server is a shell script")
+class Server(unittest.TestCase):
+    """`app_server` with a shell script in the place of the server."""
+
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.folder = Path(folder.name).resolve()
+
+    def server(self, script):
+        binary = self.folder / "release" / "app"
+        binary.parent.mkdir()
+        binary.write_text("#!/bin/sh\n" + script)
+        binary.chmod(0o755)
+        # A check that fails must not leave the server running.
+        self.addCleanup(self.stop)
+        return check.app_server("app", self.folder, self.folder)
+
+    def stop(self):
+        pid = self.folder / "pid"
+        if pid.is_file() and alive(int(pid.read_text())):
+            os.kill(int(pid.read_text()), signal.SIGKILL)
+
+    def test_a_server_that_ignores_the_stop_is_killed(self):
+        script = f"""echo $$ > '{self.folder}/pid'
+trap '' TERM
+echo 'weave: listening on http://127.0.0.1:1' >&2
+while :; do sleep 1; done
+"""
+        with mock.patch.object(check, "STOP_TIMEOUT", 1):
+            # The error of the block is not replaced by one of the stop.
+            with self.assertRaisesRegex(ValueError, "of the block"):
+                with self.server(script):
+                    raise ValueError("of the block")
+        pid = int((self.folder / "pid").read_text())
+        self.assertFalse(alive(pid), "the server still runs")
+
+    def test_the_address_is_read_only_from_a_whole_line(self):
+        script = """printf 'weave: listening on http://127.0.0.1:1' >&2
+sleep 1
+printf '234\\n' >&2
+exec sleep 30
+"""
+        with self.server(script) as origin:
+            self.assertEqual(origin, "http://127.0.0.1:1234")
 
 
 class Run(unittest.TestCase):
