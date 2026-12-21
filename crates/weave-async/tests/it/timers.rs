@@ -5,7 +5,7 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::rc::Rc;
 
 use weave_async::testing::{TestClock, kept};
-use weave_async::{Timer, interval, timeout};
+use weave_async::{Timer, debounce, interval, timeout};
 use weave_reactive::{Scope, effect, scope, signal};
 
 use crate::{log, millis, secs};
@@ -561,4 +561,55 @@ fn a_timeout_outside_a_scope_that_panics_is_freed_too() {
     assert!(catch_unwind(AssertUnwindSafe(|| clock.advance(secs(1)))).is_err());
     assert_eq!(Rc::strong_count(&held), 1);
     assert_eq!(kept(), 0);
+}
+
+#[test]
+fn what_a_clock_drops_when_it_ends_has_no_owner_and_no_reader() {
+    struct OnDrop(Box<dyn Fn()>);
+    impl Drop for OnDrop {
+        fn drop(&mut self) {
+            (self.0)();
+        }
+    }
+    let (seen, note) = log();
+    let (runs, run) = log();
+    let (read, set_read) = signal(0);
+    let made = Rc::new(RefCell::new(Vec::new()));
+    let ((), owner) = scope(|| {
+        let (first, set_first) = signal(0);
+        let (second, set_second) = signal(0);
+        effect(move || note(first.get() + second.get()));
+        let into = Rc::clone(&made);
+        // A guard in a timer, and one in a debounce that has no timer.
+        let guard = move || {
+            let into = Rc::clone(&into);
+            OnDrop(Box::new(move || {
+                into.borrow_mut().push(signal(1).0);
+                read.get();
+                set_first.update(|value| *value += 1);
+                set_second.update(|value| *value += 1);
+            }))
+        };
+        let clock = TestClock::install();
+        let (in_timer, in_debounce) = (guard(), guard());
+        timeout(secs(1), move |_| {
+            let _ = &in_timer;
+        });
+        debounce(secs(1), move |()| {
+            let _ = &in_debounce;
+        });
+        let clock = Cell::new(Some(clock));
+        effect(move || {
+            run(1);
+            drop(clock.take());
+        });
+    });
+    assert_eq!(*seen.borrow(), [0, 4], "one batch");
+    set_read.set(1);
+    assert_eq!(*runs.borrow(), [1], "the effect did not subscribe");
+    owner.dispose();
+    assert_eq!(made.borrow().len(), 2);
+    for value in made.borrow().iter() {
+        assert_eq!(value.get(), 1, "no scope or effect owns the signal");
+    }
 }
