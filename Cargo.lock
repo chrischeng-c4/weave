@@ -4644,6 +4644,7 @@ dependencies = [
  "wasm-bindgen",
  "wasm-bindgen-futures",
  "weave",
+ "weave-async",
  "weave-macros",
  "weave-reactive",
  "weave-view",
@@ -4654,8 +4655,11 @@ dependencies = [
 name = "weave-async"
 version = "0.15.0"
 dependencies = [
+ "wasm-bindgen",
+ "wasm-bindgen-futures",
  "weave-reactive",
  "weave-view",
+ "web-sys",
 ]
 
 [[package]]

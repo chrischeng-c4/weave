@@ -135,6 +135,7 @@ async fn a_form_swap_leaves_no_set_timeout() {
     let (_server, page) = open(timers_and_a_form).await;
     island_ready(&page, "timers").await;
     page.click("#part").await;
+    delays(&page, &[1000]).await;
     page.mark_window().await;
     page.click("#send").await;
     text_is(&page, "gone", "No island").await;

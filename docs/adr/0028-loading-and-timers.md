@@ -1,6 +1,6 @@
 # ADR 0028: data loading and timers in islands
 
-Status: accepted (2026-12-21, [issue 141](https://github.com/chrischeng-c4/weave/issues/141), epic [140](https://github.com/chrischeng-c4/weave/issues/140)). Built so far: `scope_slot` in `weave-reactive` ([issue 143](https://github.com/chrischeng-c4/weave/issues/143)), and the driver, the test clock and the timers in `weave-async` ([issue 144](https://github.com/chrischeng-c4/weave/issues/144)). For the rest see [the implementation issues](#the-implementation-issues).
+Status: accepted (2026-12-21, [issue 141](https://github.com/chrischeng-c4/weave/issues/141), epic [140](https://github.com/chrischeng-c4/weave/issues/140)). Built so far: `scope_slot` in `weave-reactive` ([issue 143](https://github.com/chrischeng-c4/weave/issues/143)), the driver, the test clock and the timers in `weave-async` ([issue 144](https://github.com/chrischeng-c4/weave/issues/144)), and the host of the browser with the re-export in `weave` ([issue 145](https://github.com/chrischeng-c4/weave/issues/145)). For the rest see [the implementation issues](#the-implementation-issues).
 
 ## Context
 
@@ -64,7 +64,7 @@ The semantics below are in a sketch that compiles against `weave-reactive` as it
 
 ### Where each part lives
 
-1. **A new crate, `weave-async`, holds the core:** the driver, the timers, `load`, `write`, `write_each`, `Cancel` and the module `testing`. It depends on `weave-reactive`. For `wasm32` it also depends on `web-sys` and `wasm-bindgen-futures`, which `weave` uses already.
+1. **A new crate, `weave-async`, holds the core:** the driver, the timers, `load`, `write`, `write_each`, `Cancel` and the module `testing`. It depends on `weave-reactive`. For `wasm32` it also depends on `web-sys`, `wasm-bindgen` and `wasm-bindgen-futures`, which `weave` uses already.
 2. **`scope_slot` goes into `weave-reactive`,** because it is only about scopes.
 3. **The HTTP helper goes into `weave`,** because it is browser code and knows the base path. The core does not know HTTP.
 4. **The desktop clock goes into `weave-desktop`.**
@@ -259,7 +259,9 @@ pub trait Host {
 }
 ```
 
-A driver that keeps a timer is not freed when the last `Driver` of it is dropped: the timer holds the driver. Today only `TestClock` empties its driver, and no public function does it. The issues of the browser host and of the desktop host decide how a host releases its driver.
+A driver that keeps a timer is not freed when the last `Driver` of it is dropped: the timer holds the driver. Today only `TestClock` empties its driver, and no public function does it.
+
+The browser host does not release its driver (issue 145). The driver is the one of the page, is made at its first use and lives as long as the page. The end of a scope, also the unmount of an island, removes the timers of that scope, so then no timer holds anything of it and no `setTimeout` is left. What stays is a timer without a scope, which lives as long as the page by decision 39. A release would have no caller. The issue of the desktop host decides this for the desktop.
 
 A host makes a `Driver::new(host)`. `driver.enter(f)` makes it the driver of the thread while `f` runs: a timer that `f` makes keeps it. `driver.run()` is one run of decision 43.
 
@@ -274,11 +276,11 @@ A host makes a `Driver::new(host)`. `driver.enter(f)` makes it the driver of the
 | Browser | `performance.now`, one `setTimeout` for the next due time, a microtask for `waker` | real |
 | Server | none | nothing runs |
 | Native test | `testing::TestClock` | moves only when the test says so |
-| Browser test | the browser host. A new page clock in `weave-browser-test` replaces `performance.now`, `Date.now` and `setTimeout` with any delay | the page clock of the test |
+| Browser test | the browser host. The page clock in `weave-browser-test` replaces `performance.now`, `Date.now` and `setTimeout` with any delay above zero | the page clock of the test |
 | Desktop app | `Instant`, one thread that sleeps until the next due time and calls the wake function of the app | real |
 | Desktop test | `TestClock`, and `Harness::advance`, which wakes and draws the app at each due time | moves only when the test says so |
 
-The page clock of today, in `examples/events/tests/common/clock.rs`, is not enough: it does not replace `performance.now`, and it leaves timers below one second real. The new one takes its place, also for the tests of [ADR 0026](0026-new-version-signal.md).
+The page clock that the tests of [ADR 0026](0026-new-version-signal.md) had was not enough: it did not replace `performance.now`, and it left timers below one second real. `weave_browser_test::CLOCK` takes its place, also for those tests. A `setTimeout` without a delay stays real: it only waits for a turn of the browser, as the run of decision 43 does after 1,000 steps.
 
 42. **The host of a thread is a value that is set for a time,** as the owner of a scope is. In the browser it is there from the start. `WeaveApp` sets its own while its code runs, so two apps in one test thread do not mix. A timer keeps the driver that it was made with.
 43. **The order is the same on each host: poll the futures that are ready, run one timer that is due, and start again.** So an answer that one timer gives counts before the next timer, also when that is the time limit. One run on a real host reads the time once: a timer that is set during the run counts from that time. It stops after 1,000 steps and asks for another run, and the browser gets its turn between the two. So neither a timer of zero that sets itself again nor a future that wakes itself blocks the page. A future that wakes itself without an end still holds back every timer, also a time limit: it is always ready first. The stop does not change the order. A step is one poll of one future or one timer. To ask for another run, the driver calls `wake_at` with a time that is not later than now, not `waker`: a microtask would not give the browser its turn. For the same reason a future that is woken during a run does not call `waker`. (The real hosts and this stop are not in the sketch.) A time that is longer than `setTimeout` can take, about 24 days, is split.
