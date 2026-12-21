@@ -6,7 +6,7 @@ use std::rc::Rc;
 
 use weave_async::testing::{TestClock, kept};
 use weave_async::{Timer, debounce, interval, timeout};
-use weave_reactive::{Scope, effect, scope, signal};
+use weave_reactive::{Scope, effect, scope, scope_slot, signal};
 
 use crate::{log, millis, secs};
 
@@ -612,4 +612,29 @@ fn what_a_clock_drops_when_it_ends_has_no_owner_and_no_reader() {
     for value in made.borrow().iter() {
         assert_eq!(value.get(), 1, "no scope or effect owns the signal");
     }
+}
+
+#[test]
+fn a_slot_ends_the_timers_that_were_made_in_it_also_from_an_event_handler() {
+    let clock = TestClock::install();
+    let (seen, note) = log();
+    let (slot, owner) = scope(scope_slot);
+    // From here on as in an event handler: no scope runs.
+    let open = |mark: u32| {
+        let (tick, save) = (note.clone(), note.clone());
+        slot.enter(|| {
+            timeout(secs(1), move |_| tick(mark));
+            debounce(secs(1), save).call(mark + 10);
+        })
+    };
+    open(1);
+    open(2);
+    clock.advance(secs(1));
+    assert_eq!(*seen.borrow(), [2, 12], "the first ones are gone");
+    open(3);
+    slot.clear();
+    clock.advance(secs(5));
+    assert_eq!(seen.borrow().len(), 2);
+    owner.dispose();
+    assert_eq!(kept(), 0);
 }
