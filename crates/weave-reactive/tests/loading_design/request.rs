@@ -423,7 +423,24 @@ impl Drop for Starting<'_> {
     }
 }
 
-type Done<T, E> = RefCell<Option<Box<dyn FnMut(&Result<T, Failure<E>>)>>>;
+type OnDone<I, T, E> = Rc<RefCell<dyn FnMut(&I, &Result<T, Failure<E>>)>>;
+type Done<I, T, E> = RefCell<Option<OnDone<I, T, E>>>;
+
+fn result_of<T, E>(answer: Option<Result<T, E>>) -> Result<T, Failure<E>> {
+    match answer {
+        Some(answer) => answer.map_err(Failure::Failed),
+        None => Err(Failure::TimedOut),
+    }
+}
+
+/// `done` can end the scope, which takes the function out of its place, and it
+/// can panic. So it runs from a copy, with no borrow of the place.
+fn tell<I, T, E>(done: &Done<I, T, E>, input: &I, result: &Result<T, Failure<E>>) {
+    let done = done.borrow().clone();
+    if let Some(done) = done {
+        (done.borrow_mut())(input, result);
+    }
+}
 
 pub struct WriteCore<I, T, E> {
     driver: Option<Rc<Driver>>,
@@ -432,7 +449,7 @@ pub struct WriteCore<I, T, E> {
     call: RefCell<Option<Call>>,
     /// From the start of `run` to the end of the call.
     busy: Cell<bool>,
-    done: Done<T, E>,
+    done: Done<I, T, E>,
     /// The scope is there, and with it the signals.
     alive: Cell<bool>,
     state: State<T, E>,
@@ -454,7 +471,7 @@ impl<I, T, E> Copy for Write<I, T, E> {}
 /// `send` runs one time for each [`Write::run`] that returns true.
 pub fn write<I, T, E, F>(send: impl Fn(I, Cancel) -> F + 'static) -> Write<I, T, E>
 where
-    I: 'static,
+    I: Clone + 'static,
     T: 'static,
     E: 'static,
     F: Future<Output = Result<T, E>> + 'static,
@@ -482,10 +499,10 @@ where
     }
 }
 
-impl<I: 'static, T: 'static, E: 'static> Write<I, T, E> {
-    pub fn on_done(self, f: impl FnMut(&Result<T, Failure<E>>) + 'static) -> Self {
+impl<I: Clone + 'static, T: 'static, E: 'static> Write<I, T, E> {
+    pub fn on_done(self, f: impl FnMut(&I, &Result<T, Failure<E>>) + 'static) -> Self {
         if let Some(core) = self.core.get() {
-            core.done.replace(Some(Box::new(f)));
+            core.done.replace(Some(Rc::new(RefCell::new(f))));
         }
         self
     }
@@ -511,12 +528,12 @@ impl<I: 'static, T: 'static, E: 'static> Write<I, T, E> {
         }
         // `send` is code of the app: a panic there must not block the next run.
         let starting = Starting(&core.busy);
-        let finished = Rc::clone(&core);
+        let (finished, sent) = (Rc::clone(&core), input.clone());
         let call = Call::start(
             driver,
             core.limit.get(),
             |cancel| (core.send)(input, cancel),
-            move |answer| finished.finish(answer),
+            move |answer| finished.finish(&sent, answer),
         );
         std::mem::forget(starting);
         core.call.replace(Some(call));
@@ -533,7 +550,7 @@ impl<I: 'static, T: 'static, E: 'static> Write<I, T, E> {
 }
 
 impl<I: 'static, T: 'static, E: 'static> WriteCore<I, T, E> {
-    fn finish(&self, answer: Option<Result<T, E>>) {
+    fn finish(&self, input: &I, answer: Option<Result<T, E>>) {
         let call = self.call.take();
         if let (Some(call), Some(driver)) = (call, &self.driver) {
             call.end(driver, answer.is_some());
@@ -542,20 +559,11 @@ impl<I: 'static, T: 'static, E: 'static> WriteCore<I, T, E> {
         if !self.alive.get() {
             return;
         }
-        let result = match answer {
-            Some(answer) => answer.map_err(Failure::Failed),
-            None => Err(Failure::TimedOut),
-        };
+        let result = result_of(answer);
         batch(|| {
             // First the state: `done` can end the scope, and its signals.
             self.state.set_running(false);
-            let done = self.done.take();
-            if let Some(mut done) = done {
-                done(&result);
-                if self.alive.get() {
-                    self.done.replace(Some(done));
-                }
-            }
+            tell(&self.done, input, &result);
             // `done` can also start the next run, whose state is newer.
             if self.alive.get() && !self.busy.get() {
                 match result {
@@ -563,6 +571,171 @@ impl<I: 'static, T: 'static, E: 'static> WriteCore<I, T, E> {
                     Err(error) => self.state.set_error(Some(error)),
                 }
             }
+        });
+    }
+}
+
+pub struct WriteEachCore<K, I, T, E> {
+    driver: Option<Rc<Driver>>,
+    key: Box<dyn Fn(&I) -> K>,
+    send: Function<I, T, E>,
+    limit: Cell<Duration>,
+    /// The keys that are busy, from the start of `run` to the end of the call.
+    calls: RefCell<Vec<(K, Option<Call>)>>,
+    done: Done<I, T, E>,
+    alive: Cell<bool>,
+    running: Pair<Vec<(K, I)>>,
+}
+
+/// The handle of a write that runs once at a time for each key.
+pub struct WriteEach<K, I, T, E> {
+    core: Handle<WriteEachCore<K, I, T, E>>,
+    running: ReadSignal<Vec<(K, I)>>,
+}
+
+impl<K, I, T, E> Clone for WriteEach<K, I, T, E> {
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+impl<K, I, T, E> Copy for WriteEach<K, I, T, E> {}
+
+/// Like [`write`], for many things at a time. `key` says which one an input is
+/// about.
+pub fn write_each<K, I, T, E, F>(
+    key: impl Fn(&I) -> K + 'static,
+    send: impl Fn(I, Cancel) -> F + 'static,
+) -> WriteEach<K, I, T, E>
+where
+    K: Clone + PartialEq + 'static,
+    I: Clone + 'static,
+    T: 'static,
+    E: 'static,
+    F: Future<Output = Result<T, E>> + 'static,
+{
+    let core = Rc::new(WriteEachCore {
+        driver: current(),
+        key: Box::new(key),
+        send: Box::new(move |input, cancel| Box::pin(send(input, cancel))),
+        limit: Cell::new(Duration::from_secs(60)),
+        calls: RefCell::default(),
+        done: RefCell::new(None),
+        alive: Cell::new(true),
+        running: signal(Vec::new()),
+    });
+    let running = core.running.0;
+    let (handle, _) = Handle::new(core, |core| {
+        core.alive.set(false);
+        let done = core.done.take();
+        drop(done);
+    });
+    WriteEach {
+        core: handle,
+        running,
+    }
+}
+
+/// Frees a key when `send` panics.
+struct StartingKey<'a, K: PartialEq, I, T, E>(&'a WriteEachCore<K, I, T, E>, &'a K);
+
+impl<K: PartialEq, I, T, E> Drop for StartingKey<'_, K, I, T, E> {
+    fn drop(&mut self) {
+        self.0.free(self.1);
+    }
+}
+
+impl<K: PartialEq, I, T, E> WriteEachCore<K, I, T, E> {
+    fn free(&self, key: &K) {
+        self.calls.borrow_mut().retain(|(busy, _)| busy != key);
+    }
+}
+
+impl<K, I, T, E> WriteEach<K, I, T, E>
+where
+    K: Clone + PartialEq + 'static,
+    I: Clone + 'static,
+    T: 'static,
+    E: 'static,
+{
+    pub fn on_done(self, f: impl FnMut(&I, &Result<T, Failure<E>>) + 'static) -> Self {
+        if let Some(core) = self.core.get() {
+            core.done.replace(Some(Rc::new(RefCell::new(f))));
+        }
+        self
+    }
+
+    /// The input that is on its way for `key`. The running effect subscribes.
+    pub fn running(self, key: &K) -> Option<I> {
+        self.running.with(|running| {
+            let found = running.iter().find(|(busy, _)| busy == key);
+            found.map(|(_, input)| input.clone())
+        })
+    }
+
+    /// `false`, and no request, while the last one of the same key runs.
+    pub fn run(self, input: I) -> bool {
+        let Some(core) = self.core.get() else {
+            return false;
+        };
+        let Some(driver) = &core.driver else {
+            return false;
+        };
+        let key = (core.key)(&input);
+        if core.calls.borrow().iter().any(|(busy, _)| *busy == key) {
+            return false;
+        }
+        core.calls.borrow_mut().push((key.clone(), None));
+        let starting = StartingKey(&core, &key);
+        let (finished, its_key, sent) = (Rc::clone(&core), key.clone(), input.clone());
+        let call = Call::start(
+            driver,
+            core.limit.get(),
+            |cancel| (core.send)(input.clone(), cancel),
+            move |answer| finished.finish(&its_key, &sent, answer),
+        );
+        std::mem::forget(starting);
+        if let Some((_, place)) = core
+            .calls
+            .borrow_mut()
+            .iter_mut()
+            .find(|(busy, _)| *busy == key)
+        {
+            *place = Some(call);
+        }
+        if core.alive.get() {
+            core.running.1.update(|running| running.push((key, input)));
+        }
+        true
+    }
+}
+
+impl<K, I, T, E> WriteEachCore<K, I, T, E>
+where
+    K: PartialEq + 'static,
+    I: 'static,
+    T: 'static,
+    E: 'static,
+{
+    fn finish(&self, key: &K, input: &I, answer: Option<Result<T, E>>) {
+        let call = {
+            let mut calls = self.calls.borrow_mut();
+            let found = calls.iter_mut().find(|(busy, _)| busy == key);
+            found.and_then(|(_, call)| call.take())
+        };
+        // The key stays busy while a cancel hook runs.
+        if let (Some(call), Some(driver)) = (call, &self.driver) {
+            call.end(driver, answer.is_some());
+        }
+        self.free(key);
+        if !self.alive.get() {
+            return;
+        }
+        let result = result_of(answer);
+        batch(|| {
+            self.running
+                .1
+                .update(|running| running.retain(|(busy, _)| busy != key));
+            tell(&self.done, input, &result);
         });
     }
 }

@@ -19,7 +19,7 @@ use weave_reactive::{effect, scope, signal};
 
 use calls::Calls;
 use driver::TestClock;
-use request::{Failure, load, write};
+use request::{Failure, load, write, write_each};
 use scope_slot::scope_slot;
 use timer::timeout;
 
@@ -210,7 +210,7 @@ fn without_a_clock_nothing_runs_and_the_state_is_the_first_one_of_the_browser() 
         let tasks = load(|| Some("tasks"), api.function());
         let nothing = load(|| None, api.function());
         tasks.reload();
-        timeout(Duration::ZERO, || panic!("no timer on the server"));
+        timeout(Duration::ZERO, |_| panic!("no timer on the server"));
         assert!(!write(api.function()).run("save"));
         assert_eq!((tasks.value().get(), tasks.running().get()), (None, true));
         assert!(!nothing.running().get());
@@ -229,7 +229,7 @@ fn a_slot_ends_the_requests_and_timers_of_the_dialog_before() {
     let open = |key, mark| {
         let note = note.clone();
         dialog.enter(|| {
-            timeout(secs(1), move || note(mark));
+            timeout(secs(1), move |_| note(mark));
             load(move || Some(key), api.function())
         })
     };
@@ -259,9 +259,9 @@ fn a_slot_that_is_entered_again_from_inside_keeps_one_scope() {
     let (slot, owner) = scope(scope_slot);
     slot.enter(|| {
         let inner = note.clone();
-        slot.enter(|| timeout(secs(1), move || inner(1)));
+        slot.enter(|| timeout(secs(1), move |_| inner(1)));
         let outer = note.clone();
-        timeout(secs(1), move || outer(2));
+        timeout(secs(1), move |_| outer(2));
     });
     clock.advance(secs(1));
     assert_eq!(*seen.borrow(), [2]);
@@ -275,7 +275,7 @@ fn a_write_is_sent_once_for_each_run_also_after_a_time_limit() {
     let ((), owner) = scope(|| {
         let results = Rc::new(Cell::new(0));
         let count = Rc::clone(&results);
-        let save = write(api.function()).on_done(move |_| count.set(count.get() + 1));
+        let save = write(api.function()).on_done(move |_, _| count.set(count.get() + 1));
         assert!(save.run("one"));
         assert!(!save.run("one"), "a double click");
         let call = api.next().unwrap();
@@ -298,7 +298,7 @@ fn a_write_goes_on_when_its_dialog_closes_and_tells_nobody() {
     let api = Api::new();
     let (dialog, owner) = scope(scope_slot);
     let save = dialog
-        .enter(|| write(api.function()).on_done(|_| panic!("the dialog is gone")))
+        .enter(|| write(api.function()).on_done(|_, _| panic!("the dialog is gone")))
         .unwrap();
     save.run("one");
     let call = api.next().unwrap();
@@ -344,7 +344,7 @@ fn a_write_can_close_its_own_dialog_and_update_the_list() {
         let dialog = scope_slot();
         let close = dialog.clone();
         let save = dialog.enter(|| {
-            write(api.function()).on_done(move |result| {
+            write(api.function()).on_done(move |_, result| {
                 if let Ok(value) = result {
                     list.edit(|old| *old = *value);
                     list.reload();
@@ -406,18 +406,18 @@ fn timers_run_in_the_order_they_are_due_and_one_can_start_another() {
     let (seen, note) = log();
     let ((), owner) = scope(|| {
         let (a, b, c) = (note.clone(), note.clone(), note.clone());
-        timeout(secs(3), move || a(3));
-        timeout(secs(1), move || {
+        timeout(secs(3), move |_| a(3));
+        timeout(secs(1), move |_| {
             b(1);
             let next = b.clone();
-            timeout(secs(1), move || next(2));
+            timeout(secs(1), move |_| next(2));
         });
-        timeout(secs(3), move || c(4));
+        timeout(secs(3), move |_| c(4));
         clock.advance(secs(2));
         assert_eq!(*seen.borrow(), [1, 2]);
         clock.advance(secs(1));
         assert_eq!(*seen.borrow(), [1, 2, 3, 4]);
-        timeout(secs(1), || panic!("its scope ends first"));
+        timeout(secs(1), |_| panic!("its scope ends first"));
     });
     owner.dispose();
     clock.advance(secs(10));
@@ -428,7 +428,7 @@ fn a_paused_timeout_keeps_the_time_left() {
     let clock = TestClock::install();
     let (seen, note) = log();
     let ((), owner) = scope(|| {
-        let notice = timeout(secs(6), move || note(1));
+        let notice = timeout(secs(6), move |_| note(1));
         clock.advance(secs(5));
         notice.pause();
         clock.advance(secs(60));
@@ -547,7 +547,7 @@ fn a_finished_call_and_a_finished_timer_keep_nothing() {
 
     // As in an event handler: no scope owns the timer.
     let kept = Rc::clone(&held);
-    timeout(secs(1), move || assert_eq!(Rc::strong_count(&kept), 2));
+    timeout(secs(1), move |_| assert_eq!(Rc::strong_count(&kept), 2));
     clock.advance(secs(1));
     assert_eq!(Rc::strong_count(&held), 1);
 }
@@ -584,7 +584,7 @@ fn a_write_that_runs_again_from_its_own_code_keeps_the_newer_state() {
             assert!(!nested, "it runs already");
             send(input, cancel)
         })
-        .on_done(move |result| {
+        .on_done(move |_, result| {
             if result.is_err() {
                 assert!(again.get().unwrap().run("again"));
             }
@@ -636,12 +636,268 @@ fn a_panic_leaves_the_clock_a_load_and_a_write_usable() {
 
         let broken = load(|| Some(()), |(), _| async { panic!("simulated") });
         let broken: request::Load<(), u32, ()> = broken.time_limit(secs(5));
-        timeout(secs(1), || panic!("simulated"));
+        timeout(secs(1), |_| panic!("simulated"));
         assert!(catch_unwind(AssertUnwindSafe(|| clock.run_due())).is_err());
         assert!(catch_unwind(AssertUnwindSafe(|| clock.advance(secs(1)))).is_err());
         clock.advance(secs(5));
         assert_eq!(broken.error().get(), Some(Failure::TimedOut));
         assert!(!broken.running().get());
+    });
+    owner.dispose();
+}
+
+/// A write of the task list: what to do with which task.
+type Decision = (&'static str, &'static str);
+type Decisions = Calls<Decision, Result<u32, &'static str>>;
+
+#[test]
+fn a_write_for_each_key_sends_different_keys_together_and_one_key_once() {
+    let clock = TestClock::install();
+    let api = Decisions::new();
+    let ((), owner) = scope(|| {
+        let told = Rc::new(RefCell::new(Vec::new()));
+        let tell = Rc::clone(&told);
+        let decide = write_each(|(task, _): &Decision| *task, api.function())
+            .on_done(move |input, result| tell.borrow_mut().push((*input, result.clone())));
+        assert!(decide.run(("t1", "approve")));
+        assert!(decide.run(("t2", "reject")), "another key does not wait");
+        assert!(!decide.run(("t1", "approve")), "a double click");
+        assert!(!decide.run(("t1", "cancel")), "the same task");
+        assert_eq!(decide.running(&"t1"), Some(("t1", "approve")));
+        assert_eq!(decide.running(&"t2"), Some(("t2", "reject")));
+        assert_eq!(decide.running(&"t3"), None);
+
+        let (first, second) = (api.next().unwrap(), api.next().unwrap());
+        assert!(api.next().is_none());
+        second.answer(Err("conflict"));
+        clock.run_due();
+        assert_eq!(decide.running(&"t2"), None);
+        assert!(decide.running(&"t1").is_some());
+        clock.advance(secs(60));
+        assert!(first.cancel.is_cancelled());
+        assert_eq!(
+            *told.borrow(),
+            [
+                (("t2", "reject"), Err(Failure::Failed("conflict"))),
+                (("t1", "approve"), Err(Failure::TimedOut)),
+            ],
+            "the input says which one, also after a time limit"
+        );
+        clock.advance(secs(3600));
+        assert!(api.next().is_none(), "never sent again by itself");
+        assert!(decide.run(("t1", "approve")));
+    });
+    owner.dispose();
+}
+
+#[test]
+fn a_reader_of_one_key_follows_it_and_the_end_of_the_scope_tells_nobody() {
+    let clock = TestClock::install();
+    let api = Decisions::new();
+    let seen = Rc::new(RefCell::new(Vec::new()));
+    let (decide, owner) = scope(|| {
+        let decide = write_each(|(task, _): &Decision| *task, api.function())
+            .on_done(|_, _| panic!("the island is gone"));
+        let states = Rc::clone(&seen);
+        effect(move || {
+            states
+                .borrow_mut()
+                .push(decide.running(&"t1").map(|(_, action)| action));
+        });
+        decide
+    });
+    decide.run(("t1", "approve"));
+    assert_eq!(*seen.borrow(), [None, Some("approve")]);
+    let call = api.next().unwrap();
+    owner.dispose();
+    assert!(!call.cancel.is_cancelled());
+    assert!(!decide.run(("t2", "approve")));
+    call.answer(Ok(1));
+    clock.run_due();
+}
+
+#[test]
+fn a_write_for_each_key_works_with_code_that_runs_it_again() {
+    let clock = TestClock::install();
+    let api = Decisions::new();
+    let ((), owner) = scope(|| {
+        type Each = request::WriteEach<&'static str, Decision, u32, &'static str>;
+        let own = Rc::new(Cell::new(None::<Each>));
+        let (inner, again) = (Rc::clone(&own), Rc::clone(&own));
+        let send = api.function();
+        let decide = write_each(
+            |(task, _): &Decision| *task,
+            move |input: Decision, cancel| {
+                assert_ne!(input.1, "bad", "simulated");
+                assert!(!inner.get().unwrap().run(input), "it runs already");
+                send(input, cancel)
+            },
+        )
+        .on_done(move |input, result| {
+            if result.is_err() {
+                assert!(again.get().unwrap().run((input.0, "again")));
+            }
+        });
+        own.set(Some(decide));
+        assert!(catch_unwind(AssertUnwindSafe(|| decide.run(("t1", "bad")))).is_err());
+        assert!(decide.running(&"t1").is_none());
+        assert!(decide.run(("t1", "approve")));
+        api.next().unwrap().answer(Err("offline"));
+        clock.run_due();
+        assert_eq!(decide.running(&"t1"), Some(("t1", "again")));
+        api.next().unwrap().answer(Ok(1));
+        clock.run_due();
+        assert!(decide.running(&"t1").is_none());
+        own.set(None);
+    });
+    owner.dispose();
+}
+
+#[test]
+fn a_panic_in_on_done_does_not_silence_the_next_result() {
+    let clock = TestClock::install();
+    let api = Api::new();
+    let ((), owner) = scope(|| {
+        let (seen, note) = log();
+        let save = write(api.function()).on_done(move |input, result| {
+            assert_ne!(*input, "bad", "simulated");
+            note(*result.as_ref().unwrap());
+        });
+        save.run("bad");
+        api.next().unwrap().answer(Ok(1));
+        assert!(catch_unwind(AssertUnwindSafe(|| clock.run_due())).is_err());
+        assert!(save.run("good"));
+        api.next().unwrap().answer(Ok(2));
+        clock.run_due();
+        assert_eq!(*seen.borrow(), [2]);
+    });
+    owner.dispose();
+}
+
+#[test]
+fn a_restart_ends_a_pause() {
+    let clock = TestClock::install();
+    let (seen, note) = log();
+    let ((), owner) = scope(|| {
+        let notice = timeout(secs(6), move |_| note(1));
+        clock.advance(secs(5));
+        notice.pause();
+        clock.advance(secs(60));
+        notice.restart();
+        notice.resume();
+        clock.advance(secs(5));
+        assert!(seen.borrow().is_empty(), "it has the whole time again");
+        clock.advance(secs(1));
+        assert_eq!(*seen.borrow(), [1]);
+    });
+    owner.dispose();
+}
+
+/// A notice that appears below a pointer that does not move gets no
+/// `pointerenter`. So its timer looks at the pointer when it is due.
+#[test]
+fn a_timer_can_restart_itself_while_the_pointer_is_on_the_notice() {
+    let clock = TestClock::install();
+    let hovered = Rc::new(Cell::new(true));
+    let (seen, note) = log();
+    let pointer = Rc::clone(&hovered);
+    let notice = move || {
+        let (pointer, note) = (Rc::clone(&pointer), note.clone());
+        timeout(secs(6), move |timer| {
+            if pointer.get() {
+                timer.restart();
+            } else {
+                note(1);
+            }
+        })
+    };
+    let ((), owner) = scope(|| {
+        notice();
+    });
+    clock.advance(secs(20));
+    assert!(seen.borrow().is_empty(), "looked at 6, 12 and 18");
+    hovered.set(false);
+    clock.advance(secs(3));
+    assert!(seen.borrow().is_empty());
+    clock.advance(secs(1));
+    assert_eq!(*seen.borrow(), [1]);
+    clock.advance(secs(60));
+    assert_eq!(seen.borrow().len(), 1);
+    owner.dispose();
+
+    // Also without a scope: it stays while it starts again.
+    hovered.set(true);
+    notice();
+    clock.advance(secs(6));
+    hovered.set(false);
+    clock.advance(secs(6));
+    assert_eq!(seen.borrow().len(), 2);
+}
+
+#[test]
+fn a_slot_for_the_time_of_a_sign_in_ends_all_but_the_writes() {
+    let clock = TestClock::install();
+    let api = Api::new();
+    let (seen, note) = log();
+    let ((), owner) = scope(|| {
+        let slot = scope_slot();
+        let (session, set_session) = signal(None);
+        // The view reads the signals of the session through this signal.
+        let shown = Rc::new(RefCell::new(Vec::new()));
+        let states = Rc::clone(&shown);
+        effect(move || {
+            let tasks: Option<request::Load<_, u32, &str>> = session.get();
+            let value = tasks.map(|tasks| tasks.value().get());
+            states.borrow_mut().push(value);
+        });
+        let change = |account: Option<&'static str>| {
+            set_session.set(None);
+            slot.clear();
+            let account = account?;
+            let note = note.clone();
+            let (tasks, save) = slot.enter(|| {
+                let every = note.clone();
+                timeout(secs(9), move |_| every(9));
+                let save = write(api.function()).on_done(move |_, _| note(1));
+                (load(move || Some(account), api.function()), save)
+            })?;
+            set_session.set(Some(tasks));
+            Some(save)
+        };
+
+        let save = change(Some("anna")).unwrap();
+        clock.run_due();
+        api.next().unwrap().answer(Ok(7));
+        clock.run_due();
+        save.run("write of anna");
+        session.get().unwrap().reload();
+        clock.run_due();
+        let (written, reload) = (api.next().unwrap(), api.next().unwrap());
+
+        change(Some("ben"));
+        assert!(reload.cancel.is_cancelled());
+        assert!(!written.cancel.is_cancelled(), "the write goes on");
+        assert!(!save.run("late"), "the old handle does nothing");
+        written.answer(Ok(1));
+        clock.run_due();
+        assert_eq!(api.next().unwrap().input, "ben");
+        assert!(seen.borrow().is_empty(), "and nobody is told");
+
+        change(None);
+        clock.advance(secs(60));
+        assert!(seen.borrow().is_empty());
+        assert_eq!(
+            *shown.borrow(),
+            [
+                None,
+                None,
+                Some(None),
+                Some(Some(7)),
+                None,
+                Some(None),
+                None
+            ]
+        );
     });
     owner.dispose();
 }

@@ -11,10 +11,12 @@ pub type Timer = Handle<TimerCore>;
 pub struct TimerCore {
     driver: Option<Rc<Driver>>,
     after: Duration,
-    run: RefCell<Box<dyn FnMut()>>,
+    run: RefCell<Box<dyn FnMut(Timer)>>,
     state: Cell<State>,
-    /// Set when no scope owns the timer: it goes away after it ran.
-    ownerless: Cell<Option<Timer>>,
+    /// The handle of this timer, for its own function.
+    timer: Cell<Option<Timer>>,
+    /// Without a scope, the timer goes away after it ran.
+    owned: Cell<bool>,
 }
 
 #[derive(Clone, Copy)]
@@ -24,20 +26,21 @@ enum State {
     Done,
 }
 
-/// Runs `f` once, `after` from now, unless the running scope ends first.
-pub fn timeout(after: Duration, f: impl FnMut() + 'static) -> Timer {
+/// Runs `f` once, `after` from now, unless the running scope ends first. `f`
+/// gets the timer itself, and can restart it.
+pub fn timeout(after: Duration, f: impl FnMut(Timer) + 'static) -> Timer {
     let core = Rc::new(TimerCore {
         driver: current(),
         after,
         run: RefCell::new(Box::new(f)),
         state: Cell::new(State::Done),
-        ownerless: Cell::new(None),
+        timer: Cell::new(None),
+        owned: Cell::new(true),
     });
     core.start(after);
     let (timer, owned) = Handle::new(Rc::clone(&core), |core| core.stop(State::Done));
-    if !owned {
-        core.ownerless.set(Some(timer));
-    }
+    core.timer.set(Some(timer));
+    core.owned.set(owned);
     timer
 }
 
@@ -48,9 +51,12 @@ impl TimerCore {
             let core = Rc::clone(self);
             let key = driver.at(after, move || {
                 core.state.set(State::Done);
-                (core.run.borrow_mut())();
+                let Some(timer) = core.timer.get() else {
+                    return;
+                };
+                (core.run.borrow_mut())(timer);
                 // It can have started itself again.
-                if let (State::Done, Some(timer)) = (core.state.get(), core.ownerless.get()) {
+                if !core.owned.get() && matches!(core.state.get(), State::Done) {
                     timer.release();
                 }
             });
@@ -84,7 +90,8 @@ impl Timer {
         }
     }
 
-    /// Starts again with the whole time, also after it ran.
+    /// Starts again with the whole time, also after it ran, from its own
+    /// function, and after a pause: the pause is over then.
     pub fn restart(self) {
         if let Some(core) = self.get() {
             core.start(core.after);
