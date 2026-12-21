@@ -1,6 +1,6 @@
 # ADR 0028: data loading and timers in islands
 
-Status: accepted (2026-12-21, [issue 141](https://github.com/chrischeng-c4/weave/issues/141), epic [140](https://github.com/chrischeng-c4/weave/issues/140)). Nothing of this is built yet: see [the implementation issues](#the-implementation-issues).
+Status: accepted (2026-12-21, [issue 141](https://github.com/chrischeng-c4/weave/issues/141), epic [140](https://github.com/chrischeng-c4/weave/issues/140)). Built so far: the driver, the test clock and the timers in `weave-async` ([issue 144](https://github.com/chrischeng-c4/weave/issues/144)). For the rest see [the implementation issues](#the-implementation-issues).
 
 ## Context
 
@@ -82,7 +82,7 @@ The semantics below are in a sketch that compiles against `weave-reactive` as it
 |---|---|
 | A module of `weave-reactive` | It is the shared layer, and it would save a crate. But that crate has one subject, signals, and no dependency on any target. The browser host needs `web-sys`. |
 | In `weave`, only for the browser | The desktop and the native tests would need a second one. |
-| **A new crate** | The sketch needs no private function of `weave-reactive`, so the two subjects stay apart. The cost is one more crate to publish. |
+| **A new crate** | It needs only public functions of `weave-reactive`, so the two subjects stay apart. The cost is one more crate to publish. One function is new for it: `detached`, for decision 38. |
 
 ### The scope that cancels
 
@@ -235,11 +235,11 @@ async fn tasks(cancel: Cancel) -> Result<Vec<Task>, ApiError> {
     - `restart()` starts with the whole time, also after a timeout ran. So a notice can also give the whole time again. It ends a pause: the timer runs, and a later `resume` does nothing.
     - The function gets its own `Timer`: `timeout(after, move |timer| …)`. It can call `restart` on it. The timeout then runs again after the whole time, and an interval has its next tick one `every` later. Without the argument the app would need a cell, because the timer is not there yet when its function is made.
     - This is needed for a notice that appears below a pointer that does not move: a browser can send no `pointerenter` for it. So the function looks at the pointer when the time is over, and restarts while the pointer is on the notice.
-    - `cancel()` stops it. A second call of each does nothing.
+    - `cancel()` stops it for good: its function is freed, and `resume` and `restart` then do nothing. A second call of `pause`, `resume` or `cancel` does nothing.
 36. **An interval that is late runs one time,** not one time for each tick that it missed. The next tick is a multiple of `every` from its start. An interval of zero is one millisecond.
-37. **`Debounce<V>::call(value)`** runs `f` with the last value when no call came for `after`. `flush()` runs it now when a value waits. `cancel()` drops the value. The end of the scope drops it too: an app that must not lose it calls `flush` before.
-38. **Each callback runs in a `batch`,** outside any scope and with no reader. A signal or a timer that it makes has no owner, as in an event handler. Use a slot there.
-39. Made outside a scope, a timeout runs one time, and an interval runs until `cancel`. After a timeout ran, its function is freed, and `restart` does nothing. In a scope it stays until the scope ends, because `restart` needs it. A load or a write outside a scope stays as long as the page, as a signal does. Make it in the island. A timeout that is paused outside a scope and never goes on stays too.
+37. **`Debounce<V>::call(value)`** runs `f` with the last value when no call came for `after`. `flush()` runs it now when a value waits. From inside `f` it does nothing, and a new value waits its time. `cancel()` drops the value. The end of the scope drops it too: an app that must not lose it calls `flush` before.
+38. **Each callback runs in a `batch`,** outside any scope and with no reader. A signal or a timer that it makes has no owner, as in an event handler. Use a slot there. A future is polled in the same way. `weave_reactive::detached` gives this: a test can call `advance` inside a scope, and that scope must not own what a callback makes.
+39. Made outside a scope, a timeout runs one time, and an interval runs until `cancel`. After a timeout ran, its function is freed, and `restart` does nothing. In a scope it stays until the scope ends, because `restart` needs it. A load, a write or a debounce outside a scope stays as long as the page, as a signal does. Make it in the island. A timeout that is paused outside a scope and never goes on stays too.
 40. A hidden page slows its timers, and the browser decides how much. Weave does not pause them. A timer can be late, never early.
     - The time is `performance.now`, and browsers differ in whether it counts the sleep of the computer. After a sleep, or when a page comes back from the back/forward cache, a timer can be due at once.
     - A time limit can then end a request that would still get its answer. The state is `TimedOut`, and the old value stays. An answer that is already there counts first. Weave does not load again by itself: an app that wants that calls `reload` on `pageshow`.
@@ -259,6 +259,8 @@ pub trait Host {
 }
 ```
 
+A host makes a `Driver::new(host)`. `driver.enter(f)` makes it the driver of the thread while `f` runs: a timer that `f` makes keeps it. `driver.run()` is one run of decision 43.
+
 | Option | Why not, or why |
 |---|---|
 | `spawn_local` and `setTimeout` for each thing, with `cfg` for tests (Ember today) | The native tests check other code than the browser runs. `spawn_local` gives no way to drop a future. |
@@ -277,7 +279,7 @@ pub trait Host {
 The page clock of today, in `examples/events/tests/common/clock.rs`, is not enough: it does not replace `performance.now`, and it leaves timers below one second real. The new one takes its place, also for the tests of [ADR 0026](0026-new-version-signal.md).
 
 42. **The host of a thread is a value that is set for a time,** as the owner of a scope is. In the browser it is there from the start. `WeaveApp` sets its own while its code runs, so two apps in one test thread do not mix. A timer keeps the driver that it was made with.
-43. **The order is the same on each host: poll the futures that are ready, run one timer that is due, and start again.** So an answer that one timer gives counts before the next timer, also when that is the time limit. One run on a real host reads the time once. It stops after 1,000 steps and asks for another run, and the browser gets its turn between the two. So neither a timer of zero that sets itself again nor a future that wakes itself blocks the page. The stop does not change the order. (The real hosts and this stop are not in the sketch.) A time that is longer than `setTimeout` can take, about 24 days, is split.
+43. **The order is the same on each host: poll the futures that are ready, run one timer that is due, and start again.** So an answer that one timer gives counts before the next timer, also when that is the time limit. One run on a real host reads the time once: a timer that is set during the run counts from that time. It stops after 1,000 steps and asks for another run, and the browser gets its turn between the two. So neither a timer of zero that sets itself again nor a future that wakes itself blocks the page. The stop does not change the order. A step is one poll of one future or one timer. To ask for another run, the driver calls `wake_at` with a time that is not later than now, not `waker`: a microtask would not give the browser its turn. For the same reason a future that is woken during a run does not call `waker`. (The real hosts and this stop are not in the sketch.) A time that is longer than `setTimeout` can take, about 24 days, is split.
 44. **On the desktop, `WeaveApp::wake` runs the driver** in the same batch as the receivers, before `after_change`. A timer or an answer then builds the view as a message of a thread does. This needs no change in Surface. The wake is the one that a `Sender` uses, so with `wake_on_redraw` it waits for the next frame, and in a hidden window the host runs it at most about 60 times a second. A load of the view function would start again at each build: make it in `setup`.
 45. **A future of the desktop** can wait for anything that takes a `Waker`, for example a channel from a thread, or a task of a `tokio` runtime that the app starts. Weave brings no HTTP client for the desktop.
 

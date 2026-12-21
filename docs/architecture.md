@@ -9,7 +9,8 @@ Weave renders pages on the server. Only islands run in the browser.
 |---|---|
 | `weave` | The crate an app depends on. It re-exports the other crates and holds the server: `App` (including `base_path`, `base_path_nested`, `server_fn`, `enhance_forms`), `PageRequest`, `PageResult`, `ServerFnError`, `ServerFnRoute`, `serve`, `event_source` for islands ([ADR 0019](adr/0019-server-sent-events.md)), `Version` and `new_version` for the signal of a new version ([ADR 0026](adr/0026-new-version-signal.md)), the SEO types `Site`, `Metadata`, `Sitemap`, `SitemapIndex` and `Robots`, the function `escape_json_ld`, `Security` and `Csp`, `Cookie`, and `Sessions` and `SigningKey` for signed cookies ([ADR 0020](adr/0020-sessions-and-signed-cookies.md)). |
 | `weave-view` | The `View` tree (including `Show`, `For` and `Suspense`), HTML escaping, `render`, and the values of component styles (`Class`, `StyleSheet`). For `wasm32` it performs true hydration on server-rendered DOM nodes and mounts islands. |
-| `weave-reactive` | Signals, memos, effects, panic-safe nested `batch`, scopes and cross-island `shared_signal`. It has no dependency and runs on one thread; `ReadSignal` and `WriteSignal` are `!Send + !Sync`. |
+| `weave-reactive` | Signals, memos, effects, panic-safe nested `batch`, scopes, `detached` and cross-island `shared_signal`. It has no dependency and runs on one thread; `ReadSignal` and `WriteSignal` are `!Send + !Sync`. |
+| `weave-async` | The driver of timers and futures of one thread, `timeout`, `interval`, `debounce` and the test clock ([ADR 0028](adr/0028-loading-and-timers.md)). It depends only on `weave-reactive` and has no host of its own for the browser or the desktop yet. See [Timers](#timers). |
 | `weave-macros` | The macros `view!`, `#[component]`, `#[island]`, `#[server]` and `styles!`. `styles!` reads a CSS file with `cssparser` and gives each class a name with a suffix ([ADR 0023](adr/0023-component-styles.md)). |
 | `weave-build` | The library for an app's `build.rs`. It reads `src/routes`, `src/islands`, `src/server` and `#[server]` items and writes `weave_app.rs`. |
 | `weave-firebase` | Firebase for an app: the script for Google Analytics and App Check, the check of App Check tokens and of Firebase Auth ID tokens ([ADR 0015](adr/0015-firebase-auth.md)) on axum routes, and the token for islands. An app adds it by itself. |
@@ -207,13 +208,19 @@ Without `WEAVE_DEV_BUILD`, Weave omits the reload script and the event stream. T
 7. An island that calls `event_source` opens its connection when its function runs. `on_cleanup` closes it when the scope of the island goes away ([ADR 0019](adr/0019-server-sent-events.md)).
 8. An island that calls `new_version` joins the one watcher of the page. The watcher asks only while the page is visible, and ends when the last of these islands goes away ([ADR 0026](adr/0026-new-version-signal.md)).
 
-## Planned: loading data and timers in islands
+## Timers
+
+`weave-async` holds one `Driver` for all platforms. It keeps the timers, sorted by due time and then by age, and the futures, which it polls itself. A `Host` gives it three things: the time, a call at a time and a call soon from any thread. One run polls the futures that are ready, runs one timer that is due, and starts again. It stops after 1,000 steps and asks the host for another run.
+
+A timer belongs to the scope that made it, and keeps the driver that was set for the thread then. Without a driver, as on a server, nothing runs and nothing is kept. A callback runs in a `batch`, outside any scope. `weave_async::testing::TestClock` is the host of a native test: time moves only when the test says so.
+
+## Planned: loading data in islands
 
 Nothing of this section is built yet. [ADR 0028](adr/0028-loading-and-timers.md) gives the design.
 
 - `weave-reactive` gets `scope_slot`: a scope that is smaller than an island, for a dialog or a screen.
-- A new crate `weave-async` gets the driver of timers and futures, `timeout`, `interval`, `debounce`, `load`, `write`, `write_each`, the cancel signal and the test clock. `weave` re-exports it.
-- One driver runs on all platforms. The browser, the desktop and a test give it a clock. The server gives none, so nothing runs there, and the HTML shows the loading state.
+- `weave-async` gets `load`, `write`, `write_each` and the cancel signal. `weave` re-exports it.
+- The browser and the desktop give the driver a host. The server gives none, so the HTML shows the loading state.
 - `weave` gets a small request helper for the async functions of an app.
 - `weave-desktop` runs the driver in its `wake`, and its `Harness` can move the time.
 
