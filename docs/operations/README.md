@@ -87,6 +87,10 @@ CI uses the same script in `test: browser`. It finds packages with
 test against the results. The hello and Surface examples build their Wasm
 from the current checkout.
 
+### Lighthouse
+
+[The Lighthouse check](lighthouse.md) measures the example pages: scores for accessibility, SEO and best practices, and the size of the JavaScript, the WebAssembly and the CSS.
+
 ### Compact console
 
 For [#37](https://github.com/chrischeng-c4/weave/issues/37), check the console
