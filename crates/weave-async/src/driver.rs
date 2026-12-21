@@ -1,48 +1,346 @@
 //! The timers and futures of one thread.
 
+use std::cell::{Cell, RefCell};
+use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::future::Future;
-use std::sync::Arc;
+use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
+use std::pin::Pin;
+use std::rc::Rc;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::task::{Context, Poll, Wake, Waker};
 use std::time::Duration;
+
+use weave_reactive::{batch, detached};
+
+use crate::handle;
 
 /// What a platform gives the driver.
 pub trait Host {
     /// The time since any fixed point. It never goes back.
     fn now(&self) -> Duration;
-    /// Run the driver at this time. A new call replaces the last one.
+    /// Run the driver at this time. A new call replaces the last one. A time
+    /// that is not later than now means a run as soon as the platform had its
+    /// own turn.
     fn wake_at(&self, due: Option<Duration>);
     /// Asks for a run of the driver soon, from any thread.
     fn waker(&self) -> Arc<dyn Fn() + Send + Sync>;
 }
 
-/// The timers and futures of one host.
+/// When a timer is due, and its number: at one time the older one runs first.
+pub(crate) type TimerKey = (Duration, u64);
+
+type LocalFuture = Pin<Box<dyn Future<Output = ()>>>;
+
+/// The steps that one run on a host takes at most.
+const STEPS_OF_A_RUN: usize = 1000;
+
+/// The timers and futures of one host. A clone is the same driver.
 #[derive(Clone)]
-pub struct Driver;
+pub struct Driver(Rc<Inner>);
+
+struct Inner {
+    host: Box<dyn Host>,
+    timers: RefCell<BTreeMap<TimerKey, Box<dyn FnOnce()>>>,
+    /// `None` while the future runs.
+    tasks: RefCell<HashMap<u64, Option<LocalFuture>>>,
+    queue: Arc<Queue>,
+    next: Cell<u64>,
+    /// The time of the run that goes on.
+    running: Cell<Option<Duration>>,
+    /// The time of the last call of `wake_at`.
+    armed: Cell<Option<Duration>>,
+}
+
+/// The part that a waker of another thread reaches.
+struct Queue {
+    state: Mutex<QueueState>,
+    ask: Arc<dyn Fn() + Send + Sync>,
+}
+
+#[derive(Default)]
+struct QueueState {
+    /// The futures to poll, each one once.
+    ready: VecDeque<u64>,
+    running: bool,
+}
+
+impl Queue {
+    fn lock(&self) -> MutexGuard<'_, QueueState> {
+        self.state.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Adds a future to poll. During a run nobody is asked: the run takes it,
+    /// or asks at its end.
+    fn push(&self, task: u64) {
+        let running = {
+            let mut state = self.lock();
+            if !state.ready.contains(&task) {
+                state.ready.push_back(task);
+            }
+            state.running
+        };
+        if !running {
+            (self.ask)();
+        }
+    }
+}
+
+struct TaskWaker {
+    task: u64,
+    queue: Arc<Queue>,
+}
+
+impl Wake for TaskWaker {
+    fn wake(self: Arc<Self>) {
+        self.queue.push(self.task);
+    }
+}
+
+thread_local! {
+    static CURRENT: RefCell<Option<Driver>> = const { RefCell::new(None) };
+}
+
+/// The driver of the thread until it is dropped, then the one before.
+pub(crate) struct Current(Option<Driver>);
+
+impl Current {
+    pub(crate) fn set(driver: Driver) -> Self {
+        Self(CURRENT.replace(Some(driver)))
+    }
+}
+
+impl Drop for Current {
+    fn drop(&mut self) {
+        let old = CURRENT.replace(self.0.take());
+        drop(old);
+    }
+}
+
+/// One run. It ends when this is dropped, also by a panic.
+pub(crate) struct Run(Driver);
+
+impl Drop for Run {
+    fn drop(&mut self) {
+        let inner = &self.0.0;
+        let now = inner.running.take();
+        let waits = {
+            let mut state = inner.queue.lock();
+            state.running = false;
+            !state.ready.is_empty()
+        };
+        // A future that is still ready is due at once.
+        self.0.arm(if waits { now } else { self.0.next_due() });
+    }
+}
 
 impl Driver {
-    pub fn new(_host: impl Host + 'static) -> Self {
-        unimplemented!()
+    /// A driver with no timer and no future.
+    pub fn new(host: impl Host + 'static) -> Self {
+        let queue = Arc::new(Queue {
+            state: Mutex::default(),
+            ask: host.waker(),
+        });
+        Self(Rc::new(Inner {
+            host: Box::new(host),
+            timers: RefCell::default(),
+            tasks: RefCell::default(),
+            queue,
+            next: Cell::new(0),
+            running: Cell::new(None),
+            armed: Cell::new(None),
+        }))
     }
 
-    /// Makes this the driver of the thread while `f` runs.
-    pub fn enter<R>(&self, _f: impl FnOnce() -> R) -> R {
-        unimplemented!()
+    /// Makes this the driver of the thread while `f` runs. A timer that `f`
+    /// makes keeps it.
+    pub fn enter<R>(&self, f: impl FnOnce() -> R) -> R {
+        let _current = Current::set(self.clone());
+        f()
     }
 
-    /// One run: what is ready and what is due.
+    /// One run of the host: it polls the futures that are ready, runs one
+    /// timer that is due, and starts again. It reads the time once. After 1,000
+    /// steps it stops and asks the host for another run. A call during a run
+    /// does nothing.
     pub fn run(&self) {
-        unimplemented!()
+        if self.is_running() {
+            return;
+        }
+        let _run = self.begin(self.0.host.now());
+        for _ in 0..STEPS_OF_A_RUN {
+            if !self.step() {
+                break;
+            }
+        }
     }
 
+    /// The driver of the thread. `None` on a server and in a native test
+    /// without a clock: nothing runs then.
     pub(crate) fn current() -> Option<Self> {
-        unimplemented!()
+        CURRENT.with_borrow(Clone::clone)
     }
 
-    pub(crate) fn spawn(&self, _future: impl Future<Output = ()> + 'static) -> u64 {
-        unimplemented!()
+    /// The time, which stands still during a run.
+    pub(crate) fn now(&self) -> Duration {
+        self.0.running.get().unwrap_or_else(|| self.0.host.now())
     }
 
-    pub(crate) fn cancel(&self, _task: u64) {
-        unimplemented!()
+    pub(crate) fn is_running(&self) -> bool {
+        self.0.running.get().is_some()
+    }
+
+    /// Starts a run. There is one at a time: see [`Driver::is_running`].
+    pub(crate) fn begin(&self, now: Duration) -> Run {
+        self.0.queue.lock().running = true;
+        self.0.running.set(Some(now));
+        Run(self.clone())
+    }
+
+    /// Moves the time of the run that goes on.
+    pub(crate) fn set_time(&self, now: Duration) {
+        self.0.running.set(Some(now));
+    }
+
+    /// Polls one future that is ready, or else runs one timer that is due.
+    /// `false` when there is neither.
+    pub(crate) fn step(&self) -> bool {
+        loop {
+            // One at a time: after a panic in one, the others still wait here.
+            let task = self.0.queue.lock().ready.pop_front();
+            let Some(task) = task else {
+                break;
+            };
+            if self.poll(task) {
+                return true;
+            }
+        }
+        let now = self.now();
+        let due = {
+            let mut timers = self.0.timers.borrow_mut();
+            let first = timers.first_entry().filter(|timer| timer.key().0 <= now);
+            first.map(std::collections::btree_map::OccupiedEntry::remove)
+        };
+        let Some(run) = due else {
+            return false;
+        };
+        self.enter(|| detached(|| batch(run)));
+        true
+    }
+
+    /// `false` for a future that is gone.
+    fn poll(&self, task: u64) -> bool {
+        let taken = self
+            .0
+            .tasks
+            .borrow_mut()
+            .get_mut(&task)
+            .and_then(Option::take);
+        let Some(mut future) = taken else {
+            return false;
+        };
+        let waker = Waker::from(Arc::new(TaskWaker {
+            task,
+            queue: Arc::clone(&self.0.queue),
+        }));
+        let polled = catch_unwind(AssertUnwindSafe(|| {
+            let mut context = Context::from_waker(&waker);
+            self.enter(|| detached(|| batch(|| future.as_mut().poll(&mut context))))
+        }));
+        match polled {
+            Ok(Poll::Pending) => {
+                // It can have cancelled itself: it is then dropped here,
+                // after the borrow.
+                let cancelled = match self.0.tasks.borrow_mut().get_mut(&task) {
+                    Some(slot) => {
+                        *slot = Some(future);
+                        None
+                    }
+                    None => Some(future),
+                };
+                drop(cancelled);
+            }
+            Ok(Poll::Ready(())) => self.cancel(task),
+            Err(panic) => {
+                self.cancel(task);
+                resume_unwind(panic);
+            }
+        }
+        true
+    }
+
+    fn number(&self) -> u64 {
+        self.0.next.set(self.0.next.get() + 1);
+        self.0.next.get()
+    }
+
+    pub(crate) fn next_due(&self) -> Option<Duration> {
+        self.0.timers.borrow().keys().next().map(|key| key.0)
+    }
+
+    fn arm(&self, due: Option<Duration>) {
+        self.0.armed.set(due);
+        self.0.host.wake_at(due);
+    }
+
+    /// Outside a run the host hears of a new next due time. A run tells it at
+    /// its end.
+    fn rearm(&self) {
+        let due = self.next_due();
+        if !self.is_running() && due != self.0.armed.get() {
+            self.arm(due);
+        }
+    }
+
+    pub(crate) fn at(&self, due: Duration, run: impl FnOnce() + 'static) -> TimerKey {
+        let key = (due, self.number());
+        self.0.timers.borrow_mut().insert(key, Box::new(run));
+        self.rearm();
+        key
+    }
+
+    pub(crate) fn remove(&self, key: TimerKey) {
+        // The closure holds code of the app: it is dropped after the borrow.
+        let old = self.0.timers.borrow_mut().remove(&key);
+        drop(old);
+        self.rearm();
+    }
+
+    /// Polls `future` from the next step on.
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "`load` and `write` make futures (issue 146)")
+    )]
+    pub(crate) fn spawn(&self, future: impl Future<Output = ()> + 'static) -> u64 {
+        let task = self.number();
+        self.0
+            .tasks
+            .borrow_mut()
+            .insert(task, Some(Box::pin(future)));
+        self.0.queue.push(task);
+        task
+    }
+
+    /// Drops the future. When it runs now, it is dropped after this poll.
+    pub(crate) fn cancel(&self, task: u64) {
+        let old = self.0.tasks.borrow_mut().remove(&task);
+        drop(old);
+    }
+
+    /// The number of timers and futures.
+    pub(crate) fn kept(&self) -> usize {
+        self.0.timers.borrow().len() + self.0.tasks.borrow().len()
+    }
+
+    /// Drops all that the driver keeps.
+    pub(crate) fn clear(&self) {
+        let timers = self.0.timers.take();
+        let tasks = self.0.tasks.take();
+        handle::release_all(self);
+        drop((timers, tasks));
+    }
+
+    pub(crate) fn is(&self, other: &Self) -> bool {
+        Rc::ptr_eq(&self.0, &other.0)
     }
 }
 

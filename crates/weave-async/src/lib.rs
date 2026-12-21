@@ -9,6 +9,7 @@
 
 mod debounce;
 mod driver;
+mod handle;
 mod timer;
 
 pub mod testing;
