@@ -268,7 +268,10 @@ def measure(binary, url, output):
     text = output.read_text()
     if not text:
         raise CheckError(f"Lighthouse stopped with {done.returncode}: {done.stderr[-2000:]}")
-    return read_report(json.loads(text))
+    try:
+        return read_report(json.loads(text))
+    except (json.JSONDecodeError, KeyError, TypeError, AttributeError) as error:
+        raise CheckError(f"the report cannot be read: {error!r}") from error
 
 
 # ---- The check -------------------------------------------------------------
