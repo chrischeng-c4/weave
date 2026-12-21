@@ -1,0 +1,94 @@
+# The Lighthouse check
+
+It measures the pages of the example apps the way a browser audit does. [ADR 0027](../adr/0027-lighthouse-check.md) says what is measured, how the limits are set and what the check does not show.
+
+## Run it
+
+It needs Node 22.19 or newer with npm, Google Chrome or Chromium, `wasm-opt` of binaryen in `PATH`, and the target `wasm32-unknown-unknown`.
+
+```bash
+CARGO_TARGET_DIR=/tmp/cargo-target/weave python3 scripts/check-lighthouse.py
+```
+
+It builds `guide` and `surface-showcase` for release, installs Lighthouse of `scripts/lighthouse/package-lock.json` below the work folder, and measures each page of `scripts/lighthouse/limits.json`. It exits with 1 when a page breaks a limit or cannot be measured. The browser is headless with a temporary profile. Set `WEAVE_CHROMIUM` to use another program.
+
+| Option | What it does |
+|---|---|
+| `--runs N` | Measures each page N times. The worst run counts, and the table shows the range. |
+| `--update-limits` | Writes new limits from this measurement, when every page could be measured. Use it with `--runs 5`. |
+| `--skip-build` | Uses the programs and the static site of the last run. |
+| `--work-dir DIR` | The folder for Lighthouse, the static site and the reports. The default is `/tmp/weave-lighthouse`. |
+
+The reports are in `<work folder>/reports`: one JSON file for each run, and `results.json`. In CI they are the artifact `lighthouse-reports` of the job `check: lighthouse`, and the table is in the summary of the job.
+
+The tests of the script need no browser: `python3 scripts/test_check_lighthouse.py`.
+
+## The interface to Lighthouse
+
+This is all that the script uses. It is one block in `scripts/check-lighthouse.py`.
+
+| Part | Value |
+|---|---|
+| Version | `lighthouse` 13.9.1 from npm |
+| Install | `npm ci --no-audit --no-fund --ignore-scripts` |
+| Command | `node_modules/.bin/lighthouse <url>` |
+| Flags | `--output=json`, `--output-path=<file>`, `--only-categories=performance,accessibility,best-practices,seo`, `--chrome-flags=--headless=new`, `--no-enable-error-reporting`, `--quiet` |
+| Browser | the variable `CHROME_PATH` |
+| Failed run | `runtimeError.code`, `runtimeError.message` |
+| Scores | `categories.<id>.score`, from 0 to 1 |
+| Failed audits | `categories.<id>.auditRefs[].id` and `.weight`, `audits.<id>.score` |
+| Sizes | `audits["network-requests"].details.items[]`: `url`, `mimeType`, `resourceType`, `resourceSize`, `statusCode` |
+
+## The first results
+
+Measured on 2026-12-21 on a Mac (Apple silicon), with Lighthouse 13.9.1 and Chrome 159, five runs of each page. Other work ran on the machine, with a load of about 10.
+
+**No value changed between the five runs,** neither a score nor a size. The limits are therefore the measured scores, and the measured sizes plus 10 %. This does not show that the values stay the same on another machine or with another Chrome.
+
+`guide` from its server (S) and as a static site (F). The two have the same values for each page that both have. Performance is 100 on every page of the three targets.
+
+| Page | In | Accessibility | Best practices | SEO | JS bytes | Wasm bytes | CSS bytes |
+|---|---|---|---|---|---|---|---|
+| `/` | S F | 100 | 96 | 100 | 0 | 0 | 181 |
+| `/docs` | S F | 90 | 96 | 100 | 0 | 0 | 181 |
+| `/docs/intro` | S F | 90 | 96 | 92 | 0 | 0 | 181 |
+| `/docs/routing/catch-all` | S F | 90 | 96 | 92 | 0 | 0 | 181 |
+| `/search?q=layout` | S | 100 | 96 | 54 | 34041 | 320294 | 181 |
+| `/account` | S | 100 | 96 | 91 | 0 | 0 | 181 |
+| `/canvas` | S F | 100 | 96 | 91 | 34041 | 320294 | 181 |
+| `/controls` | S F | 86 | 96 | 91 | 34041 | 320294 | 181 |
+| `/slow` | S F | 100 | 96 | 91 | 0 | 0 | 181 |
+
+`surface-showcase`:
+
+| Page | Accessibility | Best practices | SEO | JS bytes | Wasm bytes | CSS bytes |
+|---|---|---|---|---|---|---|
+| `/` | 100 | 100 | 90 | 0 | 0 | 220370 |
+| `/console` | 100 | 100 | 90 | 139739 | 341166 | 220370 |
+| `/feedback` | 100 | 100 | 90 | 0 | 0 | 220370 |
+
+### Where the lost points come from
+
+None of the failed audits comes from the HTML that Weave writes by itself. The limits accept the present state. When one of these is fixed, raise the limit.
+
+| Audit | Pages | Belongs to | Cause |
+|---|---|---|---|
+| `errors-in-console` (best practices) | all of `guide` | the example | The app has no `favicon.ico` and no `<link rel="icon">`, so the browser gets a 404. |
+| `target-size` (accessibility) | `/docs…` | the example | The two links of the side menu are too close. |
+| `label`, `select-name` (accessibility) | `/controls` | the example | The `<textarea>` and the `<select>` have no label. |
+| `canonical` (SEO) | `/docs/intro`, `/docs/routing/catch-all` | the example | The route writes a relative canonical link in `<Head>`. `Metadata::canonical` makes it absolute. |
+| `meta-description` (SEO) | several of `guide`, all of `surface-showcase` | the example | The pages set no description. |
+| `is-crawlable` (SEO) | `/search` | the example, on purpose | `robots.txt` of the app forbids the page. |
+
+### Sizes
+
+- **Weave.** A page without an island has no JavaScript and no WebAssembly. The first island brings about 34 KB of JavaScript and 320 KB of WebAssembly, about 130 KB together as transferred by the server of the app.
+- **Surface.** Every page of the showcase loads one stylesheet of 220 KB (29 KB transferred), also the pages that use a few components. `/console` also loads 109 KB of JavaScript of the Surface web components. Lighthouse gives these pages a performance of 100, so this is a fact about the size, not a failed audit.
+- **Not counted.** The styles of a component of the app are inline in the HTML. The HTML of `/console` is 100 KB.
+
+### Two things that Weave could do
+
+They are not faults, and this work changes no crate:
+
+- `WebApp` writes the Apple icon and the manifest, and no `<link rel="icon">`. An app with `WebApp` icons and no `favicon.ico` still gets the 404.
+- A relative canonical link in `<Head>` stays relative. `Metadata::canonical` is the way that uses the URL of the site.
