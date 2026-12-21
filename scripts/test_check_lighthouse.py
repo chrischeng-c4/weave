@@ -111,6 +111,14 @@ class ReadReport(unittest.TestCase):
         with self.assertRaisesRegex(check.CheckError, "gone.js"):
             check.read_report(broken)
 
+    def test_a_missing_icon_does_not_stop_the_measurement(self):
+        # It has no size limit. Lighthouse counts it in best practices.
+        page = report()
+        page["audits"]["network-requests"]["details"]["items"].append(
+            request("http://h/favicon.ico", "text/plain", "Other", 0, status=404)
+        )
+        self.assertEqual(check.read_report(page)["sizes"]["js"], 1024)
+
     def test_no_requests_is_a_failure(self):
         broken = report()
         broken["audits"]["network-requests"] = {"details": {"items": []}}
