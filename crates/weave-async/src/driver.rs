@@ -353,12 +353,18 @@ impl Driver {
         self.0.timers.borrow().len() + self.0.tasks.borrow().len()
     }
 
-    /// Drops all that the driver keeps.
+    /// Drops all that the driver keeps, in a batch, outside any scope and with
+    /// no reader. The driver is not set: the code of the app that runs here
+    /// cannot add to it.
     pub(crate) fn clear(&self) {
-        let timers = self.0.timers.take();
-        let tasks = self.0.tasks.take();
-        handle::release_all(self);
-        drop((timers, tasks));
+        detached(|| {
+            batch(|| {
+                let timers = self.0.timers.take();
+                let tasks = self.0.tasks.take();
+                handle::release_all(self);
+                drop((timers, tasks));
+            });
+        });
     }
 
     pub(crate) fn is(&self, other: &Self) -> bool {
