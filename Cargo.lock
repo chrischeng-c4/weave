@@ -1098,7 +1098,6 @@ dependencies = [
  "weave",
  "weave-browser-test",
  "weave-build",
- "weave-reactive",
  "web-sys",
 ]
 

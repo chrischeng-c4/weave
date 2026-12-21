@@ -3,14 +3,13 @@
 //! The source is made in an event handler, so only the slot can end it: the
 //! server sees the connection end.
 
-use weave::{View, event_source, island, view};
-use weave_reactive::scope_slot;
+use weave::{ScopeSlot, View, event_source, island, scope_slot, view};
 
 use crate::mark_ready;
 
 #[island]
 pub fn Slot(url: String) -> View {
-    let slot = scope_slot();
+    let slot: ScopeSlot = scope_slot();
     view! {
         <p>
             <button id="open" type="button" on:mount=mark_ready
