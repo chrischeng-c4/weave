@@ -1,0 +1,8 @@
+{
+  "name": "weave-lighthouse",
+  "version": "0.0.0",
+  "private": true,
+  "dependencies": {
+    "lighthouse": "13.9.1"
+  }
+}

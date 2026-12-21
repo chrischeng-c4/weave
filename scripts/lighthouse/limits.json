@@ -1,0 +1,160 @@
+{
+  "guide": {
+    "/": {
+      "accessibility": 100,
+      "best-practices": 96,
+      "seo": 100,
+      "js": 0,
+      "wasm": 0,
+      "css": 1024
+    },
+    "/docs": {
+      "accessibility": 90,
+      "best-practices": 96,
+      "seo": 100,
+      "js": 0,
+      "wasm": 0,
+      "css": 1024
+    },
+    "/docs/intro": {
+      "accessibility": 90,
+      "best-practices": 96,
+      "seo": 92,
+      "js": 0,
+      "wasm": 0,
+      "css": 1024
+    },
+    "/docs/routing/catch-all": {
+      "accessibility": 90,
+      "best-practices": 96,
+      "seo": 92,
+      "js": 0,
+      "wasm": 0,
+      "css": 1024
+    },
+    "/search?q=layout": {
+      "accessibility": 100,
+      "best-practices": 96,
+      "seo": 54,
+      "js": 37888,
+      "wasm": 353280,
+      "css": 1024
+    },
+    "/account": {
+      "accessibility": 100,
+      "best-practices": 96,
+      "seo": 91,
+      "js": 0,
+      "wasm": 0,
+      "css": 1024
+    },
+    "/canvas": {
+      "accessibility": 100,
+      "best-practices": 96,
+      "seo": 91,
+      "js": 37888,
+      "wasm": 353280,
+      "css": 1024
+    },
+    "/controls": {
+      "accessibility": 86,
+      "best-practices": 96,
+      "seo": 91,
+      "js": 37888,
+      "wasm": 353280,
+      "css": 1024
+    },
+    "/slow": {
+      "accessibility": 100,
+      "best-practices": 96,
+      "seo": 91,
+      "js": 0,
+      "wasm": 0,
+      "css": 1024
+    }
+  },
+  "guide-static": {
+    "/": {
+      "accessibility": 100,
+      "best-practices": 96,
+      "seo": 100,
+      "js": 0,
+      "wasm": 0,
+      "css": 1024
+    },
+    "/docs/": {
+      "accessibility": 90,
+      "best-practices": 96,
+      "seo": 100,
+      "js": 0,
+      "wasm": 0,
+      "css": 1024
+    },
+    "/docs/intro/": {
+      "accessibility": 90,
+      "best-practices": 96,
+      "seo": 92,
+      "js": 0,
+      "wasm": 0,
+      "css": 1024
+    },
+    "/docs/routing/catch-all/": {
+      "accessibility": 90,
+      "best-practices": 96,
+      "seo": 92,
+      "js": 0,
+      "wasm": 0,
+      "css": 1024
+    },
+    "/canvas/": {
+      "accessibility": 100,
+      "best-practices": 96,
+      "seo": 91,
+      "js": 37888,
+      "wasm": 353280,
+      "css": 1024
+    },
+    "/controls/": {
+      "accessibility": 86,
+      "best-practices": 96,
+      "seo": 91,
+      "js": 37888,
+      "wasm": 353280,
+      "css": 1024
+    },
+    "/slow/": {
+      "accessibility": 100,
+      "best-practices": 96,
+      "seo": 91,
+      "js": 0,
+      "wasm": 0,
+      "css": 1024
+    }
+  },
+  "surface-showcase": {
+    "/": {
+      "accessibility": 100,
+      "best-practices": 100,
+      "seo": 90,
+      "js": 0,
+      "wasm": 0,
+      "css": 242688
+    },
+    "/console": {
+      "accessibility": 100,
+      "best-practices": 100,
+      "seo": 90,
+      "js": 154624,
+      "wasm": 375808,
+      "css": 242688
+    },
+    "/feedback": {
+      "accessibility": 100,
+      "best-practices": 100,
+      "seo": 90,
+      "js": 0,
+      "wasm": 0,
+      "css": 242688
+    }
+  }
+}
