@@ -41,6 +41,10 @@ Nothing measured the pages of Weave the way a browser audit does. A change could
     - a size of 0 stays 0. A page without a script that gets one fails.
 12. `--update-limits` writes the limits from a new measurement. A change of `limits.json` is reviewed like any change. A limit that becomes weaker needs its reason in the pull request.
 
+### When a page cannot be measured
+
+A page fails, and is not measured in part, when it redirects, when a request does not arrive (except `/favicon.ico`), when the report cannot be read, or when Lighthouse does not end in time. In the last case the script stops the browser and removes its temporary profile. The other pages are still measured.
+
 ### CI
 
 13. The job `check: lighthouse` runs the check and writes a table into the job summary. The reports are an artifact. The job `gate` does not need it, so it does not block a merge. The maintainer decides later whether it becomes a required check.

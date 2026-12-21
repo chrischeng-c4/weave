@@ -10,14 +10,14 @@ It needs Node 22.19 or newer with npm, Google Chrome or Chromium, `wasm-opt` of 
 CARGO_TARGET_DIR=/tmp/cargo-target/weave python3 scripts/check-lighthouse.py
 ```
 
-It builds `guide` and `surface-showcase` for release, installs Lighthouse of `scripts/lighthouse/package-lock.json` below the work folder, and measures each page of `scripts/lighthouse/limits.json`. It exits with 1 when a page breaks a limit or cannot be measured. A page cannot be measured when it redirects, or when a file that it asks for is missing (except `/favicon.ico`). The browser is headless with a temporary profile. Set `WEAVE_CHROMIUM` to use another program.
+It builds `guide` and `surface-showcase` for release, installs Lighthouse of `scripts/lighthouse/package-lock.json` below the work folder, and measures each page of `scripts/lighthouse/limits.json`. It exits with 1 when a page breaks a limit or cannot be measured. A page cannot be measured when it redirects, or when a file that it asks for does not arrive: a status of 400 or more, or -1 when the network lost the request (except `/favicon.ico`). A server that does not start fails its pages, and the other targets are still measured. The browser is headless with a temporary profile. Set `WEAVE_CHROMIUM` to use another program.
 
 | Option | What it does |
 |---|---|
 | `--runs N` | Measures each page N times. The worst run counts, and the table shows the range. |
 | `--update-limits` | Writes new limits from this measurement, when every page could be measured. Use it with `--runs 5`. |
-| `--skip-build` | Uses the programs and the static site of the last run. |
-| `--work-dir DIR` | The folder for Lighthouse, the static site and the reports. The default is `/tmp/weave-lighthouse`. |
+| `--skip-build` | Uses the programs and the static site of the last run. It needs the `--work-dir` of that run. |
+| `--work-dir DIR` | The folder for Lighthouse, the static site and the reports. The default is a new private folder in the temporary folder of the system. The script prints its path. |
 
 The reports are in `<work folder>/reports`: one JSON file for each run, and `results.json`. In CI they are the artifact `lighthouse-reports` of the job `check: lighthouse`, and the table is in the summary of the job.
 
@@ -89,7 +89,7 @@ None of the failed audits comes from the HTML that Weave writes by itself. The l
 
 - **Weave.** A page without an island has no JavaScript and no WebAssembly. The first island brings about 34 KB of JavaScript and 320 KB of WebAssembly, about 130 KB together as transferred by the server of the app.
 - **Surface.** Every page of the showcase loads one stylesheet of 220 KB (29 KB transferred), also the pages that use a few components. `/console` also loads 109 KB of JavaScript of the Surface web components. Lighthouse gives these pages a performance of 100, so this is a fact about the size, not a failed audit.
-- **Not counted.** The styles of a component of the app are inline in the HTML. The HTML of `/console` is 100 KB.
+- **Not counted.** Inline scripts and inline styles are part of the HTML and are not in any size. The styles of a component of the app are inline. The HTML of `/console` is 100 KB.
 
 ### Two things that Weave could do
 
