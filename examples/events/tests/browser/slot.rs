@@ -44,7 +44,10 @@ async fn the_scope_in_a_slot_ends_at_the_next_enter_at_clear_and_with_the_island
     page.mark_window().await;
     page.click("#send").await;
     third.closed().await;
-    assert!(page.window_is_marked().await, "the form was swapped in place");
+    assert!(
+        page.window_is_marked().await,
+        "the form was swapped in place"
+    );
     assert_eq!(hub.count(), 3);
     clean(&page, &["status of 422"]).await;
 }
