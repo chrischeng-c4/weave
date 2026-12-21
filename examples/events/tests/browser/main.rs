@@ -10,6 +10,7 @@ mod dev;
 mod hub;
 #[path = "../common/pkg.rs"]
 mod pkg;
+mod slot;
 mod styles;
 mod tasks;
 mod version;
