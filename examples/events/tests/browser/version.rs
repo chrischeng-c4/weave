@@ -18,13 +18,16 @@ use axum::response::{Html, IntoResponse, Response};
 use axum::routing::get;
 use events::islands::newer::{Newer, NewerProps};
 use weave::{App, Csp, PageResult, Security, Version, View, view};
-use weave_browser_test::{Page, TestServer};
+use weave_browser_test::{CLOCK, Page, TestServer};
 
-use crate::clock::CLOCK;
 use crate::{clean, document, pkg_dir};
 
 const SECOND: u64 = 1000;
 const MINUTE: u64 = 60 * SECOND;
+
+/// The timers of the watcher. The time limit of a question, which is 10
+/// seconds, does not count.
+const TIMERS: &str = "window.__clock.delays().filter(d => d !== 10000).length";
 
 /// What the route of the version answers.
 #[derive(Clone, Copy)]
@@ -151,7 +154,7 @@ async fn start() -> (TestServer, Page, Route) {
 
 /// The watcher has one timer: no question is on its way.
 async fn waiting(page: &Page) {
-    page.wait_for("the timer of the watcher", "window.__clock.timers() === 1")
+    page.wait_for("the timer of the watcher", &format!("{TIMERS} === 1"))
         .await;
 }
 
@@ -209,7 +212,7 @@ async fn three(page: &Page, route: &Route, count: usize) {
 /// The page asks no more, whatever time passes.
 async fn silent(page: &Page, route: &Route) {
     let count = route.asked();
-    page.expect("no timer", "window.__clock.timers() === 0")
+    page.expect("no timer", &format!("{TIMERS} === 0"))
         .await;
     advance(page, 60 * MINUTE).await;
     visibility(page, "hidden").await;
@@ -322,7 +325,7 @@ async fn the_watcher_ends_with_the_last_island_and_starts_again() {
     // One island still uses it.
     question(&page, &route, 5 * MINUTE, 2).await;
     page.click("#two-toggle").await;
-    page.wait_for("no timer", "window.__clock.timers() === 0")
+    page.wait_for("no timer", &format!("{TIMERS} === 0"))
         .await;
     silent(&page, &route).await;
     let count = route.asked();
@@ -393,7 +396,7 @@ async fn a_page_without_a_version_never_asks() {
     page.click("#one-toggle").await;
     page.wait_for("the island works", "!document.getElementById('one')")
         .await;
-    page.expect("no timer", "window.__clock.timers() === 0")
+    page.expect("no timer", &format!("{TIMERS} === 0"))
         .await;
     silent(&page, &route).await;
 }
@@ -489,7 +492,7 @@ async fn a_question_without_an_answer_ends_after_10_seconds() {
     route.say(Says::Hang);
     advance(&page, 5 * MINUTE).await;
     asked(&page, &route, 1).await;
-    page.expect("no next question yet", "window.__clock.timers() === 0")
+    page.expect("no next question yet", &format!("{TIMERS} === 0"))
         .await;
     advance(&page, 10 * SECOND).await;
     waiting(&page).await;
@@ -527,7 +530,7 @@ async fn pageshow_of_a_kept_page_alone_asks_again() {
     page.eval("window.__clock.sleep(120000)").await;
     page.eval("dispatchEvent(new PageTransitionEvent('pageshow', { persisted: false }))")
         .await;
-    page.expect("the timer stays", "window.__clock.timers() === 1")
+    page.expect("the timer stays", &format!("{TIMERS} === 1"))
         .await;
     page.ensure(route.asked() == 0, "a new page is not asked for")
         .await;

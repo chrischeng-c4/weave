@@ -8,11 +8,13 @@
 //! `--include-ignored`. There, a missing browser is a failure.
 
 mod chromium;
+mod clock;
 mod devtools;
 mod keyboard;
 mod page;
 mod server;
 
+pub use clock::CLOCK;
 pub use devtools::{PostRule, Request};
 pub use page::Page;
 pub use server::TestServer;
