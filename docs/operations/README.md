@@ -127,6 +127,15 @@ With one server, or when a short sign-out of some users is no problem, step 1 is
 
 **When the key leaked,** use `Sessions::new(new)` at once, without `also_accept`. All users are signed out.
 
+## Upgrading to v0.19.0
+
+Weave v0.19.0 changes no public API of its crates. An app that runs on v0.18.0 runs as before. This release adds an example and a guide:
+
+- **An example for loads, writes and timers.** `examples/approvals` is a web app with a list, loads, writes and two accounts. Its tests cover the notice under the pointer, the answers that are unsure, and the loads again.
+- **A guide for loads, writes and timers.** The README section "Loading, writing and timers" covers the scope that ends a load, sign-out and another account, a write whose answer matters, and tests.
+
+Not in this release: [issue 151](https://github.com/chrischeng-c4/weave/issues/151). It waits for the maintainer.
+
 ## Upgrading to v0.18.0
 
 A web app without Surface runs as before. Check these points in a desktop app:
