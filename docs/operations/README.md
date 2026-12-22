@@ -129,9 +129,9 @@ With one server, or when a short sign-out of some users is no problem, step 1 is
 
 ## Upgrading to v0.16.0
 
-An app that does not use the new names compiles and runs as before. Check this point first:
+An app without Surface that does not use the new names compiles and runs as before. An app with `weave-surface`, `weave-desktop` or a Surface crate of its own must also read [Surface v0.16.0](#surface-v0160). Check this point first:
 
-- **Your own items can have the same names.** `weave` now also exports `scope_slot`, `ScopeSlot`, `load`, `write`, `write_each`, `timeout`, `interval`, `debounce`, `Load`, `Write`, `WriteEach`, `Timer`, `Debounce`, `Cancel`, `CancelFlag`, `Failure`, `Driver`, `Host` and the module `testing`. If your app has an item with one of these names, and also imports `weave::*`, your own item wins and nothing breaks. Two glob imports that both have one of these names, for example `weave::*` and `other::*`, make an error where the name is used. Import the name you mean by its path, for example `use weave::load;`.
+- **Your own items can have the same names.** `weave` now also exports `scope_slot`, `ScopeSlot`, `load`, `write`, `write_each`, `timeout`, `interval`, `debounce`, `Load`, `Write`, `WriteEach`, `Timer`, `Debounce`, `Cancel`, `CancelFlag`, `Failure`, `Driver`, `Host` and the module `testing`. If your app has an item with one of these names, and also imports `weave::*`, your own item wins and nothing breaks. Two glob imports that both have one of these names, make an error where the name is used. `weave::*` and `weave_desktop::*` are such a pair: both have a module `testing`. Import the name you mean by its path, for example `use weave::load;`.
 
 New in v0.16.0, from [ADR 0028](../adr/0028-loading-and-timers.md) (epic 140):
 
@@ -148,7 +148,7 @@ New in v0.16.0, from [ADR 0028](../adr/0028-loading-and-timers.md) (epic 140):
 Not done yet, and not in this release:
 
 - **`weave::http::Request`.** A request type for the app. Use your own client for now.
-- **A host for desktop apps.** Without a host there is no driver, so `timeout`, `interval`, `debounce`, `load` and `write` do not run in a desktop app: `run` gives `false`. Only `testing::TestClock` gives a driver outside the browser.
+- **A host for desktop apps.** Weave has none yet. Without a host there is no driver, so `timeout`, `interval`, `debounce`, `load`, `write` and `write_each` do not run in a desktop app: `run` gives `false`. Outside the browser, a driver comes from `testing::TestClock`, or from a `Host` that you write.
 
 ### Surface v0.16.0
 
@@ -160,9 +160,14 @@ The HTML components changed. Check these points when you use `weave-surface`:
 - **CSS, tests and snapshots that select parts of a component can need a change.** A dialog has a `div.sm-dialog__content`, a tab has a `span.sm-tabs__content`, a modal drawer is a `<dialog>`, the handle of a bottom sheet is a button, and the header of a date picker has new markup. A symbol with a direction has the class `sm-icon--mirror`.
 - **The server writes no `tabindex`** on the items of a list, a menu, a segmented button, a button group, a FAB menu and a search. The script sets the one Tab stop.
 - **The page behind an open modal does not scroll.** Check a page with its own scroll container.
-- **A sheet, a drawer or a date picker that the server renders open becomes modal** when its script runs. Check where the first focus goes.
-- **A link with a close attribute** in a dialog, a sheet or a drawer now navigates.
-- **A date picker marks today,** so a snapshot can change with the day.
+- **A sheet, a modal drawer or a date picker that the server renders open becomes modal** when its script runs. Check where the first focus goes.
+- **A link with a close attribute** in a dialog, a sheet or a modal drawer now navigates. A destination link in a modal drawer also closes it.
+- **A scroll field fires more events.** A click on a row and a step button fire `input` and then `change`. Before, they fired only `change`. A scroll of the column now also selects the value and fires `change`. An app that handles both events runs both handlers.
+- **Give a date picker `today` or `display_month`,** the same on the server and in the browser. Without a value and without both, the server shows the month of its UTC clock. `wasm32-unknown-unknown` has no clock and shows December 2026, so from January 2027 the markup of an island differs between the two sides.
+- **A date picker marks today and has a year selection,** so a snapshot can change with the day. The `confirm` button and the input mode are not in this release.
+- **Look at the disabled parts and at forced colors.** A disabled entry of a FAB menu, search and scroll field now look disabled. The slider shows its value over the handle, and a tooltip stays inside the window.
+
+For a desktop app and for an embedded canvas: a swipe with a finger outside a modal or a menu no longer closes it. A tap still does.
 
 The full list is in ["Upgrading to v0.16.0" of Surface](https://github.com/chrischeng-c4/surface/blob/v0.16.0/docs/consuming.md#upgrading-to-v0160).
 
@@ -493,7 +498,7 @@ for the server, `weave-surface/html` for Wasm and
 
 Since v0.16.0, Weave and Surface release together and have the same version number (decision of the maintainer, 2026-12-22, recorded in [issue 22](https://github.com/chrischeng-c4/weave/issues/22)).
 
-- A release can follow one merged issue or one Surface component. A release with no change in one of the two repos is allowed.
+- A release can follow one merged issue or one Surface component. A side with no change tags too, and its GitHub release says "No changes, same as v0.N-1.0", with the number before.
 - Surface tags `v0.N.0` first.
 - Weave then sets every Surface crate in the root `Cargo.toml` to the revision of that tag: one revision everywhere. The lock file changes only for Surface and the workspace versions.
 - Weave adds what an app needs to know from `docs/consuming.md` of Surface to "Upgrading to v0.N.0", runs all the checks of `AGENTS.md` and `scripts/check-lighthouse.py`, and then tags `v0.N.0`.
