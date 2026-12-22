@@ -3,7 +3,7 @@
 
 use axum::Router;
 use events::islands::timers::{
-    Month, MonthProps, Short, ShortProps, Spin, SpinProps, Timers, TimersProps, Wake, WakeProps,
+    Month, MonthProps, Short, ShortProps, Spin, SpinProps, Timers, TimersProps,
 };
 use weave::{Csp, PageResult, Security, View, view};
 use weave_browser_test::{CLOCK, Page, TestServer};
@@ -203,38 +203,6 @@ async fn a_time_with_a_part_of_a_millisecond_is_rounded_up() {
     delays(&page, &[2]).await;
     advance(&page, 2).await;
     text_is(&page, "short", "true").await;
-    delays(&page, &[]).await;
-    clean(&page, &[]).await;
-}
-
-/// The text of `#state` right after a click on `button`, and after the
-/// microtasks that the click queued.
-async fn states_around(page: &Page, button: &str) -> serde_json::Value {
-    page.eval(&format!(
-        "(async () => {{ \
-             const text = () => document.getElementById('state').textContent; \
-             document.getElementById('{button}').click(); \
-             const at_once = text(); \
-             await new Promise(done => queueMicrotask(done)); \
-             return [at_once, text()]; \
-         }})()"
-    ))
-    .await
-}
-
-#[tokio::test]
-#[ignore = "needs Chromium"]
-async fn a_future_is_polled_in_a_microtask_when_it_is_new_and_when_it_is_woken() {
-    let (_server, page) = open(|| view! { <Wake/> }).await;
-    island_ready(&page, "wake").await;
-    assert_eq!(
-        states_around(&page, "spawn").await,
-        serde_json::json!(["new", "polled"])
-    );
-    assert_eq!(
-        states_around(&page, "wake-up").await,
-        serde_json::json!(["polled", "woken"])
-    );
     delays(&page, &[]).await;
     clean(&page, &[]).await;
 }

@@ -1,9 +1,11 @@
 //! A server has no host: nothing runs and nothing is kept.
 
+use std::cell::Cell;
+use std::future::Ready;
 use std::rc::Rc;
 
 use weave_async::testing::{TestClock, kept};
-use weave_async::{debounce, interval, timeout};
+use weave_async::{debounce, interval, load, timeout};
 use weave_view::{View, island, render};
 
 use crate::secs;
@@ -48,5 +50,43 @@ fn a_timer_without_a_host_stays_without_one() {
     let clock = TestClock::install();
     timer.restart();
     clock.advance(secs(5));
+    assert_eq!(kept(), 0);
+}
+
+/// The HTML of a load on the server is the loading state.
+fn list(key: Option<u32>) -> View {
+    let asked = Rc::new(Cell::new(0));
+    let count = Rc::clone(&asked);
+    let tasks = load(
+        move || {
+            count.set(count.get() + 1);
+            key
+        },
+        |_, _| -> Ready<Result<String, String>> { panic!("no request on the server") },
+    )
+    .time_limit(secs(1))
+    .gather(secs(1))
+    .retry(|_, _| panic!("no retry on the server"));
+    tasks.reload();
+    tasks.edit(|_| panic!("there is no value"));
+    assert_eq!(asked.get(), 1, "the key runs one time");
+    let (value, error, running) = (tasks.value(), tasks.error(), tasks.running());
+    View::Text(
+        format!(
+            "{:?} {:?} {}",
+            value.get_untracked(),
+            error.get_untracked(),
+            running.get_untracked()
+        )
+        .into(),
+    )
+}
+
+#[test]
+fn render_of_a_load_calls_no_function_and_writes_the_loading_state() {
+    let html = render(island("list", Some(1), list)).html;
+    assert!(html.contains("None None true"), "{html}");
+    let html = render(island("list", None, list)).html;
+    assert!(html.contains("None None false"), "{html}");
     assert_eq!(kept(), 0);
 }

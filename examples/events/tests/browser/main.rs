@@ -6,6 +6,7 @@
 
 mod dev;
 mod hub;
+mod load;
 #[path = "../common/pkg.rs"]
 mod pkg;
 mod slot;

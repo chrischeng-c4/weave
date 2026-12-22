@@ -1,13 +1,15 @@
 //! A host with a time of its own, as the browser and the desktop have.
 
 use std::cell::{Cell, RefCell};
+use std::future::poll_fn;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::rc::Rc;
 use std::sync::Arc;
+use std::task::{Poll, Waker};
 use std::time::Duration;
 
 use weave_async::testing::TestClock;
-use weave_async::{Driver, Host, Timer, interval, timeout};
+use weave_async::{Driver, Failure, Host, Timer, interval, load, timeout};
 use weave_reactive::scope;
 
 use crate::{log, millis, secs};
@@ -225,4 +227,76 @@ fn after_a_panic_the_host_is_asked_again() {
     host.now.set(secs(3));
     driver.run();
     assert_eq!(host.last(), None);
+}
+
+/// A future that wakes itself is always ready first, so the timer of a limit
+/// never runs. The load gives it up, and the other timers go on.
+#[test]
+fn a_load_whose_future_wakes_itself_is_timed_out_at_its_limit() {
+    let (host, driver) = manual();
+    let (seen, note) = log();
+    let polls = Rc::new(Cell::new(0));
+    let count = Rc::clone(&polls);
+    let tasks = driver.enter(|| {
+        timeout(secs(3), move |_| note(1));
+        load(
+            || Some(()),
+            move |(), _| {
+                let count = Rc::clone(&count);
+                poll_fn(move |cx| {
+                    count.set(count.get() + 1);
+                    cx.waker().wake_by_ref();
+                    Poll::<Result<u32, ()>>::Pending
+                })
+            },
+        )
+        .time_limit(secs(5))
+    });
+    driver.run();
+    host.now.set(millis(4999));
+    driver.run();
+    assert_eq!(tasks.error().get(), None, "not before its limit");
+    assert!(seen.borrow().is_empty(), "held back by the future");
+    let before = polls.get();
+    host.now.set(secs(5));
+    driver.run();
+    assert_eq!(tasks.error().get(), Some(Failure::TimedOut));
+    assert!(!tasks.running().get());
+    assert_eq!(polls.get(), before + 1);
+    assert_eq!(*seen.borrow(), [1]);
+}
+
+/// The order of the driver stays: a future that something else woke after its
+/// limit still gets the answer of a timer that was due before the limit.
+#[test]
+fn a_late_run_still_gives_the_answer_of_an_earlier_timer_first() {
+    let (host, driver) = manual();
+    let answer = Rc::<Cell<Option<u32>>>::default();
+    let waker = Rc::<RefCell<Option<Waker>>>::default();
+    let (given, held) = (Rc::clone(&answer), Rc::clone(&waker));
+    let tasks = driver.enter(|| {
+        let waiting = Rc::clone(&waker);
+        timeout(secs(5), move |_| {
+            given.set(Some(7));
+            waiting.borrow().as_ref().expect("polled").wake_by_ref();
+        });
+        load(
+            || Some(()),
+            move |(), _| {
+                let (answer, held) = (Rc::clone(&answer), Rc::clone(&held));
+                poll_fn(move |cx| {
+                    *held.borrow_mut() = Some(cx.waker().clone());
+                    answer
+                        .get()
+                        .map_or(Poll::Pending, |value| Poll::Ready(Ok::<_, ()>(value)))
+                })
+            },
+        )
+        .time_limit(secs(10))
+    });
+    driver.run();
+    host.now.set(secs(12));
+    waker.borrow().as_ref().expect("polled").wake_by_ref();
+    driver.run();
+    assert_eq!(tasks.value().get(), Some(7));
 }

@@ -148,7 +148,7 @@ Not done: WebSocket, sending data to the server over the connection, a broadcast
 
 ## Data loading and timers in islands
 
-Planned: `load`, `write`, `write_each`, timers and a test clock, shared by the web and the desktop. [ADR 0028](adr/0028-loading-and-timers.md) gives the design, which the maintainer accepted, and the issues in their order.
+Built: timers, a test clock and `load`, shared by the web and the desktop. Planned: `write` and `write_each`. [ADR 0028](adr/0028-loading-and-timers.md) gives the design, which the maintainer accepted, and the issues in their order.
 
 Not planned with it: a store or a cache for the page, a reload on focus or on reconnect, a retry by default, a retry of a write, and a load during server rendering.
 

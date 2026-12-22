@@ -1096,7 +1096,6 @@ dependencies = [
  "wasm-bindgen",
  "wasm-bindgen-cli-support",
  "weave",
- "weave-async",
  "weave-browser-test",
  "weave-build",
  "web-sys",

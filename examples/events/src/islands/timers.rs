@@ -1,11 +1,8 @@
 //! Islands with timers, for the browser host of `weave-async` (ADR 0028).
 
-use std::cell::RefCell;
-use std::rc::Rc;
-use std::task::Waker;
 use std::time::Duration;
 
-use weave::{View, WriteSignal, interval, island, show, signal, timeout, view};
+use weave::{View, interval, island, show, signal, timeout, view};
 
 use crate::mark_ready;
 
@@ -85,50 +82,5 @@ pub fn Short() -> View {
     timeout(Duration::from_micros(1500), move |_| set_done.set(true));
     view! {
         <p id="short" on:mount=mark_ready>{move || done.get().to_string()}</p>
-    }
-}
-
-type Held = Rc<RefCell<Option<Waker>>>;
-
-/// A future of the driver that waits one time. Only the test hooks of
-/// `weave-async` can make one: `load` and `write` come later.
-fn wait_once(state: WriteSignal<&'static str>, held: Held) {
-    #[cfg(target_arch = "wasm32")]
-    weave_async::hooks::spawn(std::future::poll_fn(move |cx| {
-        if held.borrow().is_some() {
-            state.set("woken");
-            return std::task::Poll::Ready(());
-        }
-        *held.borrow_mut() = Some(cx.waker().clone());
-        state.set("polled");
-        std::task::Poll::Pending
-    }));
-    #[cfg(not(target_arch = "wasm32"))]
-    let _ = (state, held);
-}
-
-/// A future and its waker.
-#[island]
-pub fn Wake() -> View {
-    let (state, set_state) = signal("new");
-    let held = Held::default();
-    let waker = Rc::clone(&held);
-    view! {
-        <section id="wake" on:mount=mark_ready>
-            <p id="state">{state}</p>
-            <button id="spawn" type="button" on:click=move |_| {
-                wait_once(set_state, Rc::clone(&held));
-            }>
-                "Spawn"
-            </button>
-            <button id="wake-up" type="button" on:click=move |_| {
-                let waker = waker.borrow().clone();
-                if let Some(waker) = waker {
-                    waker.wake();
-                }
-            }>
-                "Wake"
-            </button>
-        </section>
     }
 }

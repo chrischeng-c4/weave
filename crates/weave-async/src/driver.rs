@@ -346,10 +346,6 @@ impl Driver {
     }
 
     /// Polls `future` from the next step on.
-    #[cfg_attr(
-        not(any(test, all(target_arch = "wasm32", feature = "browser-test-hooks"))),
-        expect(dead_code, reason = "`load` and `write` make futures (issue 146)")
-    )]
     pub(crate) fn spawn(&self, future: impl Future<Output = ()> + 'static) -> u64 {
         let task = self.number();
         self.0
