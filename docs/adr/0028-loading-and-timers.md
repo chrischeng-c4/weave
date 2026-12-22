@@ -1,6 +1,6 @@
 # ADR 0028: data loading and timers in islands
 
-Status: accepted (2026-12-21, [issue 141](https://github.com/chrischeng-c4/weave/issues/141), epic [140](https://github.com/chrischeng-c4/weave/issues/140)). Built so far: `scope_slot` in `weave-reactive` ([issue 143](https://github.com/chrischeng-c4/weave/issues/143)), the driver, the test clock and the timers in `weave-async` ([issue 144](https://github.com/chrischeng-c4/weave/issues/144)), the host of the browser with the re-export in `weave` ([issue 145](https://github.com/chrischeng-c4/weave/issues/145)), `load`, `Cancel` and `Calls` ([issue 146](https://github.com/chrischeng-c4/weave/issues/146)), and `write` and `write_each` ([issue 147](https://github.com/chrischeng-c4/weave/issues/147)). For the rest see [the implementation issues](#the-implementation-issues).
+Status: accepted (2026-12-21, [issue 141](https://github.com/chrischeng-c4/weave/issues/141), epic [140](https://github.com/chrischeng-c4/weave/issues/140)). Built so far: `scope_slot` in `weave-reactive` ([issue 143](https://github.com/chrischeng-c4/weave/issues/143)), the driver, the test clock and the timers in `weave-async` ([issue 144](https://github.com/chrischeng-c4/weave/issues/144)), the host of the browser with the re-export in `weave` ([issue 145](https://github.com/chrischeng-c4/weave/issues/145)), `load`, `Cancel` and `Calls` ([issue 146](https://github.com/chrischeng-c4/weave/issues/146)), `write` and `write_each` ([issue 147](https://github.com/chrischeng-c4/weave/issues/147)), and `http::Request` ([issue 148](https://github.com/chrischeng-c4/weave/issues/148)). For the rest see [the implementation issues](#the-implementation-issues).
 
 ## Context
 
@@ -319,12 +319,14 @@ let task: Task = Request::post("/api/v1/tasks/7/decide")
     .json()?;
 ```
 
-   - `get`, `post`, `patch` and `delete`. A path with one leading `/` gets the base path. It sends JSON and gives the text of the answer, also an empty one.
-   - `HttpError` has `Network`, `Status` and `Decode`. `Status` keeps the status, the body and `retry_after: Option<Duration>`, from seconds or from a date. `HttpError::json::<B>()` reads the body as the error type of the app.
+   - `get`, `post`, `patch` and `delete`. A path with one leading `/` gets the base path. It sends JSON and gives the text of the answer, also an empty one. An empty answer is not JSON: do not call `json` for a 204.
+   - The answer is a `Response` with `status`, `text` and `json`. Only a status from 200 to 299 gives one. A redirect is followed.
+   - `json` of a request sets `content-type`, unless the app sets it. A header that is set two times has the last value.
+   - `HttpError` has `Network`, `Status` and `Decode`. `Network` is also a request that the browser refuses to make, for example because of a header name that is not valid. `Decode` is also a body of the request that cannot be written as JSON: nothing is sent then. `Status` keeps the status, the body and `retry_after: Option<Duration>`, from seconds or from a date. The date has one of the three forms of RFC 9110: the one that servers must send, such as `Sun, 06 Nov 1994 08:49:37 GMT`, and the two old ones. The time is counted from the clock of the browser. A date that is over is zero. Any other text is `None`. `HttpError::json::<B>()` reads the body as the error type of the app.
    - It adds no header of its own for a login and never sends twice.
    - On another origin the browser hides `Retry-After`, unless the server lists it in `Access-Control-Expose-Headers`.
    - On another target than `wasm32`, `send` gives an error. A native test uses `Calls`, or makes an `HttpError`.
-54. **A `#[server]` function works in a `load` and in a `write`.** Its call gets an `AbortController` that aborts when the future is dropped, so it needs no `Cancel` in its arguments.
+54. **A `#[server]` function works in a `load` and in a `write`.** Its call gets an `AbortController` that aborts when the future is dropped, so it needs no `Cancel` in its arguments. Both use the same code for the `fetch`.
 
 | Option | Why not, or why |
 |---|---|

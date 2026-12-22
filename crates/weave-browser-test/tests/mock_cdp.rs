@@ -185,6 +185,73 @@ async fn test_server_serves_routes_and_stops_on_drop() {
     drop(server);
 }
 
+/// A rule for a path is for each method, comes before the rule for posts, and
+/// ends with the release. A cancelled request is told from one that failed.
+async fn each_method_can_be_held(page: &Page, cdp: &MockCdp) {
+    let ask_again = |id: &str, network: &str, method: &str, url: &str| {
+        cdp.push_event(json!({
+            "method": "Fetch.requestPaused",
+            "sessionId": "sess-1",
+            "params": {
+                "requestId": id,
+                "networkId": network,
+                "resourceType": "Fetch",
+                "request": { "method": method, "url": url, "headers": {} }
+            }
+        }));
+    };
+    let ask = |id: &str, method: &str, url: &str| {
+        ask_again(id, &format!("net-{id}"), method, url);
+    };
+    page.on_path("/tasks", PostRule::Fail);
+    page.on_path("/tasks", PostRule::Hold);
+    ask("path-get", "GET", "http://127.0.0.1/tasks?a=1#b");
+    ask("path-post", "POST", "http://127.0.0.1/tasks");
+    page.wait_for_requests("/tasks", 2).await;
+    ask("path-other", "DELETE", "http://127.0.0.1/tasks/1");
+    page.wait_for_requests("/tasks/1", 1).await;
+    for (id, cancelled) in [("path-get", true), ("path-other", false)] {
+        cdp.push_event(json!({
+            "method": "Network.loadingFailed",
+            "params": { "requestId": format!("net-{id}"), "canceled": cancelled }
+        }));
+    }
+    page.wait_for_cancelled(1).await;
+    let cancelled = page.cancelled();
+    assert_eq!(cancelled.len(), 1);
+    assert_eq!(cancelled[0].method, "GET");
+    let lines = page.describe().await;
+    assert!(
+        lines.contains("GET http://127.0.0.1/tasks?a=1#b (cancelled)"),
+        "{lines}"
+    );
+    assert!(
+        lines.contains("DELETE http://127.0.0.1/tasks/1 (failed)"),
+        "{lines}"
+    );
+
+    page.release_requests();
+    ask("path-later", "PATCH", "http://127.0.0.1/tasks");
+    page.wait_for_requests("/tasks", 3).await;
+
+    // Two requests with one network id: the first one was redirected.
+    ask_again(
+        "path-hop",
+        "net-path-later",
+        "PATCH",
+        "http://127.0.0.1/tasks/2",
+    );
+    page.wait_for_requests("/tasks/2", 1).await;
+    cdp.push_event(json!({
+        "method": "Network.loadingFailed",
+        "params": { "requestId": "net-path-later", "canceled": true }
+    }));
+    page.wait_for_cancelled(2).await;
+    let cancelled = page.cancelled();
+    assert_eq!(cancelled.len(), 2);
+    assert_eq!(cancelled[1].url, "http://127.0.0.1/tasks/2");
+}
+
 #[tokio::test]
 async fn full_page_and_devtools_lifecycle_against_mock_cdp() {
     // The browser path belongs to this test. Never change the process environment
@@ -392,11 +459,12 @@ exec sleep 60
     page.wait_for_posts(4).await;
     page.wait_for_violation().await;
     page.release_posts();
+    each_method_can_be_held(&page, &cdp).await;
 
     assert_eq!(page.status(), Some(200));
-    assert_eq!(page.requests().len(), 5);
+    assert_eq!(page.requests().len(), 10);
     assert_eq!(page.requests()[0].header("x-test"), Some("yes"));
-    assert_eq!(page.posts().len(), 4);
+    assert_eq!(page.posts().len(), 5);
     assert_eq!(page.console().len(), 3);
     assert_eq!(
         page.violations(),
@@ -412,6 +480,11 @@ exec sleep 60
         ("req-post-hold", "Fetch.continueRequest"),
         ("req-post-fail", "Fetch.failRequest"),
         ("req-post-answer", "Fetch.fulfillRequest"),
+        ("path-get", "Fetch.continueRequest"),
+        ("path-post", "Fetch.continueRequest"),
+        ("path-other", "Fetch.continueRequest"),
+        ("path-later", "Fetch.continueRequest"),
+        ("path-hop", "Fetch.continueRequest"),
     ] {
         let matches = commands
             .iter()

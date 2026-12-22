@@ -24,6 +24,7 @@ mod document;
 mod event_source;
 #[cfg(feature = "ssr")]
 mod forms;
+pub mod http;
 #[cfg(feature = "ssr")]
 mod icon;
 #[cfg(feature = "ssr")]

@@ -236,12 +236,17 @@ The function gets a `Cancel`, and the driver drops its future. In the browser, `
 
 The end of the scope ends a load but not a write. The call goes on to its answer or its time limit, and nobody is told. `cancel` stops it. Both kinds share one core, which keeps the calls by their key: a `write` has one key. Without a driver, as in a server render, `run` gives `false`.
 
-## Planned: requests over HTTP and the desktop
+## Requests over HTTP
+
+`weave::http::Request` is a small helper for the async function of a `load` or a `write` ([ADR 0028](adr/0028-loading-and-timers.md), decisions 53 and 54). It sends GET, POST, PATCH or DELETE with a JSON body, puts the base path before a path of the app, and gives the text of the answer. `HttpError` keeps the status, the body and `Retry-After`. It takes the `Cancel` of the function, so a cancel aborts the `fetch`. It does no authentication and never sends twice.
+
+A call of a `#[server]` function uses the same `fetch`, with an `AbortController` of its own: when its future is dropped, the browser stops the request. On the server, the function itself runs. `Request` gives an error outside the browser, and so does the call of a server function in a native build without `ssr`. A native test uses `testing::Calls`.
+
+## Planned: the driver on the desktop
 
 [ADR 0028](adr/0028-loading-and-timers.md) gives the design. Nothing below is built yet.
 
 - The desktop gives the driver a host. The server gives none, so the HTML shows the loading state.
-- `weave` gets a small request helper for the async functions of an app.
 - `weave-desktop` runs the driver in its `wake`, and its `Harness` can move the time.
 
 ## The states of an enhanced form
@@ -284,7 +289,7 @@ The script of a part moves the nodes of `<weave-part>` into the `<weave-suspense
 - set the viewport in CSS pixels before loading a page or during interaction (`Page::set_viewport`)
 - turn off the scripts of the page
 - read requests, console output and violations of the content security policy
-- hold, fail or answer POST requests (`PostRule`)
+- hold, fail or answer POST requests, or the requests of each method to one path (`PostRule`), and see which requests the page cancelled
 - check that there was no full page load (`mark_window`, `window_is_marked`)
 - move the time of the page: with the script `weave_browser_test::CLOCK` (`Page::run_before_load`), `performance.now`, `Date.now` and each `setTimeout` with a delay wait for the test
 
