@@ -127,6 +127,51 @@ With one server, or when a short sign-out of some users is no problem, step 1 is
 
 **When the key leaked,** use `Sessions::new(new)` at once, without `also_accept`. All users are signed out.
 
+## Upgrading to v0.16.0
+
+An app without Surface that does not use the new names compiles and runs as before. An app with `weave-surface`, `weave-desktop` or a Surface crate of its own must also read [Surface v0.16.0](#surface-v0160). Check this point first:
+
+- **Your own items can have the same names.** `weave` now also exports `scope_slot`, `ScopeSlot`, `load`, `write`, `write_each`, `timeout`, `interval`, `debounce`, `Load`, `Write`, `WriteEach`, `Timer`, `Debounce`, `Cancel`, `CancelFlag`, `Failure`, `Driver`, `Host` and the module `testing`. If your app has an item with one of these names, and also imports `weave::*`, your own item wins and nothing breaks. Two glob imports that both have one of these names make an error where the name is used. `weave::*` and `weave_desktop::*` are such a pair: both have a module `testing`. Import the name you mean by its path, for example `use weave::load;`.
+
+New in v0.16.0, from [ADR 0028](../adr/0028-loading-and-timers.md) (epic 140):
+
+- **`scope_slot` and `ScopeSlot`.** A slot holds one scope at a time, below the scope that made the slot. A new scope in the slot ends the one before it.
+- **`load` and `Load`.** It gets the value of a key from an async function of your app, with a time limit and a `Cancel` signal. Another key cancels the request of the old one, so a slow answer does not undo a newer one. It stops with the scope that made it.
+- **`write` and `Write`.** It sends a change with an async function of your app, one time for each `run`. A second `run` gives `false` while the first is on its way, and Weave never sends a write again by itself. The time limit is 60 seconds, and the server can still have done the change after it. The end of the scope does not cancel a write, but `on_done` does not run then: where the answer matters, make the write in the island and not in a dialog.
+- **`write_each` and `WriteEach`.** One write for many things, such as the cards of a list. Different keys run together, and one key runs once at a time.
+- **`timeout`, `interval` and `debounce`,** with `Timer` and `Debounce`. They stop with their scope, so an island needs no timer cleanup of its own.
+- **`Cancel`, `CancelFlag` and `Failure`.** The signal that the function of a load or a write gets, and the reasons why there is no answer: the time limit passed, or the function failed.
+- **`Driver` and `Host`.** The driver runs on every platform, and a host gives it the time. In the browser, the host of the page is there from the start: an island needs no setup. On a server nothing runs and nothing is kept, so the first build must give the same on both sides.
+- **`weave::testing`.** For native tests: `TestClock` moves the time, and `Calls` lets the test answer the calls of a `load` or a `write`. A test of the timers, loads and writes of an island needs no browser.
+- **A new crate, `weave-async`.** `weave` depends on it and re-exports its names. An app does not need to depend on it.
+
+Not done yet, and not in this release:
+
+- **`weave::http::Request`.** A request type for the app. Use your own client for now.
+- **A host for desktop apps.** Weave has none yet. Without a host there is no driver, so `timeout`, `interval`, `debounce`, `load`, `write` and `write_each` do not run in a desktop app: `run` gives `false`. Outside the browser, a driver comes from `testing::TestClock`, or from a `Host` that you write.
+
+### Surface v0.16.0
+
+Surface moves from v0.1.139 to v0.16.0, revision `d298c53c557bfd212c2e15aff321c2f298996a3b`: see [Releases with Surface](#releases-with-surface). An app that names Surface crates in its `Cargo.toml` must give each of them the URL `https://github.com/chrischeng-c4/surface` and this `rev`. Rust code needs no change, and `wasm-bindgen` stays `=0.2.130`. An app without `weave-surface` and without `weave-desktop` has nothing to do here.
+
+The HTML components changed. Check these points when you use `weave-surface`:
+
+- **Take the style sheet and the script from the same release.** `weave-surface` serves both, so this matters only for your own copies and for markup that you write by hand.
+- **CSS, tests and snapshots that select parts of a component can need a change.** A dialog has a `div.sm-dialog__content`, a tab has a `span.sm-tabs__content`, a modal drawer is a `<dialog>`, the handle of a bottom sheet is a button, and the header of a date picker has new markup. A symbol with a direction has the class `sm-icon--mirror`.
+- **The server writes no `tabindex`** on the items of a list, a menu, a segmented button, a button group, a FAB menu and a search. The script sets the one Tab stop.
+- **The page behind an open modal does not scroll.** Check a page with its own scroll container.
+- **A sheet, a modal drawer or a date picker that the server renders open becomes modal** when its script runs. Check where the first focus goes.
+- **A link with a close attribute** in a dialog, a sheet or a modal drawer now navigates. A destination link in a modal drawer also closes it.
+- **A scroll field fires more events.** A click on a row and a step button fire `input` and then `change`. Before, they fired only `change`. A scroll of the column now also selects the value and fires `change`. An app that handles both events runs both handlers.
+- **Give a date picker `today` or `display_month`,** the same on the server and in the browser. Without a value and without both, the server shows the month of its UTC clock. `wasm32-unknown-unknown` has no clock and shows December 2026, so from January 2027 the markup of an island differs between the two sides.
+- **A date picker marks today and has a year selection,** so a snapshot can change with the day. The `confirm` button and the input mode are not in this release.
+- **Look at the disabled parts and at forced colors.** A disabled entry of a FAB menu, search and scroll field now look disabled. The slider shows its value over the handle, and a tooltip stays inside the window.
+- **The two files are larger.** The style sheet has 256 KB in place of 220 KB, and the script has 170 KB in place of 109 KB. With gzip that is about 32 KB and 40 KB.
+
+For a desktop app and for an embedded canvas: a swipe with a finger outside a modal or a menu no longer closes it. A tap still does.
+
+The full list is in ["Upgrading to v0.16.0" of Surface](https://github.com/chrischeng-c4/surface/blob/v0.16.0/docs/consuming.md#upgrading-to-v0160).
+
 ## Upgrading to v0.15.0
 
 Check these points first: they can need a change in your code or in your deployment. An app without `App::web_app` and `App::version` sends the same bytes as before, unless it has more than one `theme-color`.
@@ -449,6 +494,17 @@ dependencies, copy the exact Git URL and revision from the
 [Weave manifest](../../Cargo.toml) at that commit. Use `weave-surface/ssr`
 for the server, `weave-surface/html` for Wasm and
 `default-features = false, features = ["desktop"]` for a desktop-only client.
+
+## Releases with Surface
+
+Since v0.16.0, Weave and Surface release together and have the same version number (decision of the maintainer, 2026-12-22, recorded in [issue 22](https://github.com/chrischeng-c4/weave/issues/22)).
+
+- A release can follow one merged issue or one Surface component. A side with no change tags too, and its GitHub release says "No changes, same as v0.N-1.0", with the number before.
+- Surface tags `v0.N.0` first.
+- Weave then sets every Surface crate in the root `Cargo.toml` to the revision of that tag: one revision everywhere. The lock file changes only for Surface and the workspace versions.
+- Weave adds what an app needs to know from `docs/consuming.md` of Surface to "Upgrading to v0.N.0", runs all the checks of `AGENTS.md` and `scripts/check-lighthouse.py`, and then tags `v0.N.0`.
+- A check that fails with the new Surface stops the release. Fix the cause. Do not weaken a test. Only the maintainer decides to raise a limit of the Lighthouse check, and the pull request gives the reason.
+- Until v1.0.0, the console of each repo sets the tags. The tag v1.0.0 stays with the maintainer.
 
 ## Native coverage
 
