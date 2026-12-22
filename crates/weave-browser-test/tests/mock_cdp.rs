@@ -188,17 +188,20 @@ async fn test_server_serves_routes_and_stops_on_drop() {
 /// A rule for a path is for each method, comes before the rule for posts, and
 /// ends with the release. A cancelled request is told from one that failed.
 async fn each_method_can_be_held(page: &Page, cdp: &MockCdp) {
-    let ask = |id: &str, method: &str, url: &str| {
+    let ask_again = |id: &str, network: &str, method: &str, url: &str| {
         cdp.push_event(json!({
             "method": "Fetch.requestPaused",
             "sessionId": "sess-1",
             "params": {
                 "requestId": id,
-                "networkId": format!("net-{id}"),
+                "networkId": network,
                 "resourceType": "Fetch",
                 "request": { "method": method, "url": url, "headers": {} }
             }
         }));
+    };
+    let ask = |id: &str, method: &str, url: &str| {
+        ask_again(id, &format!("net-{id}"), method, url);
     };
     page.on_path("/tasks", PostRule::Fail);
     page.on_path("/tasks", PostRule::Hold);
@@ -230,6 +233,23 @@ async fn each_method_can_be_held(page: &Page, cdp: &MockCdp) {
     page.release_requests();
     ask("path-later", "PATCH", "http://127.0.0.1/tasks");
     page.wait_for_requests("/tasks", 3).await;
+
+    // Two requests with one network id: the first one was redirected.
+    ask_again(
+        "path-hop",
+        "net-path-later",
+        "PATCH",
+        "http://127.0.0.1/tasks/2",
+    );
+    page.wait_for_requests("/tasks/2", 1).await;
+    cdp.push_event(json!({
+        "method": "Network.loadingFailed",
+        "params": { "requestId": "net-path-later", "canceled": true }
+    }));
+    page.wait_for_cancelled(2).await;
+    let cancelled = page.cancelled();
+    assert_eq!(cancelled.len(), 2);
+    assert_eq!(cancelled[1].url, "http://127.0.0.1/tasks/2");
 }
 
 #[tokio::test]
@@ -442,7 +462,7 @@ exec sleep 60
     each_method_can_be_held(&page, &cdp).await;
 
     assert_eq!(page.status(), Some(200));
-    assert_eq!(page.requests().len(), 9);
+    assert_eq!(page.requests().len(), 10);
     assert_eq!(page.requests()[0].header("x-test"), Some("yes"));
     assert_eq!(page.posts().len(), 5);
     assert_eq!(page.console().len(), 3);
@@ -464,6 +484,7 @@ exec sleep 60
         ("path-post", "Fetch.continueRequest"),
         ("path-other", "Fetch.continueRequest"),
         ("path-later", "Fetch.continueRequest"),
+        ("path-hop", "Fetch.continueRequest"),
     ] {
         let matches = commands
             .iter()

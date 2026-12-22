@@ -10,7 +10,7 @@ const MONTHS: [&str; 12] = [
 pub(super) fn retry_after(value: &str, now: Duration) -> Option<Duration> {
     let value = value.trim();
     let seconds = number(value).or_else(|| {
-        let date = date(value)?;
+        let date = date(value, now)?;
         Some(date.saturating_sub(now.as_secs()))
     })?;
     Some(Duration::from_secs(seconds))
@@ -22,22 +22,38 @@ fn number(text: &str) -> Option<u64> {
     digits.then(|| text.parse().ok()).flatten()
 }
 
-/// The seconds since 1970 of a date such as `Sun, 06 Nov 1994 08:49:37 GMT`,
-/// the only form that a server may send (RFC 9110, 5.6.7). The name of the day
-/// is not checked.
-fn date(text: &str) -> Option<u64> {
-    let (_, text) = text.split_once(", ")?;
-    let mut parts = text.split(' ');
-    let day = number(parts.next()?)?;
-    let name = parts.next()?;
+/// The seconds since 1970 of a date (RFC 9110, 5.6.7). A server sends
+/// `Sun, 06 Nov 1994 08:49:37 GMT`. An old one can send
+/// `Sunday, 06-Nov-94 08:49:37 GMT` or `Sun Nov  6 08:49:37 1994`. The name of
+/// the day is not checked.
+fn date(text: &str, now: Duration) -> Option<u64> {
+    let (day, name, year, time) = if let Some((_, text)) = text.split_once(", ") {
+        let (date, time) = text.strip_suffix(" GMT")?.rsplit_once(' ')?;
+        let is_old = date.contains('-');
+        let parts: Vec<_> = date.split(if is_old { '-' } else { ' ' }).collect();
+        let [day, name, year] = parts[..] else {
+            return None;
+        };
+        let year = number(year)?;
+        let year = if is_old { full_year(year, now)? } else { year };
+        (day, name, year, time)
+    } else {
+        let parts: Vec<_> = text.split_ascii_whitespace().collect();
+        let [_, name, day, time, year] = parts[..] else {
+            return None;
+        };
+        (day, name, number(year)?, time)
+    };
+    let day = number(day)?;
     let month = MONTHS.iter().position(|month| *month == name)?;
-    let year = number(parts.next()?).filter(|year| (1970..=9999).contains(year))?;
-    let mut time = parts.next()?.split(':').map(number);
+    let mut time = time.split(':').map(number);
     let (hour, minute, second) = (time.next()??, time.next()??, time.next()??);
-    let ends = time.next().is_none() && parts.next() == Some("GMT") && parts.next().is_none();
+    if time.next().is_some() || !(1970..=9999).contains(&year) {
+        return None;
+    }
     // 60 is a leap second.
     let in_range = hour < 24 && minute < 60 && second <= 60;
-    if !ends || !in_range || day == 0 || day > days_of(year, month) {
+    if !in_range || day == 0 || day > days_of(year, month) {
         return None;
     }
     let years: u64 = (1970..year)
@@ -46,6 +62,15 @@ fn date(text: &str) -> Option<u64> {
     let months: u64 = (0..month).map(|month| days_of(year, month)).sum();
     let days = years + months + day - 1;
     Some(((days * 24 + hour) * 60 + minute) * 60 + second)
+}
+
+/// The year of two digits: more than 50 years ahead means the past.
+fn full_year(year: u64, now: Duration) -> Option<u64> {
+    // The mean year of the calendar. Near a new year it can be one off.
+    let this = 1970 + now.as_secs() / 31_556_952;
+    let full = this / 100 * 100 + year;
+    let full = if full > this + 50 { full - 100 } else { full };
+    (year < 100).then_some(full)
 }
 
 fn is_leap(year: u64) -> bool {

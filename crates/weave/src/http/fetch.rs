@@ -16,13 +16,6 @@ pub(crate) struct Answer {
     pub(super) retry_after: Option<String>,
 }
 
-impl Answer {
-    /// Whether the status is from 200 to 299.
-    pub(crate) fn is_ok(&self) -> bool {
-        (200..300).contains(&self.status)
-    }
-}
-
 /// Aborts its request when it is dropped. After the answer that does nothing.
 pub(crate) struct AbortOnDrop(AbortController);
 

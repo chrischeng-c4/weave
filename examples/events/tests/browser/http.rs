@@ -207,21 +207,61 @@ async fn a_lost_connection_and_a_request_that_is_not_valid_are_network_errors() 
     let (_server, page) = open("", "/api/echo").await;
     page.on_post(PostRule::Fail);
     let error = error_after(&page, "post").await;
-    assert!(error.starts_with("Some(Failed(Network("), "{error}");
+    assert_eq!(error, "Some(Failed(Network(\"Failed to fetch\")))");
     let sent = page.requests().len();
     page.click("#cancel").await;
     page.on_post(PostRule::Send);
     page.click("#get").await;
     text_is(&page, "error", "None").await;
-    for button in ["invalid", "body"] {
+    for (button, problem) in [("invalid", "Invalid name"), ("body", "GET/HEAD")] {
         let error = error_after(&page, button).await;
         assert!(error.starts_with("Some(Failed(Network("), "{error}");
+        assert!(error.contains(problem), "{error}");
         page.click("#get").await;
         text_is(&page, "error", "None").await;
         text_is(&page, "running", "false").await;
     }
     assert_eq!(page.requests().len(), sent + 3, "only the gets were sent");
     clean(&page, &[FAILED]).await;
+}
+
+#[tokio::test]
+#[ignore = "needs Chromium"]
+async fn a_server_function_says_why_there_is_no_answer() {
+    let (_server, page) = open("", "/api/echo").await;
+    let path = "/_weave/fn/double";
+    page.on_path(path, PostRule::Fail);
+    page.click("#double").await;
+    let error = |status: u16, message: &str| {
+        format!("None Some(Failed(ServerFnError {{ status: {status}, message: \"{message}\" }}))")
+    };
+    let lost = error(500, "network error: Failed to fetch");
+    text_is(&page, "doubled", &lost).await;
+    // A proxy answers, and not the app.
+    page.on_path(
+        path,
+        PostRule::Answer {
+            status: 502,
+            body: "down".to_owned(),
+        },
+    );
+    page.click("#double").await;
+    text_is(&page, "doubled", &error(502, "down")).await;
+    clean(&page, &[FAILED]).await;
+}
+
+#[tokio::test]
+#[ignore = "needs Chromium"]
+async fn a_cancel_after_a_redirect_is_one_cancelled_request() {
+    let (server, page) = open("", "/api/moved").await;
+    page.on_path("/api/echo", PostRule::Hold);
+    page.click("#get").await;
+    page.wait_for_requests("/api/echo", 1).await;
+    page.click("#cancel").await;
+    page.wait_for_cancelled(1).await;
+    let cancelled = page.cancelled();
+    assert_eq!(cancelled.len(), 1);
+    assert_eq!(cancelled[0].url, server.url("/api/echo"));
 }
 
 #[tokio::test]

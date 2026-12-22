@@ -3,7 +3,7 @@ use std::time::Duration;
 use serde::{Deserialize, Serialize};
 
 use super::date::retry_after;
-use super::{HttpError, Request, Response};
+use super::{HttpError, Request, Response, is_good};
 use crate::Cancel;
 
 #[derive(Debug, PartialEq, Serialize, Deserialize)]
@@ -89,12 +89,50 @@ fn a_date_that_is_over_is_zero_and_other_text_is_nothing() {
         "Sun, 06 Nov 1994 08:49 GMT",
         "Sun, 06 Nov 1994 08:49:37:00 GMT",
         "Sun, aa Nov 1994 08:49:37 GMT",
-        "Sunday, 06-Nov-94 08:49:37 GMT",
+        "Sunday, 06-Nov-1994 08:49:37 GMT",
+        "Sunday, 06-Nov-94 08:49:37",
+        "Sunday, 06-Nov-94-1 08:49:37 GMT",
+        "Sunday, 31-Nov-94 08:49:37 GMT",
+        "Sun Nov  6 08:49:37",
+        "Sun Nov  6 08:49:37 1994 GMT",
+        "Sun Nov 31 08:49:37 1994",
     ] {
         assert_eq!(retry_after(bad, now), None, "{bad}");
     }
     // A leap second is a valid time.
     assert!(retry_after("Sat, 31 Dec 2016 23:59:60 GMT", now).is_some());
+}
+
+#[test]
+fn the_two_old_forms_of_a_date_are_read_too() {
+    let now = Duration::from_secs(EXAMPLE - 60);
+    for old in ["Sunday, 06-Nov-94 08:49:37 GMT", "Sun Nov  6 08:49:37 1994"] {
+        assert_eq!(retry_after(old, now), Some(Duration::from_mins(1)), "{old}");
+    }
+    // Two digits of a year more than 50 years ahead mean the past.
+    let year = |text: &str, now: u64| {
+        let date = format!("Friday, 01-Jan-{text} 00:00:00 GMT");
+        retry_after(&date, Duration::from_secs(now)).unwrap()
+    };
+    // 2026-01-01.
+    let now = 1_767_225_600;
+    assert_eq!(year("27", now), Duration::from_hours(365 * 24));
+    assert_eq!(year("26", now), Duration::ZERO);
+    assert!(year("76", now) > Duration::ZERO, "50 years ahead");
+    assert_eq!(year("77", now), Duration::ZERO, "1977");
+}
+
+#[test]
+fn a_good_status_is_from_200_to_299() {
+    for (status, good) in [
+        (199, false),
+        (200, true),
+        (206, true),
+        (299, true),
+        (300, false),
+    ] {
+        assert_eq!(is_good(status), good, "{status}");
+    }
 }
 
 #[test]
