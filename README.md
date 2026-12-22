@@ -44,7 +44,7 @@ Then open `http://127.0.0.1:3000/`.
 - `/blog/abc` shows the path parameter `abc`.
 - `/counter` has one island. The button counts in the browser.
 
-[`examples/guide`](examples/guide) shows the other features: a layout in a folder, a catch-all route, static files, the 404 page and the error page, a redirect, a query parameter, a component with [its own styles](#component-styles), a session, the metadata, sitemap and `robots.txt` of the [SEO](#seo) section, and the content security policy of the [Security](#security) section. [`examples/todos`](examples/todos) shows a form that works without JavaScript, enhances without a full reload when JavaScript is on, and exposes `#[server]` functions. [`examples/surface-showcase`](examples/surface-showcase) shows `weave-surface` with Material 3 HTML components, Light-DOM Web Components, `base_path`, `#[server]`, true hydration, `<Show>`, `<For>` and `shared_signal`.
+[`examples/guide`](examples/guide) shows the other features: a layout in a folder, a catch-all route, static files, the 404 page and the error page, a redirect, a query parameter, a component with [its own styles](#component-styles), a session, the metadata, sitemap and `robots.txt` of the [SEO](#seo) section, and the content security policy of the [Security](#security) section. [`examples/todos`](examples/todos) shows a form that works without JavaScript, enhances without a full reload when JavaScript is on, and exposes `#[server]` functions. [`examples/approvals`](examples/approvals) shows [loads, writes and timers](#loading-writing-and-timers) with a small API and two accounts. [`examples/surface-showcase`](examples/surface-showcase) shows `weave-surface` with Material 3 HTML components, Light-DOM Web Components, `base_path`, `#[server]`, true hydration, `<Show>`, `<For>` and `shared_signal`.
 
 `weave dev` builds the app and runs it. It watches `src/`, `public/`, `Cargo.toml` and `build.rs` of the app.
 After a change it builds again, starts the server again, and the browser loads the page again.
@@ -730,6 +730,112 @@ pub async fn page(_request: PageRequest) -> View {
 
 The rules are in [ADR 0018](docs/adr/0018-streaming-suspense.md). The example is `/slow` in `examples/guide`.
 
+## Loading, writing and timers
+
+An island gets data with `load` and sends a change with `write`. Weave cancels what nobody needs any more, and never sends a write a second time.
+
+```rust
+use std::time::Duration;
+use weave::http::{HttpError, Request};
+use weave::{Cancel, View, island, load, signal, view, write_each};
+
+async fn tasks(cancel: Cancel) -> Result<Vec<Task>, HttpError> {
+    Request::get("/api/tasks").send(&cancel).await?.json()
+}
+
+async fn finish(task: Task, cancel: Cancel) -> Result<Task, HttpError> {
+    let path = format!("/api/tasks/{}/finish", task.id);
+    Request::post(path).send(&cancel).await?.json()
+}
+
+#[island]
+pub fn Tasks() -> View {
+    let (message, set_message) = signal(String::new());
+    let list = load(|| Some(()), |(), cancel| tasks(cancel))
+        .time_limit(Duration::from_secs(15));
+    let finishing = write_each(|task: &Task| task.id, finish)
+        .on_done(move |task, result| match result {
+            Ok(done) => list.edit(|all| replace(all, done)),
+            Err(_) => set_message.set(format!("\"{}\" was not finished.", task.title)),
+        });
+    // on:click=move |_| { finishing.run(task.clone()); }
+    …
+}
+```
+
+| Function | Use it for | At the end of its scope |
+|---|---|---|
+| `load(key, fetch)` | Data that the screen shows. It loads when the key changes, and `None` loads nothing. | The request is cancelled. |
+| `write(send)` | One change at a time, for example the button of a dialog. | The request goes on, and nobody is told. |
+| `write_each(key, send)` | One change for each key at the same time, for example for each item of a list. | The request goes on, and nobody is told. |
+| `timeout`, `interval` | A notice that goes away, a clock. `pause` and `resume` hold the timer, `restart` starts it again with the whole time, and `cancel` ends it for good. | It stops. |
+| `debounce(after, f)` | A search field. `call(value)` runs `f` when no call follows in time, and `flush` runs it now. `cancel` drops only the value that waits: the handle works on. | The value that waits is dropped. |
+
+**The state** is three signals: `value()`, `error()` and `running()`. A reload keeps the old value, so a list stays on the screen. Another key forgets the value: the text of one item never stands below the title of another. The error is `Failed` with the error of your function, or `TimedOut`. A load has a time limit of 30 seconds, and a write one of 60 seconds. Set another with `time_limit`.
+
+- **On the server nothing loads.** The HTML shows the loading state, and the island starts the load in the browser. For data in the first HTML, load it in the page function and give it to the island.
+- `reload()` loads again, and `edit(f)` changes the value in place, for example with the answer of a write. `gather(time)` joins many calls of `reload` into one request. A load tries again only when you give it `retry`.
+- `run(input)` gives `false` and sends nothing while the same write runs, so a double click sends one time. `on_done` gets the input and the result: name the thing in the message, because its item can be gone from the list. Make a `write_each` in the island and not in the item.
+- `weave::http::Request` sends GET, POST, PATCH and DELETE with JSON, puts the base path before a path of the app, and stops when the `Cancel` says so. A `#[server]` function works in a `load` or a `write` too. `Request` does no authentication: add the header yourself.
+- **After `TimedOut` or a lost connection, the server may have done the write.** Load again to see.
+
+### The scope that ends a load
+
+A load belongs to the scope that makes it: the island, an item of `<For>`, or a branch of `show(when, || …, || …)`.
+
+**The children of `<Show>` are built one time and then hidden.** Their scope goes on, and so does a load in them. Use `show(when, || …, || …)`, which builds the branch again and ends its scope, or a slot.
+
+`scope_slot()` makes a scope that a handler can start and end, for example for a dialog. `slot.enter(|| …)` ends the old scope and starts a new one. `slot.clear()` ends it.
+
+### Sign-out and another account
+
+Make all loads, writes and timers of one sign-in in a slot. An effect on the account ends the old session and starts the new one:
+
+```rust
+let slot = scope_slot();
+let (account, set_account) = signal(None::<Account>);
+let (session, set_session) = signal(None::<Session>);
+
+effect(move || {
+    let account = account.get();
+    set_session.set(None);
+    slot.clear();
+    if let Some(account) = account {
+        set_session.set(slot.enter(|| Session::new(account)));
+    }
+});
+```
+
+- To sign out, write `None` into `account`, also in `on_done` after a 401. Do not call `slot.clear()` there: a `memo` of the view could then read a signal that is gone.
+- The loads of the old account are cancelled. A write goes on, and the new account hears nothing of it.
+- Build the view of a session again for each session, for example with a `<For>` over it. A `show()` on "signed in" keeps the old view when one account follows another.
+- Put the account into the input of each request, and take the login from there. A function that reads "the current login" after an `await` can get the one of the next account. A cookie has the same problem.
+
+### A write whose answer matters
+
+A write goes on after the end of its scope, but its answer is lost. This matters when the server gives the answer only one time. An example is a new API key: the old key stops, and the answer has the new one. When the dialog owns this write and the user closes it first, nobody gets the key.
+
+- Make such a write in the island, not in the dialog. The dialog can then close, and `on_done` still runs.
+- This removes only one cause. The answer is also lost when the island ends (another page, a sign-out), at the time limit, and with the connection. So the app must do the rest: warn before the user leaves while `running()` is `true`. After `TimedOut` or a lost connection, say that the old key may not work any more, and offer to make another one.
+
+### Tests
+
+A native test needs no browser and no waiting. `testing::TestClock` moves the time, and `testing::Calls` answers the requests in any order:
+
+```rust
+let clock = TestClock::install();
+let calls = Calls::<u32, Result<String, HttpError>>::new();
+let text = load(move || selected.get(), calls.function());
+clock.run_due();
+let first = calls.next().unwrap();
+select.set(Some(2));
+assert!(first.cancel.is_cancelled());
+```
+
+In a browser test, `Page::on_path` of `weave-browser-test` holds, fails or answers the requests to a path.
+
+The example is [`examples/approvals`](examples/approvals): a list with a filter, a selected item, a dialog, a notice that waits under the pointer, and two accounts. The rules are in [ADR 0028](docs/adr/0028-loading-and-timers.md).
+
 ## Live updates
 
 An island shows new data from the server without a reload with `event_source`:
@@ -899,6 +1005,7 @@ The reasons are in [ADR 0003](docs/adr/0003-firebase-crate.md).
 - JSON bodies for form actions. For uploads: streaming to the disk or to a store, and a progress bar
 - Rewriting `url()` and `@import` inside CSS files to the hashed names, `cache-control` for the plain names, `last-modified`, subresource integrity and minifying ([ADR 0022](docs/adr/0022-hashed-static-files.md))
 - Preload hints, and more than one WebAssembly file
+- For [loads](#loading-writing-and-timers): a cache or a store for the page, a reload when the page gets the focus or the network comes back, and a load during server rendering ([ADR 0028](docs/adr/0028-loading-and-timers.md))
 - For an app on the home screen: a service worker, offline pages, push messages, icons that weave makes, and a manifest in more than one language ([ADR 0025](docs/adr/0025-web-app-manifest.md))
 - `weave upgrade` and `weave issue`
 - For SEO: routes for more than one language, a component for JSON-LD, share images that weave makes, one form of a URL (the `/` at the end, upper case), and a command that checks the pages.
@@ -930,6 +1037,7 @@ The reasons are in [ADR 0003](docs/adr/0003-firebase-crate.md).
 - [ADR 0023: styles per component](docs/adr/0023-component-styles.md)
 - [ADR 0025: web manifest, icons and head elements](docs/adr/0025-web-app-manifest.md)
 - [ADR 0026: a signal for a new version of the app](docs/adr/0026-new-version-signal.md)
+- [ADR 0028: data loading and timers in islands](docs/adr/0028-loading-and-timers.md)
 - [Contributing](CONTRIBUTING.md)
 
 ## License

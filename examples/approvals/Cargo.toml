@@ -1,0 +1,55 @@
+[package]
+name = "approvals"
+description = "The example app of weave for loads, writes and timers: a list to approve, with a small API and two accounts."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+publish = false
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[[bin]]
+name = "approvals"
+required-features = ["ssr"]
+
+[features]
+default = ["ssr"]
+# The server build.
+ssr = ["weave/ssr", "dep:axum", "dep:tokio"]
+# The browser build: `--no-default-features --features hydrate --lib`, target wasm32.
+hydrate = ["weave/hydrate"]
+
+[dependencies]
+serde = { workspace = true }
+weave = { workspace = true }
+axum = { workspace = true, optional = true, features = ["json"] }
+tokio = { workspace = true, optional = true }
+
+# Opens the dialog and looks at the pointer. Browser only.
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+wasm-bindgen = { workspace = true }
+web-sys = { workspace = true, features = ["Document", "Element", "HtmlDialogElement", "PointerEvent", "Window"] }
+
+[[test]]
+name = "browser"
+path = "tests/browser/main.rs"
+required-features = ["ssr"]
+
+[[test]]
+name = "session"
+required-features = ["ssr"]
+
+[dev-dependencies]
+serde_json = { workspace = true }
+tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
+wasm-bindgen-cli-support = { workspace = true }
+weave-browser-test = { workspace = true }
+
+[build-dependencies]
+weave-build = { workspace = true }
+
+[lints]
+workspace = true
