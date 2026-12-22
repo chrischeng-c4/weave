@@ -8,18 +8,18 @@ use axum::http::header::{CACHE_CONTROL, CONTENT_TYPE};
 use axum::response::IntoResponse;
 #[cfg(feature = "ssr")]
 use axum::routing::get;
-use surface_material_html::{COMBINED_CSS_HASH, ELEMENTS_JS_HASH, theme_css_from_seed};
+use surface_material_html::{COMBINED_MIN_CSS_HASH, ELEMENTS_MIN_JS_HASH, theme_css_from_seed};
 use weave_view::{View, el};
 
 #[cfg(feature = "ssr")]
 const IMMUTABLE_CACHE: &str = "public, max-age=31536000, immutable";
 
 fn css_route_path() -> String {
-    format!("/_surface/surface-material.{COMBINED_CSS_HASH}.css")
+    format!("/_surface/surface-material.{COMBINED_MIN_CSS_HASH}.css")
 }
 
 fn elements_js_route_path() -> String {
-    format!("/_surface/surface-elements.{ELEMENTS_JS_HASH}.js")
+    format!("/_surface/surface-elements.{ELEMENTS_MIN_JS_HASH}.js")
 }
 
 fn join_base_path(base_path: &str, asset_path: &str) -> String {
@@ -128,7 +128,7 @@ async fn serve_css() -> impl IntoResponse {
             (CONTENT_TYPE, "text/css; charset=utf-8"),
             (CACHE_CONTROL, IMMUTABLE_CACHE),
         ],
-        surface_material_html::COMBINED_CSS,
+        surface_material_html::COMBINED_MIN_CSS,
     )
 }
 
@@ -139,6 +139,6 @@ async fn serve_elements_js() -> impl IntoResponse {
             (CONTENT_TYPE, "text/javascript; charset=utf-8"),
             (CACHE_CONTROL, IMMUTABLE_CACHE),
         ],
-        surface_material_html::ELEMENTS_JS,
+        surface_material_html::ELEMENTS_MIN_JS,
     )
 }

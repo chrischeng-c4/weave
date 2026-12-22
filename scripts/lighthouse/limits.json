@@ -138,15 +138,15 @@
       "seo": 90,
       "js": 0,
       "wasm": 0,
-      "css": 281600
+      "css": 242688
     },
     "/console": {
       "accessibility": 100,
       "best-practices": 100,
       "seo": 90,
-      "js": 220160,
+      "js": 180224,
       "wasm": 375808,
-      "css": 281600
+      "css": 242688
     },
     "/feedback": {
       "accessibility": 100,
@@ -154,7 +154,7 @@
       "seo": 90,
       "js": 0,
       "wasm": 0,
-      "css": 281600
+      "css": 242688
     }
   }
 }

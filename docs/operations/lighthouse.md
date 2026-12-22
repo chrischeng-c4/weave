@@ -81,7 +81,14 @@ The files of Surface v0.16.0 are larger, so the check failed. The maintainer dec
 | CSS bytes | all three | 220370 | 255716 | 242688 | 281600 |
 | JS bytes | `/console` | 139739 | 200053 | 154624 | 220160 |
 
-The stylesheet and the script of Surface hold comments and indentation. Without them they are about 214 KB and 117 KB, by a rough script. When Surface has such files, use them and lower the limits.
+### Surface v0.18.0
+
+Surface v0.18.0 has small copies of its two files, without comments and indentation, and `weave-surface` serves them. So the two limits go down again, by the same rule. The CSS limit is the one from before v0.16.0.
+
+| Size | Pages | Surface v0.17.0, full files | Surface v0.18.0, small files | Limit before | Limit now |
+|---|---|---|---|---|---|
+| CSS bytes | all three | 262846 | 220172 | 281600 | 242688 |
+| JS bytes | `/console` | 215561 | 163239 | 220160 | 180224 |
 
 ### Where the lost points come from
 

@@ -127,6 +127,35 @@ With one server, or when a short sign-out of some users is no problem, step 1 is
 
 **When the key leaked,** use `Sessions::new(new)` at once, without `also_accept`. All users are signed out.
 
+## Upgrading to v0.18.0
+
+A web app without Surface runs as before. Check these points in a desktop app:
+
+- **The timers, loads and writes now run.** `timeout`, `interval`, `debounce`, `load`, `write` and `write_each` of `weave-async` did nothing in a desktop app without a `Host` of its own. If your code already calls them, their work now takes place. Make a load in `setup`, not in the view function: the view function runs again at each build.
+- **Each `WeaveApp` has its own driver.** Remove your own `Host`. The driver of the app takes the place of one that you entered around the app. One that you enter inside `setup` or an action still wins there. `Harness::advance` does not reach its timers.
+- **The end of the app drops a write that still runs,** also its answer. The end of a scope does not. If a save must finish, wait for it before the app ends.
+- **A panic in a receiver does not stop the others.** The other receivers and the later values of the same `Sender` still run, and then the first panic goes on. Before, those values were lost.
+- **`Driver::run` returns a `bool`:** whether it did something.
+
+New in v0.18.0, from [ADR 0028](../adr/0028-loading-and-timers.md) (epic 140):
+
+- **`Harness::advance`** lets the time of an app pass in a test. Install a `weave_async::testing::TestClock` before you make the app. At each due time it wakes and draws the app.
+- **For a host of your own:** `Driver::clear` drops what the driver keeps, and `TestClock::current` gives a `ClockHandle` of the newest clock of the thread.
+
+Weave brings no HTTP client for the desktop. A future can wait for anything that takes a `Waker`, for example a channel from a thread. The desktop host has tests with real time, and was not tried in a real window.
+
+### Surface v0.18.0
+
+Surface moves from v0.17.0 to v0.18.0, revision `218d1e879e3c9b74f7db4bdcc1a617cd478884aa`. An app that names Surface crates in its `Cargo.toml` must give each of them this `rev`. Rust code needs no change, and `wasm-bindgen` stays `=0.2.130`. The canvas crates did not change.
+
+Check these points when you use `weave-surface`:
+
+- **`assets_router()` serves the small files of Surface.** The rules and the code are the same, without comments and indentation. The style sheet has 220 KB in place of 263 KB, and the script 132 KB in place of 185 KB. The URLs have the same form with another hash, and `css_href` and `elements_js_href` give them. A page that builds a URL from `COMBINED_CSS_HASH` or `ELEMENTS_JS_HASH` gets a 404: use the two functions. The full files are `html::COMBINED_CSS` and `html::ELEMENTS_JS`.
+- **The hour and minute fields of the time picker are the control** when the script runs, and the native time input is hidden to the eye. Check your CSS, tests and snapshots of it, and update markup of it that you write yourself. A picker without a value shows `--` in place of 09:00. An hour that the user empties clears the time. `change` comes only when the time is new. The message for a missing or wrong time is under the fields.
+- **Without the script, a time picker shows only the native time input.** Before, the fields, AM and PM and the dial were visible too.
+
+The full list is in ["Upgrading to v0.18.0" of Surface](https://github.com/chrischeng-c4/surface/blob/v0.18.0/docs/consuming.md#upgrading-to-v0180).
+
 ## Upgrading to v0.17.0
 
 An app without Surface compiles and runs as before, apart from these three points:

@@ -3,7 +3,7 @@ resolver = "2"
 members = ["crates/*", "examples/desktop", "examples/events", "examples/firebase", "examples/guide", "examples/hello", "examples/surface-showcase", "examples/todos"]
 
 [workspace.package]
-version = "0.17.0"
+version = "0.18.0"
 edition = "2024"
 license = "MIT"
 authors = ["Faberline contributors"]
@@ -31,12 +31,12 @@ cli-std = { git = "https://github.com/faberline/core", tag = "v0.5.0" }
 
 # Surface, for the desktop and HTML bridges and examples. This is the only
 # place with the Surface revision: change it here.
-surface = { git = "https://github.com/chrischeng-c4/surface", rev = "022a2a5d2c1b9aaa003f8ab7316715b9b06a6041" }
-surface-app = { git = "https://github.com/chrischeng-c4/surface", rev = "022a2a5d2c1b9aaa003f8ab7316715b9b06a6041" }
-surface-material = { git = "https://github.com/chrischeng-c4/surface", rev = "022a2a5d2c1b9aaa003f8ab7316715b9b06a6041" }
-surface-material-html = { git = "https://github.com/chrischeng-c4/surface", rev = "022a2a5d2c1b9aaa003f8ab7316715b9b06a6041" }
-surface-material-tokens = { git = "https://github.com/chrischeng-c4/surface", rev = "022a2a5d2c1b9aaa003f8ab7316715b9b06a6041" }
-surface-platform = { git = "https://github.com/chrischeng-c4/surface", rev = "022a2a5d2c1b9aaa003f8ab7316715b9b06a6041" }
+surface = { git = "https://github.com/chrischeng-c4/surface", rev = "218d1e879e3c9b74f7db4bdcc1a617cd478884aa" }
+surface-app = { git = "https://github.com/chrischeng-c4/surface", rev = "218d1e879e3c9b74f7db4bdcc1a617cd478884aa" }
+surface-material = { git = "https://github.com/chrischeng-c4/surface", rev = "218d1e879e3c9b74f7db4bdcc1a617cd478884aa" }
+surface-material-html = { git = "https://github.com/chrischeng-c4/surface", rev = "218d1e879e3c9b74f7db4bdcc1a617cd478884aa" }
+surface-material-tokens = { git = "https://github.com/chrischeng-c4/surface", rev = "218d1e879e3c9b74f7db4bdcc1a617cd478884aa" }
+surface-platform = { git = "https://github.com/chrischeng-c4/surface", rev = "218d1e879e3c9b74f7db4bdcc1a617cd478884aa" }
 
 # Server.
 base64 = "0.23"

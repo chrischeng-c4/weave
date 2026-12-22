@@ -772,7 +772,7 @@ The crate `weave-surface` bridges Surface's `surface-material-html` and `surface
 [`examples/surface-showcase`](examples/surface-showcase) serves a script-free feedback form at `/feedback` and an interactive Material 3 console at `/console`.
 
 - `WeaveHost` implements `surface_material_html::Host` with `Slot = View` and `Handler = WeaveHandler`. `to_view` and the component wrappers (`button`, `text_field`, `card`, `checkbox`, `switch`, `radio_group`, `select`, `dialog`, `menu`, `tabs`, `table`, `top_app_bar`, `nav_rail`, `nav_drawer`, `app_scaffold`, `chip`, `badge`, `snackbar`, `banner`) render into `view!` without double escaping.
-- With the `ssr` feature, `app().merge(weave_surface::assets_router())` serves the hashed CSS (`/_surface/surface-material.<hash>.css`) and Light-DOM Custom Elements JS (`/_surface/surface-elements.<hash>.js`) with immutable cache headers.
+- With the `ssr` feature, `app().merge(weave_surface::assets_router())` serves the hashed CSS (`/_surface/surface-material.<hash>.css`) and Light-DOM Custom Elements JS (`/_surface/surface-elements.<hash>.js`) with immutable cache headers. Both are the small files of Surface, without comments.
 - `<SurfaceStyles base_path=.../>`, `<SurfaceScripts base_path=.../>`, `css_href`, `elements_js_href`, and `theme_style(seed)` wire assets and seed themes into `<Head>` while respecting `App::base_path` and Weave's default `Csp::new()`. Non-`ssr` browser builds omit the axum router and static CSS/JS strings.
 
 ## Firebase

@@ -4,7 +4,7 @@ use http_body_util::BodyExt;
 use tower::ServiceExt;
 use weave::{App, Csp, Head, HeadProps, PageRequest, Security, View, render, view};
 use weave_surface::{
-    COMBINED_CSS_HASH, DENSITY_ATTR, Density, ELEMENTS_JS_HASH, MOTION_ATTR, MotionScheme,
+    COMBINED_MIN_CSS_HASH, DENSITY_ATTR, Density, ELEMENTS_MIN_JS_HASH, MOTION_ATTR, MotionScheme,
     SurfaceScripts, SurfaceScriptsProps, SurfaceStyles, SurfaceStylesProps, TARGET_ATTR,
     TargetMode, TextFieldLines, TextFieldOptions, WeaveHandler, WeaveHost, assets_router, css_href,
     elements_js_href, event_name, text_field, theme_style,
@@ -75,8 +75,8 @@ fn to_view_escapes_once_and_preserves_textarea_leading_newline() {
 
 #[test]
 fn href_helpers_respect_base_path() {
-    let expected_css = format!("/_surface/surface-material.{COMBINED_CSS_HASH}.css");
-    let expected_js = format!("/_surface/surface-elements.{ELEMENTS_JS_HASH}.js");
+    let expected_css = format!("/_surface/surface-material.{COMBINED_MIN_CSS_HASH}.css");
+    let expected_js = format!("/_surface/surface-elements.{ELEMENTS_MIN_JS_HASH}.js");
 
     assert_eq!(css_href(""), expected_css);
     assert_eq!(css_href("/"), expected_css);
@@ -147,7 +147,7 @@ async fn assets_router_serves_hashed_css_and_js_with_immutable_cache() {
     let css_bytes = css_resp.into_body().collect().await.unwrap().to_bytes();
     assert_eq!(
         std::str::from_utf8(&css_bytes).unwrap(),
-        weave_surface::html::COMBINED_CSS
+        weave_surface::html::COMBINED_MIN_CSS
     );
 
     let js_resp = router
@@ -171,7 +171,7 @@ async fn assets_router_serves_hashed_css_and_js_with_immutable_cache() {
     let js_bytes = js_resp.into_body().collect().await.unwrap().to_bytes();
     assert_eq!(
         std::str::from_utf8(&js_bytes).unwrap(),
-        weave_surface::html::ELEMENTS_JS
+        weave_surface::html::ELEMENTS_MIN_JS
     );
 }
 
