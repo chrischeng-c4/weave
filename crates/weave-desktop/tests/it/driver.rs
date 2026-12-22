@@ -998,3 +998,37 @@ fn a_panic_in_a_reader_does_not_lose_a_timer() {
     runtime.flush().unwrap();
     assert_eq!(shown(&runtime), "over");
 }
+
+#[test]
+fn a_panic_in_a_receiver_leaves_the_later_values_of_its_sender() {
+    let mut sender = None;
+    let got = Rc::new(RefCell::new(Vec::new()));
+    let gets = Rc::clone(&got);
+    let (mut runtime, wakes) = real(|cx| {
+        let slot = Rc::new(RefCell::new(None::<Sender<u32>>));
+        let again = Rc::clone(&slot);
+        let made = cx.sender(move |value: u32| {
+            gets.borrow_mut().push(value);
+            if value == 2 {
+                // This one comes during the wake: it waits for the next.
+                again.borrow().as_ref().unwrap().send(4);
+            }
+            assert!(value == 2 || value == 4, "simulated {value}");
+        });
+        *slot.borrow_mut() = Some(made.clone());
+        sender = Some(made);
+        String::new
+    });
+    let sender = sender.expect("setup ran");
+    for value in [1, 2, 3] {
+        sender.send(value);
+    }
+
+    let panic = catch_unwind(AssertUnwindSafe(|| runtime.wake())).unwrap_err();
+
+    assert_eq!(panic.downcast_ref::<String>().unwrap(), "simulated 1");
+    assert_eq!(*got.borrow(), [1, 2, 3]);
+    assert_eq!(wakes.try_iter().count(), 4, "one for each value");
+    runtime.wake().unwrap();
+    assert_eq!(*got.borrow(), [1, 2, 3, 4]);
+}

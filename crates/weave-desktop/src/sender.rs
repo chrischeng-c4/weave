@@ -1,6 +1,7 @@
 //! The way from a background thread to the UI thread.
 
 use std::collections::VecDeque;
+use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 
 pub(crate) type Wake = Arc<dyn Fn() + Send + Sync>;
@@ -79,7 +80,15 @@ pub(crate) fn channel<T: Send + 'static>(wake: Wake) -> (Sender<T>, Inbox<T>) {
             if ready.is_empty() {
                 return false;
             }
-            ready.into_iter().for_each(&mut receive);
+            // These values have no other wake, so a panic on one waits.
+            let mut panic = None;
+            for value in ready {
+                let ended = catch_unwind(AssertUnwindSafe(|| receive(value)));
+                panic = panic.or(ended.err());
+            }
+            if let Some(panic) = panic {
+                resume_unwind(panic);
+            }
             true
         })
     });

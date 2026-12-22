@@ -33,7 +33,7 @@ The later `weave-surface` crate, for a canvas island in a web page, is a differe
 4. When the app ends, `send` drops the value and returns `false`. `true` does not promise that the value arrives.
 5. One `wake` takes the values that are ready. A value that arrives during the call waits for the next one.
 6. `Setup::notifier` gives a `Notifier` for "something changed". It carries no value: many notices before one `wake` run the receiver one time. The mark is cleared before the receiver runs, so a notice during the run gives one more run at the next `wake`.
-7. The receivers run in the order in which they were registered, all inside a single `weave_reactive::batch` on each `wake`.
+7. The receivers run in the order in which they were registered, all inside a single `weave_reactive::batch` on each `wake`. A panic in a receiver does not stop the others, and not the later values of its own `Sender`: they were taken from the queue, and no other wake comes for them. The first panic goes on at the end of the wake.
 
 ### The hooks
 
