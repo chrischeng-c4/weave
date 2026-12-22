@@ -10,7 +10,7 @@ Weave renders pages on the server. Only islands run in the browser.
 | `weave` | The crate an app depends on. It re-exports the other crates and holds the server: `App` (including `base_path`, `base_path_nested`, `server_fn`, `enhance_forms`), `PageRequest`, `PageResult`, `ServerFnError`, `ServerFnRoute`, `serve`, `event_source` for islands ([ADR 0019](adr/0019-server-sent-events.md)), `Version` and `new_version` for the signal of a new version ([ADR 0026](adr/0026-new-version-signal.md)), the SEO types `Site`, `Metadata`, `Sitemap`, `SitemapIndex` and `Robots`, the function `escape_json_ld`, `Security` and `Csp`, `Cookie`, and `Sessions` and `SigningKey` for signed cookies ([ADR 0020](adr/0020-sessions-and-signed-cookies.md)). |
 | `weave-view` | The `View` tree (including `Show`, `For` and `Suspense`), HTML escaping, `render`, and the values of component styles (`Class`, `StyleSheet`). For `wasm32` it performs true hydration on server-rendered DOM nodes and mounts islands. |
 | `weave-reactive` | Signals, memos, effects, panic-safe nested `batch`, scopes, scope slots, `detached` and cross-island `shared_signal`. It has no dependency and runs on one thread; `ReadSignal` and `WriteSignal` are `!Send + !Sync`. |
-| `weave-async` | The driver of timers and futures of one thread, `timeout`, `interval`, `debounce`, `load`, `Cancel`, the host of the browser, the test clock and `Calls` ([ADR 0028](adr/0028-loading-and-timers.md)). Of the other crates of Weave it depends only on `weave-reactive`, and `weave` re-exports it. It has no host for the desktop yet. See [Timers](#timers) and [Loads](#loads). |
+| `weave-async` | The driver of timers and futures of one thread, `timeout`, `interval`, `debounce`, `load`, `write`, `write_each`, `Cancel`, the host of the browser, the test clock and `Calls` ([ADR 0028](adr/0028-loading-and-timers.md)). Of the other crates of Weave it depends only on `weave-reactive`, and `weave` re-exports it. It has no host for the desktop yet. See [Timers](#timers), [Loads](#loads) and [Writes](#writes). |
 | `weave-macros` | The macros `view!`, `#[component]`, `#[island]`, `#[server]` and `styles!`. `styles!` reads a CSS file with `cssparser` and gives each class a name with a suffix ([ADR 0023](adr/0023-component-styles.md)). |
 | `weave-build` | The library for an app's `build.rs`. It reads `src/routes`, `src/islands`, `src/server` and `#[server]` items and writes `weave_app.rs`. |
 | `weave-firebase` | Firebase for an app: the script for Google Analytics and App Check, the check of App Check tokens and of Firebase Auth ID tokens ([ADR 0015](adr/0015-firebase-auth.md)) on axum routes, and the token for islands. An app adds it by itself. |
@@ -228,11 +228,18 @@ An effect reads `key`. A new key cancels the request of the old one and forgets 
 
 The function gets a `Cancel`, and the driver drops its future. In the browser, `Cancel::abort_signal` gives the signal for a `fetch`, and `Cancel::flag` gives a flag for another thread. Without a driver, as in a server render, `key` runs one time, `fetch` is never called, and the HTML is the loading state. In a native test, `weave_async::testing::Calls` holds each call until the test answers it.
 
-## Planned: writing data from islands
+## Writes
+
+`write(send)` in `weave-async`, which `weave` re-exports, sends a change with an async function of the app ([ADR 0028](adr/0028-loading-and-timers.md), decisions 21 to 26). `run(input)` calls `send` at once, one time, and gives `false` while the last one runs. Weave never sends a write again: there is no `retry`. The state has the three signals of a load, and `on_done` gets the input and each result. The time limit is 60 seconds by default.
+
+`write_each(key, send)` is one write for many things. One key runs once at a time, and different keys run together. `running(&key)` gives the input that is on its way. It has no `value` and no `error`: `on_done` gets each result. Make it in the island, not in an item of a list, so that a failure still tells somebody after the item is gone.
+
+The end of the scope ends a load but not a write. The call goes on to its answer or its time limit, and nobody is told. `cancel` stops it. Both kinds share one core, which keeps the calls by their key: a `write` has one key. Without a driver, as in a server render, `run` gives `false`.
+
+## Planned: requests over HTTP and the desktop
 
 [ADR 0028](adr/0028-loading-and-timers.md) gives the design. Nothing below is built yet.
 
-- `weave-async` gets `write` and `write_each`.
 - The desktop gives the driver a host. The server gives none, so the HTML shows the loading state.
 - `weave` gets a small request helper for the async functions of an app.
 - `weave-desktop` runs the driver in its `wake`, and its `Harness` can move the time.

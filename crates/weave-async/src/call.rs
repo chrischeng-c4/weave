@@ -23,14 +23,15 @@ pub(crate) struct Call {
 impl Call {
     /// Starts `function` at the next step of the driver. It has `limit` from
     /// now, and `Duration::MAX` is none. `done` gets the answer, or `None`
-    /// when the limit passed, and is not run after a cancel.
+    /// when the limit passed, and is not run after a cancel. `cancel` is the
+    /// signal that the function gets.
     pub(crate) fn start<R: 'static>(
         driver: &Driver,
         limit: Duration,
+        cancel: Cancel,
         function: impl FnOnce(Cancel) -> Answer<R> + 'static,
         done: impl Fn(&Driver, Option<R>) + Clone + 'static,
     ) -> Self {
-        let cancel = Cancel::default();
         let deadline = (limit != Duration::MAX).then(|| driver.now().saturating_add(limit));
         let limit = deadline.map(|due| {
             let (done, host) = (done.clone(), driver.clone());
@@ -61,7 +62,7 @@ impl Call {
             if answered {
                 self.cancel.answered();
             } else {
-                self.cancel.cancel();
+                self.cancel.cancel(driver);
             }
             driver.cancel(self.task);
         });

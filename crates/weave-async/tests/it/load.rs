@@ -8,13 +8,12 @@ use std::rc::Rc;
 use std::task::Poll;
 use std::time::Duration;
 
-use weave_async::testing::{Call, Calls, TestClock, kept};
+use weave_async::testing::{Calls, TestClock, kept};
 use weave_async::{Cancel, Failure, Load, load, timeout};
 use weave_reactive::{effect, scope, scope_slot, signal};
 
-use crate::{log, millis, secs};
+use crate::{Answer, log, millis, next, secs, with_clock};
 
-type Answer = Result<u32, &'static str>;
 type Api = Calls<&'static str, Answer>;
 type State = (Option<u32>, Option<Failure<&'static str>>, bool);
 
@@ -24,23 +23,11 @@ fn state(load: Load<&'static str, u32, &'static str>) -> State {
     (load.value().get(), load.error().get(), load.running().get())
 }
 
-fn next(api: &Api) -> Call<&'static str, Answer> {
-    api.next().expect("a call")
-}
-
 /// Runs what is due, and answers the call that then waits.
 fn answer(clock: &TestClock, api: &Api, result: Answer) {
     clock.run_due();
     next(api).answer(result);
     clock.run_due();
-}
-
-/// Runs `test` in a scope, with a clock and the calls of the app.
-fn with_clock(test: impl FnOnce(&TestClock, &Api)) {
-    let clock = TestClock::install();
-    let api = Api::new();
-    let ((), owner) = scope(|| test(&clock, &api));
-    owner.dispose();
 }
 
 // Decision 8: one test for each row of the table.
@@ -598,7 +585,7 @@ fn a_limit_of_max_is_none_and_keeps_no_timer() {
 
 #[test]
 fn a_load_whose_future_panicked_is_timed_out_at_its_limit() {
-    with_clock(|clock, _| {
+    with_clock(|clock, _: &Api| {
         let broken: Load<(), u32, ()> =
             load(|| Some(()), |(), _| async { panic!("simulated") }).time_limit(secs(5));
         assert!(catch_unwind(AssertUnwindSafe(|| clock.run_due())).is_err());
@@ -614,7 +601,7 @@ fn a_load_whose_function_panicked_is_timed_out_at_its_limit() {
     fn broken((): (), _: Cancel) -> std::future::Ready<Result<u32, ()>> {
         panic!("simulated")
     }
-    with_clock(|clock, _| {
+    with_clock(|clock, _: &Api| {
         let tasks = load(|| Some(()), broken).time_limit(secs(5));
         assert!(catch_unwind(AssertUnwindSafe(|| clock.run_due())).is_err());
         clock.advance(secs(5));
@@ -1078,5 +1065,78 @@ fn a_handle_can_be_cloned() {
         let copy = cloned(&tasks);
         answer(clock, api, Ok(1));
         assert_eq!(state(copy), (Some(1), None, false));
+    });
+}
+
+#[test]
+fn a_panic_in_an_on_cancel_function_still_ends_the_request() {
+    with_clock(|clock, api: &Api| {
+        let tasks = load(|| Some("tasks"), api.function());
+        let before = kept();
+        clock.run_due();
+        let call = next(api);
+        let (seen, note) = log();
+        call.cancel.on_cancel(|| panic!("simulated"));
+        call.cancel.on_cancel(move || note(1));
+        assert!(catch_unwind(AssertUnwindSafe(|| clock.advance(secs(30)))).is_err());
+        assert_eq!(*seen.borrow(), [1]);
+        assert_eq!(state(tasks), (None, Some(Failure::TimedOut), false));
+        assert_eq!(
+            kept(),
+            before - 1,
+            "only the handle, no timer and no future"
+        );
+        tasks.reload();
+        answer(clock, api, Ok(1));
+        assert_eq!(state(tasks), (Some(1), None, false));
+    });
+}
+
+#[test]
+fn a_panic_in_an_on_cancel_function_does_not_stop_a_change_of_the_key() {
+    with_clock(|clock, api: &Api| {
+        let (selected, select) = signal(Some("a"));
+        let item = load(move || selected.get(), api.function());
+        answer(clock, api, Ok(1));
+        item.reload();
+        clock.run_due();
+        let call = next(api);
+        call.cancel.on_cancel(|| panic!("simulated"));
+        call.cancel.on_cancel(move || select.set(Some("c")));
+        assert!(catch_unwind(AssertUnwindSafe(|| select.set(Some("b")))).is_err());
+        assert_eq!(state(item), (None, None, true));
+        clock.run_due();
+        assert_eq!(next(api).input, "c", "also the key that a function set");
+        assert!(api.next().is_none());
+        select.set(Some("d"));
+        clock.run_due();
+        assert_eq!(next(api).input, "d", "it still follows the key");
+    });
+}
+
+#[test]
+fn a_panic_in_an_on_cancel_function_does_not_lose_an_edit() {
+    with_clock(|clock, api: &Api| {
+        let tasks = load(|| Some("tasks"), api.function());
+        answer(clock, api, Ok(1));
+        tasks.reload();
+        clock.run_due();
+        next(api).cancel.on_cancel(|| panic!("simulated"));
+        let edited = catch_unwind(AssertUnwindSafe(|| tasks.edit(|value| *value = 5)));
+        assert!(edited.is_err());
+        assert_eq!(state(tasks), (Some(5), None, true));
+        answer(clock, api, Ok(6));
+        assert_eq!(state(tasks), (Some(6), None, false));
+    });
+}
+
+#[test]
+fn a_panic_in_the_retry_function_gives_up() {
+    with_clock(|clock, api: &Api| {
+        let tasks = load(|| Some("tasks"), api.function()).retry(|_, _| panic!("simulated"));
+        clock.run_due();
+        next(api).answer(Err("offline"));
+        assert!(catch_unwind(AssertUnwindSafe(|| clock.run_due())).is_err());
+        assert_eq!(state(tasks), (None, OFFLINE, false));
     });
 }
