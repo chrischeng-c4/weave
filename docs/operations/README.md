@@ -127,6 +127,30 @@ With one server, or when a short sign-out of some users is no problem, step 1 is
 
 **When the key leaked,** use `Sessions::new(new)` at once, without `also_accept`. All users are signed out.
 
+## Upgrading to v0.16.0
+
+An app that does not use the new names compiles and runs as before. Check this point first:
+
+- **Your own items can have the same names.** `weave` now also exports `scope_slot`, `ScopeSlot`, `load`, `timeout`, `interval`, `debounce`, `Load`, `Timer`, `Debounce`, `Cancel`, `CancelFlag`, `Failure`, `Driver`, `Host` and the module `testing`. If your app has an item with one of these names, and also imports `weave::*`, your own item wins and nothing breaks. Two glob imports that both have one of these names, for example `weave::*` and `other::*`, make an error where the name is used. Import the name you mean by its path, for example `use weave::load;`.
+
+New in v0.16.0, from [ADR 0028](../adr/0028-loading-and-timers.md) (epic 140):
+
+- **`scope_slot` and `ScopeSlot`.** A slot holds one scope at a time, below the scope that made the slot. A new scope in the slot ends the one before it.
+- **`load` and `Load`.** It gets the value of a key from an async function of your app, with a time limit and a `Cancel` signal. Another key cancels the request of the old one, so a slow answer does not undo a newer one. It stops with the scope that made it.
+- **`timeout`, `interval` and `debounce`,** with `Timer` and `Debounce`. They stop with their scope, so an island needs no timer cleanup of its own.
+- **`Cancel`, `CancelFlag` and `Failure`.** The signal that the function of a load gets, and the reasons why a load has no answer: the time limit passed, or the function failed.
+- **`Driver` and `Host`.** The driver runs on every platform, and a host gives it the time. In the browser, the host of the page is there from the start: an island needs no setup. On a server nothing runs and nothing is kept, so the first build must give the same on both sides.
+- **`weave::testing`.** For native tests: `TestClock` moves the time, and `Calls` lets the test answer the calls of a `load`. A test of the timers and loads of an island needs no browser.
+- **A new crate, `weave-async`.** `weave` depends on it and re-exports its names. An app does not need to depend on it.
+
+Not done yet, and not in this release:
+
+- **`write` and `write_each`.** The calls that change data on the server.
+- **`weave::http::Request`.** A request type for the app. Use your own client for now.
+- **A host for desktop apps.** Without a host there is no driver, so `timeout`, `interval`, `debounce` and `load` do not run in a desktop app. Only `testing::TestClock` gives a driver outside the browser.
+
+Surface moves to v0.16.0 together with Weave: see [Releases with Surface](#releases-with-surface).
+
 ## Upgrading to v0.15.0
 
 Check these points first: they can need a change in your code or in your deployment. An app without `App::web_app` and `App::version` sends the same bytes as before, unless it has more than one `theme-color`.
@@ -449,6 +473,17 @@ dependencies, copy the exact Git URL and revision from the
 [Weave manifest](../../Cargo.toml) at that commit. Use `weave-surface/ssr`
 for the server, `weave-surface/html` for Wasm and
 `default-features = false, features = ["desktop"]` for a desktop-only client.
+
+## Releases with Surface
+
+Since v0.16.0, Weave and Surface release together and have the same version number (decision of the maintainer, 2026-12-22, recorded in [issue 22](https://github.com/chrischeng-c4/weave/issues/22)).
+
+- A release can follow one merged issue or one Surface component. A release with no change in one of the two repos is allowed.
+- Surface tags `v0.N.0` first.
+- Weave then sets every Surface crate in the root `Cargo.toml` to the revision of that tag: one revision everywhere. The lock file changes only for Surface and the workspace versions.
+- Weave adds what an app needs to know from `docs/consuming.md` of Surface to "Upgrading to v0.N.0", runs all the checks of `AGENTS.md` and `scripts/check-lighthouse.py`, and then tags `v0.N.0`.
+- A check that fails with the new Surface stops the release. Fix the cause. The tests and the limits stay as they are.
+- Until v1.0.0, the console of each repo sets the tags. The tag v1.0.0 stays with the maintainer.
 
 ## Native coverage
 
