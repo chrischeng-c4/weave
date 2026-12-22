@@ -977,3 +977,24 @@ fn a_cleanup_at_the_end_of_the_app_adds_nothing_to_another_driver() {
 
     assert_eq!(kept(), 0);
 }
+
+#[test]
+fn a_panic_in_a_reader_does_not_lose_a_timer() {
+    let mut sender = None;
+    let (mut runtime, wakes) = real(|cx| {
+        let (text, set_text) = signal("waits");
+        let (sent, set_sent) = signal(false);
+        effect(move || assert!(!sent.get(), "simulated"));
+        sender = Some(cx.sender(move |(): ()| set_sent.set(true)));
+        timeout(ms(1), move |_| set_text.set("over"));
+        move || text.get().to_owned()
+    });
+    wakes.recv_timeout(PATIENCE).expect("the timer wakes");
+    sender.expect("setup ran").send(());
+
+    let ended = catch_unwind(AssertUnwindSafe(|| runtime.wake()));
+
+    assert!(ended.is_err());
+    runtime.flush().unwrap();
+    assert_eq!(shown(&runtime), "over");
+}
