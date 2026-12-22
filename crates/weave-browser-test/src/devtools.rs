@@ -34,7 +34,19 @@ pub struct Request {
     network_id: String,
 }
 
+/// The path of a URL such as `http://host/path?query#fragment`.
+fn path_of(url: &str) -> &str {
+    let rest = url.split_once("://").map_or(url, |(_, rest)| rest);
+    let path = rest.find('/').map_or("/", |at| &rest[at..]);
+    path.split(['?', '#']).next().unwrap_or(path)
+}
+
 impl Request {
+    /// Whether it asks for this path, with any query.
+    pub(crate) fn is_for(&self, path: &str) -> bool {
+        path_of(&self.url) == path
+    }
+
     /// The value of a header. The case of the name does not matter.
     pub fn header(&self, name: &str) -> Option<&str> {
         self.headers
@@ -45,18 +57,19 @@ impl Request {
     }
 }
 
-/// What the browser does with the next posts.
+/// What the browser does with the next posts, or with the next requests to a
+/// path.
 #[derive(Clone, Debug, Default)]
 pub enum PostRule {
-    /// The post goes to the server.
+    /// The request goes to the server.
     #[default]
     Send,
-    /// The post waits until `Page::release_posts`.
+    /// The request waits until `Page::release_requests`.
     Hold,
-    /// The post fails as if the server cannot be reached. Other requests,
+    /// The request fails as if the server cannot be reached. Other requests,
     /// such as a GET that follows, still reach the server.
     Fail,
-    /// The server does not get the post. The page gets this answer.
+    /// The server does not get the request. The page gets this answer.
     Answer {
         /// The HTTP status.
         status: u16,
@@ -65,16 +78,27 @@ pub enum PostRule {
     },
 }
 
+/// How a request ended.
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) enum End {
+    Done,
+    Failed,
+    /// The page stopped it.
+    Cancelled,
+}
+
 /// What the browser reported.
 #[derive(Default)]
 pub(crate) struct Record {
     pub(crate) requests: Vec<Request>,
-    /// The requests that ended, by their network id: whether they failed.
-    pub(crate) ended: HashMap<String, bool>,
+    /// The requests that ended, by their network id.
+    pub(crate) ended: HashMap<String, End>,
     pub(crate) console: Vec<String>,
     pub(crate) violations: Vec<String>,
     pub(crate) document_status: Option<u16>,
     pub(crate) rule: PostRule,
+    /// The rules for the paths, for each method.
+    pub(crate) paths: HashMap<String, PostRule>,
     pub(crate) held: Vec<String>,
 }
 
@@ -215,6 +239,13 @@ fn text(value: &Value) -> String {
 }
 
 impl Record {
+    /// The requests that the page stopped, in the order in which it sent them.
+    pub(crate) fn cancelled(&self) -> Vec<Request> {
+        let mut requests = self.requests.clone();
+        requests.retain(|request| self.ended.get(&request.network_id) == Some(&End::Cancelled));
+        requests
+    }
+
     /// One line for each request: method, URL and how far it got. A request
     /// that still sends its answer, such as an event stream, is not finished.
     pub(crate) fn request_lines(&self) -> Vec<String> {
@@ -230,8 +261,9 @@ impl Record {
                         .any(|later| later.network_id == request.network_id);
                 let state = match self.ended.get(&request.network_id) {
                     _ if redirected => "redirected",
-                    Some(false) => "done",
-                    Some(true) => "failed",
+                    Some(End::Done) => "done",
+                    Some(End::Failed) => "failed",
+                    Some(End::Cancelled) => "cancelled",
                     None => "not finished",
                 };
                 format!("{} {} ({state})", request.method, request.url)
@@ -251,10 +283,15 @@ fn event(value: &Value, record: &mut Record) -> Option<Command> {
                 .and_then(|status| u16::try_from(status).ok());
         }
         "Network.loadingFinished" => {
-            record.ended.insert(text(&params["requestId"]), false);
+            record.ended.insert(text(&params["requestId"]), End::Done);
         }
         "Network.loadingFailed" => {
-            record.ended.insert(text(&params["requestId"]), true);
+            let end = if params["canceled"] == true {
+                End::Cancelled
+            } else {
+                End::Failed
+            };
+            record.ended.insert(text(&params["requestId"]), end);
         }
         "Runtime.consoleAPICalled" => {
             let line: Vec<String> = params["args"]
@@ -306,14 +343,15 @@ fn decide(params: &Value, session: &str, record: &mut Record) -> Option<Command>
     let request = &params["request"];
     let id = text(&params["requestId"]);
     let method = text(&request["method"]);
-    let rule = if method == "POST" {
-        record.rule.clone()
-    } else {
-        PostRule::Send
+    let url = text(&request["url"]);
+    let rule = match record.paths.get(path_of(&url)) {
+        Some(rule) => rule.clone(),
+        None if method == "POST" => record.rule.clone(),
+        None => PostRule::Send,
     };
     record.requests.push(Request {
         method,
-        url: text(&request["url"]),
+        url,
         body: request["postData"].as_str().map(str::to_owned),
         kind: text(&params["resourceType"]),
         headers: request["headers"].clone(),

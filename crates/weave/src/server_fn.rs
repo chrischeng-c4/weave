@@ -180,67 +180,33 @@ impl ServerFnRoute {
     }
 }
 
-/// Invokes a server function from the browser (`wasm32`) using `fetch`.
+/// Invokes a server function from the browser (`wasm32`) using `fetch`. When
+/// the future is dropped, the request is aborted.
 #[cfg(all(not(feature = "ssr"), target_arch = "wasm32"))]
 pub async fn call<A, R>(path: &str, args: &A) -> Result<R, ServerFnError>
 where
     A: Serialize,
     R: serde::de::DeserializeOwned,
 {
-    use wasm_bindgen::JsCast;
-    use wasm_bindgen::JsValue;
-    use wasm_bindgen_futures::JsFuture;
-    use web_sys::{Headers, Request, RequestCredentials, RequestInit, Response};
-
-    let window = web_sys::window().ok_or_else(|| ServerFnError::new("window is not available"))?;
-    let url = crate::base_path::in_browser(path);
+    use crate::http::fetch::{AbortOnDrop, fetch};
 
     let body = serde_json::to_string(args).map_err(|error| {
         ServerFnError::bad_request(format!("failed to serialize args: {error}"))
     })?;
-
     let headers =
-        Headers::new().map_err(|_| ServerFnError::new("failed to construct request headers"))?;
-    headers
-        .set("content-type", "application/json")
-        .map_err(|_| ServerFnError::new("failed to set content-type header"))?;
-    headers
-        .set("accept", "application/json")
-        .map_err(|_| ServerFnError::new("failed to set accept header"))?;
-
-    let init = RequestInit::new();
-    init.set_method("POST");
-    init.set_headers(&headers);
-    init.set_credentials(RequestCredentials::SameOrigin);
-    init.set_body(&JsValue::from_str(&body));
-
-    let request = Request::new_with_str_and_init(&url, &init)
-        .map_err(|error| ServerFnError::new(format!("failed to create request: {error:?}")))?;
-
-    let response_value = JsFuture::from(window.fetch_with_request(&request))
+        ["content-type", "accept"].map(|name| (name.to_owned(), "application/json".to_owned()));
+    let network = |error| ServerFnError::new(format!("network error: {error}"));
+    let abort = AbortOnDrop::new().map_err(network)?;
+    let answer = fetch("POST", path, &headers, Some(&body), &abort.signal())
         .await
-        .map_err(|error| ServerFnError::new(format!("network error: {error:?}")))?;
-    let response: Response = response_value
-        .dyn_into()
-        .map_err(|_| ServerFnError::new("unexpected fetch response type"))?;
-
-    let text_promise = response
-        .text()
-        .map_err(|_| ServerFnError::new("failed to read response body"))?;
-    let text_value = JsFuture::from(text_promise)
-        .await
-        .map_err(|_| ServerFnError::new("failed to await response body"))?;
-    let text = text_value.as_string().unwrap_or_default();
-
-    if response.ok() {
-        serde_json::from_str::<R>(&text).map_err(|error| {
+        .map_err(network)?;
+    if answer.is_ok() {
+        serde_json::from_str::<R>(&answer.text).map_err(|error| {
             ServerFnError::new(format!("failed to decode server response: {error}"))
         })
     } else {
-        let status = response.status();
-        let err = serde_json::from_str::<ServerFnError>(&text)
-            .unwrap_or_else(|_| ServerFnError::with_status(status, text));
-        Err(err)
+        Err(serde_json::from_str::<ServerFnError>(&answer.text)
+            .unwrap_or_else(|_| ServerFnError::with_status(answer.status, answer.text)))
     }
 }
 

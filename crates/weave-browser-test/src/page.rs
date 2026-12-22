@@ -377,10 +377,40 @@ impl Page {
     /// Waits until the page sent at least `count` posts. It does not show that
     /// no other post follows.
     pub async fn wait_for_posts(&self, count: usize) {
+        self.wait_until(&format!("{count} posts"), || self.posts().len() >= count)
+            .await;
+    }
+
+    /// Waits until the page sent at least `count` requests to a path such as
+    /// `/api/tasks`, with any method and query.
+    pub async fn wait_for_requests(&self, path: &str, count: usize) {
+        self.wait_until(&format!("{count} requests to {path}"), || {
+            let record = self.devtools.record();
+            let sent = record.requests.iter().filter(|sent| sent.is_for(path));
+            sent.count() >= count
+        })
+        .await;
+    }
+
+    /// The requests of [`Page::requests`] that the page stopped before their
+    /// end, for example with an `AbortController`.
+    pub fn cancelled(&self) -> Vec<Request> {
+        self.devtools.record().cancelled()
+    }
+
+    /// Waits until the page stopped at least `count` requests.
+    pub async fn wait_for_cancelled(&self, count: usize) {
+        self.wait_until(&format!("{count} cancelled requests"), || {
+            self.cancelled().len() >= count
+        })
+        .await;
+    }
+
+    async fn wait_until(&self, what: &str, holds: impl Fn() -> bool) {
         let end = Instant::now() + self.timeout;
-        while self.posts().len() < count {
+        while !holds() {
             if Instant::now() > end {
-                panic!("waited for {count} posts\n{}", self.describe().await);
+                panic!("waited for {what}\n{}", self.describe().await);
             }
             tokio::time::sleep(AGAIN).await;
         }
@@ -391,11 +421,25 @@ impl Page {
         self.devtools.record().rule = rule;
     }
 
-    /// Sends the held posts to the server. New posts are not held.
+    /// Sets what happens to the requests to a path such as `/api/tasks` from
+    /// now on, with each method and any query. It comes before
+    /// [`Page::on_post`].
+    pub fn on_path(&self, path: &str, rule: PostRule) {
+        self.devtools.record().paths.insert(path.to_owned(), rule);
+    }
+
+    /// The same as [`Page::release_requests`].
     pub fn release_posts(&self) {
+        self.release_requests();
+    }
+
+    /// Sends the held requests to the server. New requests are not held: the
+    /// rules of [`Page::on_post`] and [`Page::on_path`] are gone.
+    pub fn release_requests(&self) {
         let held = {
             let mut record = self.devtools.record();
             record.rule = PostRule::Send;
+            record.paths.clear();
             std::mem::take(&mut record.held)
         };
         for id in held {
@@ -421,13 +465,8 @@ impl Page {
 
     /// Waits until the browser reported a violation.
     pub async fn wait_for_violation(&self) {
-        let end = Instant::now() + self.timeout;
-        while self.violations().is_empty() {
-            if Instant::now() > end {
-                panic!("waited for a violation\n{}", self.describe().await);
-            }
-            tokio::time::sleep(AGAIN).await;
-        }
+        self.wait_until("a violation", || !self.violations().is_empty())
+            .await;
     }
 
     /// The HTTP status of the last page that the browser loaded. The answer to
