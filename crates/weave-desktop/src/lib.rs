@@ -45,9 +45,17 @@
 //!
 //! [`WeaveApp::with_state`] returns a value of `setup` to the caller.
 //!
+//! # Timers, loads and writes
+//!
+//! `timeout`, `interval`, `debounce`, `load`, `write` and `write_each` of
+//! `weave-async` work in `setup`, an [`Action`], a hook and a receiver. A timer
+//! that is due and an answer that is there wake the app, and build the view as
+//! a message of a thread does. The end of the app drops them.
+//!
 //! # Tests
 //!
 //! [`testing::Harness`] runs an app with its wakes and no window.
+//! [`testing::Harness::advance`] lets the time of its timers pass.
 //!
 //! # Threads
 //!
@@ -68,6 +76,7 @@
 //! [Surface]: https://github.com/chrischeng-c4/surface
 
 mod app;
+mod driver;
 mod latest;
 mod notifier;
 mod sender;

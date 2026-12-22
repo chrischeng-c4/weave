@@ -6,7 +6,7 @@ use std::collections::VecDeque;
 use std::future::{Future, poll_fn};
 use std::pin::Pin;
 use std::rc::Rc;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::task::{Poll, Waker};
 use std::time::Duration;
 
@@ -17,18 +17,129 @@ use crate::handle;
 /// The steps that the clock takes at one time before it panics.
 const STEPS_AT_ONE_TIME: u32 = 100_000;
 
-/// The host of a test: it asks for no run, because the test says when.
-struct Time(Rc<Cell<Duration>>);
+type WakeFn = Arc<dyn Fn() + Send + Sync>;
+
+/// The wake functions of the apps that use a clock, with a number for each.
+#[derive(Default)]
+struct Wakes(Mutex<Vec<(u64, WakeFn)>>);
+
+impl Wakes {
+    fn lock(&self) -> MutexGuard<'_, Vec<(u64, WakeFn)>> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn call(&self) {
+        let wakes = self.lock().clone();
+        for (_, wake) in wakes {
+            wake();
+        }
+    }
+}
+
+/// The host of a test: the test says when a time comes. It tells the apps that
+/// use it only what is ready or due now.
+struct Time {
+    now: Rc<Cell<Duration>>,
+    wakes: Arc<Wakes>,
+}
 
 impl Host for Time {
     fn now(&self) -> Duration {
-        self.0.get()
+        self.now.get()
     }
 
-    fn wake_at(&self, _: Option<Duration>) {}
+    fn wake_at(&self, due: Option<Duration>) {
+        if due.is_some_and(|due| due <= self.now.get()) {
+            self.wakes.call();
+        }
+    }
 
     fn waker(&self) -> Arc<dyn Fn() + Send + Sync> {
-        Arc::new(|| {})
+        let wakes = Arc::clone(&self.wakes);
+        Arc::new(move || wakes.call())
+    }
+}
+
+thread_local! {
+    /// The clocks that are installed, the newest last.
+    static CLOCKS: RefCell<Vec<ClockHandle>> = const { RefCell::new(Vec::new()) };
+}
+
+/// A [`TestClock`] for the host of an app, such as `WeaveApp` of
+/// `weave-desktop`. A test does not need it.
+#[derive(Clone)]
+pub struct ClockHandle {
+    driver: Driver,
+    now: Rc<Cell<Duration>>,
+    wakes: Arc<Wakes>,
+}
+
+impl ClockHandle {
+    /// The driver that has the time of the clock.
+    #[must_use]
+    pub fn driver(&self) -> &Driver {
+        &self.driver
+    }
+
+    /// The time of the clock.
+    #[must_use]
+    pub fn now(&self) -> Duration {
+        self.now.get()
+    }
+
+    /// Moves the clock, and runs nothing.
+    pub fn set(&self, now: Duration) {
+        self.now.set(now);
+    }
+
+    /// When the next timer is due.
+    #[must_use]
+    pub fn next_due(&self) -> Option<Duration> {
+        self.driver.next_due()
+    }
+
+    /// Whether a run of the driver has something to do now.
+    #[must_use]
+    pub fn is_due(&self) -> bool {
+        self.driver.is_ready() || self.next_due().is_some_and(|due| due <= self.now())
+    }
+
+    /// Calls `wake` when a future is ready or a timer is due at once, also
+    /// from another thread, until the [`ClockWake`] is dropped.
+    #[must_use = "the clock forgets `wake` when this is dropped"]
+    pub fn on_wake(&self, wake: Arc<dyn Fn() + Send + Sync>) -> ClockWake {
+        let mut wakes = self.wakes.lock();
+        let number = wakes.last().map_or(0, |last| last.0 + 1);
+        wakes.push((number, wake));
+        ClockWake {
+            wakes: Arc::clone(&self.wakes),
+            number,
+        }
+    }
+}
+
+/// Keeps the function of [`ClockHandle::on_wake`].
+pub struct ClockWake {
+    wakes: Arc<Wakes>,
+    number: u64,
+}
+
+impl ClockWake {
+    /// Whether no other function is kept.
+    #[must_use]
+    pub fn is_last(&self) -> bool {
+        self.wakes.lock().len() == 1
+    }
+}
+
+impl Drop for ClockWake {
+    fn drop(&mut self) {
+        let old = {
+            let mut wakes = self.wakes.lock();
+            let at = wakes.iter().position(|wake| wake.0 == self.number);
+            at.map(|at| wakes.remove(at))
+        };
+        drop(old);
     }
 }
 
@@ -44,12 +155,28 @@ impl TestClock {
     /// Sets the clock of the thread.
     pub fn install() -> Self {
         let now = Rc::<Cell<Duration>>::default();
-        let driver = Driver::new(Time(Rc::clone(&now)));
+        let wakes = Arc::<Wakes>::default();
+        let driver = Driver::new(Time {
+            now: Rc::clone(&now),
+            wakes: Arc::clone(&wakes),
+        });
+        let handle = ClockHandle {
+            driver: driver.clone(),
+            now: Rc::clone(&now),
+            wakes,
+        };
+        CLOCKS.with_borrow_mut(|clocks| clocks.push(handle));
         Self {
             current: Some(Current::set(driver.clone())),
             driver,
             now,
         }
+    }
+
+    /// The newest clock of the thread, for the host of an app.
+    #[must_use]
+    pub fn current() -> Option<ClockHandle> {
+        CLOCKS.with_borrow(|clocks| clocks.last().cloned())
     }
 
     /// Lets time pass. The timers run in the order in which they are due, and
@@ -100,6 +227,13 @@ impl Drop for TestClock {
         // The clock is not the one of the thread any more when the code of the
         // app is dropped: it cannot add to what goes away.
         self.current = None;
+        let old = CLOCKS.with_borrow_mut(|clocks| {
+            let at = clocks
+                .iter()
+                .position(|clock| clock.driver.is(&self.driver));
+            at.map(|at| clocks.remove(at))
+        });
+        drop(old);
         // A timer and a future that still wait hold the driver itself.
         self.driver.clear();
     }
@@ -164,7 +298,7 @@ impl<I: 'static, R: 'static> Calls<I, R> {
     }
 
     /// The function to give to a load or a write.
-    pub fn function(&self) -> impl Fn(I, Cancel) -> Pin<Box<dyn Future<Output = R>>> + 'static {
+    pub fn function(&self) -> impl Fn(I, Cancel) -> Pin<Box<dyn Future<Output = R>>> + use<I, R> {
         let calls = Rc::clone(&self.0);
         move |input, cancel| {
             let answer = Slot::<R>::default();

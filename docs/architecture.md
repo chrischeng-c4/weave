@@ -70,7 +70,7 @@ flowchart LR
     G --> H[Native window]
 ```
 
-`weave-desktop` depends on `weave-reactive`, `surface` and `surface-app`.
+`weave-desktop` depends on `weave-reactive`, `weave-async`, `surface` and `surface-app`.
 An app chooses the host. `weave-surface` adds Material controllers only
 when the desktop feature is enabled. Both renderers share design tokens.
 The DOM tree and the native MicroDom have separate representations.

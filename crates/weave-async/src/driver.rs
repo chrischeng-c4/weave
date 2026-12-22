@@ -179,25 +179,34 @@ impl Driver {
 
     /// Makes this the driver of the thread while `f` runs. A timer that `f`
     /// makes keeps it.
+    ///
+    /// A panic of `on_done` or of a function of `on_cancel` inside `f` goes on
+    /// after `f`. So a host that has a `batch` of its own puts it into `f`: a
+    /// batch that a panic leaves forgets the effects that are due.
     pub fn enter<R>(&self, f: impl FnOnce() -> R) -> R {
-        let _current = Current::set(self.clone());
-        f()
+        self.finishing(|| {
+            let _current = Current::set(self.clone());
+            f()
+        })
     }
 
     /// One run of the host: it polls the futures that are ready, runs one
     /// timer that is due, and starts again. It reads the time once. After 1,000
     /// steps it stops and asks the host for another run. A call during a run
     /// does nothing.
-    pub fn run(&self) {
+    ///
+    /// `false` when nothing was ready or due.
+    pub fn run(&self) -> bool {
         if self.is_running() {
-            return;
+            return false;
         }
         let _run = self.begin(self.0.host.now());
-        for _ in 0..STEPS_OF_A_RUN {
+        for step in 0..STEPS_OF_A_RUN {
             if !self.step() {
-                break;
+                return step > 0;
             }
         }
+        true
     }
 
     /// The driver of the thread. In the browser the one of the page is there
@@ -308,7 +317,7 @@ impl Driver {
     /// Runs code of the app as a callback: in a batch, with this driver,
     /// outside any scope and with no reader.
     pub(crate) fn call<R>(&self, f: impl FnOnce() -> R) -> R {
-        self.finishing(|| self.enter(|| detached(|| batch(f))))
+        self.enter(|| detached(|| batch(f)))
     }
 
     /// Runs `f` to its end before a panic that [`Driver::hold`] kept goes on.
@@ -352,6 +361,11 @@ impl Driver {
         self.0.next.get()
     }
 
+    /// Whether a future waits for its poll.
+    pub(crate) fn is_ready(&self) -> bool {
+        !self.0.queue.lock().ready.is_empty()
+    }
+
     pub(crate) fn next_due(&self) -> Option<Duration> {
         self.0.timers.borrow().keys().next().map(|key| key.0)
     }
@@ -365,7 +379,7 @@ impl Driver {
     /// its end. While a future is ready, a run is asked for already, and a
     /// later time must not take its place.
     fn rearm(&self) {
-        if self.is_running() || !self.0.queue.lock().ready.is_empty() {
+        if self.is_running() || self.is_ready() {
             return;
         }
         let due = self.next_due();
@@ -410,10 +424,12 @@ impl Driver {
         self.0.timers.borrow().len() + self.0.tasks.borrow().len()
     }
 
-    /// Drops all that the driver keeps, in a batch, outside any scope and with
-    /// no reader. The driver is not set: the code of the app that runs here
-    /// cannot add to it.
-    pub(crate) fn clear(&self) {
+    /// Drops all timers, loads and running writes: the end of an app. A driver
+    /// that keeps a timer is not freed without it.
+    ///
+    /// It works in a batch, outside any scope and with no reader. The driver
+    /// is not set: the code of the app that runs here cannot add to it.
+    pub fn clear(&self) {
         detached(|| {
             batch(|| {
                 let timers = self.0.timers.take();
@@ -422,6 +438,12 @@ impl Driver {
                 drop((timers, tasks));
             });
         });
+        // The futures that were ready are gone.
+        let mut state = self.0.queue.lock();
+        state.ready.clear();
+        state.queued.clear();
+        drop(state);
+        self.rearm();
     }
 
     pub(crate) fn is(&self, other: &Self) -> bool {

@@ -67,7 +67,43 @@
 //! - It does not close: read `Runtime::take_close` after an action that closes
 //!   the window.
 //! - It draws nothing on a screen, and its text is a fixed 8 by 16 cell.
-//! - Time is real. A timeout that is short can fail on a slow machine.
+//! - The time that it waits for a wake is real. A timeout that is short can fail
+//!   on a slow machine.
+//!
+//! # The time of timers, loads and writes
+//!
+//! Install a `weave_async::testing::TestClock` before the app is made, and keep
+//! it. The timers of the app then wait for [`Harness::advance`].
+//!
+//! ```
+//! use std::time::Duration;
+//!
+//! use surface::{Node, Role};
+//! use surface_app::View;
+//! use weave_async::testing::TestClock;
+//! use weave_async::timeout;
+//! use weave_desktop::testing::Harness;
+//! use weave_desktop::{Action, WeaveApp};
+//! use weave_reactive::signal;
+//!
+//! let _clock = TestClock::install();
+//! let mut harness = Harness::open(800.0, 600.0, |wake| {
+//!     WeaveApp::new(
+//!         move || wake.wake(),
+//!         |_| {
+//!             let (text, set_text) = signal("saved");
+//!             timeout(Duration::from_secs(3), move |_| set_text.set(""));
+//!             move || View::<Action>::new(Node::new(Role::Text, text.get()).id("note"))
+//!         },
+//!     )
+//! });
+//!
+//! harness.advance(Duration::from_secs(3));
+//!
+//! let dom = harness.runtime().dom();
+//! let id = dom.by_id("note").expect("the view has the text");
+//! assert_eq!(dom.get(id).expect("it is in the DOM").name(), "");
+//! ```
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -82,6 +118,10 @@ use crate::app::WeaveApp;
 /// The most frames that one draw makes. A runtime that still asks for a
 /// frame after them has an animation that does not end.
 const MOST_FRAMES: usize = 8;
+
+/// The most wakes that one time of [`Harness::advance`] needs. Each runs up to
+/// 1,000 timers and futures.
+const MOST_WAKES: usize = 100;
 
 /// Stands in for the `WakeHandle` of the native host. Give it to
 /// [`WeaveApp::new`] as `move || wake.wake()`.
@@ -296,12 +336,62 @@ impl Harness {
         if self.wakes.recv_timeout(timeout).is_err() {
             return false;
         }
+        self.run_wake();
+        true
+    }
+
+    #[track_caller]
+    fn run_wake(&mut self) {
         self.wake.acknowledge();
         if let Err(error) = self.runtime.wake() {
             panic!("the view after a wake is refused: {error}");
         }
         self.draw();
-        true
+    }
+
+    /// Lets the time of the timers, loads and writes of the app pass. It first
+    /// takes a wake that waits. Then it goes from one due time to the next, and
+    /// wakes and draws the app at each. A timer that a timer sets runs too when
+    /// it is due in that time.
+    ///
+    /// The clock is the `weave_async::testing::TestClock` that was installed
+    /// when the app was made. It moves for each app that uses it, but only this
+    /// one is drawn. The clock of [`Harness::step`] is another one.
+    ///
+    /// # Panics
+    ///
+    /// Without a `TestClock`, when the view or a frame of it is refused, and
+    /// when a timer of zero or a future starts again without an end. A panic of
+    /// a timer or a future comes out here too.
+    #[track_caller]
+    pub fn advance(&mut self, by: Duration) {
+        let Some(clock) = self.runtime.app().clock().cloned() else {
+            panic!(
+                "`Harness::advance` needs a `TestClock`: install one before the app is made, \
+                 and keep it"
+            );
+        };
+        let end = clock.now().saturating_add(by);
+        self.take_wake(Duration::ZERO);
+        loop {
+            let mut wakes = 0;
+            while clock.is_due() {
+                wakes += 1;
+                assert!(
+                    wakes <= MOST_WAKES,
+                    "the app woke {MOST_WAKES} times at one time: a timer of zero or a future \
+                     starts again without an end"
+                );
+                // This is the wake that a new future asked for.
+                let _ = self.wakes.try_recv();
+                self.run_wake();
+            }
+            let Some(due) = clock.next_due().filter(|due| *due <= end) else {
+                break;
+            };
+            clock.set(due);
+        }
+        clock.set(end);
     }
 
     /// Takes wakes until `done` holds. It asks `done` first, and then after

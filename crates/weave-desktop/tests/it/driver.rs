@@ -64,7 +64,7 @@ impl Reply {
         }
     }
 
-    fn wait(&self) -> impl Future<Output = Result<u32, ()>> + 'static {
+    fn wait(&self) -> impl Future<Output = Result<u32, ()>> + use<> {
         let reply = self.clone();
         poll_fn(move |cx| {
             let mut reply = reply.0.lock().unwrap();
@@ -285,7 +285,10 @@ fn advance_without_a_clock_panics() {
 #[should_panic(expected = "starts again without an end")]
 fn a_timer_of_zero_without_an_end_does_not_hold_advance() {
     let _clock = TestClock::install();
-    let mut harness = ticking(Duration::ZERO);
+    let mut harness = harness(|_| {
+        timeout(Duration::ZERO, |timer| timer.restart());
+        String::new
+    });
 
     harness.advance(ms(1));
 }
@@ -316,12 +319,15 @@ fn the_end_of_the_last_app_of_a_clock_drops_its_writes() {
     two.answer(Ok(2));
 }
 
+/// The write of an app, for the test.
+type Saved = Rc<Cell<Option<Write<u32, u32, ()>>>>;
+
 /// An app with a write, a reader of its state that is an effect, and a button
 /// that cancels the write.
 fn saving(
     seen: &Rc<RefCell<Vec<bool>>>,
     calls: &Calls<u32, Result<u32, ()>>,
-    save: &Rc<Cell<Option<Write<u32, u32, ()>>>>,
+    save: &Saved,
 ) -> Harness {
     let (seen, send, save) = (Rc::clone(seen), calls.function(), Rc::clone(save));
     Harness::open(400.0, 300.0, |wake| {
@@ -518,13 +524,17 @@ fn an_answer_from_a_thread_wakes_the_real_app() {
 fn a_real_timer_of_zero_gives_the_host_its_turn() {
     let (mut runtime, wakes) = real(|_| {
         let (count, set_count) = signal(0);
-        interval(Duration::ZERO, move |_| set_count.update(|n| *n += 1));
+        timeout(Duration::ZERO, move |timer| {
+            set_count.update(|n| *n += 1);
+            timer.restart();
+        });
         move || count.get().to_string()
     });
 
-    for _ in 0..3 {
+    for turn in 1..=3 {
         wakes.recv_timeout(PATIENCE).expect("each run asks again");
         runtime.wake().unwrap();
+        assert_eq!(shown(&runtime), (turn * 1000).to_string());
     }
 }
 
