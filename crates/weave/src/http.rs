@@ -125,7 +125,7 @@ async fn send(
     let answer = fetch::fetch(method, url, &all, body.as_deref(), &cancel.abort_signal())
         .await
         .map_err(HttpError::Network)?;
-    if answer.is_ok() {
+    if is_good(answer.status) {
         return Ok(Response::new(answer.status, answer.text));
     }
     let after = answer.retry_after;
@@ -147,6 +147,12 @@ async fn send(
     Err(HttpError::Network(format!(
         "{method} {url} needs a browser"
     )))
+}
+
+/// Whether an answer with this status is one, and not an error.
+#[cfg(any(test, target_arch = "wasm32"))]
+pub(crate) fn is_good(status: u16) -> bool {
+    (200..300).contains(&status)
 }
 
 /// An answer with a status from 200 to 299.
@@ -198,7 +204,8 @@ pub enum HttpError {
         status: u16,
         /// The body, which can be empty.
         body: String,
-        /// The time to wait, from the header `Retry-After`. From another
+        /// The time to wait, from the header `Retry-After`: seconds, or a date
+        /// against the clock of the browser. From another
         /// origin it is `None`, unless the server lists the header in
         /// `Access-Control-Expose-Headers`.
         retry_after: Option<Duration>,

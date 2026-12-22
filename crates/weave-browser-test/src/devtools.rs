@@ -241,9 +241,20 @@ fn text(value: &Value) -> String {
 impl Record {
     /// The requests that the page stopped, in the order in which it sent them.
     pub(crate) fn cancelled(&self) -> Vec<Request> {
-        let mut requests = self.requests.clone();
-        requests.retain(|request| self.ended.get(&request.network_id) == Some(&End::Cancelled));
-        requests
+        let sent = self.requests.iter().enumerate();
+        sent.filter(|(at, request)| {
+            !self.is_redirected(*at) && self.ended.get(&request.network_id) == Some(&End::Cancelled)
+        })
+        .map(|(_, request)| request.clone())
+        .collect()
+    }
+
+    /// Whether the answer of this request was a redirect. The hops of a
+    /// redirect have one network id, and its events are about the last one.
+    fn is_redirected(&self, at: usize) -> bool {
+        let id = &self.requests[at].network_id;
+        let mut later = self.requests[at + 1..].iter();
+        !id.is_empty() && later.any(|later| later.network_id == *id)
     }
 
     /// One line for each request: method, URL and how far it got. A request
@@ -253,14 +264,8 @@ impl Record {
             .iter()
             .enumerate()
             .map(|(at, request)| {
-                // The hops of a redirect have one network id, and its events
-                // are about the last one.
-                let redirected = !request.network_id.is_empty()
-                    && self.requests[at + 1..]
-                        .iter()
-                        .any(|later| later.network_id == request.network_id);
                 let state = match self.ended.get(&request.network_id) {
-                    _ if redirected => "redirected",
+                    _ if self.is_redirected(at) => "redirected",
                     Some(End::Done) => "done",
                     Some(End::Failed) => "failed",
                     Some(End::Cancelled) => "cancelled",

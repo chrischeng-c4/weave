@@ -189,6 +189,7 @@ where
     R: serde::de::DeserializeOwned,
 {
     use crate::http::fetch::{AbortOnDrop, fetch};
+    use crate::http::is_good;
 
     let body = serde_json::to_string(args).map_err(|error| {
         ServerFnError::bad_request(format!("failed to serialize args: {error}"))
@@ -200,7 +201,7 @@ where
     let answer = fetch("POST", path, &headers, Some(&body), &abort.signal())
         .await
         .map_err(network)?;
-    if answer.is_ok() {
+    if is_good(answer.status) {
         serde_json::from_str::<R>(&answer.text).map_err(|error| {
             ServerFnError::new(format!("failed to decode server response: {error}"))
         })

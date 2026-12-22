@@ -240,7 +240,7 @@ The end of the scope ends a load but not a write. The call goes on to its answer
 
 `weave::http::Request` is a small helper for the async function of a `load` or a `write` ([ADR 0028](adr/0028-loading-and-timers.md), decisions 53 and 54). It sends GET, POST, PATCH or DELETE with a JSON body, puts the base path before a path of the app, and gives the text of the answer. `HttpError` keeps the status, the body and `Retry-After`. It takes the `Cancel` of the function, so a cancel aborts the `fetch`. It does no authentication and never sends twice.
 
-A call of a `#[server]` function uses the same `fetch`, with an `AbortController` of its own: when its future is dropped, the browser stops the request. Outside the browser both give an error. A native test uses `testing::Calls`.
+A call of a `#[server]` function uses the same `fetch`, with an `AbortController` of its own: when its future is dropped, the browser stops the request. On the server, the function itself runs. `Request` gives an error outside the browser, and so does the call of a server function in a native build without `ssr`. A native test uses `testing::Calls`.
 
 ## Planned: the driver on the desktop
 
