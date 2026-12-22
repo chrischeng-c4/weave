@@ -768,7 +768,7 @@ pub fn Tasks() -> View {
 | `load(key, fetch)` | Data that the screen shows. It loads when the key changes, and `None` loads nothing. | The request is cancelled. |
 | `write(send)` | One change at a time, for example the button of a dialog. | The request goes on, and nobody is told. |
 | `write_each(key, send)` | One change for each key at the same time, for example for each item of a list. | The request goes on, and nobody is told. |
-| `timeout`, `interval`, `debounce` | A notice that goes away, a clock, a search field. `pause` and `resume` hold a timer. | It stops. |
+| `timeout`, `interval`, `debounce` | A notice that goes away, a clock, a search field. `pause` and `resume` hold a timer, `restart` starts it again, and `cancel` ends it for good. | It stops. |
 
 **The state** is three signals: `value()`, `error()` and `running()`. A reload keeps the old value, so a list stays on the screen. Another key forgets the value: the text of one item never stands below the title of another. The error is `Failed` with the error of your function, or `TimedOut`. A load has a time limit of 30 seconds, and a write one of 60 seconds. Set another with `time_limit`.
 

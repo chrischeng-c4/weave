@@ -17,7 +17,7 @@ Weave does not include the backend and does no authentication. The app gives an 
 
 ## What an app writes
 
-This is a sketch of the planned API. Names of the crate `weave-async` are re-exported by `weave`.
+This is a sketch of the API. `examples/approvals` is the full example. Names of the crate `weave-async` are re-exported by `weave`.
 
 ```rust
 #[island]
