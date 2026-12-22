@@ -150,7 +150,21 @@ Not done yet, and not in this release:
 - **`weave::http::Request`.** A request type for the app. Use your own client for now.
 - **A host for desktop apps.** Without a host there is no driver, so `timeout`, `interval`, `debounce`, `load` and `write` do not run in a desktop app: `run` gives `false`. Only `testing::TestClock` gives a driver outside the browser.
 
-Surface moves to v0.16.0 together with Weave: see [Releases with Surface](#releases-with-surface).
+### Surface v0.16.0
+
+Surface moves from v0.1.139 to v0.16.0, revision `d298c53c557bfd212c2e15aff321c2f298996a3b`: see [Releases with Surface](#releases-with-surface). An app that names Surface crates in its `Cargo.toml` must give each of them the URL `https://github.com/chrischeng-c4/surface` and this `rev`. Rust code needs no change, and `wasm-bindgen` stays `=0.2.130`. An app without `weave-surface` and without `weave-desktop` has nothing to do here.
+
+The HTML components changed. Check these points when you use `weave-surface`:
+
+- **Take the style sheet and the script from the same release.** `weave-surface` serves both, so this matters only for your own copies and for markup that you write by hand.
+- **CSS, tests and snapshots that select parts of a component can need a change.** A dialog has a `div.sm-dialog__content`, a tab has a `span.sm-tabs__content`, a modal drawer is a `<dialog>`, the handle of a bottom sheet is a button, and the header of a date picker has new markup. A symbol with a direction has the class `sm-icon--mirror`.
+- **The server writes no `tabindex`** on the items of a list, a menu, a segmented button, a button group, a FAB menu and a search. The script sets the one Tab stop.
+- **The page behind an open modal does not scroll.** Check a page with its own scroll container.
+- **A sheet, a drawer or a date picker that the server renders open becomes modal** when its script runs. Check where the first focus goes.
+- **A link with a close attribute** in a dialog, a sheet or a drawer now navigates.
+- **A date picker marks today,** so a snapshot can change with the day.
+
+The full list is in ["Upgrading to v0.16.0" of Surface](https://github.com/chrischeng-c4/surface/blob/v0.16.0/docs/consuming.md#upgrading-to-v0160).
 
 ## Upgrading to v0.15.0
 
