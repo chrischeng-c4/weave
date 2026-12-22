@@ -25,11 +25,11 @@ The tests use one type, `Page`. The client below it does more than move and clic
 
 ## What was measured
 
-On 2026-12-22, on macOS, with a throwaway script and Firefox 162.0.2, headless, with a new profile. The script is not in the repository. No Safari and no WebKit was started.
+On 2026-12-22, on macOS, with a throwaway script and Firefox 162.0.2, headless, with a new profile. The same script gave the same results in Firefox 161.0, the version of the runner image, but on macOS and not on Linux. The script is not in the repository. No Safari and no WebKit was started.
 
 | Question | Result in Firefox |
 |---|---|
-| Start until the BiDi socket is ready | 0.6 to 1.2 s |
+| Start until the BiDi socket is ready | 0.6 to 1.2 s. The first start of a new copy took about 6 s. |
 | Connect with a plain WebSocket, without `geckodriver` | Works: `--remote-debugging-port 0`. The address is on standard error, as with Chromium. |
 | Trusted click, choose a file, viewport, script before the page under a strict policy | Works |
 | Hold, fail and answer a request; read the body of a post | Works (`network.addIntercept`, `network.addDataCollector`) |
@@ -63,11 +63,11 @@ So the restore path of `event_source` (`pagehide` closes, `pageshow` opens) does
 
 | Option | Cost | Can test | Cannot test |
 |---|---|---|---|
-| **`safaridriver` on a macOS runner (proposed)** | A small client of classic WebDriver (HTTP and JSON). A macOS job. | The real Safari (27.2 on the images `macos-15` and `macos-26`): its cookies, its bfcache, its forms | No headless mode, so it runs only in CI. One session at a time. Classic WebDriver has no command for intercepts, the console, JavaScript off, a script before the page, or a composition. |
+| **`safaridriver` on a macOS runner (proposed)** | A small client of classic WebDriver (HTTP and JSON). A macOS job. | The real Safari (27.2 on the images `macos-15` and `macos-26`), in an automation window that is like a private one | No headless mode, so it runs only in CI. One session at a time. Classic WebDriver has no command for intercepts, the console, JavaScript off, a script before the page, or a composition. Choosing a file is in the protocol, but not tried here. |
 | The WebKit build of Playwright, without Node | A download of about 115 MB for Linux, fixed by version and hash. Our client must speak the patched inspector protocol over a pipe. It has no stability promise. | Headless on Linux and macOS. The protocol has intercepts, JavaScript off, scripts before the page and files. | It is not Safari. Playwright itself says that features depend on the platform. The network code on Linux is not the one of Apple, so a result about cookies says nothing about Safari. No composition command was found. |
 | The same build with the Playwright library | Node or Python in the browser tests, and a second set of tests | The same | The same |
 | WebKitGTK with `WebKitWebDriver` | An `apt` package (2.52.6 on Ubuntu 24.04) and a virtual display: it has no headless mode | Classic WebDriver on Linux | It is not Safari. The same gaps as `safaridriver`. |
-| BiDi in WebKit | — | — | The source of WebKit has it only as an experimental feature that is off in release builds, and its `network` part has no intercept. The documentation of `safaridriver` does not name BiDi. |
+| BiDi in WebKit | Not known | Perhaps scripts before the page and the console: the protocol files have both | Intercepts: its `network` part has none. WebKitGTK and WPE turn BiDi on only with the experimental features. The source turns it on for the platforms of Apple, but the documentation of `safaridriver` does not name it. Nobody has checked if `safaridriver` 27.2 offers it. |
 
 The facts about Safari and WebKit come from documents and source code, not from a run. See [Sources](#sources).
 
@@ -94,7 +94,7 @@ The facts about Safari and WebKit come from documents and source code, not from 
 
 ### Which tests run where
 
-8. **The marker says which browsers a test needs.** `#[ignore = "needs a browser"]` runs in Chromium and Firefox. `#[ignore = "needs Chromium"]` stays for a test that only Chromium can run, with the reason in a comment. `#[ignore = "needs any browser"]` is the third marker: also Safari.
+8. **The marker says which browsers a test needs.** `#[ignore = "needs Chromium or Firefox"]` runs in these two. `#[ignore = "needs Chromium"]` stays for a test that only Chromium can run, with the reason in a comment. `#[ignore = "needs any browser"]` runs in Safari too.
 9. **`scripts/check-browser.py` gets `--browser`.** It lists the tests of the markers for this browser, runs exactly these, and fails when one did not run or when there are none. It stays Python because it exists: this is not a new tool.
 10. **A test that shows a defect of Weave in Firefox stays red until the fix,** or gets its own issue and the marker `needs Chromium` with the number of that issue. It is not made weaker.
 11. **Where browsers may differ, the test accepts each right result and nothing else.** Example: after "back" the page is either kept or loaded again, and in both cases the stream is open and the island works.
@@ -102,15 +102,15 @@ The facts about Safari and WebKit come from documents and source code, not from 
 ### A small suite for Safari
 
 12. **Safari does not run the 222 tests.** Too many of them need what classic WebDriver does not have. It runs a small suite, about 15 to 20 tests, one or more for each risk of the matrix. The suite uses only navigation, expressions, clicks, typing and files. It runs in all three browsers.
-13. **The server under test gives what the driver cannot see.** `TestServer` can record requests, and it can hold or drop a request to a path. For the violations it adds a `report-uri` of its own to the policy header, which changes the reporting and not the rules. The console of Safari stays unseen, and the record says so.
-14. **The suite needs a page for each risk,** so there is a small app, `examples/qualify`. A person opens the same pages on a phone. The app needs no secret and no network.
+13. **The server under test gives what the driver cannot see.** `TestServer` records the requests with their headers, holds or refuses a request to a path, and cuts an answer that is open, such as a stream. It gives its URL with `127.0.0.1` and with `localhost`, which are two sites for a browser. For the violations it adds a `report-uri` of its own to the policy header, which changes the reporting and not the rules. The console of Safari stays unseen, and the record says so.
+14. **The suite needs a page for each risk,** so there is a small app, `examples/qualify`. A person opens the same pages on a phone. The app needs no secret and no network. For the tests, `/version` can load the test clock (`CLOCK`) as a script of the page, because Safari has no script before the page.
 
 ### CI
 
 15. **`test: browser (firefox)`** is a new job on `ubuntu-24.04`, beside the present one. The job of Chromium took 8 minutes on 2026-12-22. The Firefox job is expected to take about 8 to 12 minutes; nobody has measured that. It runs in parallel, so a pull request waits only for the difference.
-16. It first runs without being in `gate`. After two weeks without a failure that has no cause in the code, it goes into `gate`.
+16. It first runs without being in `gate`. After two weeks without a failure that has no cause in the code, it goes into `gate` (draft 9).
 17. **`test: browser (safari)`** runs on `macos-26` on a push to `main` and by hand, not on a pull request, and it is not in `gate`. A failure is an issue, not a blocked merge.
-18. The versions of the browsers come from the runner image, as today. The log shows them.
+18. The versions of the browsers come from the runner image, as today. The log shows them. `safaridriver --enable` runs first if the image has remote automation off.
 
 ## The matrix
 
@@ -119,18 +119,18 @@ The facts about Safari and WebKit come from documents and source code, not from 
 | Risk | Chromium | Firefox | Safari on macOS | iOS Safari | Android Chrome |
 |---|---|---|---|---|---|
 | **Hydration** | Exists | Auto, all tests | Auto, suite: no node is replaced, a click works | Manual M2 | Manual M2 |
-| **Cookie:** `__Host-session`, `Secure`, `SameSite=Lax` | Auto, suite: sign in, load again, sign out, on `localhost` and `127.0.0.1` | Auto, suite | Auto, suite. Safari 27 is the first version that keeps `Secure` cookies on loopback hosts. For an older Safari the document says `not_secure()` or HTTPS. | Manual M1, on HTTPS | Manual M1 |
+| **Cookie:** `__Host-session`, `Secure`, `SameSite=Lax` | Auto, suite: sign in, load again and sign out on both hosts. A link from the other host sends the cookie, a form post from it does not (`Lax`). | Auto, suite | Auto, suite. Safari 27 is the first version that keeps `Secure` cookies on loopback hosts. For an older Safari the document says `not_secure()` or HTTPS. | Manual M1, on HTTPS | Manual M1 |
 | **Policy and strict styles** | Exists | Auto, all tests | Auto, suite: the reports of `report-uri`, and the computed style | Manual M2, by eye | Manual M2, by eye |
-| **bfcache with `event_source`** | Auto, suite: a real "back". The unit of restore exists with made events. | Auto, suite. An open stream: the page loads again. A closed stream: the page is kept. | Auto, suite. The test writes down whether the page was kept. | Manual M3 | Manual M3 |
-| **Reconnect of `event_source`** | Exists | Auto, all tests | Auto, suite: the server drops the stream | Manual M3, airplane mode | Manual M3, airplane mode |
+| **bfcache with `event_source`** | Auto, suite: a real "back". A kept page with a stream of `weave dev` has a test today. | Auto, suite. An open stream: the page loads again. A closed stream: the page is kept. | Auto, suite. The test writes down whether the page was kept. | Manual M3 | Manual M3 |
+| **Reconnect of `event_source`** | Exists | Auto, all tests | Auto, suite: the server drops the stream | Manual M3, step 4 | Manual M3, step 4 |
 | **Input method in `<For>`** | Exists, simulated | Auto, simulated with `nsITextInputProcessor` | Manual M4 on a Mac. No driver can do it. | Manual M4 | Manual M4 |
 | **Focus in `<For>`** | Exists | Auto, all tests | Auto, suite | Manual M4 | Manual M4 |
-| **Enhanced form,** both encodings, and the focus after it | Exists | Auto, all tests | Auto, suite: `urlencoded` and a file | Manual M5 | Manual M5 |
+| **Enhanced form,** both encodings, and the focus after it | Exists | Auto, all tests | Auto, suite: `urlencoded`, and a file if `safaridriver` can choose one. If not, M5 on a Mac. | Manual M5 | Manual M5 |
 | **Form without JavaScript** | Exists | Auto, all tests | Manual M5 on a Mac, JavaScript off in the settings | Not checked: it is the same HTML form | Not checked |
-| **`new_version`** | Exists, with a test clock | Auto, all tests | Auto, suite: the server changes the version, and the page is loaded again from the history or asks on its timer | Manual M6 | Manual M6 |
-| **Manifest and icons** | Exists: read without an error, installable | Auto: the link, the type and each icon can be decoded. No check of installation. | Auto: the same as Firefox. "Add to Dock" is manual M7 on a Mac. | Manual M7 | Manual M7 |
+| **`new_version`** | Exists, with a test clock | Auto, all tests | Auto, suite, with the test clock in the page: the timer asks, and the signal is true after three equal answers. A real sleep is M6 on a Mac. | Manual M6 | Manual M6 |
+| **Manifest and icons** | Exists: read without an error, installable | Auto, suite: the link, the type and each icon can be decoded. No check of installation. | Auto, suite: the same as Firefox. "Add to Dock" is manual M7 on a Mac. | Manual M7 | Manual M7 |
 
-The simulated composition shows that Weave keeps the node and the text while an input method is open. It does not show how a real input method behaves. WebKit had another order of the key and composition events than the other browsers ([bug 165004](https://bugs.webkit.org/show_bug.cgi?id=165004)); whether Safari 27 still has it is part of M4.
+The simulated composition shows that Weave keeps the node and the text while an input method is open. It does not show how a real input method behaves. WebKit had another order of the key and composition events than the other browsers. It is reported as fixed ([bug 311717](https://bugs.webkit.org/show_bug.cgi?id=311717)), and the notes of Safari 27 name a fix of the order. M4 confirms it.
 
 ### The iOS simulator
 
@@ -142,11 +142,11 @@ Write down for each step: the date, the device, the version of the system and th
 
 **Before you start**
 
-- Build a release: `weave build --release --manifest-path examples/qualify/Cargo.toml`, then start the server.
+- Build a release: `weave build --release --manifest-path examples/qualify/Cargo.toml`, then start the server. `/`, the start page, has a link to each page.
 - Android: connect the phone with USB debugging, run `adb reverse tcp:3000 tcp:3000`, and open `http://localhost:3000` in Chrome. `localhost` counts as secure, so cookies and the installation work without a certificate.
 - iPhone: open the app on an HTTPS address. An address such as `http://192.168.x.y:3000` is not enough: it is not secure, so the browser drops the `Secure` cookie. Where this address comes from is [question 5](#questions-for-the-maintainer).
 
-**M1. Cookie.** Open `/cookies`. Tap "Sign in". The page shows the name. Load the page again: the name is still there. Close the tab, open the page in a new tab: the name is still there. From another site, tap a link to `/cookies`: the name is there (`SameSite=Lax`). Tap "Sign out", load again: no name.
+**M1. Cookie.** Open `/cookies`. Tap "Sign in". The page shows the name. Load the page again: the name is still there. Close the tab, open the page in a new tab: the name is still there. Tap a link to `/cookies` in another app, for example in a mail or a note: the name is there. Tap "Sign out", load again: no name.
 
 **M2. Hydration and styles.** Open `/list`. The text "ready" appears. Tap "Add": one row appears. The coloured box is green. A red box means that the policy blocked the style.
 
@@ -154,22 +154,22 @@ Write down for each step: the date, the device, the version of the system and th
 1. Open `/stream`. The number goes up each second.
 2. Tap the link "Other page", wait 5 seconds, go back with the gesture of the system. In 5 seconds the number goes up again. Write down the text "kept" or "loaded again".
 3. Go to the home screen for 60 seconds, then open the browser again. In 10 seconds the number goes up.
-4. Turn on airplane mode for 10 seconds, then turn it off. In 15 seconds the number goes up.
+4. Cut the connection for 10 seconds. iPhone: airplane mode on, then off. Android: stop the server, then start it again, because airplane mode does not cut the USB connection. In 15 seconds the number goes up.
 
 **M4. Input method.** Use a Zhuyin or Pinyin keyboard, then a Japanese one.
 1. Open `/list`, tap the field of the third row and start a word. Do not choose a candidate.
 2. The list changes its order each 2 seconds. The keyboard stays open, and the underlined text stays.
 3. Choose the candidate. The field has the word once, not twice, and it keeps the focus.
-4. Start another word and press Enter to choose it. The counter "Enter sent" shows what the page got. Write down the number: 0 is right.
+4. Start another word and press Enter to choose it. The counter "Enter outside a composition" counts only a `keydown` of Enter with `isComposing` false and a `keyCode` that is not 229. 0 is right. Write down the number.
 On a Mac, do the same in Safari with the input method of the system.
 
-**M5. Forms.** Open `/form`. Send it empty: the error appears, the page does not load again, and the focus is on the wrong field. Fill it and send: the message appears once. Open `/upload`, choose a photo from the library and send: the page shows its name and size. On a Mac, turn JavaScript off in Safari and do both again: each answer is a full page.
+**M5. Forms.** Open `/form`. Write down the text "loaded at …". Send the form empty: the error appears, the focus is on the field with the error, and "loaded at …" is the same. Fill it and send: the message appears once, and "loaded at …" is the same. Open `/upload`, choose a photo from the library and send: the page shows its name and size. On a Mac, turn JavaScript off in Safari and do both again: each answer is a full page.
 
-**M6. New version.** Open `/version`. Start the server with another version. Go to the home screen for 10 seconds and come back. In 10 seconds the text "A new version is there" appears. Tap "Reload": the text is gone.
+**M6. New version.** Open `/version`. Keep it open for a few seconds. Start the server again with another version. Go to the home screen for 90 seconds, come back, and keep the page open. The text "A new version is there" appears after 60 to 90 seconds: Weave asks when the page is shown again and the last question is 60 seconds old, and it wants three equal answers, 30 seconds apart. If the browser loaded the page again, it has the new version already and there is no text: write that down and do the step again. Tap "Reload": the text is gone.
 
 **M7. Home screen.**
-- iPhone: in Safari, Share, "Add to Home Screen". The name and the icon are those of the app, and the icon has no black or white frame. Open it: there is no address bar. Do M1 again inside it.
-- Android: Chrome menu, "Install app" or "Add to home screen". Chrome shows the installation with the name of the app, not only a shortcut. The icon fills its shape, and nothing important is cut off. Open it: there is no address bar, and the top bar has the theme color. Do M1 again inside it.
+- iPhone: in Safari, Share, "Add to Home Screen". The name and the icon are those of the app, and the icon has no black or white frame. Open it: there is no address bar. Sign in on `/cookies` inside it, close the app in the app switcher and open it again: the name is there. Sign out: no name.
+- Android: Chrome menu, "Install app" or "Add to home screen". Chrome shows the installation with the name of the app, not only a shortcut. The icon fills its shape, and nothing important is cut off. Open it: there is no address bar, and the top bar has the theme color. Sign in on `/cookies` inside it, close the app in the app switcher and open it again: the name is there. Sign out: no name.
 - Mac: Safari, File, "Add to Dock". The name and the icon are right.
 
 ## Costs
@@ -182,11 +182,12 @@ On a Mac, do the same in Safari with the input method of the system.
 | CI for `main` | One macOS job. Estimate: 10 to 15 minutes, most of it the build. Standard runners are free for public repositories. In a private repository a macOS minute costs about 10 times a Linux minute. |
 | Upkeep | Two more browsers whose version changes with the runner image |
 
-The Safari client cannot be tried in Safari on a developer machine under rule 4. Its mock test runs anywhere. It can also be tried against `geckodriver` with a headless Firefox, which speaks the same classic protocol.
+The Safari client cannot be tried in Safari on a developer machine under rule 4. Its mock test runs anywhere. Its core takes the address of a driver, so a test of the crate can also point it at `geckodriver` with a headless Firefox, which speaks the same classic protocol. `WEAVE_BROWSER` does not offer this.
 
 ## What this does not show
 
 - A pass in the suite is not a pass of all tests in Safari.
+- A WebDriver session of Safari is apart from the settings and the history of the user. A cookie after a restart of the browser and the normal profile are not covered.
 - Old versions. Only the versions of the runner image are tested.
 - Windows, other browsers on iOS, Samsung Internet, and WebViews in other apps.
 - Speed and memory on a phone.
@@ -203,7 +204,7 @@ The Safari client cannot be tried in Safari on a developer machine under rule 4.
 
 ## Draft sub-issues
 
-They are not opened yet. Each one follows the order of `AGENTS.md`: tests first. 1 to 4 are in order. 5 can start after 1. 6 needs 5. 7 needs 6. 8 needs 5.
+They are not opened yet. Each one follows the order of `AGENTS.md`: tests first. 1 to 5 are in order. 6 needs 5. 7 needs 6. 8 needs 4 and 6. 9 needs 4 and two weeks of runs.
 
 ### 1. `refactor: a driver below Page in weave-browser-test`
 
@@ -221,6 +222,8 @@ They are not opened yet. Each one follows the order of `AGENTS.md`: tests first.
 - [ ] Dropping the page leaves no process and no profile.
 - [ ] A mock BiDi server tests an error answer, a time limit, a closed socket and an answer that comes late. These tests need no browser.
 - [ ] Without Firefox, the message names `WEAVE_FIREFOX`.
+- [ ] The marker `needs Chromium or Firefox` and `check-browser.py --browser firefox` exist, and the job `test: browser (firefox)` runs the tests of this crate that have the marker. The job is not in `gate`.
+- [ ] A test of the script shows that it fails for a test that did not run, for an unknown marker, and for no tests.
 
 ### 3. `feat: requests, violations, scripts off and compositions in Firefox`
 
@@ -228,6 +231,7 @@ They are not opened yet. Each one follows the order of `AGENTS.md`: tests first.
 - [ ] `requests` has the method, the URL, the headers, the body and the kind. A page load has the kind `Document`, a `fetch` of a script does not.
 - [ ] `cancelled` has a request that the page aborted, and not one that the test failed.
 - [ ] `violations` has the form of decision 7 for a blocked script, style attribute and image. An entry that cannot be read is there in full.
+- [ ] `console` has the messages of the console, the uncaught errors and the errors of the browser, in the form of today: `<level>: <text>`. A page without a problem has none.
 - [ ] `status` is the status of the last page, also for 404 and after a redirect.
 - [ ] After `disable_javascript` no script of the page runs, and `eval` still works.
 - [ ] `compose` and `insert_text` give trusted composition events and the final text.
@@ -235,8 +239,7 @@ They are not opened yet. Each one follows the order of `AGENTS.md`: tests first.
 
 ### 4. `test: run the browser tests in Firefox in CI`
 
-- [ ] The markers of decision 8 are in place and described in `AGENTS.md`. Each test with `needs Chromium` has a reason beside it.
-- [ ] `check-browser.py --browser firefox` runs exactly the tests of its markers. A test of the script shows that it fails for a test that did not run, for an unknown marker, and for no tests.
+- [ ] Each browser test of the workspace has a marker of decision 8, and `AGENTS.md` describes them. Each test with `needs Chromium` has a reason beside it.
 - [ ] The job `test: browser (firefox)` passes. The log shows the version of Firefox and the number of tests.
 - [ ] Each defect of Weave has a regression test and a fix, or its own issue.
 - [ ] The time of the job is in the pull request.
@@ -245,12 +248,16 @@ They are not opened yet. Each one follows the order of `AGENTS.md`: tests first.
 
 - [ ] `examples/qualify` has the pages `/cookies`, `/list`, `/stream`, `/form`, `/upload` and `/version`, a manifest and its icons, and the texts that M1 to M7 name.
 - [ ] The suite has a test for each row of the matrix that says "suite", and passes in Chromium and Firefox.
+- [ ] `/upload` takes a photo of a phone: `App::body_limit` is 20 MiB there. A test sends a file of 10 MiB.
+- [ ] `/form` and `/upload` show "loaded at …", set when the page loads. `/list` has the counter of M4, and a test sends an Enter inside and outside a composition.
+- [ ] A post from the other host arrives without the session cookie, and a link from it arrives with the cookie.
 - [ ] The suite uses only the functions of decision 12. A driver in test mode that has only these runs it.
-- [ ] `TestServer` records requests, holds and drops a request to a path, and collects reports of the policy. Each has a test.
+- [ ] `TestServer` records requests, holds and refuses a request to a path, cuts an open answer, gives a `localhost` URL, and collects reports of the policy. Each has a test.
 - [ ] After a real "back", the stream is open again, whether the page was kept or loaded again.
 
 ### 6. `feat: Safari in CI through safaridriver`
 
+- [ ] First, a run on the runner says in the issue: is remote automation on, does a session with `webSocketUrl` give a BiDi socket, and can `safaridriver` choose a file. If BiDi works, the ADR is changed before the client is written.
 - [ ] A client of classic WebDriver passes a mock test: a new session, an error answer, a time limit, and the end of the session when a test panics.
 - [ ] `WEAVE_BROWSER=safari` panics when `CI` is not set, before a program starts. A test shows it.
 - [ ] The suite runs on `macos-26` on a push to `main` and by hand, one test at a time. The log shows the version of Safari.
@@ -268,6 +275,11 @@ They are not opened yet. Each one follows the order of `AGENTS.md`: tests first.
 - [ ] iOS Safari and Android Chrome have a record, or the word "pending" with the steps.
 - [ ] The texts about Firefox and Safari in `README.md`, ADR 0009, ADR 0020 and the operations document say what is now known. The notes of old versions stay as they are.
 
+### 9. `ci: the Firefox job blocks a merge`
+
+- [ ] The issue lists the runs of two weeks, and each failure has a cause in the code.
+- [ ] `gate` needs the job, and a pull request with a failing Firefox test cannot merge.
+
 ## Sources
 
 Read on 2026-12-22.
@@ -275,7 +287,7 @@ Read on 2026-12-22.
 - Runner images: [Ubuntu 24.04](https://github.com/actions/runner-images/blob/main/images/ubuntu/Ubuntu2404-Readme.md) (Firefox 161.0), [macOS 26](https://github.com/actions/runner-images/blob/main/images/macos/macos-26-arm64-Readme.md) (Safari and SafariDriver 27.2).
 - Firefox: the [BiDi modules](https://github.com/mozilla-firefox/firefox/tree/main/remote/webdriver-bidi/modules/root) in its source.
 - Safari: [About WebDriver for Safari](https://developer.apple.com/documentation/webkit/about-webdriver-for-safari) (one session at a time), the manual page `safaridriver(1)`, and the [release notes of Safari 27](https://developer.apple.com/documentation/safari-release-notes/safari-27-release-notes) ("Added support for secure cookies on loopback hosts").
-- WebKit: the [BiDi protocol files](https://github.com/WebKit/WebKit/tree/main/Source/WebKit/UIProcess/Automation/protocol), `ENABLE_WEBDRIVER_BIDI` in [OptionsGTK.cmake](https://github.com/WebKit/WebKit/blob/main/Source/cmake/OptionsGTK.cmake), and [bug 281149](https://bugs.webkit.org/show_bug.cgi?id=281149) about `localhost`.
+- WebKit: the [BiDi protocol files](https://github.com/WebKit/WebKit/tree/main/Source/WebKit/UIProcess/Automation/protocol), `ENABLE_WEBDRIVER_BIDI` in [OptionsGTK.cmake](https://github.com/WebKit/WebKit/blob/main/Source/cmake/OptionsGTK.cmake), [PlatformEnableCocoa.h](https://github.com/WebKit/WebKit/blob/main/Source/WTF/wtf/PlatformEnableCocoa.h), and [bug 281149](https://bugs.webkit.org/show_bug.cgi?id=281149) about `localhost`.
 - [WebKitGTK MiniBrowser in web-platform-tests](https://web-platform-tests.org/running-tests/webkitgtk_minibrowser.html): no headless mode.
 - Playwright: [browsers](https://playwright.dev/docs/browsers#webkit), and its [WebKit code](https://github.com/microsoft/playwright/tree/main/packages/playwright-core/src/server/webkit).
 - GitHub: [prices of the runners](https://docs.github.com/en/billing/reference/actions-runner-pricing) and [free use](https://docs.github.com/en/billing/concepts/product-billing/github-actions).
