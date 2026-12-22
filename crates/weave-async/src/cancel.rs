@@ -96,7 +96,7 @@ impl CancelFlag {
 /// Why there is no answer.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Failure<E> {
-    /// The time limit passed.
+    /// The time limit passed. After a write, the server can still have done it.
     TimedOut,
     /// The error of the function.
     Failed(E),

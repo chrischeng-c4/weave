@@ -5,12 +5,13 @@ use std::future::Future;
 use std::rc::Rc;
 use std::time::Duration;
 
-use weave_reactive::{ReadSignal, WriteSignal, batch, effect, signal, untrack};
+use weave_reactive::{ReadSignal, batch, effect, untrack};
 
 use crate::call::{Answer, Call};
 use crate::cancel::{Cancel, Failure};
 use crate::driver::{Driver, TimerKey};
 use crate::handle::Handle;
+use crate::state::State;
 
 /// The time limit of a load that has no other.
 const LIMIT: Duration = Duration::from_secs(30);
@@ -18,43 +19,6 @@ const LIMIT: Duration = Duration::from_secs(30);
 type Fetch<K, T, E> = Rc<dyn Fn(K, Cancel) -> Answer<Result<T, E>>>;
 
 type Retry<E> = Rc<dyn Fn(&Failure<E>, u32) -> Option<Duration>>;
-
-type Pair<T> = (ReadSignal<T>, WriteSignal<T>);
-
-/// Three facts that do not depend on each other. Each has its own signal, and
-/// one batch writes them.
-struct State<T, E> {
-    value: Pair<Option<T>>,
-    error: Pair<Option<Failure<E>>>,
-    running: Pair<bool>,
-}
-
-impl<T, E> Clone for State<T, E> {
-    fn clone(&self) -> Self {
-        *self
-    }
-}
-impl<T, E> Copy for State<T, E> {}
-
-impl<T: PartialEq + 'static, E: 'static> State<T, E> {
-    fn set_value(self, value: Option<T>) {
-        if self.value.0.with_untracked(|old| *old != value) {
-            self.value.1.set(value);
-        }
-    }
-
-    fn set_error(self, error: Option<Failure<E>>) {
-        if error.is_some() || self.error.0.with_untracked(Option::is_some) {
-            self.error.1.set(error);
-        }
-    }
-
-    fn set_running(self, running: bool) {
-        if self.running.0.get_untracked() != running {
-            self.running.1.set(running);
-        }
-    }
-}
 
 /// What a load waits for or runs. There is at most one request.
 enum Phase {
@@ -138,11 +102,7 @@ where
     E: 'static,
     F: Future<Output = Result<T, E>> + 'static,
 {
-    let state = State {
-        value: signal(None),
-        error: signal(None),
-        running: signal(false),
-    };
+    let state = State::new();
     let core = Rc::new(Core {
         driver: Driver::current(),
         fetch: Rc::new(move |key, cancel| Box::pin(fetch(key, cancel)) as Answer<Result<T, E>>),
@@ -235,6 +195,7 @@ where
         let call = Call::start(
             driver,
             self.limit.get(),
+            Cancel::default(),
             move |cancel| fetch(key, cancel),
             move |driver, answer| core.finish(driver, answer),
         );

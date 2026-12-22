@@ -140,7 +140,7 @@ impl<I, R> Call<I, R> {
     }
 }
 
-/// A function for a load in a test: the test holds each call and answers it,
+/// A function for a load or a write in a test: the test holds each call and answers it,
 /// in any order.
 pub struct Calls<I, R>(Rc<RefCell<VecDeque<Call<I, R>>>>);
 
@@ -163,7 +163,7 @@ impl<I: 'static, R: 'static> Calls<I, R> {
         Self::default()
     }
 
-    /// The function to give to a load.
+    /// The function to give to a load or a write.
     pub fn function(&self) -> impl Fn(I, Cancel) -> Pin<Box<dyn Future<Output = R>>> + 'static {
         let calls = Rc::clone(&self.0);
         move |input, cancel| {

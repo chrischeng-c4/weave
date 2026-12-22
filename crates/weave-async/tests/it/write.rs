@@ -435,6 +435,20 @@ fn a_panic_in_on_done_leaves_the_write_usable() {
     });
 }
 
+#[test]
+fn a_second_on_done_takes_the_place_of_the_first() {
+    with_clock(|clock, api: &Api| {
+        let (seen, note) = log();
+        let save = write(api.function())
+            .on_done(|_, _| panic!("it was replaced"))
+            .on_done(move |_, _| note(2));
+        save.run("one");
+        next(api).answer(Ok(1));
+        clock.run_due();
+        assert_eq!(*seen.borrow(), [2]);
+    });
+}
+
 /// A write that its own functions can reach.
 type Own = Rc<Cell<Option<Save>>>;
 
