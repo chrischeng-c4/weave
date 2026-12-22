@@ -1,0 +1,284 @@
+//! `weave::http::Request` and the abort of a `#[server]` call in a headless
+//! Chromium (ADR 0028, decisions 53 and 54).
+
+use axum::Router;
+use axum::body::Bytes;
+use axum::extract::Request;
+use axum::http::{HeaderMap, Method, StatusCode, Uri, header};
+use axum::response::IntoResponse;
+use axum::routing::{any, get};
+use events::islands::requests::{Requests, RequestsProps};
+use weave::{Csp, Security, view};
+use weave_browser_test::{CLOCK, Page, PostRule, TestServer};
+
+use super::{clean, document, island_ready, pkg_dir};
+
+/// Says what the server got.
+async fn echo(method: Method, uri: Uri, headers: HeaderMap, body: Bytes) -> impl IntoResponse {
+    let read = |name: &str| {
+        let value = headers.get(name).and_then(|value| value.to_str().ok());
+        value.unwrap_or("-").to_owned()
+    };
+    format!(
+        "{method} {uri} app={} type={} body={}",
+        read("x-app"),
+        read("content-type"),
+        String::from_utf8_lossy(&body)
+    )
+}
+
+/// An answer with 429, a JSON body and `Retry-After`.
+fn busy(after: &'static str) -> axum::routing::MethodRouter {
+    any(async move || {
+        (
+            StatusCode::TOO_MANY_REQUESTS,
+            [(header::RETRY_AFTER, after)],
+            r#"{"message":"full"}"#,
+        )
+    })
+}
+
+fn api() -> Router {
+    Router::new()
+        .route("/echo", any(echo))
+        .route("/empty", any(async || StatusCode::NO_CONTENT))
+        .route("/order", any(async |request: Request| request.into_body()))
+        .route("/busy", busy("7"))
+        // The time of the page in these tests is between 2020 and 2099.
+        .route("/later", busy("Thu, 31 Dec 2099 23:59:59 GMT"))
+        .route("/over", busy("Sun, 06 Nov 1994 08:49:37 GMT"))
+        .route("/plain", any(async || (StatusCode::BAD_GATEWAY, "down")))
+        .route(
+            "/moved",
+            any(async || axum::response::Redirect::to("/api/echo")),
+        )
+}
+
+/// The page with an island that asks `path`, in an app below `base`.
+async fn open(base: &str, path: &'static str) -> (TestServer, Page) {
+    let router = events::app()
+        .base_path(base)
+        .package_dir(pkg_dir())
+        .security(Security::new().csp(Csp::new()))
+        .route("/requests", move |_| async move {
+            document(view! { <Requests path=path.to_owned()/> })
+        })
+        .into_router();
+    let router = if base.is_empty() {
+        router.nest("/api", api())
+    } else {
+        // Only below the base path: a request without it finds nothing.
+        router.nest(&format!("{base}/api"), api())
+    };
+    let router = router.route("/favicon.ico", get(async || StatusCode::NO_CONTENT));
+    let server = TestServer::start(router).await;
+    let page = Page::open().await;
+    page.run_before_load(CLOCK).await;
+    page.goto(&server.url(&format!("{base}/requests"))).await;
+    island_ready(&page, "requests").await;
+    (server, page)
+}
+
+async fn text_is(page: &Page, id: &str, text: &str) {
+    let text = serde_json::Value::from(text);
+    page.wait_for(
+        &format!("{text} in #{id}"),
+        &format!("document.getElementById('{id}')?.textContent === {text}"),
+    )
+    .await;
+}
+
+/// Clicks and waits for the end of the write.
+async fn error_after(page: &Page, button: &str) -> String {
+    page.click(&format!("#{button}")).await;
+    page.wait_for(
+        "an error",
+        "document.getElementById('running').textContent === 'false' \
+         && document.getElementById('error').textContent !== 'None'",
+    )
+    .await;
+    let error = page.eval("document.getElementById('error').textContent");
+    error.await.as_str().unwrap().to_owned()
+}
+
+/// The browser writes this line for each status of 400 and more.
+const FAILED: &str = "Failed to load resource";
+
+#[tokio::test]
+#[ignore = "needs Chromium"]
+async fn the_four_methods_send_the_headers_and_the_json_of_the_app() {
+    let (_server, page) = open("", "/api/echo").await;
+    let json = r#"type=application/json body={"name":"茶","count":2}"#;
+    for (button, answer) in [
+        ("get", "200 GET /echo app=yes type=- body=".to_owned()),
+        ("post", format!("200 POST /echo app=yes {json}")),
+        ("patch", format!("200 PATCH /echo app=yes {json}")),
+        ("delete", "200 DELETE /echo app=yes type=- body=".to_owned()),
+        (
+            "typed",
+            "200 POST /echo app=yes type=application/vnd.app+json \
+             body={\"name\":\"茶\",\"count\":2}"
+                .to_owned(),
+        ),
+    ] {
+        page.click(&format!("#{button}")).await;
+        text_is(&page, "value", &answer).await;
+    }
+    clean(&page, &[]).await;
+}
+
+#[tokio::test]
+#[ignore = "needs Chromium"]
+async fn a_request_goes_below_the_base_path() {
+    let (server, page) = open("/base", "/api/echo").await;
+    page.click("#get").await;
+    text_is(&page, "value", "200 GET /echo app=yes type=- body=").await;
+    let asked = page.requests().last().unwrap().url.clone();
+    assert_eq!(asked, server.url("/base/api/echo"));
+    clean(&page, &[]).await;
+}
+
+#[tokio::test]
+#[ignore = "needs Chromium"]
+async fn an_answer_can_be_empty_or_json_and_a_redirect_is_followed() {
+    let (_server, page) = open("", "/api/empty").await;
+    page.click("#delete").await;
+    text_is(&page, "value", "204 ").await;
+    let error = error_after(&page, "decode").await;
+    assert!(error.starts_with("Some(Failed(Decode("), "{error}");
+    clean(&page, &[]).await;
+
+    let (_server, page) = open("", "/api/order").await;
+    page.click("#decode").await;
+    text_is(&page, "value", "2 茶").await;
+
+    let (_server, page) = open("", "/api/moved").await;
+    page.click("#get").await;
+    text_is(&page, "value", "200 GET /echo app=yes type=- body=").await;
+    clean(&page, &[]).await;
+}
+
+#[tokio::test]
+#[ignore = "needs Chromium"]
+async fn an_error_keeps_the_status_the_body_and_retry_after() {
+    let body = r#"body: "{\"message\":\"full\"}""#;
+    let (_server, page) = open("", "/api/busy").await;
+    assert_eq!(
+        error_after(&page, "post").await,
+        format!("Some(Failed(Status {{ status: 429, {body}, retry_after: Some(7s) }}))")
+    );
+    assert_eq!(page.posts().len(), 1, "never sent twice");
+    clean(&page, &[FAILED]).await;
+
+    let (_server, page) = open("", "/api/over").await;
+    assert_eq!(
+        error_after(&page, "get").await,
+        format!("Some(Failed(Status {{ status: 429, {body}, retry_after: Some(0ns) }}))")
+    );
+
+    let (_server, page) = open("", "/api/plain").await;
+    assert_eq!(
+        error_after(&page, "get").await,
+        "Some(Failed(Status { status: 502, body: \"down\", retry_after: None }))"
+    );
+}
+
+#[tokio::test]
+#[ignore = "needs Chromium"]
+async fn retry_after_as_a_date_counts_from_the_clock_of_the_browser() {
+    let (_server, page) = open("", "/api/later").await;
+    let error = error_after(&page, "get").await;
+    let left = error
+        .split("retry_after: Some(")
+        .nth(1)
+        .and_then(|rest| rest.split(['.', 's']).next())
+        .and_then(|seconds| seconds.parse::<f64>().ok())
+        .unwrap_or_else(|| panic!("{error}"));
+    let wanted = page
+        .eval("(Date.UTC(2099, 11, 31, 23, 59, 59) - Date.now()) / 1000")
+        .await;
+    let wanted = wanted.as_f64().unwrap();
+    assert!((wanted - left).abs() <= 1.0, "{left} and not {wanted}");
+}
+
+#[tokio::test]
+#[ignore = "needs Chromium"]
+async fn a_lost_connection_and_a_header_that_is_not_valid_are_network_errors() {
+    let (_server, page) = open("", "/api/echo").await;
+    page.on_post(PostRule::Fail);
+    let error = error_after(&page, "post").await;
+    assert!(error.starts_with("Some(Failed(Network("), "{error}");
+    let sent = page.requests().len();
+    page.click("#cancel").await;
+    page.on_post(PostRule::Send);
+    page.click("#get").await;
+    text_is(&page, "error", "None").await;
+    let error = error_after(&page, "invalid").await;
+    assert!(error.starts_with("Some(Failed(Network("), "{error}");
+    assert_eq!(page.requests().len(), sent + 1, "only the get was sent");
+    clean(&page, &[FAILED]).await;
+}
+
+#[tokio::test]
+#[ignore = "needs Chromium"]
+async fn a_cancel_aborts_the_request_of_each_method() {
+    let (server, page) = open("", "/api/echo").await;
+    page.on_path("/api/echo", PostRule::Hold);
+    for (at, button) in ["get", "post", "patch", "delete"].into_iter().enumerate() {
+        page.click(&format!("#{button}")).await;
+        text_is(&page, "running", "true").await;
+        page.wait_for_requests("/api/echo", at + 1).await;
+        assert_eq!(page.cancelled().len(), at, "{button}");
+        page.click("#cancel").await;
+        page.wait_for_cancelled(at + 1).await;
+        let cancelled = page.cancelled().pop().unwrap();
+        assert_eq!(cancelled.method, button.to_uppercase());
+        assert_eq!(cancelled.url, server.url("/api/echo"));
+        text_is(&page, "running", "false").await;
+        text_is(&page, "error", "None").await;
+    }
+    clean(&page, &[]).await;
+}
+
+#[tokio::test]
+#[ignore = "needs Chromium"]
+async fn another_key_and_a_time_limit_abort_the_request() {
+    let (server, page) = open("", "/api/echo").await;
+    page.on_path("/api/echo", PostRule::Hold);
+    page.click("#next").await;
+    page.wait_for_requests("/api/echo", 1).await;
+    page.click("#next").await;
+    page.wait_for_cancelled(1).await;
+    assert_eq!(page.cancelled()[0].url, server.url("/api/echo?item=1"));
+    page.wait_for_requests("/api/echo", 2).await;
+    page.eval("__clock.advance(30000)").await;
+    page.wait_for_cancelled(2).await;
+    assert_eq!(page.cancelled()[1].url, server.url("/api/echo?item=2"));
+    text_is(&page, "item", "None Some(TimedOut)").await;
+    clean(&page, &[]).await;
+}
+
+#[tokio::test]
+#[ignore = "needs Chromium"]
+async fn a_server_function_whose_future_is_dropped_is_aborted() {
+    let (_server, page) = open("/base", "/api/echo").await;
+    let path = "/base/_weave/fn/double";
+    page.on_path(path, PostRule::Hold);
+    page.click("#double").await;
+    page.wait_for_requests(path, 1).await;
+    page.click("#double").await;
+    page.wait_for_cancelled(1).await;
+    assert_eq!(page.cancelled()[0].body.as_deref(), Some(r#"{"number":1}"#));
+    page.wait_for_requests(path, 2).await;
+    page.release_requests();
+    text_is(&page, "doubled", "Some(4) None").await;
+    assert_eq!(page.cancelled().len(), 1, "an answer is no abort");
+    page.click("#huge").await;
+    text_is(
+        &page,
+        "doubled",
+        "None Some(Failed(ServerFnError { status: 422, message: \"too large\" }))",
+    )
+    .await;
+    clean(&page, &[FAILED]).await;
+}
