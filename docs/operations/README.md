@@ -129,18 +129,18 @@ With one server, or when a short sign-out of some users is no problem, step 1 is
 
 ## Upgrading to v0.17.0
 
-An app without Surface compiles and runs as before, apart from these two points:
+An app without Surface compiles and runs as before, apart from these three points:
 
 - **`weave` has a module `http`.** In a file with `use weave::*;`, the name `http` can now mean `weave::http` in place of the crate `http`, and the compiler gives an error. Write `::http::StatusCode` for the crate, or import the names of `weave` that you need.
-- **The text of a lost connection of a server function is shorter.** The error is still a `ServerFnError` with the status 500, and its text still starts with `network error: `. After it comes only the message of the browser, for example `Failed to fetch`. Do not compare the text.
+- **The browser aborts a call of a server function when its future is dropped.** Before, the request went on. In a `load` this happens for another key, an `edit` during the request, the time limit and the end of the scope. In a `write` it happens for `cancel` and the time limit, and not for the end of the scope. It also counts for a future that your own code drops. The server can still have run the function.
+- **The text of a lost connection of a server function is shorter.** The error is still a `ServerFnError` with the status 500, and its text starts with `network error: `, now also when the connection is lost during the answer. After it comes only the message of the browser, for example `Failed to fetch`. Do not compare the text.
 
 New in v0.17.0, from [ADR 0028](../adr/0028-loading-and-timers.md) (epic 140):
 
 - **`weave::http::Request`.** It sends GET, POST, PATCH or DELETE with JSON from the function of a `load` or a `write`. It puts the base path before a path of the app, and a cancel aborts the request in the browser. `HttpError` keeps the status, the body and `Retry-After`. It does no authentication and never sends twice. It works only in the browser: in a native test, answer with `testing::Calls`.
-- **A server function in a `load` or a `write` stops its request.** When another key, a time limit or `cancel` ends the call, the browser aborts the request. The server can still have run the function.
-- **`weave-browser-test`:** `Page::on_path` holds, fails or answers the requests to one path, with each method. `Page::cancelled` gives the requests that the page aborted.
+- **`weave-browser-test`:** `Page::on_path` holds, fails or answers the requests to one path, with each method. `Page::release_requests` sends the held ones and removes the rules of `on_path` and `on_post`. `Page::cancelled` gives the requests that the page aborted. `Page::wait_for_requests` and `Page::wait_for_cancelled` wait for them.
 
-Not in this release: a host for desktop apps. The timers, loads and writes do not run there yet.
+Not in this release: a host for desktop apps. The timers, loads and writes run there only with a `Host` that you write.
 
 ### Surface v0.17.0
 
@@ -148,8 +148,8 @@ Surface moves from v0.16.0 to v0.17.0, revision `022a2a5d2c1b9aaa003f8ab7316715b
 
 Check these points when you use `weave-surface`:
 
-- **A date picker looks different in a narrow window,** also without a new option: the days are smaller, and the two inputs of a range on the page are outlined fields in one row. The markup did not change.
-- **A date picker can have OK, Cancel and an input mode:** `confirm(true)` on `date_picker` and `date_range_picker`. It is off by default. With it, `input` and `change` come when the user presses OK, and not at the press of a day.
+- **A date picker looks different,** also without a new option. The two inputs of a range on the page are outlined fields in one row, at every width above 360 px. In a narrower window they stack. The days are smaller in a narrow window. The markup did not change.
+- **A date picker can have OK, Cancel and an input mode:** `confirm(true)` on `date_picker` and `date_range_picker`. It is off by default. With it, `input` and `change` come when the user presses OK, and not at the press of a day. Its texts are options: set them for a page that is not in English.
 - **Search, date pickers and time pickers write a pick with the setter of the browser.** The events and their order are the same. Only a page with a script of its own can notice: a React `onChange` now runs, and a `value` setter that the page put on the input node no longer sees the pick.
 - **Take the style sheet and the script from the same release** when you keep your own copies.
 - **The two files are larger again:** the style sheet has 263 KB in place of 256 KB, and the script 185 KB in place of 170 KB.
