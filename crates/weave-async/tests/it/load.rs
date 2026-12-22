@@ -1067,3 +1067,16 @@ fn a_call_can_be_answered_before_its_future_waits() {
     assert_eq!(future.as_mut().poll(&mut context), Poll::Ready(8));
     drop(clock);
 }
+
+#[test]
+fn a_handle_can_be_cloned() {
+    fn cloned<T: Clone>(value: &T) -> T {
+        value.clone()
+    }
+    with_clock(|clock, api| {
+        let tasks = load(|| Some("tasks"), api.function());
+        let copy = cloned(&tasks);
+        answer(clock, api, Ok(1));
+        assert_eq!(state(copy), (Some(1), None, false));
+    });
+}
