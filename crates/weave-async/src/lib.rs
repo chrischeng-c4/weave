@@ -17,6 +17,7 @@ mod driver;
 mod handle;
 mod load;
 mod timer;
+mod write;
 
 pub mod testing;
 
@@ -25,3 +26,4 @@ pub use debounce::{Debounce, debounce};
 pub use driver::{Driver, Host};
 pub use load::{Load, load};
 pub use timer::{Timer, interval, timeout};
+pub use write::{Write, WriteEach, write, write_each};

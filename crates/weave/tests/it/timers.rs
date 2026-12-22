@@ -5,8 +5,11 @@ use std::cell::Cell;
 use std::rc::Rc;
 use std::time::Duration;
 
-use weave::testing::{TestClock, kept};
-use weave::{Debounce, Driver, Host, Timer, debounce, interval, scope, timeout};
+use weave::testing::{Calls, TestClock, kept};
+use weave::{
+    Debounce, Driver, Host, Timer, Write, WriteEach, debounce, interval, scope, timeout, write,
+    write_each,
+};
 
 #[test]
 fn the_timers_of_weave_run_with_its_test_clock() {
@@ -50,4 +53,25 @@ impl Host for Still {
     fn waker(&self) -> std::sync::Arc<dyn Fn() + Send + Sync> {
         std::sync::Arc::new(|| {})
     }
+}
+
+/// `write` and `write_each` are there too (ADR 0028, decisions 21 to 26).
+#[test]
+fn the_writes_of_weave_run_with_its_test_clock() {
+    let clock = TestClock::install();
+    let calls = Calls::<u32, Result<u32, ()>>::new();
+    let ((), owner) = scope(|| {
+        let save: Write<u32, u32, ()> = write(calls.function());
+        let each: WriteEach<u32, u32, u32, ()> = write_each(|n: &u32| *n, calls.function());
+        assert!(save.run(1));
+        assert!(each.run(2));
+        assert_eq!(each.running(&2), Some(2));
+        calls.next().unwrap().answer(Ok(10));
+        calls.next().unwrap().answer(Ok(20));
+        clock.run_due();
+        assert_eq!(save.value().get(), Some(10));
+        assert_eq!(each.running(&2), None);
+    });
+    owner.dispose();
+    assert_eq!(kept(), 0);
 }

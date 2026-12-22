@@ -5,7 +5,7 @@ use std::future::Ready;
 use std::rc::Rc;
 
 use weave_async::testing::{TestClock, kept};
-use weave_async::{debounce, interval, load, timeout};
+use weave_async::{debounce, interval, load, timeout, write, write_each};
 use weave_view::{View, island, render};
 
 use crate::secs;
@@ -88,5 +88,37 @@ fn render_of_a_load_calls_no_function_and_writes_the_loading_state() {
     assert!(html.contains("None None true"), "{html}");
     let html = render(island("list", None, list)).html;
     assert!(html.contains("None None false"), "{html}");
+    assert_eq!(kept(), 0);
+}
+
+/// A write on the server never runs: `run` gives `false`, and no function is
+/// called.
+fn writes((): ()) -> View {
+    let save = write(|_: u32, _| -> Ready<Result<u32, ()>> { panic!("no send on the server") })
+        .time_limit(secs(1))
+        .on_done(|_, _| panic!("no result on the server"));
+    let each = write_each(
+        |n: &u32| *n,
+        |_: u32, _| -> Ready<Result<u32, ()>> { panic!("no send on the server") },
+    )
+    .time_limit(secs(1))
+    .on_done(|_, _| panic!("no result on the server"));
+    let ran = (save.run(1), each.run(1));
+    save.cancel();
+    each.cancel(&1);
+    View::Text(
+        format!(
+            "{ran:?} {:?} {:?}",
+            save.running().get_untracked(),
+            each.running(&1)
+        )
+        .into(),
+    )
+}
+
+#[test]
+fn render_of_a_write_calls_no_function_and_run_gives_false() {
+    let html = render(island("writes", (), writes)).html;
+    assert!(html.contains("(false, false) false None"), "{html}");
     assert_eq!(kept(), 0);
 }
