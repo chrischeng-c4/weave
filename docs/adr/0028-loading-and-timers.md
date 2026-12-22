@@ -180,7 +180,7 @@ All eight cases happen, so a type that has exactly these eight is the right one.
 | **`write_each`, beside `write`** | Each has the state that fits. Both use the same call, limit and cancel. |
 
 24. **`run` starts at once and clears the last `value` and `error`.** It is a call from an event, so the state needs no later step. `send` is called in `run`, and the future that it gives is polled in the next step of the driver. `T` needs no `PartialEq`.
-25. **`on_done(f)`** runs one time for each result, also for a time limit, inside the batch of the state. `f` gets `&I` and `&Result<T, Failure<E>>`: the input says which thing it was, and `TimedOut` has nothing from the app. So `I` is `Clone`. Put a large input into an `Rc`. It can reload a list, close its own dialog, and call `run` again: the state is then that of the newer run. `value` and `error` get the result after `on_done`, in the same batch. A panic of `on_done` does not change that: the state gets the result, its readers run, and then the panic goes on as decision 49 says.
+25. **`on_done(f)`** runs one time for each result, also for a time limit, inside the batch of the state. `f` gets `&I` and `&Result<T, Failure<E>>`: the input says which thing it was, and `TimedOut` has nothing from the app. So `I` is `Clone`. Put a large input into an `Rc`. It can reload a list, close its own dialog, and call `run` again: the state is then that of the newer run. `value` and `error` get the result after `on_done`, in the same batch. A panic of `on_done` does not change that: the state gets the result, its readers run, and then the panic goes on as decision 49 says. One limit: when the caller has a `batch` of its own around the driver, the panic leaves that batch, which then forgets the readers that wait. The signals are right, but a reader runs only at the next change. The desktop host has such a batch (decision 44), so its issue must solve this.
 26. **The end of the scope does not cancel a write.** The request goes on to its answer or its time limit, and nobody is told.
     - `cancel()` stops the call as in decision 28. `running` is then `false`, `value` and `error` stay empty, `on_done` does not run, and `run` works again. `cancel(&key)` does the same for one key: `running(&key)` is `None`, and the key is free. The server can still have done it, as after a time limit. After the end of the scope, both do nothing. A call when nothing runs does nothing too: the last result stays.
     - A function of `on_cancel` runs before the call is over, at a cancel and at the time limit. So `run` gives `false` there, for the same key. `on_done` is the place to run again after a time limit. (Not in the sketch.)
@@ -202,7 +202,7 @@ All eight cases happen, so a type that has exactly these eight is the right one.
     - `is_cancelled()` and `on_cancel(f)` work everywhere. `f` runs at once when it was cancelled before.
     - `abort_signal()` gives a `web_sys::AbortSignal` for `fetch`. Only on `wasm32`. (Not in the sketch.)
     - `flag()` gives a `CancelFlag`, which is `Send + Sync`, for a thread of a desktop app. (Not in the sketch.)
-28. **The order at a cancel:** the flag, then the functions of `on_cancel` in the order in which they were added, then the drop of the future. No borrow of Weave is held. A panic in one of these functions stops none of that: the others run, the future is dropped, and at a time limit the result is written and `on_done` runs. Then the first panic goes on. (Not in the sketch.)
+28. **The order at a cancel:** the flag, then the functions of `on_cancel` in the order in which they were added, then the drop of the future. No borrow of Weave is held. A panic in one of these functions stops none of that: the others run, the future is dropped, and at a time limit the result is written and `on_done` runs. A load goes on too: with its new key, or with the edit and a new request. A panic in the function of `retry` counts as `None`. Then the first panic goes on. (Not in the sketch.)
 29. **After an answer the signal does nothing.** The functions of `on_cancel` are dropped, and a later `on_cancel` keeps nothing.
 30. A future that ends its own scope while it runs is dropped at its next `await`. Until then, a read of a signal of that scope panics, as in decision 10 of [ADR 0019](0019-server-sent-events.md).
 
@@ -225,7 +225,7 @@ async fn tasks(cancel: Cancel) -> Result<Vec<Task>, ApiError> {
 
 ### The time limit
 
-31. **Each call has a time limit: 30 seconds for a load, 60 for a write.** The app sets another with `time_limit`. `Duration::MAX` is none, for example for a large upload. A future that panicked then never ends its call: a write stays busy until `cancel`, and a load until another key or an `edit`. The 60 seconds are those of an enhanced form.
+31. **Each call has a time limit: 30 seconds for a load, 60 for a write.** The app sets another with `time_limit`. `Duration::MAX` is none, for example for a large upload. A future that panicked then never ends its call: a write stays busy until `cancel`, and a load until another key, or an `edit` when it has a value. The 60 seconds are those of an enhanced form.
 32. The limit covers the whole async function, also the time to get a token. It starts when the function starts. Each try of a retry has its own.
 33. At the limit, Weave cancels the call as in decision 28 and writes `TimedOut`. When the answer and the limit come in the same step, the answer counts.
     - A future that wakes itself during its own poll, at or after its limit, is cancelled and written as `TimedOut`. Such a future is always ready first, so the timer of the limit would never run (decision 43). The other timers go on after that. A future that something else woke is not concerned, so the order of decision 43 stays. Only the waker of the poll is watched: a future that keeps an older waker and calls it is not found. (Not in the sketch.)
@@ -482,6 +482,7 @@ In this order. 1 and 2 need nothing and can run at the same time. 3 and 4 need 2
 - [ ] The real host, with real timers of some milliseconds: it wakes the app, never before the due time, and not again when no timer is left. The test has no upper limit for the time, only one against a hang.
 - [ ] A timer that is removed, or an earlier one that is added, changes the next wake.
 - [ ] `after_change` and `title_from` run after a timer. The end of the app drops the timers and the running writes, and ends the thread.
+- [ ] A panic in `on_done` or in a function of `on_cancel` comes out of the wake or the action, and the view still shows the new state.
 - [ ] Two harnesses in one thread, each made with its own `TestClock`: `advance` of one does not run the timers of the other.
 
 ### 8. An example and the guide
