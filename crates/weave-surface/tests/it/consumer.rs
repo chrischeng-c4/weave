@@ -49,12 +49,12 @@ mod tests {
             (
                 css_href(root),
                 "text/css",
-                weave_surface::html::COMBINED_CSS,
+                weave_surface::html::COMBINED_MIN_CSS,
             ),
             (
                 elements_js_href(root),
                 "text/javascript",
-                weave_surface::html::ELEMENTS_JS,
+                weave_surface::html::ELEMENTS_MIN_JS,
             ),
         ] {
             assert!(url.starts_with("/ops/demo/_surface/") && text.contains(&url));
