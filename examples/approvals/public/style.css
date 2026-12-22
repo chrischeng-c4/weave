@@ -1,0 +1,11 @@
+body { font-family: system-ui, sans-serif; margin: 2rem auto; max-width: 40rem; padding: 0 1rem; }
+ul { padding: 0; list-style: none; }
+li { display: flex; gap: 0.5rem; align-items: center; margin-bottom: 0.5rem; }
+.title { flex: 1; text-align: start; }
+input, textarea { padding: 0.25rem; border: 1px solid #767676; border-radius: 2px; }
+textarea { display: block; width: 100%; box-sizing: border-box; margin-block: 0.5rem; }
+button { padding: 0.25rem 0.75rem; border: 1px solid #767676; border-radius: 4px; color: #111; background: #efefef; }
+button:disabled { color: #4a4a4a; background: #e0e0e0; }
+.notice p { padding: 0.5rem 0.75rem; border: 1px solid #0b57d0; border-radius: 4px; }
+.problem { color: #b71c1c; }
+:focus-visible { outline: 2px solid #0b57d0; outline-offset: 2px; }

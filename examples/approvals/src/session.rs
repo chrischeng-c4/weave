@@ -1,0 +1,389 @@
+//! What the page does, apart from its HTML. A native test runs it with a
+//! `TestClock` and functions of its own in place of the API.
+
+use std::cell::Cell;
+use std::ops::Deref;
+use std::time::Duration;
+
+use weave::http::HttpError;
+use weave::{
+    Failure, Load, ReadSignal, Timer, Write, WriteEach, WriteSignal, effect, load, scope_slot,
+    signal, timeout, write, write_each,
+};
+
+use crate::api::{Account, Api, Decision, Detail, Item, Note, Status};
+
+/// How long a notice stays.
+pub const NOTICE_TIME: Duration = Duration::from_secs(6);
+
+/// The handles of one session or one dialog, with a number of their own. The
+/// view builds its part again when the number changes.
+#[derive(Clone, Copy)]
+pub struct Part<T> {
+    pub number: u32,
+    handles: T,
+}
+
+impl<T> PartialEq for Part<T> {
+    fn eq(&self, other: &Self) -> bool {
+        self.number == other.number
+    }
+}
+
+impl<T> Deref for Part<T> {
+    type Target = T;
+
+    fn deref(&self) -> &T {
+        &self.handles
+    }
+}
+
+/// Makes the handles for each value of `key`, in a slot. `None` ends them.
+///
+/// The change is in an effect, and a handler only writes `key`. So `on_done`
+/// can end its own session: a memo that waits still finds the old signals.
+fn in_slot<K: Clone + 'static, T: Copy + 'static>(
+    key: ReadSignal<Option<K>>,
+    make: impl Fn(K) -> T + 'static,
+) -> ReadSignal<Option<Part<T>>> {
+    let slot = scope_slot();
+    let (part, set_part) = signal(None);
+    let count = Cell::new(0);
+    effect(move || {
+        let key = key.get();
+        set_part.set(None);
+        slot.clear();
+        let Some(key) = key else { return };
+        count.set(count.get() + 1);
+        let number = count.get();
+        set_part.set(slot.enter(|| Part {
+            number,
+            handles: make(key),
+        }));
+    });
+    part
+}
+
+/// Who is signed in, and the session of that account.
+#[derive(Clone, Copy)]
+pub struct SignIn {
+    login: Login,
+    account: ReadSignal<Option<Account>>,
+    refused: ReadSignal<bool>,
+    session: ReadSignal<Option<Part<Session>>>,
+}
+
+/// The part of the sign-in that a session can end.
+#[derive(Clone, Copy)]
+struct Login {
+    set_account: WriteSignal<Option<Account>>,
+    set_refused: WriteSignal<bool>,
+}
+
+impl Login {
+    /// Ends the session when the server does not know the login any more.
+    fn check(self, failure: &Failure<HttpError>) {
+        if matches!(
+            failure,
+            Failure::Failed(HttpError::Status { status: 401, .. })
+        ) {
+            self.set_refused.set(true);
+            self.set_account.set(None);
+        }
+    }
+}
+
+pub fn sign_in(api: Api) -> SignIn {
+    let (account, set_account) = signal(None);
+    let (refused, set_refused) = signal(false);
+    let login = Login {
+        set_account,
+        set_refused,
+    };
+    let session = in_slot(account, move |account| Session::new(account, &api, login));
+    SignIn {
+        login,
+        account,
+        refused,
+        session,
+    }
+}
+
+impl SignIn {
+    pub fn enter(self, account: Account) {
+        self.login.set_refused.set(false);
+        self.login.set_account.set(Some(account));
+    }
+
+    pub fn leave(self) {
+        self.login.set_account.set(None);
+    }
+
+    pub fn account(self) -> ReadSignal<Option<Account>> {
+        self.account
+    }
+
+    /// Whether the server ended the last session.
+    pub fn was_refused(self) -> ReadSignal<bool> {
+        self.refused
+    }
+
+    pub fn session(self) -> ReadSignal<Option<Part<Session>>> {
+        self.session
+    }
+}
+
+/// A line above the list that goes away.
+#[derive(Clone, Copy)]
+struct Notice {
+    text: ReadSignal<Option<String>>,
+    set_text: WriteSignal<Option<String>>,
+    hide: Timer,
+}
+
+impl Notice {
+    fn new() -> Self {
+        let (text, set_text) = signal(None);
+        // It runs one time without a notice, which changes nothing. `cancel`
+        // would end it for good.
+        let hide = timeout(NOTICE_TIME, move |_| set_text.set(None));
+        Self {
+            text,
+            set_text,
+            hide,
+        }
+    }
+
+    fn say(self, text: String) {
+        self.set_text.set(Some(text));
+        self.hide.restart();
+    }
+}
+
+/// The loads, the writes and the state of one sign-in.
+#[derive(Clone, Copy)]
+pub struct Session {
+    account: Account,
+    items: Load<Account, Vec<Item>, HttpError>,
+    filter: ReadSignal<String>,
+    set_filter: WriteSignal<String>,
+    selected: ReadSignal<Option<u32>>,
+    select: WriteSignal<Option<u32>>,
+    detail: Load<(Account, u32), Detail, HttpError>,
+    decide: WriteEach<u32, Decision, Item, HttpError>,
+    set_noted: WriteSignal<Option<u32>>,
+    dialog: ReadSignal<Option<Part<Dialog>>>,
+    notice: Notice,
+}
+
+impl Session {
+    fn new(account: Account, api: &Api, login: Login) -> Self {
+        let notice = Notice::new();
+        let (filter, set_filter) = signal(String::new());
+        let get_items = api.items.clone();
+        let items = load(
+            move || Some(account),
+            move |account, cancel| get_items(account, cancel),
+        );
+
+        // Another item cancels the request of the last one.
+        let (selected, select) = signal(None);
+        let get_detail = api.detail.clone();
+        let detail = load(
+            move || selected.get().map(|id| (account, id)),
+            move |key, cancel| get_detail(key, cancel),
+        );
+        effect(move || {
+            let errors = [items.error().get(), detail.error().get()];
+            for error in errors.iter().flatten() {
+                login.check(error);
+            }
+        });
+
+        // Here and not in the item: a filter can take the item away.
+        let send = api.decide.clone();
+        let decide = write_each(
+            |decision: &Decision| decision.item.id,
+            move |decision, cancel| send(decision, cancel),
+        )
+        .on_done(move |decision, result| {
+            let title = &decision.item.title;
+            match result {
+                Ok(item) => {
+                    items.edit(|all| {
+                        for old in all.iter_mut().filter(|old| old.id == item.id) {
+                            old.clone_from(item);
+                        }
+                    });
+                    notice.say(format!("\"{title}\" is {}.", decision.status.label()));
+                }
+                Err(failure) => {
+                    login.check(failure);
+                    notice.say(match failure {
+                        // The server may have done it.
+                        Failure::TimedOut | Failure::Failed(HttpError::Network(_)) => {
+                            format!("There is no answer for \"{title}\". Check its state.")
+                        }
+                        Failure::Failed(error) => {
+                            format!("\"{title}\" was not changed: {error}.")
+                        }
+                    });
+                    items.reload();
+                }
+            }
+        });
+
+        let (noted, set_noted) = signal(None);
+        let send = api.note.clone();
+        let dialog = in_slot(noted, move |item| {
+            let send = send.clone();
+            let save =
+                write(move |note, cancel| send(note, cancel)).on_done(
+                    move |_, result| match result {
+                        Ok(()) => {
+                            set_noted.set(None);
+                            notice.say("The note is saved.".to_owned());
+                            detail.reload();
+                        }
+                        Err(failure) => login.check(failure),
+                    },
+                );
+            let (text, set_text) = signal(String::new());
+            Dialog {
+                account,
+                item,
+                text,
+                set_text,
+                save,
+            }
+        });
+
+        Self {
+            account,
+            items,
+            filter,
+            set_filter,
+            selected,
+            select,
+            detail,
+            decide,
+            set_noted,
+            dialog,
+            notice,
+        }
+    }
+
+    pub fn account(self) -> Account {
+        self.account
+    }
+
+    pub fn items(self) -> Load<Account, Vec<Item>, HttpError> {
+        self.items
+    }
+
+    /// The items that the filter leaves.
+    pub fn shown(self) -> Vec<Item> {
+        let filter = self.filter.get().to_lowercase();
+        let mut items = self.items.value().get().unwrap_or_default();
+        items.retain(|item| item.title.to_lowercase().contains(&filter));
+        items
+    }
+
+    pub fn filter(self, text: &str) {
+        self.set_filter.set(text.to_owned());
+    }
+
+    pub fn selected(self) -> ReadSignal<Option<u32>> {
+        self.selected
+    }
+
+    pub fn select(self, id: u32) {
+        self.select.set(Some(id));
+    }
+
+    pub fn detail(self) -> Load<(Account, u32), Detail, HttpError> {
+        self.detail
+    }
+
+    pub fn decide(self, item: Item, status: Status) {
+        self.decide.run(Decision {
+            account: self.account,
+            item,
+            status,
+        });
+    }
+
+    /// The decision that is on its way for this item.
+    pub fn deciding(self, id: u32) -> Option<Status> {
+        self.decide.running(&id).map(|decision| decision.status)
+    }
+
+    pub fn open_note(self, id: u32) {
+        self.set_noted.set(Some(id));
+    }
+
+    /// A note that was sent goes on, and nobody hears of its end.
+    pub fn close_note(self) {
+        self.set_noted.set(None);
+    }
+
+    pub fn dialog(self) -> ReadSignal<Option<Part<Dialog>>> {
+        self.dialog
+    }
+
+    pub fn notice(self) -> ReadSignal<Option<String>> {
+        self.notice.text
+    }
+
+    pub fn hold_notice(self) {
+        self.notice.hide.pause();
+    }
+
+    pub fn release_notice(self) {
+        self.notice.hide.resume();
+    }
+}
+
+/// The dialog for a note. Its scope ends when it closes.
+#[derive(Clone, Copy)]
+pub struct Dialog {
+    account: Account,
+    item: u32,
+    text: ReadSignal<String>,
+    set_text: WriteSignal<String>,
+    save: Write<Note, (), HttpError>,
+}
+
+impl Dialog {
+    pub fn text(self) -> ReadSignal<String> {
+        self.text
+    }
+
+    pub fn write(self, text: &str) {
+        self.set_text.set(text.to_owned());
+    }
+
+    pub fn save(self) {
+        let text = self.text.get().trim().to_owned();
+        if !text.is_empty() {
+            self.save.run(Note {
+                account: self.account,
+                item: self.item,
+                text,
+            });
+        }
+    }
+
+    pub fn saving(self) -> ReadSignal<bool> {
+        self.save.running()
+    }
+
+    pub fn problem(self) -> Option<&'static str> {
+        self.save.error().get().map(|failure| match failure {
+            Failure::TimedOut | Failure::Failed(HttpError::Network(_)) => {
+                "There is no answer. The note may be saved: check before you try again."
+            }
+            Failure::Failed(_) => "The note was not saved.",
+        })
+    }
+}
