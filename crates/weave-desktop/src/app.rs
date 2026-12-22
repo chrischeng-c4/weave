@@ -1,6 +1,7 @@
 //! The `surface_app::Application` that runs a weave view function.
 
 use std::cell::RefCell;
+use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -9,8 +10,10 @@ use surface_app::{
     AnimationFrame, AnimationUpdate, Appearance, Application, CloseDecision, DisplayContrast,
     LayoutReport, Queue, Shortcut, View, ViewLifetime,
 };
-use weave_reactive::{Scope, batch, scope};
+use weave_async::testing::ClockHandle;
+use weave_reactive::{Scope, scope};
 
+use crate::driver::AppDriver;
 use crate::sender::Pump;
 use crate::setup::{Hooks, Setup};
 
@@ -31,8 +34,9 @@ struct ViewScope {
 /// A Surface application whose state is weave signals.
 ///
 /// Surface builds the view once for each flush: it runs the queued actions, then
-/// builds. Signal writes inside each action and each `wake` are batched so
-/// effects and memos run once per action or wake. It can build more often:
+/// builds. Signal writes inside each action are batched so effects and memos
+/// run once per action. So are those of all the receivers of a `wake`. Each
+/// timer and each answer has a batch of its own. It can build more often:
 /// one input event can send several actions, a build can send a cancel action,
 /// and a wake builds even when nothing was sent. The view function must have no
 /// side effects and must not depend on how often it runs.
@@ -44,12 +48,18 @@ struct ViewScope {
 /// the next build. Prefer to make signals in the setup function: a signal made
 /// in the view function starts again at each rebuild.
 ///
+/// The timers, loads and writes of `weave-async` run in the app: a `wake` runs
+/// what is due. The end of the app drops them, also a write that still runs.
+/// Make a `load` in the setup function: in the view function it starts again
+/// at each rebuild.
+///
 /// A signal made inside an [`Action`], a receiver or a hook of [`Setup`] has no
 /// owner and lives as long as the thread. Do not make signals there.
 pub struct WeaveApp {
     /// The current title, because `Application::title` returns a reference.
     title: String,
     view: Box<dyn Fn() -> View<Action>>,
+    driver: AppDriver,
     pumps: Vec<Pump>,
     hooks: Hooks,
     root: Option<Scope>,
@@ -61,6 +71,11 @@ pub struct WeaveApp {
 }
 
 impl WeaveApp {
+    /// The test clock that the app was made under.
+    pub(crate) fn clock(&self) -> Option<&ClockHandle> {
+        self.driver.clock()
+    }
+
     /// Runs `setup` once and keeps the view function that it returns.
     ///
     /// `wake` must ask the event loop to call `Application::wake`. With the
@@ -89,11 +104,13 @@ impl WeaveApp {
         V: Fn() -> View<Action> + 'static,
     {
         let mut cx = Setup::new(Arc::new(wake));
-        let ((state, view), root) = scope(|| setup(&mut cx));
+        let driver = AppDriver::new(&cx.wake);
+        let ((state, view), root) = driver.enter(|| scope(|| setup(&mut cx)));
         let title = cx.hooks.title.take();
         let mut app = Self {
             title: title.unwrap_or_else(|| "Weave".to_owned()),
             view: Box::new(view),
+            driver,
             pumps: cx.pumps,
             hooks: cx.hooks,
             root: Some(root),
@@ -105,14 +122,14 @@ impl WeaveApp {
 
     fn refresh_title(&mut self) {
         if let Some(title) = &self.hooks.title_from {
-            self.title = title();
+            self.title = self.driver.enter(title);
         }
     }
 
     /// What follows an action and a wake, before Surface builds the view.
     fn changed(&mut self) {
         if let Some(after) = &mut self.hooks.after_change {
-            batch(after);
+            self.driver.batch(after);
         }
         self.refresh_title();
     }
@@ -126,29 +143,44 @@ impl Application for WeaveApp {
     }
 
     fn update(&mut self, action: Action) {
-        batch(|| action());
+        let ended = catch_unwind(AssertUnwindSafe(|| self.driver.batch(|| action())));
         self.changed();
+        if let Err(panic) = ended {
+            resume_unwind(panic);
+        }
     }
 
     fn attach_queue(&mut self, queue: Queue<Action>) {
         if let Some(attach) = self.hooks.attach_queue.take() {
-            batch(|| attach(queue));
+            self.driver.batch(|| attach(queue));
         }
         // The caller can write the state between `new` and `Runtime::new`.
         self.refresh_title();
     }
 
     fn wake(&mut self) {
-        let mut delivered = false;
-        batch(|| {
-            for pump in &mut self.pumps {
-                if pump() {
-                    delivered = true;
+        // A panic waits: the wake of the other receivers and of the driver is
+        // used up, and the title and the hook follow what was delivered.
+        let mut parts = Vec::with_capacity(self.pumps.len() + 2);
+        // The readers run at the end of the batch.
+        let read = catch_unwind(AssertUnwindSafe(|| {
+            self.driver.batch(|| {
+                for pump in &mut self.pumps {
+                    parts.push(catch_unwind(AssertUnwindSafe(pump)));
                 }
-            }
-        });
-        if delivered || self.hooks.after_change.is_some() {
+            });
+            false
+        }));
+        parts.push(read);
+        // Not in that batch: an effect runs before the next timer, as on each
+        // host.
+        parts.push(catch_unwind(AssertUnwindSafe(|| self.driver.run())));
+        let changed = parts.iter().any(|part| *part.as_ref().unwrap_or(&true));
+        if changed || self.hooks.after_change.is_some() {
             self.changed();
+        }
+        if let Some(panic) = parts.into_iter().find_map(Result::err) {
+            resume_unwind(panic);
         }
     }
 
@@ -156,7 +188,7 @@ impl Application for WeaveApp {
         let Some(changed) = &mut self.hooks.viewport_changed else {
             return false;
         };
-        let rebuild = batch(|| changed(width, height));
+        let rebuild = self.driver.batch(|| changed(width, height));
         self.refresh_title();
         rebuild
     }
@@ -165,7 +197,7 @@ impl Application for WeaveApp {
         let Some(changed) = &mut self.hooks.cell_grid_fit_changed else {
             return false;
         };
-        let rebuild = batch(|| changed(id, fit));
+        let rebuild = self.driver.batch(|| changed(id, fit));
         self.refresh_title();
         rebuild
     }
@@ -176,7 +208,7 @@ impl Application for WeaveApp {
         };
         let mut called = false;
         let mut rebuild = false;
-        batch(|| {
+        self.driver.batch(|| {
             for (id, last) in &mut hook.watched {
                 match layout.node(id) {
                     Some(geometry) => {
@@ -204,7 +236,7 @@ impl Application for WeaveApp {
         let Some(hook) = &mut self.hooks.animation_frame else {
             return AnimationUpdate::default();
         };
-        let update = batch(|| hook(frame));
+        let update = self.driver.batch(|| hook(frame));
         if update.rebuild {
             self.refresh_title();
         }
@@ -215,7 +247,7 @@ impl Application for WeaveApp {
         let Some(decide) = &mut self.hooks.close_requested else {
             return CloseDecision::Allow;
         };
-        let decision = batch(decide);
+        let decision = self.driver.batch(decide);
         self.refresh_title();
         decision
     }
@@ -224,7 +256,7 @@ impl Application for WeaveApp {
         let Some(changed) = &mut self.hooks.appearance_changed else {
             return false;
         };
-        let rebuild = batch(|| changed(appearance));
+        let rebuild = self.driver.batch(|| changed(appearance));
         self.refresh_title();
         rebuild
     }
@@ -233,7 +265,7 @@ impl Application for WeaveApp {
         let Some(changed) = &mut self.hooks.display_contrast_changed else {
             return false;
         };
-        let rebuild = batch(|| changed(contrast));
+        let rebuild = self.driver.batch(|| changed(contrast));
         self.refresh_title();
         rebuild
     }
@@ -242,14 +274,14 @@ impl Application for WeaveApp {
         self.hooks
             .text_scale_from
             .as_ref()
-            .map_or(1.0, |scale| scale())
+            .map_or(1.0, |scale| self.driver.enter(scale))
     }
 
     fn cancel_transient(&mut self) -> bool {
         let Some(cancel) = &mut self.hooks.cancel_transient else {
             return false;
         };
-        let rebuild = batch(cancel);
+        let rebuild = self.driver.batch(cancel);
         self.refresh_title();
         rebuild
     }
@@ -262,7 +294,7 @@ impl Application for WeaveApp {
         self.hooks
             .shortcuts
             .as_ref()
-            .map_or_else(Vec::new, |table| table())
+            .map_or_else(Vec::new, |table| self.driver.enter(table))
     }
 
     fn view(&self) -> View<Action> {
@@ -285,10 +317,12 @@ impl Application for WeaveApp {
             }
             dead
         };
-        for scope in dead {
-            scope.dispose();
-        }
-        let (mut view, owner) = scope(|| (self.view)());
+        self.driver.enter(|| {
+            for scope in dead {
+                scope.dispose();
+            }
+        });
+        let (mut view, owner) = self.driver.enter(|| scope(|| (self.view)()));
         self.views.borrow_mut().push(ViewScope {
             scope: owner,
             lifetime: view.lifetime(),
@@ -302,13 +336,17 @@ impl Drop for WeaveApp {
         // The receivers go first, so a late `send` or `notify` returns false.
         // The hooks go next, while the signals are still there. The view
         // scopes go before the root, because they may use its signals.
-        self.pumps.clear();
-        self.hooks = Hooks::default();
-        while let Some(view) = self.views.get_mut().pop() {
-            view.scope.dispose();
-        }
-        if let Some(root) = self.root.take() {
-            root.dispose();
-        }
+        // What code of the app adds here goes with the driver, which is dropped
+        // last: it drops what has no scope, and the writes that still run.
+        self.driver.enter(|| {
+            self.pumps.clear();
+            self.hooks = Hooks::default();
+            while let Some(view) = self.views.get_mut().pop() {
+                view.scope.dispose();
+            }
+            if let Some(root) = self.root.take() {
+                root.dispose();
+            }
+        });
     }
 }

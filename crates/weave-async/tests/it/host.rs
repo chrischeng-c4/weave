@@ -5,12 +5,13 @@ use std::future::poll_fn;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::rc::Rc;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::task::{Poll, Waker};
 use std::time::Duration;
 
-use weave_async::testing::TestClock;
-use weave_async::{Driver, Failure, Host, Timer, interval, load, timeout};
-use weave_reactive::scope;
+use weave_async::testing::{Calls, TestClock};
+use weave_async::{Driver, Failure, Host, Timer, interval, load, timeout, write};
+use weave_reactive::{batch, effect, scope};
 
 use crate::{log, millis, secs};
 
@@ -299,4 +300,146 @@ fn a_late_run_still_gives_the_answer_of_an_earlier_timer_first() {
     waker.borrow().as_ref().expect("polled").wake_by_ref();
     driver.run();
     assert_eq!(tasks.value().get(), Some(7));
+}
+
+#[test]
+fn a_run_says_whether_it_did_something() {
+    let (host, driver) = manual();
+    assert!(!driver.run());
+    driver.enter(|| timeout(secs(1), |_| {}));
+    assert!(!driver.run(), "nothing is due");
+    host.now.set(secs(1));
+    assert!(driver.run());
+    assert!(!driver.run());
+}
+
+#[test]
+fn clear_drops_the_timers_and_the_calls_and_tells_the_host() {
+    let (host, driver) = manual();
+    let held = Rc::new(());
+    let (in_timer, in_call) = (Rc::clone(&held), Rc::clone(&held));
+    driver.enter(|| {
+        timeout(secs(1), move |_| drop(Rc::clone(&in_timer)));
+        let save = write(move |(), _| {
+            let held = Rc::clone(&in_call);
+            async move {
+                std::future::pending::<()>().await;
+                drop(held);
+                Ok::<_, ()>(())
+            }
+        });
+        assert!(save.run(()));
+    });
+    assert!(Rc::strong_count(&held) > 1);
+
+    driver.clear();
+
+    assert_eq!(Rc::strong_count(&held), 1);
+    assert_eq!(host.last(), None, "no wake is asked for");
+    host.now.set(secs(100));
+    assert!(!driver.run());
+}
+
+#[test]
+fn a_panic_of_on_done_waits_for_the_batch_of_the_caller() {
+    let (_, driver) = manual();
+    let calls = Calls::<(), Result<u32, ()>>::new();
+    let (seen, note) = log();
+    let (_, _root) = driver.enter(|| {
+        scope(|| {
+            let save = write(calls.function()).on_done(|_, _| panic!("simulated"));
+            assert!(save.run(()));
+            effect(move || note(u32::from(save.running().get())));
+        })
+    });
+    driver.run();
+    calls.next().unwrap().answer(Ok(1));
+
+    let ended = catch_unwind(AssertUnwindSafe(|| {
+        driver.enter(|| {
+            batch(|| {
+                driver.run();
+            });
+        });
+    }));
+
+    assert!(ended.is_err());
+    assert_eq!(*seen.borrow(), [1, 0], "the reader ran before the panic");
+}
+
+#[test]
+fn the_newest_clock_of_the_thread_is_the_current_one() {
+    assert!(TestClock::current().is_none());
+    let first = TestClock::install();
+    let second = TestClock::install();
+    let handle = TestClock::current().unwrap();
+    let (seen, note) = log();
+    timeout(secs(2), move |_| note(1));
+    assert_eq!(handle.next_due(), Some(secs(2)));
+    assert!(!handle.is_due());
+    handle.set(secs(2));
+    assert!(handle.is_due());
+    assert!(handle.driver().run());
+    assert_eq!(*seen.borrow(), [1]);
+    assert_eq!(handle.now(), secs(2));
+
+    drop(second);
+    assert_eq!(TestClock::current().unwrap().now(), Duration::ZERO);
+    drop(first);
+    assert!(TestClock::current().is_none());
+}
+
+#[test]
+fn a_clock_wakes_who_asked_for_it_until_the_guard_is_gone() {
+    let _clock = TestClock::install();
+    let handle = TestClock::current().unwrap();
+    let count = Arc::new(AtomicUsize::new(0));
+    let counts = Arc::clone(&count);
+    let guard = handle.on_wake(Arc::new(move || {
+        counts.fetch_add(1, Ordering::SeqCst);
+    }));
+    let calls = Calls::<(), Result<(), ()>>::new();
+    let save = write(calls.function());
+
+    assert!(save.run(()));
+    assert_eq!(count.load(Ordering::SeqCst), 1, "a new future is ready");
+    handle.driver().run();
+    timeout(secs(1), |_| {});
+    assert_eq!(count.load(Ordering::SeqCst), 1, "a later time asks nobody");
+    timeout(Duration::ZERO, |_| {});
+    assert_eq!(count.load(Ordering::SeqCst), 2, "it is due now");
+    handle.driver().run();
+    drop(guard);
+    calls.next().unwrap().answer(Ok(()));
+    assert_eq!(count.load(Ordering::SeqCst), 2);
+}
+
+#[test]
+fn the_code_that_clear_drops_has_no_driver() {
+    struct Adds(Rc<Cell<Option<bool>>>);
+    impl Drop for Adds {
+        fn drop(&mut self) {
+            let save = write(|(), _| async { Ok::<_, ()>(()) });
+            self.0.set(Some(save.run(())));
+        }
+    }
+    let _clock = TestClock::install();
+    let (_, driver) = manual();
+    let ran = Rc::new(Cell::new(None));
+    let adds = Adds(Rc::clone(&ran));
+    driver.enter(|| {
+        timeout(secs(1), move |_| {
+            let _ = &adds;
+        })
+    });
+
+    driver.enter(|| driver.clear());
+
+    assert_eq!(ran.get(), Some(false), "not the clock and not the driver");
+    let (_, note) = log();
+    timeout(secs(1), move |_| note(1));
+    assert!(
+        TestClock::current().unwrap().next_due().is_some(),
+        "set again"
+    );
 }

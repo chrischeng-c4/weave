@@ -15,7 +15,7 @@ The later `weave-surface` crate, for a canvas island in a web page, is a differe
 ### The boundary
 
 1. The crate `weave-desktop` implements `surface_app::Application` one time, over `weave-reactive`. An app does not implement the trait.
-2. It depends on `surface`, `surface-app` and `weave-reactive`. It does not depend on a native host, on `weave` or on `weave-view`.
+2. It depends on `surface`, `surface-app`, `weave-reactive` and `weave-async`. It does not depend on a native host, on `weave` or on `weave-view`.
    The app gives the host and the components to the bridge, and it uses the Surface types directly. The bridge wraps no component.
 3. `WeaveApp::new(wake, setup)` runs `setup` in a root scope. `setup` makes the signals and returns the view function.
    The view function returns a `surface_app::View<Action>`. `view!` makes HTML and is not used here.
@@ -40,7 +40,7 @@ The later `weave-surface` crate, for a canvas island in a web page, is a differe
 1. An app registers its hooks on `Setup`. Each one is optional. Without it the bridge does what `surface_app::Application` does by default.
 2. The bridge forwards `attach_queue`, `viewport_changed`, `cell_grid_fit_changed`, `layout_changed` (as `node_geometry_changed`), `close_requested`, `shortcuts`, `on_appearance_changed`, `on_display_contrast_changed`, `text_scale_from`, `on_cancel_transient`, `animation_frame` and `wake_on_redraw`. The hooks are dropped with the app, after the receivers and before the signals.
 3. `attach_queue` runs in `Runtime::new`, after `setup` and before the first view. The queue is not `Send`. The bridge keeps no copy of it.
-4. `after_change` runs after each `update` and after a `wake` when any receiver delivered data or `after_change` is registered, before Surface builds the view. In one flush with several actions it runs after each action, and one view follows. It does not run for `viewport_changed`, `cell_grid_fit_changed`, `on_appearance_changed`, `on_display_contrast_changed`, `on_cancel_transient`, `close_requested` or `animation_frame`. An action that it posts runs in the same flush, so a post on each run never ends.
+4. `after_change` runs after each `update` and after each `wake`, also when no receiver delivered data and no timer or future ran, before Surface builds the view. In one flush with several actions it runs after each action, and one view follows. It does not run for `viewport_changed`, `cell_grid_fit_changed`, `on_appearance_changed`, `on_display_contrast_changed`, `on_cancel_transient`, `close_requested` or `animation_frame`. An action that it posts runs in the same flush, so a post on each run never ends.
 5. `viewport_changed` returns whether to build again. Surface does not call it again for the same size, also when the new view is refused. The hook must store its state.
 6. `cell_grid_fit_changed` gets the stable ID, the columns and the rows of each character-grid node after the layout. The node needs a `surface::CellGrid`, a stable ID and a nonzero size. Surface calls it on the UI thread, inside the layout of a frame, before the paint. The first call comes after the first layout of the view, because the first view cannot know the size. It is called again only when the fit or the cell size changes, and when a grid comes back after it left the view or had no size. Surface stores the fit before it builds the view, so a refused view does not cause a call for the same fit. The hook must store its state if it needs it. `true` builds the view again before the next frame. The hook does not run `after_change`.
 7. `node_geometry_changed` watches a fixed list of stable node IDs and gets each node's [`surface_app::NodeGeometry`] (bounds, clip, viewport, scroll offset, scrollable content size, and editor caret) when it changes. It backs directly onto Surface's post-layout `Application::layout_changed` rather than `animation_frame`: layout, scroll control, and text editing geometry have already settled in the same frame, and an app without the hook does zero DOM lookups and requests zero extra frames. The bridge tracks the last reported `Option<NodeGeometry>` per watched ID (deduplicating IDs in registration order), stores the new geometry before calling the hook so a rebuild with unchanged geometry never causes endless frames, and clears the stored entry when a node leaves the view so returning invokes the hook again. An absent node causes no call and no error. Returning `true` builds the view again before the next frame; like `cell_grid_fit_changed`, it runs inside a reactive batch, refreshes `title_from` only when a watched node changed, and does not run `after_change`.
@@ -57,7 +57,7 @@ The later `weave-surface` crate, for a canvas island in a web page, is a differe
 
 ### The title
 
-1. `Application::title` returns a reference, so the bridge holds the current text. `Setup::title_from` gives the function that makes it. The bridge runs it after `setup`, in `attach_queue`, and after each `update`, `wake` (when receivers ran or `after_change` is set), `viewport_changed`, `cell_grid_fit_changed`, `node_geometry_changed` (when a watched node changed), `appearance_changed`, `display_contrast_changed`, `cancel_transient` and `close_requested`, and after `animation_frame` when it returned `rebuild`.
+1. `Application::title` returns a reference, so the bridge holds the current text. `Setup::title_from` gives the function that makes it. The bridge runs it after `setup`, in `attach_queue`, and after each `update`, `wake` (when a receiver, a timer or a future ran, also when it panicked, or `after_change` is set), `viewport_changed`, `cell_grid_fit_changed`, `node_geometry_changed` (when a watched node changed), `appearance_changed`, `display_contrast_changed`, `cancel_transient` and `close_requested`, and after `animation_frame` when it returned `rebuild`.
 2. At the pinned revision, `surface-platform` reads the title when it creates the window, after `Runtime::new`. It reads it again after a wake, input and each frame that it draws, and sets the window title when it changed. A devtools snapshot shows the same title.
 
 ### State out of `setup`
@@ -67,7 +67,7 @@ The later `weave-surface` crate, for a canvas island in a web page, is a differe
 
 ### The rebuild rule
 
-1. `weave-reactive` provides nested, panic-safe `batch` and deduplicated `memo` primitives (`memo` effects run ahead of regular effects and notify downstream readers only when `*current != next`). `WeaveApp` wraps `update`, `attach_queue`, `wake`, and mutating hooks in `batch`, so signal writes across an action, a `wake`, or a hook flush effects and memos once. The view function is not an effect.
+1. `weave-reactive` provides nested, panic-safe `batch` and deduplicated `memo` primitives (`memo` effects run ahead of regular effects and notify downstream readers only when `*current != next`). `WeaveApp` wraps `update`, `attach_queue`, the receivers of a `wake`, and mutating hooks in `batch`, so signal writes across an action, all receivers, or a hook flush effects and memos once. A timer and an answer have a batch each ([ADR 0028](0028-loading-and-timers.md), decision 44). The view function is not an effect.
 2. `surface-app` builds the view once for each flush. A flush runs the queued messages, then builds.
    So several writes in one action give one view.
 3. There can be more builds than events:
@@ -80,7 +80,7 @@ The later `weave-surface` crate, for a canvas island in a web page, is a differe
 7. `View::lifetime()` lets the bridge track the scope of each candidate without using a paint callback. A callback on the root panel previously replaced the app's own modal transform.
    - The active binding stays alive through consecutive rejected candidates.
    - Each rebuild disposes expired scopes outside the `RefCell` borrow. The outgoing scope remains available for `cancel_pointer` until replacement.
-8. When the app is dropped, the bridge drops the queued values, disposes the view scopes, then disposes the root scope.
+8. When the app is dropped, the bridge drops the queued values, disposes the view scopes, then disposes the root scope. Last, it drops the timers, loads and writes that are left, and ends the thread of the timers. A panic on the way does not stop that.
    `on_cleanup` runs there.
 
 The native host does not continue after a refused view. When the view is refused after an action, a `wake`, an input or a viewport change, it prints the error and ends the app.
@@ -113,7 +113,7 @@ The old view stays usable only for a caller that drives `Runtime` itself and ign
 - Each change builds the whole view. There is no update of one node from one signal.
 - `surface-app` stays below the bridge. Focus, scroll, text input, layout and hit testing are its behavior.
 - A signal that an action, a receiver or a hook makes has no scope. It lives as long as the thread. Make signals in `setup`.
-- The API does not give these to an app: timers, subscriptions, menus, dialogs and `wake_is_urgent`.
+- The API does not give these to an app: subscriptions, menus, dialogs and `wake_is_urgent`.
 - A native menu and a file-open handler are part of `HostConfig`, which the host needs before it makes the app. Their actions must find the state later, for example through a `OnceCell` that the app fills with the value of `with_state`.
 - A list of some hundred rows is built again on each change. Its speed is not measured.
 - A `Sender` queue has no limit; a producer that is faster than the UI grows it unless it uses `Setup::latest` (`LatestSender`) to keep only the latest value.

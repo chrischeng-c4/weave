@@ -4702,6 +4702,7 @@ version = "0.17.0"
 dependencies = [
  "surface",
  "surface-app",
+ "weave-async",
  "weave-reactive",
 ]
 

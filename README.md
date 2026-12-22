@@ -15,7 +15,9 @@ The [roadmap](docs/roadmap.md) tracks development milestones through 1.0.
 
 An app can also register hooks of the Surface app loop (including a hook on each animation frame), merged notices from other threads, and a title that follows the state. An app names each Surface crate with the git URL `https://github.com/chrischeng-c4/surface` and the same `rev` as Weave. With another URL or revision, Cargo builds two copies of Surface, and the types do not match.
 
-A test runs an app with its background threads and no window through `weave_desktop::testing::Harness`. It can also step single frames at chosen times.
+A test runs an app with its background threads and no window through `weave_desktop::testing::Harness`. It can also step single frames at chosen times. With a `weave_async::testing::TestClock`, `Harness::advance` lets the time of its timers, loads and writes pass.
+
+The timers, `load` and `write` of `weave-async` run in a desktop app too. Weave brings no HTTP client for the desktop: a future can wait for anything that takes a `Waker`, for example a channel from a thread.
 
 [`examples/desktop`](examples/desktop) opens one window. It runs on macOS only:
 

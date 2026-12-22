@@ -2,7 +2,7 @@
 //!
 //! One [`Driver`] runs on every platform, and a [`Host`] gives it the time.
 //! [`load`] gets a value from an async function of the app, with a time limit
-//! and a [`Cancel`] signal. [`write`] and [`write_each`] send a change one
+//! and a [`Cancel`] signal. [`write()`] and [`write_each`] send a change one
 //! time. [`timeout`], [`interval`], [`debounce`] and [`load`] stop with the
 //! scope that made them, and a write goes on. In the browser the host of the
 //! page is there from the start. Without a driver, as on a server, nothing
