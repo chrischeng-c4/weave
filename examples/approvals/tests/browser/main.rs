@@ -196,7 +196,7 @@ async fn a_failed_write_names_the_item_that_the_filter_hides() {
     enter(&page, 1, "Laptop").await;
     let first = gate.hold(
         "/api/items/1/status",
-        Some(StatusCode::INTERNAL_SERVER_ERROR),
+        Some(StatusCode::CONFLICT),
     );
     let second = gate.hold("/api/items/2/status", None);
     page.click(&format!("{} .approve", row(1))).await;
@@ -250,6 +250,13 @@ async fn the_next_account_hears_nothing_of_the_first() {
         page.wait_for_cancelled(1).await;
         write.add_permits(1);
         load.add_permits(1);
+        // The page has the whole answer of the old write before the checks.
+        page.wait_for(
+            "the answer of the old write",
+            "performance.getEntriesByType('resource')\
+             .some(entry => entry.name.endsWith('/api/items/1/status'))",
+        )
+        .await;
         page.click(&format!("{} .title", row(11))).await;
         text_is(&page, "#detail h2", "Office plants").await;
         text_is(&page, "#notice", "").await;
@@ -349,5 +356,66 @@ async fn a_list_that_did_not_load_can_be_tried_again() {
     page.click("#again").await;
     lists(&page, "Laptop").await;
     text_is(&page, "#list-state", "").await;
+    clean(&page, 1).await;
+}
+
+#[tokio::test]
+#[ignore = "needs Chromium"]
+async fn a_notice_stays_under_a_pointer_that_sent_no_event() {
+    let (_server, page, _gate) = open().await;
+    enter(&page, 1, "Laptop").await;
+    page.click(&format!("{} .approve", row(1))).await;
+    text_is(&page, "#notice", "\"Laptop\" is approved.").await;
+    // The pointer is on the notice. To the island it is as if no
+    // `pointerenter` came: the time goes on.
+    page.click("#notice").await;
+    page.eval("document.getElementById('notice').dispatchEvent(new PointerEvent('pointerleave'))")
+        .await;
+    page.eval("__clock.advance(6000)").await;
+    text_is(&page, "#notice", "\"Laptop\" is approved.").await;
+    page.click("#filter").await;
+    page.eval("__clock.advance(6000)").await;
+    text_is(&page, "#notice", "").await;
+    clean(&page, 0).await;
+}
+
+#[tokio::test]
+#[ignore = "needs Chromium"]
+async fn an_item_that_did_not_load_can_be_tried_again() {
+    let (_server, page, gate) = open().await;
+    enter(&page, 1, "Laptop").await;
+    gate.answer("/api/items/1", StatusCode::BAD_GATEWAY);
+    page.click(&format!("{} .title", row(1))).await;
+    text_is(&page, "#detail-state", "This item did not load.").await;
+    gate.rule("/api/items/1", 1, None);
+    page.click("#detail-again").await;
+    text_is(&page, "#detail h2", "Laptop").await;
+    text_is(&page, "#detail-state", "").await;
+    page.expect("no button", "!document.getElementById('detail-again')")
+        .await;
+    clean(&page, 1).await;
+}
+
+#[tokio::test]
+#[ignore = "needs Chromium"]
+async fn a_note_without_an_answer_can_be_checked_from_its_dialog() {
+    let (_server, page, gate) = open().await;
+    enter(&page, 1, "Laptop").await;
+    page.click(&format!("{} .title", row(1))).await;
+    text_is(&page, "#notes", "No notes.").await;
+    page.click("#add-note").await;
+    page.type_into("#note-text", "Which one?").await;
+    gate.answer("/api/items/1/notes", StatusCode::BAD_GATEWAY);
+    page.expect("no button", "!document.getElementById('note-check')")
+        .await;
+    page.click("#save").await;
+    text_is(
+        &page,
+        "#note .problem",
+        "There is no answer. The note may be saved: check before you try again.",
+    )
+    .await;
+    page.click("#note-check").await;
+    came(&gate, "GET /api/items/1 ", 2).await;
     clean(&page, 1).await;
 }

@@ -33,7 +33,7 @@ fn one<T: Copy + 'static>(part: ReadSignal<Option<Part<T>>>) -> Vec<Part<T>> {
 
 #[island]
 pub fn Approvals() -> View {
-    let sign_in = sign_in(Api::http());
+    let sign_in = sign_in(Api::http(), std::rc::Rc::new(|| false));
     view! {
         <section id="approvals" on:mount=mark_ready>
             {show(

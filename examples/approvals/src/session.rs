@@ -3,6 +3,7 @@
 
 use std::cell::Cell;
 use std::ops::Deref;
+use std::rc::Rc;
 use std::time::Duration;
 
 use weave::http::HttpError;
@@ -93,7 +94,9 @@ impl Login {
     }
 }
 
-pub fn sign_in(api: Api) -> SignIn {
+/// `on_notice` says whether the pointer is on the notice now.
+pub fn sign_in(api: Api, on_notice: Rc<dyn Fn() -> bool>) -> SignIn {
+    drop(on_notice);
     let (account, set_account) = signal(None);
     let (refused, set_refused) = signal(false);
     let login = Login {

@@ -1,7 +1,7 @@
 //! The logic of the example without a browser: `TestClock` moves the time, and
 //! `Calls` answers the requests.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::time::Duration;
 
@@ -17,6 +17,8 @@ struct Server {
     detail: Calls<(Account, u32), Answer<Detail>>,
     decide: Calls<Decision, Answer<Item>>,
     note: Calls<Note, Answer<()>>,
+    /// Whether the pointer is on the notice.
+    on_notice: Rc<Cell<bool>>,
 }
 
 fn item(id: u32, title: &str) -> Item {
@@ -52,6 +54,7 @@ fn run(test: impl FnOnce(&TestClock, &Server, SignIn)) {
         detail: Calls::new(),
         decide: Calls::new(),
         note: Calls::new(),
+        on_notice: Rc::default(),
     };
     let api = Api {
         items: Rc::new(server.items.function()),
@@ -59,7 +62,9 @@ fn run(test: impl FnOnce(&TestClock, &Server, SignIn)) {
         decide: Rc::new(server.decide.function()),
         note: Rc::new(server.note.function()),
     };
-    let ((), owner) = scope(|| test(&clock, &server, sign_in(api)));
+    let on_notice = Rc::clone(&server.on_notice);
+    let under: Rc<dyn Fn() -> bool> = Rc::new(move || on_notice.get());
+    let ((), owner) = scope(|| test(&clock, &server, sign_in(api, under)));
     owner.dispose();
     assert_eq!(kept(), before, "nothing is left");
 }
@@ -153,7 +158,7 @@ fn a_failed_decision_names_its_item_also_when_the_filter_hides_it() {
         session.filter("LAMP");
         assert_eq!(shown(session), ["Desk lamp"]);
 
-        next(clock, &server.decide).answer(Err(status(500)));
+        next(clock, &server.decide).answer(Err(status(409)));
         clock.run_due();
         let notice = session.notice().get().unwrap();
         assert!(notice.contains("\"Laptop\" was not changed"), "{notice}");
@@ -207,6 +212,105 @@ fn a_notice_waits_while_the_pointer_is_on_it() {
         clock.advance(second);
         assert_eq!(session.notice().get(), None);
     });
+}
+
+#[test]
+fn a_second_result_does_not_end_the_wait_under_the_pointer() {
+    run(|clock, server, sign_in| {
+        let session = session(clock, server, sign_in, Account::Ada);
+        session.decide(item(1, "Laptop"), Status::Approved);
+        session.decide(item(2, "Desk lamp"), Status::Approved);
+        let laptop = next(clock, &server.decide);
+        let lamp = next(clock, &server.decide);
+        laptop.answer(Ok(item(1, "Laptop")));
+        clock.run_due();
+        session.hold_notice();
+        lamp.answer(Ok(item(2, "Desk lamp")));
+        clock.run_due();
+        clock.advance(NOTICE_TIME);
+        clock.advance(NOTICE_TIME);
+        assert!(session.notice().get().is_some(), "it waits");
+
+        // The new text has the whole time once the pointer left.
+        session.release_notice();
+        clock.advance(NOTICE_TIME - Duration::from_secs(1));
+        assert!(session.notice().get().is_some());
+        clock.advance(Duration::from_secs(1));
+        assert_eq!(session.notice().get(), None);
+    });
+}
+
+#[test]
+fn a_notice_under_a_still_pointer_stays_without_a_pointer_event() {
+    run(|clock, server, sign_in| {
+        let session = session(clock, server, sign_in, Account::Ada);
+        session.decide(item(1, "Laptop"), Status::Approved);
+        server.on_notice.set(true);
+        next(clock, &server.decide).answer(Ok(item(1, "Laptop")));
+        clock.run_due();
+        for _ in 0..3 {
+            clock.advance(NOTICE_TIME);
+            assert!(session.notice().get().is_some(), "the pointer is on it");
+        }
+        server.on_notice.set(false);
+        clock.advance(NOTICE_TIME);
+        assert_eq!(session.notice().get(), None);
+    });
+}
+
+/// A decision of the laptop that the server answers with `error`.
+fn notice_after(error: HttpError) -> String {
+    let mut seen = String::new();
+    run(|clock, server, sign_in| {
+        let session = session(clock, server, sign_in, Account::Ada);
+        session.decide(item(1, "Laptop"), Status::Approved);
+        next(clock, &server.decide).answer(Err(error));
+        clock.run_due();
+        seen = session.notice().get().unwrap();
+    });
+    seen
+}
+
+#[test]
+fn only_a_refused_write_says_that_nothing_changed() {
+    for error in [status(400), status(403), status(404), status(409), status(422)] {
+        let notice = notice_after(error);
+        assert!(notice.contains("\"Laptop\" was not changed"), "{notice}");
+    }
+    for error in [
+        HttpError::Decode("no JSON".to_owned()),
+        HttpError::Network("lost".to_owned()),
+        status(408),
+        status(500),
+        status(502),
+        status(504),
+    ] {
+        let notice = notice_after(error);
+        assert_eq!(notice, "There is no answer for \"Laptop\". Check its state.");
+    }
+}
+
+#[test]
+fn only_a_refused_note_says_that_it_was_not_saved() {
+    for (error, refused) in [
+        (status(409), true),
+        (status(422), true),
+        (status(408), false),
+        (status(502), false),
+        (HttpError::Network("lost".to_owned()), false),
+    ] {
+        run(|clock, server, sign_in| {
+            let session = session(clock, server, sign_in, Account::Ada);
+            session.open_note(1);
+            let dialog = *session.dialog().get().unwrap();
+            dialog.write("why?");
+            dialog.save();
+            next(clock, &server.note).answer(Err(error));
+            clock.run_due();
+            let problem = dialog.problem().unwrap();
+            assert_eq!(problem == "The note was not saved.", refused, "{problem}");
+        });
+    }
 }
 
 #[test]
