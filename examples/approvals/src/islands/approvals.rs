@@ -5,7 +5,7 @@ use std::rc::Rc;
 use weave::{For, ForProps, ReadSignal, View, island, show, view};
 
 use crate::api::{Account, Api, Item, Status};
-use crate::session::{Dialog, Part, Session, SignIn, sign_in};
+use crate::session::{Dialog, Part, Session, SignIn, notes, sign_in};
 
 /// Runs after the island has its listeners, and only in the browser.
 fn mark_ready(node: weave::DomElement) {
@@ -39,6 +39,21 @@ fn pointer_on_notice() -> bool {
     }
     #[cfg(not(target_arch = "wasm32"))]
     false
+}
+
+/// The `pointerType` of a pointer event: `mouse`, `pen` or `touch`.
+fn pointer_type(event: &weave::Event) -> String {
+    #[cfg(target_arch = "wasm32")]
+    {
+        use wasm_bindgen::JsCast;
+        let pointer = event.raw().dyn_ref::<web_sys::PointerEvent>();
+        pointer.map_or_else(String::new, web_sys::PointerEvent::pointer_type)
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        let _ = event;
+        String::new()
+    }
 }
 
 /// The part as a list, for a `<For>` that builds it again for each number.
@@ -104,7 +119,7 @@ fn signed_in(session: Session, sign_in: SignIn) -> View {
     });
     let (items, detail) = (session.items(), session.detail());
     view! {
-        <div class="session">
+        <div class="session" on:pointerdown=move |event| session.pointer(&pointer_type(&event))>
             <p>
                 "Signed in as " <strong id="account">{account.name()}</strong> " "
                 <button id="leave" type="button" on:click=move |_| sign_in.leave()>"Sign out"</button>
@@ -115,7 +130,7 @@ fn signed_in(session: Session, sign_in: SignIn) -> View {
                 id="notice"
                 class="notice"
                 role="status"
-                on:pointerenter=move |_| session.hold_notice("mouse")
+                on:pointerenter=move |event| session.hold_notice(&pointer_type(&event))
                 on:pointerleave=move |_| session.release_notice()
             >
                 {show(
@@ -237,10 +252,7 @@ fn text(session: Session) -> View {
     view! {
         <h2>{read(|detail| detail.title.clone())}</h2>
         <p id="reason">{read(|detail| detail.reason.clone())}</p>
-        <p id="notes">{read(|detail| match &*detail.notes {
-            [] => "No notes.".to_owned(),
-            notes => format!("Notes: {}", notes.join("; ")),
-        })}</p>
+        <p id="notes">{read(notes)}</p>
         <button id="add-note" type="button" on:click=move |_| {
             if let Some(id) = session.selected().get() {
                 session.open_note(id);
@@ -271,9 +283,12 @@ fn note(dialog: Dialog, session: Session) -> View {
             {show(
                 move || dialog.unsure(),
                 move || view! {
-                    <button id="note-check" type="button" on:click=move |_| session.detail().reload()>
+                    <button id="note-check" type="button" on:click=move |_| dialog.check()>
                         "Load the item again"
                     </button>
+                    <p id="note-state" role="status">
+                        {move || dialog.check_state().unwrap_or_default()}
+                    </p>
                 },
                 (),
             )}

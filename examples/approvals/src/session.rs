@@ -137,6 +137,15 @@ impl SignIn {
     }
 }
 
+/// The line about the notes of an item.
+#[must_use]
+pub fn notes(detail: &Detail) -> String {
+    match &*detail.notes {
+        [] => "No notes.".to_owned(),
+        notes => format!("Notes: {}", notes.join("; ")),
+    }
+}
+
 /// The answer that says that the server did not do a write: a status from 400
 /// to 499, but not 408. After anything else it may have done it, also after an
 /// answer that it cannot read: such an answer had a good status.
@@ -160,18 +169,23 @@ struct Notice {
     /// Between `pointerenter` and `pointerleave`.
     held: ReadSignal<bool>,
     set_held: WriteSignal<bool>,
+    /// Whether the last pointer was a touch, for the function of the timer.
+    set_touch: WriteSignal<bool>,
 }
 
 impl Notice {
     fn new(on_notice: Rc<dyn Fn() -> bool>) -> Self {
         let (text, set_text) = signal(None);
         let (held, set_held) = signal(false);
+        let (touch, set_touch) = signal(false);
         // It runs one time without a notice, which changes nothing. `cancel`
         // would end it for good.
         let hide = timeout(NOTICE_TIME, move |hide| {
             // A notice that appears under a pointer that does not move can
             // get no `pointerenter`, so this looks too.
-            if text.with(Option::is_some) && on_notice() {
+            // A touch screen keeps `:hover` after a tap, so a touch does not
+            // count.
+            if text.with(Option::is_some) && !touch.get() && on_notice() {
                 hide.restart();
             } else {
                 set_text.set(None);
@@ -183,6 +197,7 @@ impl Notice {
             hide,
             held,
             set_held,
+            set_touch,
         }
     }
 
@@ -195,9 +210,18 @@ impl Notice {
         }
     }
 
-    fn hold(self) {
-        self.set_held.set(true);
-        self.hide.pause();
+    fn pointer(self, kind: &str) {
+        self.set_touch.set(kind == "touch");
+    }
+
+    /// A mouse or a pen can stay on the notice. A finger cannot, and it would
+    /// leave the notice paused.
+    fn hold(self, kind: &str) {
+        self.pointer(kind);
+        if matches!(kind, "mouse" | "pen") {
+            self.set_held.set(true);
+            self.hide.pause();
+        }
     }
 
     fn release(self) {
@@ -277,6 +301,7 @@ impl Session {
         let (noted, set_noted) = signal(None);
         let send = api.note.clone();
         let dialog = in_slot(noted, move |item| {
+            let (asked, set_asked) = signal(false);
             let send = send.clone();
             let save =
                 write(move |note, cancel| send(note, cancel)).on_done(
@@ -296,6 +321,9 @@ impl Session {
                 text,
                 set_text,
                 save,
+                detail,
+                asked,
+                set_asked,
             }
         });
 
@@ -377,10 +405,13 @@ impl Session {
     }
 
     /// A pointer of this `pointerType` went down.
-    pub fn pointer(self, _kind: &str) {}
+    pub fn pointer(self, kind: &str) {
+        self.notice.pointer(kind);
+    }
 
-    pub fn hold_notice(self, _kind: &str) {
-        self.notice.hold();
+    /// A pointer of this `pointerType` came onto the notice.
+    pub fn hold_notice(self, kind: &str) {
+        self.notice.hold(kind);
     }
 
     pub fn release_notice(self) {
@@ -396,6 +427,10 @@ pub struct Dialog {
     text: ReadSignal<String>,
     set_text: WriteSignal<String>,
     save: Write<Note, (), HttpError>,
+    detail: Load<(Account, u32), Detail, HttpError>,
+    /// Whether the user asked for the item again, after the last save.
+    asked: ReadSignal<bool>,
+    set_asked: WriteSignal<bool>,
 }
 
 impl Dialog {
@@ -410,6 +445,7 @@ impl Dialog {
     pub fn save(self) {
         let text = self.text.get().trim().to_owned();
         if !text.is_empty() {
+            self.set_asked.set(false);
             self.save.run(Note {
                 account: self.account,
                 item: self.item,
@@ -433,11 +469,24 @@ impl Dialog {
     }
 
     /// Loads the item again, to see whether the note is there.
-    pub fn check(self) {}
+    pub fn check(self) {
+        self.set_asked.set(true);
+        self.detail.reload();
+    }
 
     /// What the load of [`Dialog::check`] says.
     pub fn check_state(self) -> Option<String> {
-        None
+        if !self.asked.get() {
+            return None;
+        }
+        if self.detail.running().get() {
+            return Some("Loading…".to_owned());
+        }
+        if self.detail.error().get().is_some() {
+            return Some("The item did not load. Try again.".to_owned());
+        }
+        let value = self.detail.value();
+        value.with(|detail| Some(format!("Loaded. {}", notes(detail.as_ref()?))))
     }
 
     /// Whether the last save failed and the server may have done it.
