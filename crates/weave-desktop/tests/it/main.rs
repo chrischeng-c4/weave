@@ -1,6 +1,7 @@
 //! The bridge in a `surface_app::Runtime`, which needs no window.
 
 mod animation;
+mod driver;
 mod hooks;
 mod latest;
 mod modifiers;

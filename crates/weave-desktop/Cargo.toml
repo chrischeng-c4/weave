@@ -11,6 +11,7 @@ publish = false
 [dependencies]
 surface = { workspace = true }
 surface-app = { workspace = true }
+weave-async = { workspace = true }
 weave-reactive = { workspace = true }
 
 [lints]
