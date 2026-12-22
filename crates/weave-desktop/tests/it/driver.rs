@@ -933,3 +933,47 @@ fn an_app_on_the_real_host_leaves_no_driver_behind() {
     let save = write(|(), _| async { Ok::<_, ()>(()) });
     assert!(!save.run(()), "the test itself has no driver");
 }
+
+#[test]
+fn a_panic_in_a_receiver_leaves_the_other_receivers_and_the_readers() {
+    let (mut first, mut second, mut third) = (None, None, None);
+    let seen = Rc::new(RefCell::new(Vec::new()));
+    let reads = Rc::clone(&seen);
+    let (mut runtime, _wakes) = real(|cx| {
+        let (sum, set_sum) = signal(0);
+        effect(move || reads.borrow_mut().push(sum.get()));
+        first = Some(cx.sender(move |value: u32| set_sum.update(|sum| *sum += value)));
+        second = Some(cx.sender(|(): ()| panic!("the first one")));
+        third = Some(cx.sender(move |value: u32| {
+            set_sum.update(|sum| *sum += value);
+            panic!("the second one");
+        }));
+        move || sum.get().to_string()
+    });
+    first.expect("setup ran").send(1);
+    second.expect("setup ran").send(());
+    third.expect("setup ran").send(2);
+
+    let ended = catch_unwind(AssertUnwindSafe(|| runtime.wake()));
+
+    let panic = ended.unwrap_err();
+    assert_eq!(panic.downcast_ref::<&str>(), Some(&"the first one"));
+    assert_eq!(*seen.borrow(), [0, 3], "the reader ran one time");
+    runtime.flush().unwrap();
+    assert_eq!(shown(&runtime), "3");
+}
+
+#[test]
+fn a_cleanup_at_the_end_of_the_app_adds_nothing_to_another_driver() {
+    let (runtime, _wakes) = real(|_| {
+        on_cleanup(|| {
+            timeout(ms(1), |_| {});
+        });
+        String::new
+    });
+    let _clock = TestClock::install();
+
+    drop(runtime);
+
+    assert_eq!(kept(), 0);
+}
