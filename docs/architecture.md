@@ -246,9 +246,9 @@ A call of a `#[server]` function uses the same `fetch`, with an `AbortController
 
 `timeout`, `interval`, `debounce`, `load`, `write` and `write_each` run in a desktop app with the driver of the browser and another host ([ADR 0028](adr/0028-loading-and-timers.md), decisions 42 to 46).
 
-- Each `WeaveApp` has its own driver. It is the driver of the thread while code of the app runs: `setup`, an action, a hook, a receiver and the view function.
+- Each `WeaveApp` has its own driver. It is the driver of the thread while code of the app runs: `setup`, an action, a hook, a receiver, the view function and a cleanup.
 - The host reads `Instant`. One thread, which starts with the first timer, sleeps until the next due time and then calls the wake function of the app. A future calls the same function when it is ready.
-- `WeaveApp::wake` runs the receivers and then the driver, in one batch. `after_change` and the title follow. So a timer or an answer builds the view as a message of a thread does.
+- `WeaveApp::wake` runs the receivers in one batch and then the driver, where each callback has its own batch. `after_change` and the title follow. So a timer or an answer builds the view as a message of a thread does.
 - The end of the app drops the timers, the loads and the running writes, and ends the thread.
 - In a test, an app that is made under a `TestClock` uses it in place of its own host. `Harness::advance` moves that clock, and wakes and draws the app at each due time.
 
@@ -314,7 +314,7 @@ A desktop app does not render HTML. It keeps its state in Weave signals and draw
 
 1. `weave_desktop::WeaveApp` implements `surface_app::Application`. A `setup` function makes the signals in a root scope and returns the view function.
 2. A native host, for example `surface-platform`, runs the app in a `surface_app::Runtime`. The app chooses the host. The bridge does not depend on one.
-3. A component carries an `Action`, a closure. `surface-app` runs the queued closures, then asks for one new view, however many signals they wrote. `WeaveApp` wraps `update`, `wake`, `attach_queue`, and mutating hooks in `weave_reactive::batch` so effects and memos run once per action or wake. One event can cause more than one such flush, and a view can also be built without an action. So the view function has no side effects.
+3. A component carries an `Action`, a closure. `surface-app` runs the queued closures, then asks for one new view, however many signals they wrote. `WeaveApp` wraps `update`, `wake`, `attach_queue`, and mutating hooks in `weave_reactive::batch` so effects and memos run once per action, and once for all receivers of a wake. One event can cause more than one such flush, and a view can also be built without an action. So the view function has no side effects.
 4. The view function builds the whole view each time, in a new scope tracked by `View::lifetime()`. The binding owns the marker independently of any modal transform. Dead scopes (refused candidate views or previously replaced views) are disposed on the next build, keeping the active installed view's scope alive across any number of consecutive refused views.
 5. Background work sends queued values through a `Sender` (`Setup::sender`), keeps only the newest unread value through a single-slot coalescing `LatestSender` (`Setup::latest`), or says "something changed" through a `Notifier` (`Setup::notifier`). All three wake the host, and the UI thread drains them inside one `batch` on `wake`.
 6. `setup` can also register hooks: the message queue, code that runs after each change, a title that follows the state, the viewport, the columns and rows that fit a character grid, watched post-layout node geometry (`node_geometry_changed`), each animation frame (`animation_frame`), the close request, appearance and display contrast changes, text scale, transient cancel (`Escape`), the keyboard shortcuts, and `wake_on_redraw`, which holds frequent wakes until the next frame (while the window cannot draw, the host runs them at most about 60 times a second).
