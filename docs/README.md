@@ -26,5 +26,6 @@
   - [ADR 0026](adr/0026-new-version-signal.md): A signal for a new version of the app
   - [ADR 0027](adr/0027-lighthouse-check.md): A Lighthouse check of the example pages
   - [ADR 0028](adr/0028-loading-and-timers.md): Data loading and timers in islands
+  - [ADR 0029](adr/0029-browser-qualification.md): Browser tests in Firefox and Safari, and the check on phones
 - [domain/](domain/): the rules of each part of the framework.
 - [operations/](operations/): how to build and run an app.
