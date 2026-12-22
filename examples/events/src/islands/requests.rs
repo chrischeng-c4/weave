@@ -24,6 +24,7 @@ async fn ask(button: &'static str, path: String, cancel: Cancel) -> Result<Strin
         "post" | "decode" | "typed" => Request::post(path).json(&order),
         "patch" => Request::patch(path).json(&order),
         "delete" => Request::delete(path),
+        "body" => Request::get(path).json(&order),
         "invalid" => Request::get(path).header("not valid", "x"),
         _ => Request::get(path),
     };
@@ -62,7 +63,7 @@ pub fn Requests(path: String) -> View {
         }
     };
     let buttons: Vec<View> = [
-        "get", "post", "patch", "delete", "decode", "typed", "invalid",
+        "get", "post", "patch", "delete", "decode", "typed", "invalid", "body",
     ]
     .into_iter()
     .map(button)

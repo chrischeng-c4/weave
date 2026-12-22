@@ -57,7 +57,7 @@ fn api() -> Router {
 /// The page with an island that asks `path`, in an app below `base`.
 async fn open(base: &str, path: &'static str) -> (TestServer, Page) {
     let router = events::app()
-        .base_path(base)
+        .base_path_nested(base)
         .package_dir(pkg_dir())
         .security(Security::new().csp(Csp::new()))
         .route("/requests", move |_| async move {
@@ -203,7 +203,7 @@ async fn retry_after_as_a_date_counts_from_the_clock_of_the_browser() {
 
 #[tokio::test]
 #[ignore = "needs Chromium"]
-async fn a_lost_connection_and_a_header_that_is_not_valid_are_network_errors() {
+async fn a_lost_connection_and_a_request_that_is_not_valid_are_network_errors() {
     let (_server, page) = open("", "/api/echo").await;
     page.on_post(PostRule::Fail);
     let error = error_after(&page, "post").await;
@@ -213,9 +213,14 @@ async fn a_lost_connection_and_a_header_that_is_not_valid_are_network_errors() {
     page.on_post(PostRule::Send);
     page.click("#get").await;
     text_is(&page, "error", "None").await;
-    let error = error_after(&page, "invalid").await;
-    assert!(error.starts_with("Some(Failed(Network("), "{error}");
-    assert_eq!(page.requests().len(), sent + 1, "only the get was sent");
+    for button in ["invalid", "body"] {
+        let error = error_after(&page, button).await;
+        assert!(error.starts_with("Some(Failed(Network("), "{error}");
+        page.click("#get").await;
+        text_is(&page, "error", "None").await;
+        text_is(&page, "running", "false").await;
+    }
+    assert_eq!(page.requests().len(), sent + 3, "only the gets were sent");
     clean(&page, &[FAILED]).await;
 }
 
