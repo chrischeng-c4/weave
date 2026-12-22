@@ -16,8 +16,10 @@ At the same time, `weave` and `weave-view` must remain independent of any compon
    - `to_view` and `to_views` convert `surface_material_html::Node<WeaveHost>` directly into `weave_view::View`, passing `Node::Text` straight to `View::Text` so Weave's renderer escapes text exactly once.
    - Ergonomic component wrappers (`button`, `text_field`, `card`, `checkbox`, `switch`, `radio_group`, `select`, `dialog`, `menu`, `tabs`, `table`, `top_app_bar`, `nav_rail`, `nav_drawer`, `app_scaffold`, `chip`, `badge`, `snackbar`, `banner`, `icon`) specialize `WeaveHost` and return `Option<View>` (or `View` for `icon`) for direct interpolation in `view!`.
 3. **Hashed static assets via `assets_router()`.** Behind `cfg(feature = "ssr")`, `weave_surface::assets_router()` serves two embedded assets with `cache-control: public, max-age=31536000, immutable`:
-   - `/_surface/surface-material.<COMBINED_CSS_HASH>.css`
-   - `/_surface/surface-elements.<ELEMENTS_JS_HASH>.js`
+   - `/_surface/surface-material.<COMBINED_MIN_CSS_HASH>.css`
+   - `/_surface/surface-elements.<ELEMENTS_MIN_JS_HASH>.js`
+
+   Since v0.18.0 these are the small files of Surface: the same rules and code without comments and indentation. The full files grew with each release, and a browser needs no comment. To read them, take the files of the same Surface tag.
    Apps mount it with `app().merge(weave_surface::assets_router())`. When the app uses `App::base_path_nested`, Weave nests the merged router automatically. Non-`ssr` (`wasm32`) builds omit the router and static CSS/JS payloads.
 4. **Head helpers and CSP-safe seed theming.**
    - `<SurfaceStyles base_path=.../>` (`css_href`) emits `<link rel="stylesheet" href="...">`.
