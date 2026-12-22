@@ -350,9 +350,12 @@ impl Harness {
     }
 
     /// Lets the time of the timers, loads and writes of the app pass. It first
-    /// takes a wake that waits. Then it goes from one due time to the next, and
-    /// wakes and draws the app at each. A timer that a timer sets runs too when
-    /// it is due in that time.
+    /// takes the wakes that wait. Then it goes from one due time to the next, and
+    /// wakes and draws the app at each, also for a wake that a timer causes. A
+    /// timer that a timer sets runs too when it is due in that time.
+    ///
+    /// Use this and not `TestClock::advance`: that one runs the timers, but the
+    /// view, the title and [`crate::Setup::after_change`] do not follow.
     ///
     /// The clock is the `weave_async::testing::TestClock` that was installed
     /// when the app was made. It moves for each app that uses it, but only this
@@ -372,18 +375,22 @@ impl Harness {
             );
         };
         let end = clock.now().saturating_add(by);
-        self.take_wake(Duration::ZERO);
         loop {
-            let mut wakes = 0;
-            while clock.is_due() {
-                wakes += 1;
-                assert!(
-                    wakes <= MOST_WAKES,
-                    "the app woke {MOST_WAKES} times at one time: a timer of zero or a future \
-                     starts again without an end"
-                );
-                // This is the wake that a new future asked for.
-                let _ = self.wakes.try_recv();
+            for wakes in 0.. {
+                let due = clock.is_due();
+                if wakes == MOST_WAKES {
+                    assert!(
+                        !due,
+                        "the app woke {MOST_WAKES} times at one time: a timer of zero or a \
+                         future starts again without an end"
+                    );
+                    // A thread or a receiver sends all the time: time goes on.
+                    break;
+                }
+                let woken = self.wakes.try_recv().is_ok();
+                if !due && !woken {
+                    break;
+                }
                 self.run_wake();
             }
             let Some(due) = clock.next_due().filter(|due| *due <= end) else {

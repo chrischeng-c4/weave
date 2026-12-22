@@ -140,6 +140,24 @@ impl Drop for Current {
     }
 }
 
+/// No driver is set for the thread until this is dropped.
+struct Unset(Vec<Driver>);
+
+impl Unset {
+    fn new() -> Self {
+        Self(CURRENT.take())
+    }
+}
+
+impl Drop for Unset {
+    fn drop(&mut self) {
+        let set = std::mem::take(&mut self.0);
+        CURRENT.with_borrow_mut(|now| {
+            now.splice(0..0, set);
+        });
+    }
+}
+
 /// One run. It ends when this is dropped, also by a panic.
 pub(crate) struct Run(Driver);
 
@@ -427,9 +445,11 @@ impl Driver {
     /// Drops all timers, loads and running writes: the end of an app. A driver
     /// that keeps a timer is not freed without it.
     ///
-    /// It works in a batch, outside any scope and with no reader. The driver
-    /// is not set: the code of the app that runs here cannot add to it.
+    /// It works in a batch, outside any scope and with no reader. No driver is
+    /// set meanwhile: the code of the app that is dropped here cannot add to
+    /// one.
     pub fn clear(&self) {
+        let _unset = Unset::new();
         detached(|| {
             batch(|| {
                 let timers = self.0.timers.take();

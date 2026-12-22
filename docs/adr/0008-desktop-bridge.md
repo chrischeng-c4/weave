@@ -67,7 +67,7 @@ The later `weave-surface` crate, for a canvas island in a web page, is a differe
 
 ### The rebuild rule
 
-1. `weave-reactive` provides nested, panic-safe `batch` and deduplicated `memo` primitives (`memo` effects run ahead of regular effects and notify downstream readers only when `*current != next`). `WeaveApp` wraps `update`, `attach_queue`, `wake`, and mutating hooks in `batch`, so signal writes across an action, a `wake`, or a hook flush effects and memos once. The view function is not an effect.
+1. `weave-reactive` provides nested, panic-safe `batch` and deduplicated `memo` primitives (`memo` effects run ahead of regular effects and notify downstream readers only when `*current != next`). `WeaveApp` wraps `update`, `attach_queue`, the receivers of a `wake`, and mutating hooks in `batch`, so signal writes across an action, all receivers, or a hook flush effects and memos once. A timer and an answer have a batch each ([ADR 0028](0028-loading-and-timers.md), decision 44). The view function is not an effect.
 2. `surface-app` builds the view once for each flush. A flush runs the queued messages, then builds.
    So several writes in one action give one view.
 3. There can be more builds than events:

@@ -1,8 +1,10 @@
 //! The `surface_app::Application` that runs a weave view function.
 
 use std::cell::RefCell;
+use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
 use std::rc::Rc;
 use std::sync::Arc;
+use std::thread;
 
 use surface::CellGridFit;
 use surface_app::{
@@ -33,8 +35,9 @@ struct ViewScope {
 /// A Surface application whose state is weave signals.
 ///
 /// Surface builds the view once for each flush: it runs the queued actions, then
-/// builds. Signal writes inside each action and each `wake` are batched so
-/// effects and memos run once per action or wake. It can build more often:
+/// builds. Signal writes inside each action are batched so effects and memos
+/// run once per action. So are those of all the receivers of a `wake`. Each
+/// timer and each answer has a batch of its own. It can build more often:
 /// one input event can send several actions, a build can send a cancel action,
 /// and a wake builds even when nothing was sent. The view function must have no
 /// side effects and must not depend on how often it runs.
@@ -141,8 +144,11 @@ impl Application for WeaveApp {
     }
 
     fn update(&mut self, action: Action) {
-        self.driver.batch(|| action());
+        let ended = catch_unwind(AssertUnwindSafe(|| self.driver.batch(|| action())));
         self.changed();
+        if let Err(panic) = ended {
+            resume_unwind(panic);
+        }
     }
 
     fn attach_queue(&mut self, queue: Queue<Action>) {
@@ -154,19 +160,26 @@ impl Application for WeaveApp {
     }
 
     fn wake(&mut self) {
-        let mut delivered = false;
-        self.driver.batch(|| {
-            for pump in &mut self.pumps {
-                if pump() {
-                    delivered = true;
+        // A panic waits: the alarm rang for the driver, and the title and the
+        // hook follow what was delivered before it.
+        let received = catch_unwind(AssertUnwindSafe(|| {
+            self.driver.batch(|| {
+                let mut delivered = false;
+                for pump in &mut self.pumps {
+                    delivered |= pump();
                 }
-            }
-            if self.driver.run() {
-                delivered = true;
-            }
-        });
-        if delivered || self.hooks.after_change.is_some() {
+                delivered
+            })
+        }));
+        // Not in that batch: an effect runs before the next timer, as on each
+        // host.
+        let ran = catch_unwind(AssertUnwindSafe(|| self.driver.run()));
+        let changed = |part: &thread::Result<bool>| *part.as_ref().unwrap_or(&true);
+        if changed(&received) || changed(&ran) || self.hooks.after_change.is_some() {
             self.changed();
+        }
+        if let Err(panic) = received.and(ran) {
+            resume_unwind(panic);
         }
     }
 
@@ -303,9 +316,11 @@ impl Application for WeaveApp {
             }
             dead
         };
-        for scope in dead {
-            scope.dispose();
-        }
+        self.driver.enter(|| {
+            for scope in dead {
+                scope.dispose();
+            }
+        });
         let (mut view, owner) = self.driver.enter(|| scope(|| (self.view)()));
         self.views.borrow_mut().push(ViewScope {
             scope: owner,
@@ -320,15 +335,17 @@ impl Drop for WeaveApp {
         // The receivers go first, so a late `send` or `notify` returns false.
         // The hooks go next, while the signals are still there. The view
         // scopes go before the root, because they may use its signals.
-        self.pumps.clear();
-        self.hooks = Hooks::default();
-        while let Some(view) = self.views.get_mut().pop() {
-            view.scope.dispose();
-        }
-        if let Some(root) = self.root.take() {
-            root.dispose();
-        }
-        // What has no scope, and the writes that still run.
-        self.driver.end();
+        // What code of the app adds here goes with the driver, which is dropped
+        // last: it drops what has no scope, and the writes that still run.
+        self.driver.enter(|| {
+            self.pumps.clear();
+            self.hooks = Hooks::default();
+            while let Some(view) = self.views.get_mut().pop() {
+                view.scope.dispose();
+            }
+            if let Some(root) = self.root.take() {
+                root.dispose();
+            }
+        });
     }
 }

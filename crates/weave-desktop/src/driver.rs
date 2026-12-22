@@ -47,7 +47,7 @@ impl AppDriver {
     }
 
     /// The same, in a batch. The batch is inside: a panic that the driver
-    /// holds then comes out after the readers ran.
+    /// holds comes out after the readers ran.
     pub(crate) fn batch<R>(&self, f: impl FnOnce() -> R) -> R {
         self.enter(|| batch(f))
     }
@@ -63,14 +63,17 @@ impl AppDriver {
             Time::Test(clock, _) => Some(clock),
         }
     }
+}
 
-    /// Drops all that the driver keeps, and ends the thread. Another app can
-    /// still use a test clock: then the last one drops the rest.
-    pub(crate) fn end(&self) {
+/// The end of the app, also when `setup` or a cleanup panics. It drops all that
+/// the driver keeps, and ends the thread. Another app can still use a test
+/// clock: then the last one drops the rest.
+impl Drop for AppDriver {
+    fn drop(&mut self) {
         match &self.time {
             Time::Real(alarm) => {
-                self.driver.clear();
                 alarm.end();
+                self.driver.clear();
             }
             Time::Test(_, wake) => {
                 if wake.is_last() {
@@ -101,9 +104,9 @@ impl Host for RealTime {
 
 /// Calls the wake function at a time, from a thread that sleeps until then.
 struct Alarm {
-    /// Set at the first use, and not before: an app without a timer needs no
-    /// clock and no thread.
+    /// Set at the first use.
     start: OnceCell<Instant>,
+    /// Set when the thread runs. An app without a timer needs none.
     thread: OnceCell<()>,
     shared: Arc<Shared>,
     wake: Wake,
