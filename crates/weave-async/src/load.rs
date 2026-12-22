@@ -258,6 +258,10 @@ where
     }
 
     fn finish(self: &Rc<Self>, driver: &Driver, answer: Option<Result<T, E>>) {
+        // Only a running call ends here: another phase keeps its timer.
+        if !matches!(*self.phase.borrow(), Phase::Running { .. }) {
+            return;
+        }
         let Phase::Running { call, again } = self.phase.replace(Phase::Idle) else {
             return;
         };
@@ -391,7 +395,8 @@ where
 
     /// Changes the value here, for example with the answer of a write. A
     /// request that is on its way does not know the change: it is cancelled
-    /// and starts again. Without a value this does nothing.
+    /// and starts again. Without a value this does nothing. `f` must not read
+    /// the value signal: it runs while the signal is borrowed.
     pub fn edit(self, f: impl FnOnce(&mut T)) {
         let Some(core) = self.core.get() else {
             return;

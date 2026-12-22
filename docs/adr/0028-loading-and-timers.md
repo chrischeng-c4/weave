@@ -226,7 +226,7 @@ async fn tasks(cancel: Cancel) -> Result<Vec<Task>, ApiError> {
 31. **Each call has a time limit: 30 seconds for a load, 60 for a write.** The app sets another with `time_limit`. `Duration::MAX` is none, for example for a large upload. The 60 seconds are those of an enhanced form.
 32. The limit covers the whole async function, also the time to get a token. It starts when the function starts. Each try of a retry has its own.
 33. At the limit, Weave cancels the call as in decision 28 and writes `TimedOut`. When the answer and the limit come in the same step, the answer counts.
-    - A future that wakes itself during its own poll, at or after its limit, is cancelled and written as `TimedOut`. Such a future is always ready first, so the timer of the limit would never run (decision 43). The other timers go on after that. A future that something else woke is not concerned, so the order of decision 43 stays. (Not in the sketch.)
+    - A future that wakes itself during its own poll, at or after its limit, is cancelled and written as `TimedOut`. Such a future is always ready first, so the timer of the limit would never run (decision 43). The other timers go on after that. A future that something else woke is not concerned, so the order of decision 43 stays. Only the waker of the poll is watched: a future that keeps an older waker and calls it is not found. (Not in the sketch.)
 
 ### Timers
 

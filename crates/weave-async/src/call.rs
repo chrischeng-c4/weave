@@ -83,7 +83,9 @@ impl Wake for Watch {
 
 /// The answer of `future`, or `None` when the future woke itself at or after
 /// `deadline`. Such a future is always ready first, so the timer of the limit
-/// would never run (ADR 0028, decision 43).
+/// would never run (ADR 0028, decision 43). Only the waker of this poll is
+/// watched: a future that keeps an older waker and calls it, or two futures
+/// that wake each other, are not found.
 async fn within<R>(
     mut future: Answer<R>,
     deadline: Option<Duration>,

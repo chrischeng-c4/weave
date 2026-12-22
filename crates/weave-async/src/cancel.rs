@@ -45,7 +45,9 @@ impl Cancel {
         CancelFlag(Arc::clone(&self.0.cancelled))
     }
 
-    /// The signal for a `fetch` of the browser.
+    /// The signal for a `fetch` of the browser. It is aborted by a function of
+    /// [`on_cancel`](Self::on_cancel) that this call adds, so a function that
+    /// was added before the first call of this one runs before the abort.
     ///
     /// # Panics
     ///
