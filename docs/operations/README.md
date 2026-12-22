@@ -131,7 +131,7 @@ With one server, or when a short sign-out of some users is no problem, step 1 is
 
 An app without Surface that does not use the new names compiles and runs as before. An app with `weave-surface`, `weave-desktop` or a Surface crate of its own must also read [Surface v0.16.0](#surface-v0160). Check this point first:
 
-- **Your own items can have the same names.** `weave` now also exports `scope_slot`, `ScopeSlot`, `load`, `write`, `write_each`, `timeout`, `interval`, `debounce`, `Load`, `Write`, `WriteEach`, `Timer`, `Debounce`, `Cancel`, `CancelFlag`, `Failure`, `Driver`, `Host` and the module `testing`. If your app has an item with one of these names, and also imports `weave::*`, your own item wins and nothing breaks. Two glob imports that both have one of these names, make an error where the name is used. `weave::*` and `weave_desktop::*` are such a pair: both have a module `testing`. Import the name you mean by its path, for example `use weave::load;`.
+- **Your own items can have the same names.** `weave` now also exports `scope_slot`, `ScopeSlot`, `load`, `write`, `write_each`, `timeout`, `interval`, `debounce`, `Load`, `Write`, `WriteEach`, `Timer`, `Debounce`, `Cancel`, `CancelFlag`, `Failure`, `Driver`, `Host` and the module `testing`. If your app has an item with one of these names, and also imports `weave::*`, your own item wins and nothing breaks. Two glob imports that both have one of these names make an error where the name is used. `weave::*` and `weave_desktop::*` are such a pair: both have a module `testing`. Import the name you mean by its path, for example `use weave::load;`.
 
 New in v0.16.0, from [ADR 0028](../adr/0028-loading-and-timers.md) (epic 140):
 
@@ -166,6 +166,7 @@ The HTML components changed. Check these points when you use `weave-surface`:
 - **Give a date picker `today` or `display_month`,** the same on the server and in the browser. Without a value and without both, the server shows the month of its UTC clock. `wasm32-unknown-unknown` has no clock and shows December 2026, so from January 2027 the markup of an island differs between the two sides.
 - **A date picker marks today and has a year selection,** so a snapshot can change with the day. The `confirm` button and the input mode are not in this release.
 - **Look at the disabled parts and at forced colors.** A disabled entry of a FAB menu, search and scroll field now look disabled. The slider shows its value over the handle, and a tooltip stays inside the window.
+- **The two files are larger.** The style sheet has 256 KB in place of 220 KB, and the script has 170 KB in place of 109 KB. With gzip that is about 32 KB and 40 KB.
 
 For a desktop app and for an embedded canvas: a swipe with a finger outside a modal or a menu no longer closes it. A tap still does.
 
@@ -502,7 +503,7 @@ Since v0.16.0, Weave and Surface release together and have the same version numb
 - Surface tags `v0.N.0` first.
 - Weave then sets every Surface crate in the root `Cargo.toml` to the revision of that tag: one revision everywhere. The lock file changes only for Surface and the workspace versions.
 - Weave adds what an app needs to know from `docs/consuming.md` of Surface to "Upgrading to v0.N.0", runs all the checks of `AGENTS.md` and `scripts/check-lighthouse.py`, and then tags `v0.N.0`.
-- A check that fails with the new Surface stops the release. Fix the cause. The tests and the limits stay as they are.
+- A check that fails with the new Surface stops the release. Fix the cause. Do not weaken a test. Only the maintainer decides to raise a limit of the Lighthouse check, and the pull request gives the reason.
 - Until v1.0.0, the console of each repo sets the tags. The tag v1.0.0 stays with the maintainer.
 
 ## Native coverage
