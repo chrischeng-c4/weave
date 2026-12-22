@@ -62,7 +62,7 @@ impl Call {
             if answered {
                 self.cancel.answered();
             } else {
-                self.cancel.cancel();
+                self.cancel.cancel(driver);
             }
             driver.cancel(self.task);
         });

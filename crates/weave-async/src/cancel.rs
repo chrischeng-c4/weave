@@ -5,6 +5,8 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
+use crate::driver::Driver;
+
 /// Says to the function of the app that nobody waits for its answer.
 ///
 /// Weave also drops the future of the function. The signal stops what the
@@ -65,11 +67,12 @@ impl Cancel {
         controller.signal()
     }
 
-    /// The flag first, then the functions.
-    pub(crate) fn cancel(&self) {
+    /// The flag first, then the functions, all of them also when one panics.
+    /// It runs inside [`Driver::call`].
+    pub(crate) fn cancel(&self, driver: &Driver) {
         self.0.cancelled.store(true, Ordering::SeqCst);
         let functions = self.0.functions.take();
-        functions.into_iter().for_each(|f| f());
+        functions.into_iter().for_each(|f| driver.hold(f));
     }
 
     pub(crate) fn answered(&self) {

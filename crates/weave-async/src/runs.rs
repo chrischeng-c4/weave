@@ -54,6 +54,9 @@ pub(crate) struct Runs<K, I, T, E, S> {
     busy: RefCell<Vec<Run<K>>>,
     /// The number of the last run.
     last: Cell<u64>,
+    /// A run started or was cancelled since the last result: the state is that
+    /// of this run.
+    newer: Cell<bool>,
     done: RefCell<Option<OnDone<I, T, E>>>,
     /// The scope is there, and with it the signals.
     alive: Cell<bool>,
@@ -100,6 +103,7 @@ where
                 limit: Cell::new(LIMIT),
                 busy: RefCell::default(),
                 last: Cell::new(0),
+                newer: Cell::new(false),
                 done: RefCell::new(None),
                 alive: Cell::new(true),
                 shown,
@@ -162,6 +166,7 @@ where
         );
         self.set_phase(number, Phase::Running(call));
         std::mem::forget(starting);
+        self.newer.set(true);
         // `send` can have ended the scope.
         if self.alive.get() {
             self.shown.started(key, input);
@@ -190,13 +195,13 @@ where
             None => Err(Failure::TimedOut),
         };
         // `on_done` can end the scope, start the next run or panic: no borrow
-        // of its place is held.
-        let last = self.last.get();
+        // of its place is held, and the state still gets the result.
+        self.newer.set(false);
         let done = self.done.borrow().clone();
         if let Some(done) = done {
-            (done.borrow_mut())(input, &result);
+            self.driver.hold(|| (done.borrow_mut())(input, &result));
         }
-        if self.alive.get() && self.last.get() == last {
+        if self.alive.get() && !self.newer.get() {
             self.shown.finished(result);
         }
     }
@@ -212,7 +217,7 @@ where
             };
             match found {
                 Some((number, Phase::Starting(signal))) => {
-                    self.stop(number, key, || signal.cancel());
+                    self.stop(number, key, || signal.cancel(&self.driver));
                 }
                 Some((number, Phase::Running(call))) => {
                     self.stop(number, key, || call.end(&self.driver, false));
@@ -226,6 +231,7 @@ where
     /// app.
     fn stop(&self, number: u64, key: &K, end: impl FnOnce()) {
         let _ending = Free(self, number);
+        self.newer.set(true);
         self.shown.cancelled(key);
         end();
     }

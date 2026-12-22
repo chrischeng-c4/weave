@@ -20,10 +20,13 @@ impl<K: PartialEq + 'static, I: 'static, T, E> Shown<K, I, T, E> for Sent<K, I> 
     }
 
     fn ended(&self, key: &K) {
+        let place = |sent: &Vec<(K, I)>| sent.iter().position(|(busy, _)| busy == key);
         // A run that its own function cancelled is not in the list.
-        let known = |sent: &Vec<(K, I)>| sent.iter().any(|(busy, _)| busy == key);
-        if self.0.0.with_untracked(known) {
-            self.0.1.update(|sent| sent.retain(|(busy, _)| busy != key));
+        if let Some(at) = self.0.0.with_untracked(place) {
+            let mut old = None;
+            self.0.1.update(|sent| old = Some(sent.remove(at)));
+            // The drop of an input is code of the app: it runs after the borrow.
+            drop(old);
         }
     }
 }
@@ -101,7 +104,8 @@ where
     /// The time that each call has, from its start. It is 60 seconds without
     /// this, and `Duration::MAX` is no limit. After it the result is
     /// [`Failure::TimedOut`], but the server can still have done the change:
-    /// load again to see.
+    /// load again to see. A call whose future panicked ends at the limit too:
+    /// without a limit, it ends only with [`cancel`](WriteEach::cancel).
     pub fn time_limit(self, limit: Duration) -> Self {
         if let Some(runs) = self.runs.get() {
             runs.set_limit(limit);

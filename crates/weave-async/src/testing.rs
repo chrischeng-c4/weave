@@ -140,8 +140,8 @@ impl<I, R> Call<I, R> {
     }
 }
 
-/// A function for a load or a write in a test: the test holds each call and answers it,
-/// in any order.
+/// A function for a load or a write in a test: the test holds each call and
+/// answers it, in any order.
 pub struct Calls<I, R>(Rc<RefCell<VecDeque<Call<I, R>>>>);
 
 impl<I, R> Clone for Calls<I, R> {

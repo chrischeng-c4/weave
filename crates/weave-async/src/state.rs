@@ -41,13 +41,12 @@ impl<T: 'static, E: 'static> State<T, E> {
     }
 
     pub(crate) fn clear_value(self) {
-        if self.value.0.with_untracked(Option::is_some) {
-            self.value.1.set(None);
-        }
+        clear(self.value);
     }
 
     pub(crate) fn set_error(self, error: Option<Failure<E>>) {
-        if error.is_some() || self.error.0.with_untracked(Option::is_some) {
+        clear(self.error);
+        if error.is_some() {
             self.error.1.set(error);
         }
     }
@@ -56,5 +55,15 @@ impl<T: 'static, E: 'static> State<T, E> {
         if self.running.0.get_untracked() != running {
             self.running.1.set(running);
         }
+    }
+}
+
+/// Writes nothing when there is no value. The drop of the value is code of the
+/// app, so it runs after the borrow of the signal.
+fn clear<T: 'static>((read, write): Pair<Option<T>>) {
+    if read.with_untracked(Option::is_some) {
+        let mut old = None;
+        write.update(|value| old = value.take());
+        drop(old);
     }
 }

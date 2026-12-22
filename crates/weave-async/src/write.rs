@@ -102,7 +102,8 @@ impl<I: Clone + 'static, T: 'static, E: 'static> Write<I, T, E> {
     /// The time that each call has, from its start. It is 60 seconds without
     /// this, and `Duration::MAX` is no limit. After it the state is
     /// [`Failure::TimedOut`], but the server can still have done the change:
-    /// load again to see.
+    /// load again to see. A call whose future panicked ends at the limit too:
+    /// without a limit, it ends only with [`cancel`](Write::cancel).
     pub fn time_limit(self, limit: Duration) -> Self {
         if let Some(runs) = self.runs.get() {
             runs.set_limit(limit);
