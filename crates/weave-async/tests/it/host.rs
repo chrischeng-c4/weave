@@ -413,3 +413,33 @@ fn a_clock_wakes_who_asked_for_it_until_the_guard_is_gone() {
     calls.next().unwrap().answer(Ok(()));
     assert_eq!(count.load(Ordering::SeqCst), 2);
 }
+
+#[test]
+fn the_code_that_clear_drops_has_no_driver() {
+    struct Adds(Rc<Cell<Option<bool>>>);
+    impl Drop for Adds {
+        fn drop(&mut self) {
+            let save = write(|(), _| async { Ok::<_, ()>(()) });
+            self.0.set(Some(save.run(())));
+        }
+    }
+    let _clock = TestClock::install();
+    let (_, driver) = manual();
+    let ran = Rc::new(Cell::new(None));
+    let adds = Adds(Rc::clone(&ran));
+    driver.enter(|| {
+        timeout(secs(1), move |_| {
+            let _ = &adds;
+        })
+    });
+
+    driver.enter(|| driver.clear());
+
+    assert_eq!(ran.get(), Some(false), "not the clock and not the driver");
+    let (_, note) = log();
+    timeout(secs(1), move |_| note(1));
+    assert!(
+        TestClock::current().unwrap().next_due().is_some(),
+        "set again"
+    );
+}

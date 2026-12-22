@@ -14,8 +14,8 @@ use surface_app::Runtime;
 use weave_async::testing::{Calls, TestClock, kept};
 use weave_async::{Write, interval, load, timeout, write};
 use weave_desktop::testing::Harness;
-use weave_desktop::{Setup, WeaveApp, action};
-use weave_reactive::{effect, signal};
+use weave_desktop::{Sender, Setup, WeaveApp, action};
+use weave_reactive::{effect, on_cleanup, signal};
 
 use crate::{Count, button, label, shown, window};
 
@@ -198,6 +198,74 @@ fn advance_takes_a_wake_that_waits() {
 }
 
 #[test]
+fn advance_takes_a_wake_that_a_timer_causes() {
+    let _clock = TestClock::install();
+    let mut harness = harness(|cx| {
+        let (text, set_text) = signal(0);
+        let sender = cx.sender(move |value: u32| {
+            // It counts from the time of the receiver.
+            timeout(ms(10), move |_| set_text.set(value));
+        });
+        timeout(ms(10), move |_| {
+            sender.send(5);
+        });
+        move || text.get().to_string()
+    });
+
+    harness.advance(ms(19));
+    assert_eq!(shown(harness.runtime()), "0");
+    harness.advance(ms(1));
+    assert_eq!(shown(harness.runtime()), "5");
+}
+
+#[test]
+fn a_receiver_that_wakes_its_app_again_does_not_hold_advance() {
+    let _clock = TestClock::install();
+    let count = Count::default();
+    let counts = count.clone();
+    let mut harness = harness(|cx| {
+        let slot = Rc::new(RefCell::new(None::<Sender<()>>));
+        let again = Rc::clone(&slot);
+        let sender = cx.sender(move |(): ()| {
+            counts.add();
+            if let Some(sender) = &*again.borrow() {
+                sender.send(());
+            }
+        });
+        sender.send(());
+        *slot.borrow_mut() = Some(sender);
+        String::new
+    });
+
+    harness.advance(ms(1));
+
+    assert!(count.get() > 0);
+}
+
+/// The order of the browser: an effect runs before the next timer.
+#[test]
+fn an_effect_between_two_timers_can_cancel_the_second() {
+    let _clock = TestClock::install();
+    let ran = Count::default();
+    let count = ran.clone();
+    let mut harness = harness(|_| {
+        let (stop, set_stop) = signal(false);
+        timeout(ms(10), move |_| set_stop.set(true));
+        let second = timeout(ms(10), move |_| count.add());
+        effect(move || {
+            if stop.get() {
+                second.cancel();
+            }
+        });
+        String::new
+    });
+
+    harness.advance(ms(10));
+
+    assert_eq!(ran.get(), 0);
+}
+
+#[test]
 fn the_title_and_after_change_follow_a_timer() {
     let _clock = TestClock::install();
     let titles = Count::default();
@@ -372,6 +440,11 @@ fn the_end_of_the_last_app_of_a_clock_drops_its_writes() {
     two.answer(Ok(2));
 }
 
+fn title(harness: &Harness) -> &str {
+    use surface_app::Application;
+    harness.runtime().app().title()
+}
+
 /// The write of an app, for the test.
 type Saved = Rc<Cell<Option<Write<u32, u32, ()>>>>;
 
@@ -386,15 +459,20 @@ fn saving(
     Harness::open(400.0, 300.0, |wake| {
         WeaveApp::new(
             move || wake.wake(),
-            move |_| {
+            move |cx| {
                 let write = write(send);
+                cx.title_from(move || write.running().get().to_string());
                 save.set(Some(write));
                 assert!(write.run(1));
                 effect(move || seen.borrow_mut().push(write.running().get()));
                 let cancel = action(move || write.cancel());
                 move || {
                     window([
-                        label(format!("{:?}", write.value().get())),
+                        label(format!(
+                            "{:?} {}",
+                            write.value().get(),
+                            write.running().get()
+                        )),
                         button("cancel", cancel.clone()),
                     ])
                 }
@@ -416,8 +494,9 @@ fn a_panic_of_on_done_comes_out_of_the_wake_and_the_view_is_right() {
 
     assert!(ended.is_err());
     assert_eq!(*seen.borrow(), [true, false], "the reader ran");
+    assert_eq!(title(&harness), "false", "the title follows");
     harness.runtime_mut().flush().unwrap();
-    assert_eq!(shown(harness.runtime()), "Some(7)");
+    assert_eq!(shown(harness.runtime()), "Some(7) false");
 }
 
 #[test]
@@ -435,6 +514,9 @@ fn a_panic_of_on_cancel_comes_out_of_the_action_and_the_view_is_right() {
 
     assert!(ended.is_err());
     assert_eq!(*seen.borrow(), [true, false], "the reader ran");
+    assert_eq!(title(&harness), "false", "the title follows");
+    harness.runtime_mut().flush().unwrap();
+    assert_eq!(shown(harness.runtime()), "None false");
     assert!(save.get().unwrap().run(2), "the write is usable");
 }
 
@@ -455,6 +537,29 @@ fn real<T: Fn() -> String + 'static>(
         },
     );
     (Runtime::new(app).unwrap(), wakes)
+}
+
+/// Runs `f` again until it takes less than `limit`. A timer of that time then
+/// was not due while `f` ran, however slow the machine is.
+fn in_time<R>(limit: Duration, f: impl Fn() -> R) -> R {
+    let end = Instant::now() + PATIENCE;
+    loop {
+        let start = Instant::now();
+        let result = f();
+        if start.elapsed() < limit {
+            return result;
+        }
+        assert!(Instant::now() < end, "the machine is never fast enough");
+    }
+}
+
+/// Waits until nobody but the test holds `alive`.
+fn wait_until_free(alive: &Arc<()>) {
+    let end = Instant::now() + PATIENCE;
+    while Arc::strong_count(alive) > 1 {
+        assert!(Instant::now() < end, "the thread has the wake function");
+        thread::sleep(ms(1));
+    }
 }
 
 #[test]
@@ -493,12 +598,15 @@ fn a_real_interval_wakes_the_app_again() {
 
 #[test]
 fn a_wake_of_another_thing_leaves_the_real_timer() {
-    let (mut runtime, wakes) = real(|_| {
-        let (text, set_text) = signal("waits");
-        timeout(ms(60), move |_| set_text.set("over"));
-        move || text.get().to_owned()
+    let (mut runtime, wakes) = in_time(ms(60), || {
+        let (mut runtime, wakes) = real(|_| {
+            let (text, set_text) = signal("waits");
+            timeout(ms(60), move |_| set_text.set("over"));
+            move || text.get().to_owned()
+        });
+        runtime.wake().unwrap();
+        (runtime, wakes)
     });
-    runtime.wake().unwrap();
     assert_eq!(shown(&runtime), "waits");
 
     wakes.recv_timeout(PATIENCE).expect("the timer wakes");
@@ -509,9 +617,11 @@ fn a_wake_of_another_thing_leaves_the_real_timer() {
 
 #[test]
 fn a_timer_that_is_removed_does_not_wake_the_app() {
-    let (_runtime, wakes) = real(|_| {
-        timeout(ms(30), |_| {}).cancel();
-        String::new
+    let (_runtime, wakes) = in_time(ms(30), || {
+        real(|_| {
+            timeout(ms(30), |_| {}).cancel();
+            String::new
+        })
     });
 
     assert!(wakes.recv_timeout(QUIET).is_err());
@@ -519,16 +629,20 @@ fn a_timer_that_is_removed_does_not_wake_the_app() {
 
 #[test]
 fn the_wake_moves_to_the_timer_that_is_left() {
-    let start = Instant::now();
-    let (_runtime, wakes) = real(|_| {
-        let first = timeout(ms(20), |_| {});
-        timeout(ms(100), |_| {});
-        first.cancel();
-        String::new
+    let start = Cell::new(Instant::now());
+    let (_runtime, wakes) = in_time(ms(20), || {
+        start.set(Instant::now());
+        real(|_| {
+            let first = timeout(ms(20), |_| {});
+            timeout(ms(100), |_| {});
+            first.cancel();
+            String::new
+        })
     });
 
     let woken = wakes.recv_timeout(PATIENCE).expect("the other one wakes");
-    assert!(woken - start >= ms(100), "{:?}", woken - start);
+    let after = woken - start.get();
+    assert!(after >= ms(100), "{after:?}");
 }
 
 #[test]
@@ -628,14 +742,185 @@ fn the_end_of_the_real_app_drops_all_and_ends_its_thread() {
         1,
         "the timer and the write are gone"
     );
-    let end = Instant::now() + PATIENCE;
-    while Arc::strong_count(&alive) > 1 {
-        assert!(
-            Instant::now() < end,
-            "the thread still has the wake function"
-        );
-        thread::sleep(ms(1));
+    wait_until_free(&alive);
+}
+
+#[test]
+fn a_panic_in_setup_or_in_a_cleanup_still_ends_the_thread() {
+    for in_setup in [true, false] {
+        let (alive, held) = (Arc::new(()), Rc::new(()));
+        let (in_wake, in_timer) = (Arc::clone(&alive), Rc::clone(&held));
+        let ended = catch_unwind(AssertUnwindSafe(|| {
+            let app = WeaveApp::new(
+                move || {
+                    let _ = &in_wake;
+                },
+                |_| {
+                    let act = action(move || {
+                        let held = Rc::clone(&in_timer);
+                        timeout(Duration::from_secs(3600), move |_| drop(Rc::clone(&held)));
+                    });
+                    timeout(Duration::from_secs(3600), |_| {});
+                    assert!(!in_setup, "simulated");
+                    on_cleanup(|| panic!("simulated"));
+                    move || window([button("act", act.clone())])
+                },
+            );
+            let mut runtime = Runtime::new(app).unwrap();
+            runtime.activate("act").unwrap();
+            drop(runtime);
+        }));
+
+        assert!(ended.is_err());
+        assert_eq!(Rc::strong_count(&held), 1, "in setup: {in_setup}");
+        wait_until_free(&alive);
     }
+}
+
+#[test]
+fn the_end_of_the_app_goes_from_the_receivers_to_the_timers() {
+    struct Says(&'static str, Rc<RefCell<Vec<&'static str>>>);
+    impl Drop for Says {
+        fn drop(&mut self) {
+            self.1.borrow_mut().push(self.0);
+        }
+    }
+    let log = Rc::default();
+    let says = |name| Says(name, Rc::clone(&log));
+    let (receiver, hook, scoped, timer) =
+        (says("receiver"), says("hook"), says("scope"), says("timer"));
+    let timer = RefCell::new(Some(timer));
+    let (mut runtime, _wakes) = real(|cx| {
+        let _ = cx.sender(move |(): ()| {
+            let _ = &receiver;
+        });
+        cx.attach_queue(move |_| {
+            let timer = timer.take();
+            timeout(Duration::from_secs(3600), move |_| {
+                let _ = &timer;
+            });
+        });
+        cx.after_change(move || {
+            let _ = &hook;
+        });
+        on_cleanup(move || drop(scoped));
+        String::new
+    });
+    runtime.wake().unwrap();
+
+    drop(runtime);
+
+    assert_eq!(*log.borrow(), ["receiver", "hook", "scope", "timer"]);
+}
+
+/// The wake function of a host can take its time. The UI thread sets timers
+/// meanwhile.
+#[test]
+fn the_ui_thread_does_not_wait_for_the_wake_function() {
+    let (started, starts) = mpsc::channel();
+    let (go_on, may_go_on) = mpsc::channel::<()>();
+    let may_go_on = Mutex::new(may_go_on);
+    let (told, tells) = mpsc::channel();
+    let app = WeaveApp::new(
+        move || {
+            let _ = started.send(());
+            let released = may_go_on.lock().unwrap().recv_timeout(PATIENCE);
+            let _ = told.send(released.is_ok());
+        },
+        |_| {
+            timeout(ms(1), |_| {});
+            let act = action(|| {
+                timeout(Duration::from_secs(3600), |_| {});
+            });
+            move || window([button("act", act.clone())])
+        },
+    );
+    let mut runtime = Runtime::new(app).unwrap();
+    starts.recv_timeout(PATIENCE).expect("the timer wakes");
+
+    runtime.activate("act").unwrap();
+    go_on.send(()).unwrap();
+
+    assert!(tells.recv_timeout(PATIENCE).unwrap(), "the action waited");
+}
+
+#[test]
+fn a_function_that_surface_reads_has_the_driver_of_the_app() {
+    use surface_app::Application;
+    let ran = Rc::new(RefCell::new(Vec::new()));
+    let note = |name: &'static str| {
+        let ran = Rc::clone(&ran);
+        move || {
+            let ran = Rc::clone(&ran);
+            timeout(Duration::ZERO, move |_| ran.borrow_mut().push(name));
+        }
+    };
+    let (title, scale, shortcuts) = (note("title"), note("scale"), note("shortcuts"));
+    let mut app = WeaveApp::new(
+        || {},
+        |cx| {
+            cx.title_from(move || {
+                title();
+                String::new()
+            });
+            cx.text_scale_from(move || {
+                scale();
+                1.0
+            });
+            cx.shortcuts(move || {
+                shortcuts();
+                Vec::new()
+            });
+            || window([])
+        },
+    );
+    let _ = (app.text_scale(), app.shortcuts());
+
+    app.wake();
+
+    assert_eq!(*ran.borrow(), ["title", "scale", "shortcuts"]);
+}
+
+#[test]
+fn a_cleanup_of_the_view_has_the_driver_of_the_app() {
+    let ran = Count::default();
+    let count = ran.clone();
+    let (mut runtime, wakes) = real(|_| {
+        move || {
+            let count = count.clone();
+            on_cleanup(move || {
+                timeout(Duration::ZERO, move |_| count.add());
+            });
+            String::new()
+        }
+    });
+    // The third view ends the scope of the first one.
+    runtime.wake().unwrap();
+    runtime.wake().unwrap();
+
+    wakes.recv_timeout(PATIENCE).expect("the timer wakes");
+    runtime.wake().unwrap();
+
+    assert!(ran.get() > 0);
+}
+
+#[test]
+fn a_panic_in_a_receiver_does_not_lose_a_timer() {
+    let mut sender = None;
+    let (mut runtime, wakes) = real(|cx| {
+        let (text, set_text) = signal("waits");
+        sender = Some(cx.sender(|(): ()| panic!("simulated")));
+        timeout(ms(1), move |_| set_text.set("over"));
+        move || text.get().to_owned()
+    });
+    wakes.recv_timeout(PATIENCE).expect("the timer wakes");
+    sender.expect("setup ran").send(());
+
+    let ended = catch_unwind(AssertUnwindSafe(|| runtime.wake()));
+
+    assert!(ended.is_err());
+    runtime.flush().unwrap();
+    assert_eq!(shown(&runtime), "over");
 }
 
 #[test]
