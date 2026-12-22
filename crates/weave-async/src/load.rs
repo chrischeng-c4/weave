@@ -126,10 +126,17 @@ where
         // A function of `on_cancel` can write the key while this effect runs,
         // and a running effect is not queued again. So after the end of a call
         // it looks once more.
-        while untrack({
-            let key = key();
-            || core.change_key(key)
-        }) {}
+        let follow = || {
+            while untrack({
+                let key = key();
+                || core.change_key(key)
+            }) {}
+        };
+        // Such a function can also panic: the load follows the key first.
+        match &core.driver {
+            Some(driver) => driver.finishing(follow),
+            None => follow(),
+        }
     });
     Load {
         core: handle,
@@ -239,7 +246,9 @@ where
         // A trigger that waits takes the place of a retry.
         if let (Some(retry), Err(failure), None) = (retry, &outcome, again) {
             self.tries.set(self.tries.get().saturating_add(1));
-            let wait = retry(failure, self.tries.get());
+            // A panic of `retry` is no new try.
+            let mut wait = None;
+            driver.hold(|| wait = retry(failure, self.tries.get()));
             if self.stops.get() != stops {
                 return;
             }
@@ -267,6 +276,21 @@ where
             }
             let due = matches!(*self.phase.borrow(), Phase::Due(_));
             self.state.set_running(due);
+        });
+    }
+
+    fn edit(self: &Rc<Self>, f: impl FnOnce(&mut T)) {
+        let running = matches!(*self.phase.borrow(), Phase::Running { .. });
+        if running {
+            if !self.stop() {
+                return;
+            }
+            self.schedule(Duration::ZERO, Phase::Due);
+        }
+        self.state.value.1.update(|value| {
+            if let Some(value) = value {
+                f(value);
+            }
         });
     }
 
@@ -365,17 +389,9 @@ where
         if self.state.value.0.with_untracked(Option::is_none) {
             return;
         }
-        let running = matches!(*core.phase.borrow(), Phase::Running { .. });
-        if running {
-            if !core.stop() {
-                return;
-            }
-            core.schedule(Duration::ZERO, Phase::Due);
+        // A function of `on_cancel` can panic: the edit is made first.
+        if let Some(driver) = &core.driver {
+            driver.finishing(|| core.edit(f));
         }
-        self.state.value.1.update(|value| {
-            if let Some(value) = value {
-                f(value);
-            }
-        });
     }
 }
