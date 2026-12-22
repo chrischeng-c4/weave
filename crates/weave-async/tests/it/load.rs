@@ -1091,3 +1091,52 @@ fn a_panic_in_an_on_cancel_function_still_ends_the_request() {
         assert_eq!(state(tasks), (Some(1), None, false));
     });
 }
+
+#[test]
+fn a_panic_in_an_on_cancel_function_does_not_stop_a_change_of_the_key() {
+    with_clock(|clock, api: &Api| {
+        let (selected, select) = signal(Some("a"));
+        let item = load(move || selected.get(), api.function());
+        answer(clock, api, Ok(1));
+        item.reload();
+        clock.run_due();
+        let call = next(api);
+        call.cancel.on_cancel(|| panic!("simulated"));
+        call.cancel.on_cancel(move || select.set(Some("c")));
+        assert!(catch_unwind(AssertUnwindSafe(|| select.set(Some("b")))).is_err());
+        assert_eq!(state(item), (None, None, true));
+        clock.run_due();
+        assert_eq!(next(api).input, "c", "also the key that a function set");
+        assert!(api.next().is_none());
+        select.set(Some("d"));
+        clock.run_due();
+        assert_eq!(next(api).input, "d", "it still follows the key");
+    });
+}
+
+#[test]
+fn a_panic_in_an_on_cancel_function_does_not_lose_an_edit() {
+    with_clock(|clock, api: &Api| {
+        let tasks = load(|| Some("tasks"), api.function());
+        answer(clock, api, Ok(1));
+        tasks.reload();
+        clock.run_due();
+        next(api).cancel.on_cancel(|| panic!("simulated"));
+        let edited = catch_unwind(AssertUnwindSafe(|| tasks.edit(|value| *value = 5)));
+        assert!(edited.is_err());
+        assert_eq!(state(tasks), (Some(5), None, true));
+        answer(clock, api, Ok(6));
+        assert_eq!(state(tasks), (Some(6), None, false));
+    });
+}
+
+#[test]
+fn a_panic_in_the_retry_function_gives_up() {
+    with_clock(|clock, api: &Api| {
+        let tasks = load(|| Some("tasks"), api.function()).retry(|_, _| panic!("simulated"));
+        clock.run_due();
+        next(api).answer(Err("offline"));
+        assert!(catch_unwind(AssertUnwindSafe(|| clock.run_due())).is_err());
+        assert_eq!(state(tasks), (None, OFFLINE, false));
+    });
+}

@@ -792,3 +792,40 @@ fn a_panic_that_follows_another_one_leaves_none_for_later() {
         own.set(None);
     });
 }
+
+#[test]
+fn a_run_from_on_done_that_its_function_cancels_leaves_no_older_result() {
+    with_clock(|clock, api: &Api| {
+        let own = Own::default();
+        let (inner, again) = (Rc::clone(&own), Rc::clone(&own));
+        let send = api.function();
+        let save = write(move |input, cancel| {
+            if input == "cancel" {
+                inner.get().unwrap().cancel();
+            }
+            send(input, cancel)
+        })
+        .on_done(move |_, _| {
+            again.get().unwrap().run("cancel");
+        });
+        own.set(Some(save));
+        save.run("one");
+        next(api).answer(Ok(1));
+        clock.run_due();
+        assert_eq!(state(save), EMPTY);
+        own.set(None);
+    });
+}
+
+#[test]
+fn of_two_panics_in_a_cancel_the_first_goes_on() {
+    with_clock(|_, api: &Api| {
+        let save = write(api.function());
+        save.run("one");
+        let call = next(api);
+        call.cancel.on_cancel(|| panic!("simulated: the first"));
+        call.cancel.on_cancel(|| panic!("simulated: the second"));
+        let panic = catch_unwind(AssertUnwindSafe(|| save.cancel())).unwrap_err();
+        assert_eq!(panic.downcast_ref(), Some(&"simulated: the first"));
+    });
+}
