@@ -336,9 +336,10 @@ impl Driver {
         result
     }
 
-    /// Runs code of the app inside [`Driver::finishing`]. A panic waits for its
-    /// end, and so for the end of the batch of [`Driver::call`]: a batch that a panic leaves forgets the effects
-    /// that are due, and a reader would keep an old state.
+    /// Runs code of the app inside [`Driver::finishing`]. A panic waits for
+    /// its end, and so for the end of the batch of [`Driver::call`]: a batch
+    /// that a panic leaves forgets the effects that are due, and a reader
+    /// would keep an old state.
     pub(crate) fn hold(&self, f: impl FnOnce()) {
         if let Err(panic) = catch_unwind(AssertUnwindSafe(f)) {
             let first = self.0.panic.take().unwrap_or(panic);
