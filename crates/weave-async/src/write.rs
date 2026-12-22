@@ -39,7 +39,7 @@ impl<I: 'static, T: 'static, E: 'static> Shown<(), I, T, E> for State<T, E> {
 /// The runs of a write, which has one key.
 type One<I, T, E> = Runs<(), I, T, E, State<T, E>>;
 
-/// A change that is sent one time, which [`write`] makes. It is `Copy`, as a
+/// A change that is sent one time, which [`write()`] makes. It is `Copy`, as a
 /// signal is.
 ///
 /// After the end of its scope, [`run`](Write::run) and

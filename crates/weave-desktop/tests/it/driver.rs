@@ -158,6 +158,28 @@ fn a_timer_that_a_timer_sets_runs_in_the_same_advance() {
     assert_eq!(shown(harness.runtime()), "last");
 }
 
+/// The hook runs after the driver, so its write is ready only after that run.
+#[test]
+fn advance_finishes_what_after_change_starts() {
+    let _clock = TestClock::install();
+    let mut harness = harness(|cx| {
+        let (due, set_due) = signal(false);
+        let save = write(|(), _| async { Ok::<_, ()>("saved") });
+        timeout(ms(10), move |_| set_due.set(true));
+        cx.after_change(move || {
+            if due.get_untracked() && save.value().get_untracked().is_none() {
+                save.run(());
+            }
+        });
+        move || format!("{:?}", save.value().get())
+    });
+
+    harness.advance(ms(10));
+
+    assert_eq!(shown(harness.runtime()), "Some(\"saved\")");
+    harness.assert_quiet(ms(20), "the wake of the write was taken");
+}
+
 #[test]
 fn advance_takes_a_wake_that_waits() {
     let _clock = TestClock::install();
