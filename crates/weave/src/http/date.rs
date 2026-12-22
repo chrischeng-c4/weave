@@ -66,11 +66,13 @@ fn date(text: &str, now: Duration) -> Option<u64> {
 
 /// The year of two digits: more than 50 years ahead means the past.
 fn full_year(year: u64, now: Duration) -> Option<u64> {
+    if year >= 100 {
+        return None;
+    }
     // The mean year of the calendar. Near a new year it can be one off.
     let this = 1970 + now.as_secs() / 31_556_952;
     let full = this / 100 * 100 + year;
-    let full = if full > this + 50 { full - 100 } else { full };
-    (year < 100).then_some(full)
+    Some(if full > this + 50 { full - 100 } else { full })
 }
 
 fn is_leap(year: u64) -> bool {
