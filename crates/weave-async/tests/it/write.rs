@@ -719,8 +719,8 @@ fn a_run_that_its_own_function_cancels_clears_the_error_and_a_reader_runs_only_f
             send(input, cancel)
         });
         own.set(Some(save));
-        let values = reads(move || drop(save.value().get()));
-        let running = reads(move || drop(save.running().get()));
+        let values = reads(move || save.value().with(|_| ()));
+        let running = reads(move || save.running().with(|_| ()));
         save.run("one");
         next(api).answer(Err("full"));
         clock.run_due();
@@ -765,6 +765,30 @@ fn the_drop_of_a_value_or_an_error_can_read_the_write() {
             clock.run_due();
         }
         assert_eq!(*seen.borrow(), [0, 0]);
+        own.set(None);
+    });
+}
+
+#[test]
+fn a_panic_that_follows_another_one_leaves_none_for_later() {
+    with_clock(|clock, api: &Api| {
+        let own = Own::default();
+        let inner = Rc::clone(&own);
+        let send = api.function();
+        let save = write(move |input, cancel: Cancel| {
+            if input == "bad" {
+                cancel.on_cancel(|| panic!("simulated: the first"));
+                inner.get().unwrap().cancel();
+                panic!("simulated: the second");
+            }
+            send(input, cancel)
+        });
+        own.set(Some(save));
+        assert!(catch_unwind(AssertUnwindSafe(|| save.run("bad"))).is_err());
+        assert!(save.run("good"), "no panic comes out here");
+        next(api).answer(Ok(1));
+        clock.run_due();
+        assert_eq!(state(save), (Some(1), None, false));
         own.set(None);
     });
 }
