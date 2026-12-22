@@ -148,7 +148,7 @@ Not done: WebSocket, sending data to the server over the connection, a broadcast
 
 ## Data loading and timers in islands
 
-Built: timers, a test clock, `load`, `write` and `write_each`, shared by the web and the desktop, and `http::Request` for the browser. Planned: the desktop host, and an example with the guide. [ADR 0028](adr/0028-loading-and-timers.md) gives the design, which the maintainer accepted, and the issues in their order.
+Built: timers, a test clock, `load`, `write` and `write_each`, with a host for the browser and one for the desktop, and `http::Request` for the browser. Planned: an example with the guide. [ADR 0028](adr/0028-loading-and-timers.md) gives the design, which the maintainer accepted, and the issues in their order.
 
 Not planned with it: a store or a cache for the page, a reload on focus or on reconnect, a retry by default, a retry of a write, and a load during server rendering.
 

@@ -242,12 +242,15 @@ The end of the scope ends a load but not a write. The call goes on to its answer
 
 A call of a `#[server]` function uses the same `fetch`, with an `AbortController` of its own: when its future is dropped, the browser stops the request. Outside the browser both give an error. A native test uses `testing::Calls`.
 
-## Planned: the driver on the desktop
+## The driver on the desktop
 
-[ADR 0028](adr/0028-loading-and-timers.md) gives the design. Nothing below is built yet.
+`timeout`, `interval`, `debounce`, `load`, `write` and `write_each` run in a desktop app with the driver of the browser and another host ([ADR 0028](adr/0028-loading-and-timers.md), decisions 42 to 46).
 
-- The desktop gives the driver a host. The server gives none, so the HTML shows the loading state.
-- `weave-desktop` runs the driver in its `wake`, and its `Harness` can move the time.
+- Each `WeaveApp` has its own driver. It is the driver of the thread while code of the app runs: `setup`, an action, a hook, a receiver and the view function.
+- The host reads `Instant`. One thread, which starts with the first timer, sleeps until the next due time and then calls the wake function of the app. A future calls the same function when it is ready.
+- `WeaveApp::wake` runs the receivers and then the driver, in one batch. `after_change` and the title follow. So a timer or an answer builds the view as a message of a thread does.
+- The end of the app drops the timers, the loads and the running writes, and ends the thread.
+- In a test, an app that is made under a `TestClock` uses it in place of its own host. `Harness::advance` moves that clock, and wakes and draws the app at each due time.
 
 ## The states of an enhanced form
 
