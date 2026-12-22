@@ -361,10 +361,26 @@ fn a_function_of_on_cancel_cannot_run_the_write_and_can_end_its_scope() {
 #[test]
 fn a_panic_in_a_function_of_on_cancel_leaves_the_write_usable() {
     with_clock(|clock, api: &Api| {
-        let save = write(api.function());
+        let send = api.function();
+        let went_on = Rc::new(Cell::new(false));
+        let after = Rc::clone(&went_on);
+        let save = write(move |input, cancel| {
+            let (answer, after) = (send(input, cancel), Rc::clone(&after));
+            async move {
+                let answer = answer.await;
+                after.set(true);
+                answer
+            }
+        });
+        let told = telling(save);
+        let before = kept();
+        let (seen, note) = log();
         for by_limit in [false, true] {
             save.run("one");
-            next(api).cancel.on_cancel(|| panic!("simulated"));
+            clock.run_due();
+            let (call, note) = (next(api), note.clone());
+            call.cancel.on_cancel(|| panic!("simulated"));
+            call.cancel.on_cancel(move || note(1));
             let ended = catch_unwind(AssertUnwindSafe(|| {
                 if by_limit {
                     clock.advance(secs(60));
@@ -373,8 +389,15 @@ fn a_panic_in_a_function_of_on_cancel_leaves_the_write_usable() {
                 }
             }));
             assert!(ended.is_err());
-            assert_eq!(state(save), EMPTY);
+            assert_eq!(kept(), before, "the future is dropped");
+            call.answer(Ok(1));
+            clock.run_due();
+            assert!(!went_on.get(), "no code after the `await` runs");
+            let error = by_limit.then_some(Failure::TimedOut);
+            assert_eq!(state(save), (None, error, false));
         }
+        assert_eq!(*seen.borrow(), [1, 1], "the other function ran too");
+        assert_eq!(*told.borrow(), [("one", Err(Failure::TimedOut))]);
         assert!(save.run("two"));
         next(api).answer(Ok(2));
         clock.run_due();
@@ -427,7 +450,7 @@ fn a_panic_in_on_done_leaves_the_write_usable() {
         save.run("bad");
         next(api).answer(Ok(1));
         assert!(catch_unwind(AssertUnwindSafe(|| clock.run_due())).is_err());
-        assert_eq!(state(save), EMPTY);
+        assert_eq!(state(save), (Some(1), None, false), "the result counts");
         assert!(save.run("good"));
         next(api).answer(Ok(2));
         clock.run_due();
@@ -629,5 +652,119 @@ fn a_handle_can_be_cloned() {
         let save = write(api.function());
         assert!(save.clone().run("one"));
         assert!(!save.run("two"));
+    });
+}
+
+/// Counts the runs of an effect that calls `read`.
+fn reads(read: impl Fn() + 'static) -> Rc<Cell<u32>> {
+    let runs = Rc::new(Cell::new(0));
+    let count = Rc::clone(&runs);
+    effect(move || {
+        read();
+        count.set(count.get() + 1);
+    });
+    runs
+}
+
+#[test]
+fn a_reader_hears_of_the_result_although_on_done_panicked() {
+    with_clock(|clock, api: &Api| {
+        let save = write(api.function()).on_done(|_, _| panic!("simulated"));
+        let seen = Rc::new(RefCell::new(Vec::new()));
+        let states = Rc::clone(&seen);
+        effect(move || {
+            let state = (save.value().get(), save.error().get(), save.running().get());
+            states.borrow_mut().push(state);
+        });
+        save.run("one");
+        next(api).answer(Ok(1));
+        assert!(catch_unwind(AssertUnwindSafe(|| clock.run_due())).is_err());
+        assert_eq!(*seen.borrow(), [EMPTY, RUNNING, (Some(1), None, false)]);
+        clock.run_due();
+    });
+}
+
+#[test]
+fn a_run_from_on_done_whose_function_panics_does_not_hide_the_result() {
+    with_clock(|clock, api: &Api| {
+        let own = Own::default();
+        let again = Rc::clone(&own);
+        let send = api.function();
+        let save = write(move |input, cancel| {
+            assert_ne!(input, "bad", "simulated");
+            send(input, cancel)
+        })
+        .on_done(move |_, _| {
+            again.get().unwrap().run("bad");
+        });
+        own.set(Some(save));
+        save.run("one");
+        next(api).answer(Err("full"));
+        assert!(catch_unwind(AssertUnwindSafe(|| clock.run_due())).is_err());
+        assert_eq!(state(save), (None, Some(Failure::Failed("full")), false));
+        own.set(None);
+    });
+}
+
+#[test]
+fn a_run_that_its_own_function_cancels_clears_the_error_and_a_reader_runs_only_for_a_change() {
+    with_clock(|clock, api: &Api| {
+        let own = Own::default();
+        let inner = Rc::clone(&own);
+        let send = api.function();
+        let save = write(move |input, cancel| {
+            if input == "cancel" {
+                inner.get().unwrap().cancel();
+            }
+            send(input, cancel)
+        });
+        own.set(Some(save));
+        let values = reads(move || drop(save.value().get()));
+        let running = reads(move || drop(save.running().get()));
+        save.run("one");
+        next(api).answer(Err("full"));
+        clock.run_due();
+        assert_eq!((values.get(), running.get()), (1, 3), "no value yet");
+        save.run("cancel");
+        assert_eq!(state(save), EMPTY);
+        assert_eq!((values.get(), running.get()), (1, 3), "nothing changed");
+        own.set(None);
+    });
+}
+
+/// Runs a function when it is dropped, as a value of an app can.
+struct OnDrop(Rc<dyn Fn()>);
+
+impl Drop for OnDrop {
+    fn drop(&mut self) {
+        (self.0)();
+    }
+}
+
+#[test]
+fn the_drop_of_a_value_or_an_error_can_read_the_write() {
+    with_clock(|clock, _: &Api| {
+        type Slow = Write<bool, OnDrop, OnDrop>;
+        let own = Rc::new(Cell::new(None::<Slow>));
+        let inner = Rc::clone(&own);
+        let (seen, note) = log();
+        let read: Rc<dyn Fn()> = Rc::new(move || {
+            if let Some(save) = inner.get() {
+                let value = save.value().with_untracked(Option::is_some);
+                let error = save.error().with_untracked(Option::is_some);
+                note(u32::from(value || error));
+            }
+        });
+        let save: Slow = write(move |good, _| {
+            let value = OnDrop(Rc::clone(&read));
+            async move { if good { Ok(value) } else { Err(value) } }
+        });
+        own.set(Some(save));
+        for good in [true, false, true] {
+            save.run(good);
+            clock.run_due();
+        }
+        assert_eq!(*seen.borrow(), [0, 0]);
+        own.set(None);
     });
 }

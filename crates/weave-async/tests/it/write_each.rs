@@ -378,3 +378,94 @@ fn a_handle_can_be_cloned() {
         assert!(!decide.run(T1));
     });
 }
+
+#[test]
+fn a_reader_hears_of_the_end_although_on_done_panicked() {
+    with_clock(|clock, api: &Api| {
+        let decide = write_each(task, api.function()).on_done(|_, _| panic!("simulated"));
+        let seen = Rc::new(RefCell::new(Vec::new()));
+        let states = Rc::clone(&seen);
+        effect(move || states.borrow_mut().push(decide.running(&"t1").is_some()));
+        decide.run(T1);
+        next(api).answer(Ok(1));
+        assert!(catch_unwind(AssertUnwindSafe(|| clock.run_due())).is_err());
+        assert_eq!(*seen.borrow(), [false, true, false]);
+    });
+}
+
+#[test]
+fn a_panic_in_a_function_of_on_cancel_still_ends_the_key() {
+    with_clock(|clock, api: &Api| {
+        let decide = write_each(task, api.function());
+        let told = telling(decide);
+        let before = kept();
+        for by_limit in [false, true] {
+            decide.run(T1);
+            next(api).cancel.on_cancel(|| panic!("simulated"));
+            let ended = catch_unwind(AssertUnwindSafe(|| {
+                if by_limit {
+                    clock.advance(secs(60));
+                } else {
+                    decide.cancel(&"t1");
+                }
+            }));
+            assert!(ended.is_err());
+            assert_eq!(kept(), before);
+            assert_eq!(decide.running(&"t1"), None);
+        }
+        assert_eq!(*told.borrow(), [(T1, Err(Failure::TimedOut))]);
+    });
+}
+
+#[test]
+fn a_key_that_its_own_function_cancels_wakes_no_reader() {
+    with_clock(|_, api: &Api| {
+        let own = Rc::new(Cell::new(None::<Decide>));
+        let inner = Rc::clone(&own);
+        let send = api.function();
+        let decide = write_each(task, move |input: Decision, cancel| {
+            inner.get().unwrap().cancel(&input.0);
+            send(input, cancel)
+        });
+        own.set(Some(decide));
+        let (runs, note) = log();
+        effect(move || note(u32::from(decide.running(&"t1").is_some())));
+        decide.run(T1);
+        assert_eq!(*runs.borrow(), [0]);
+        own.set(None);
+    });
+}
+
+/// An input that runs a function when it is dropped.
+#[derive(Clone)]
+struct OnDrop(Rc<dyn Fn()>);
+
+impl Drop for OnDrop {
+    fn drop(&mut self) {
+        (self.0)();
+    }
+}
+
+#[test]
+fn the_drop_of_an_input_can_read_the_write() {
+    with_clock(|clock, _: &Api| {
+        type Slow = WriteEach<(), OnDrop, (), ()>;
+        let own = Rc::new(Cell::new(None::<Slow>));
+        let inner = Rc::clone(&own);
+        let (seen, note) = log();
+        let input = OnDrop(Rc::new(move || {
+            // Only while no clone of the input is made for the answer.
+            if let Some(decide) = inner.take() {
+                note(u32::from(decide.running(&()).is_some()));
+            }
+        }));
+        let decide: Slow = write_each(|_: &OnDrop| (), |_, _| async { Ok(()) });
+        decide.run(input.clone());
+        own.set(Some(decide));
+        decide.cancel(&());
+        clock.run_due();
+        assert_eq!(*seen.borrow(), [0]);
+        own.set(None);
+        drop(input);
+    });
+}

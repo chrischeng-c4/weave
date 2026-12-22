@@ -1067,3 +1067,27 @@ fn a_handle_can_be_cloned() {
         assert_eq!(state(copy), (Some(1), None, false));
     });
 }
+
+#[test]
+fn a_panic_in_an_on_cancel_function_still_ends_the_request() {
+    with_clock(|clock, api: &Api| {
+        let tasks = load(|| Some("tasks"), api.function());
+        let before = kept();
+        clock.run_due();
+        let call = next(api);
+        let (seen, note) = log();
+        call.cancel.on_cancel(|| panic!("simulated"));
+        call.cancel.on_cancel(move || note(1));
+        assert!(catch_unwind(AssertUnwindSafe(|| clock.advance(secs(30)))).is_err());
+        assert_eq!(*seen.borrow(), [1]);
+        assert_eq!(state(tasks), (None, Some(Failure::TimedOut), false));
+        assert_eq!(
+            kept(),
+            before - 1,
+            "only the handle, no timer and no future"
+        );
+        tasks.reload();
+        answer(clock, api, Ok(1));
+        assert_eq!(state(tasks), (Some(1), None, false));
+    });
+}
