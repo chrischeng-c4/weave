@@ -132,7 +132,7 @@ With one server, or when a short sign-out of some users is no problem, step 1 is
 A web app without Surface runs as before. Check these points in a desktop app:
 
 - **The timers, loads and writes now run.** `timeout`, `interval`, `debounce`, `load`, `write` and `write_each` of `weave-async` did nothing in a desktop app without a `Host` of its own. If your code already calls them, their work now takes place. Make a load in `setup`, not in the view function: the view function runs again at each build.
-- **Each `WeaveApp` has its own driver.** Remove your own `Host`. The driver of the app takes the place of one that you entered around the app. One that you enter inside `setup` or an action still wins there, and then `Harness::advance` and the end of the app do not reach its timers.
+- **Each `WeaveApp` has its own driver.** Remove your own `Host`. The driver of the app takes the place of one that you entered around the app. One that you enter inside `setup` or an action still wins there. `Harness::advance` does not reach its timers.
 - **The end of the app drops a write that still runs,** also its answer. The end of a scope does not. If a save must finish, wait for it before the app ends.
 - **A panic in a receiver does not stop the others.** The other receivers and the later values of the same `Sender` still run, and then the first panic goes on. Before, those values were lost.
 - **`Driver::run` returns a `bool`:** whether it did something.
