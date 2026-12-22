@@ -273,7 +273,13 @@ fn notice_after(error: HttpError) -> String {
 
 #[test]
 fn only_a_refused_write_says_that_nothing_changed() {
-    for error in [status(400), status(403), status(404), status(409), status(422)] {
+    for error in [
+        status(400),
+        status(403),
+        status(404),
+        status(409),
+        status(422),
+    ] {
         let notice = notice_after(error);
         assert!(notice.contains("\"Laptop\" was not changed"), "{notice}");
     }
@@ -286,7 +292,10 @@ fn only_a_refused_write_says_that_nothing_changed() {
         status(504),
     ] {
         let notice = notice_after(error);
-        assert_eq!(notice, "There is no answer for \"Laptop\". Check its state.");
+        assert_eq!(
+            notice,
+            "There is no answer for \"Laptop\". Check its state."
+        );
     }
 }
 

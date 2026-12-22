@@ -194,10 +194,7 @@ async fn the_answer_of_the_first_item_never_shows_below_the_second() {
 async fn a_failed_write_names_the_item_that_the_filter_hides() {
     let (_server, page, gate) = open().await;
     enter(&page, 1, "Laptop").await;
-    let first = gate.hold(
-        "/api/items/1/status",
-        Some(StatusCode::CONFLICT),
-    );
+    let first = gate.hold("/api/items/1/status", Some(StatusCode::CONFLICT));
     let second = gate.hold("/api/items/2/status", None);
     page.click(&format!("{} .approve", row(1))).await;
     page.click(&format!("{} .decline", row(2))).await;

@@ -96,14 +96,15 @@ impl Login {
 
 /// `on_notice` says whether the pointer is on the notice now.
 pub fn sign_in(api: Api, on_notice: Rc<dyn Fn() -> bool>) -> SignIn {
-    drop(on_notice);
     let (account, set_account) = signal(None);
     let (refused, set_refused) = signal(false);
     let login = Login {
         set_account,
         set_refused,
     };
-    let session = in_slot(account, move |account| Session::new(account, &api, login));
+    let session = in_slot(account, move |account| {
+        Session::new(account, &api, login, Rc::clone(&on_notice))
+    });
     SignIn {
         login,
         account,
@@ -136,30 +137,72 @@ impl SignIn {
     }
 }
 
+/// The answer that says that the server did not do a write: a status from 400
+/// to 499, but not 408. After anything else it may have done it, also after an
+/// answer that it cannot read, which only follows a good status.
+fn refusal(failure: &Failure<HttpError>) -> Option<&HttpError> {
+    match failure {
+        Failure::Failed(error @ HttpError::Status { status, .. })
+            if (400..500).contains(status) && *status != 408 =>
+        {
+            Some(error)
+        }
+        _ => None,
+    }
+}
+
 /// A line above the list that goes away.
 #[derive(Clone, Copy)]
 struct Notice {
     text: ReadSignal<Option<String>>,
     set_text: WriteSignal<Option<String>>,
     hide: Timer,
+    /// Between `pointerenter` and `pointerleave`.
+    held: ReadSignal<bool>,
+    set_held: WriteSignal<bool>,
 }
 
 impl Notice {
-    fn new() -> Self {
+    fn new(on_notice: Rc<dyn Fn() -> bool>) -> Self {
         let (text, set_text) = signal(None);
+        let (held, set_held) = signal(false);
         // It runs one time without a notice, which changes nothing. `cancel`
         // would end it for good.
-        let hide = timeout(NOTICE_TIME, move |_| set_text.set(None));
+        let hide = timeout(NOTICE_TIME, move |hide| {
+            // A notice that appears under a pointer that does not move can
+            // get no `pointerenter`, so this looks too.
+            if text.with(Option::is_some) && on_notice() {
+                hide.restart();
+            } else {
+                set_text.set(None);
+            }
+        });
         Self {
             text,
             set_text,
             hide,
+            held,
+            set_held,
         }
     }
 
     fn say(self, text: String) {
         self.set_text.set(Some(text));
         self.hide.restart();
+        // `restart` ends a pause, but the pointer is still there.
+        if self.held.get() {
+            self.hide.pause();
+        }
+    }
+
+    fn hold(self) {
+        self.set_held.set(true);
+        self.hide.pause();
+    }
+
+    fn release(self) {
+        self.set_held.set(false);
+        self.hide.resume();
     }
 }
 
@@ -180,8 +223,8 @@ pub struct Session {
 }
 
 impl Session {
-    fn new(account: Account, api: &Api, login: Login) -> Self {
-        let notice = Notice::new();
+    fn new(account: Account, api: &Api, login: Login, on_notice: Rc<dyn Fn() -> bool>) -> Self {
+        let notice = Notice::new(on_notice);
         let (filter, set_filter) = signal(String::new());
         let get_items = api.items.clone();
         let items = load(
@@ -222,14 +265,9 @@ impl Session {
                 }
                 Err(failure) => {
                     login.check(failure);
-                    notice.say(match failure {
-                        // The server may have done it.
-                        Failure::TimedOut | Failure::Failed(HttpError::Network(_)) => {
-                            format!("There is no answer for \"{title}\". Check its state.")
-                        }
-                        Failure::Failed(error) => {
-                            format!("\"{title}\" was not changed: {error}.")
-                        }
+                    notice.say(match refusal(failure) {
+                        Some(error) => format!("\"{title}\" was not changed: {error}."),
+                        None => format!("There is no answer for \"{title}\". Check its state."),
                     });
                     items.reload();
                 }
@@ -339,11 +377,11 @@ impl Session {
     }
 
     pub fn hold_notice(self) {
-        self.notice.hide.pause();
+        self.notice.hold();
     }
 
     pub fn release_notice(self) {
-        self.notice.hide.resume();
+        self.notice.release();
     }
 }
 
@@ -382,11 +420,18 @@ impl Dialog {
     }
 
     pub fn problem(self) -> Option<&'static str> {
-        self.save.error().get().map(|failure| match failure {
-            Failure::TimedOut | Failure::Failed(HttpError::Network(_)) => {
-                "There is no answer. The note may be saved: check before you try again."
-            }
-            Failure::Failed(_) => "The note was not saved.",
-        })
+        self.save
+            .error()
+            .get()
+            .map(|failure| match refusal(&failure) {
+                Some(_) => "The note was not saved.",
+                None => "There is no answer. The note may be saved: check before you try again.",
+            })
+    }
+
+    /// Whether the last save failed and the server may have done it.
+    pub fn unsure(self) -> bool {
+        let error = self.save.error().get();
+        error.is_some_and(|failure| refusal(&failure).is_none())
     }
 }

@@ -28,10 +28,10 @@ weave = { workspace = true }
 axum = { workspace = true, optional = true, features = ["json"] }
 tokio = { workspace = true, optional = true }
 
-# Opens the dialog. Browser only.
+# Opens the dialog and looks for the pointer. Browser only.
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 wasm-bindgen = { workspace = true }
-web-sys = { workspace = true, features = ["Element", "HtmlDialogElement"] }
+web-sys = { workspace = true, features = ["Document", "Element", "HtmlDialogElement", "Window"] }
 
 [[test]]
 name = "browser"

@@ -1,5 +1,7 @@
 //! The list to approve. `session.rs` has the loads and the writes.
 
+use std::rc::Rc;
+
 use weave::{For, ForProps, ReadSignal, View, island, show, view};
 
 use crate::api::{Account, Api, Item, Status};
@@ -26,6 +28,19 @@ fn open_modal(node: weave::DomElement) {
     let _ = node;
 }
 
+/// Whether the pointer is on the notice now.
+fn pointer_on_notice() -> bool {
+    #[cfg(target_arch = "wasm32")]
+    {
+        let document = web_sys::window().and_then(|window| window.document());
+        document.is_some_and(|document| {
+            matches!(document.query_selector("#notice:hover"), Ok(Some(_)))
+        })
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    false
+}
+
 /// The part as a list, for a `<For>` that builds it again for each number.
 fn one<T: Copy + 'static>(part: ReadSignal<Option<Part<T>>>) -> Vec<Part<T>> {
     part.get().into_iter().collect()
@@ -33,7 +48,7 @@ fn one<T: Copy + 'static>(part: ReadSignal<Option<Part<T>>>) -> Vec<Part<T>> {
 
 #[island]
 pub fn Approvals() -> View {
-    let sign_in = sign_in(Api::http(), std::rc::Rc::new(|| false));
+    let sign_in = sign_in(Api::http(), Rc::new(pointer_on_notice));
     view! {
         <section id="approvals" on:mount=mark_ready>
             {show(
@@ -148,6 +163,15 @@ fn signed_in(session: Session, sign_in: SignIn) -> View {
                             }}
                         </p>
                         {show(
+                            move || detail.error().get().is_some() && !detail.running().get(),
+                            move || view! {
+                                <button id="detail-again" type="button" on:click=move |_| detail.reload()>
+                                    "Try again"
+                                </button>
+                            },
+                            (),
+                        )}
+                        {show(
                             move || detail.value().get().is_some(),
                             move || text(session),
                             (),
@@ -243,6 +267,16 @@ fn note(dialog: Dialog, session: Session) -> View {
                 }></textarea>
             </label>
             <p class="problem" role="alert">{move || dialog.problem().unwrap_or_default()}</p>
+            // The item behind the dialog then shows whether the note is there.
+            {show(
+                move || dialog.unsure(),
+                move || view! {
+                    <button id="note-check" type="button" on:click=move |_| session.detail().reload()>
+                        "Load the item again"
+                    </button>
+                },
+                (),
+            )}
             <button id="save" type="button" disabled=move || dialog.saving().get() on:click=move |_| {
                 dialog.save();
             }>
