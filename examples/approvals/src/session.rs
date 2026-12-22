@@ -139,7 +139,7 @@ impl SignIn {
 
 /// The answer that says that the server did not do a write: a status from 400
 /// to 499, but not 408. After anything else it may have done it, also after an
-/// answer that it cannot read, which only follows a good status.
+/// answer that it cannot read: such an answer had a good status.
 fn refusal(failure: &Failure<HttpError>) -> Option<&HttpError> {
     match failure {
         Failure::Failed(error @ HttpError::Status { status, .. })

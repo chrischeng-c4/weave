@@ -318,6 +318,7 @@ fn only_a_refused_note_says_that_it_was_not_saved() {
             clock.run_due();
             let problem = dialog.problem().unwrap();
             assert_eq!(problem == "The note was not saved.", refused, "{problem}");
+            assert_eq!(dialog.unsure(), !refused, "{problem}");
         });
     }
 }
