@@ -1,6 +1,6 @@
 # ADR 0028: data loading and timers in islands
 
-Status: accepted (2026-12-21, [issue 141](https://github.com/chrischeng-c4/weave/issues/141), epic [140](https://github.com/chrischeng-c4/weave/issues/140)). Built so far: `scope_slot` in `weave-reactive` ([issue 143](https://github.com/chrischeng-c4/weave/issues/143)), the driver, the test clock and the timers in `weave-async` ([issue 144](https://github.com/chrischeng-c4/weave/issues/144)), the host of the browser with the re-export in `weave` ([issue 145](https://github.com/chrischeng-c4/weave/issues/145)), and `load`, `Cancel` and `Calls` ([issue 146](https://github.com/chrischeng-c4/weave/issues/146)). For the rest see [the implementation issues](#the-implementation-issues).
+Status: accepted (2026-12-21, [issue 141](https://github.com/chrischeng-c4/weave/issues/141), epic [140](https://github.com/chrischeng-c4/weave/issues/140)). Built so far: `scope_slot` in `weave-reactive` ([issue 143](https://github.com/chrischeng-c4/weave/issues/143)), the driver, the test clock and the timers in `weave-async` ([issue 144](https://github.com/chrischeng-c4/weave/issues/144)), the host of the browser with the re-export in `weave` ([issue 145](https://github.com/chrischeng-c4/weave/issues/145)), `load`, `Cancel` and `Calls` ([issue 146](https://github.com/chrischeng-c4/weave/issues/146)), and `write` and `write_each` ([issue 147](https://github.com/chrischeng-c4/weave/issues/147)). For the rest see [the implementation issues](#the-implementation-issues).
 
 ## Context
 
@@ -58,7 +58,7 @@ pub fn Workspace() -> View {
 
 The state is `tasks.value()`, `tasks.error()` and `tasks.running()`, three `ReadSignal`s.
 
-The semantics below are in a sketch that compiles against `weave-reactive` as it is: [`crates/weave-reactive/tests/loading_design`](../../crates/weave-reactive/tests/loading_design/main.rs). Its tests run natively. It is not an API. A part that is **not** in the sketch says so.
+The semantics below were first tried in a sketch with native tests, `crates/weave-reactive/tests/loading_design`. Issue 147 removed it, because `weave-async` and its tests take its place. A note "not in the sketch" below says that a part was designed without that trial.
 
 ## Decisions
 
@@ -162,6 +162,7 @@ All eight cases happen, so a type that has exactly these eight is the right one.
 21. **`write(send)`** gives a `Copy` handle with `run(input) -> bool`, `on_done`, `cancel`, `time_limit`, and the three signals of decision 8.
 22. **A write is never sent again by Weave.** `send` is called in one place only: in `run`, one time for each `run` that gives `true`. (When `send` itself ends the scope, `run` still gives `true`: the request is on its way.) `Write` has no `retry`, no `reload`, no `gather` and no key, so there is no setting that could do it. A test and a `compile_fail` example keep it so. (`cancel`, `time_limit` and the example are not in the sketch.)
     - A time limit does not say that the server did nothing. The state is `TimedOut`, and the app should load again to see.
+    - `send` can call `cancel` for its own run. `run` still gives `true`, because `send` was called, but the future that it gives is dropped and never polled. (Not in the sketch.)
     - The browser itself can repeat a request on a broken connection, which Weave does not see. A server that must not do a thing twice needs a key for the request from the app.
 23. **`run` gives `false` while the last one runs.** This is the double click. For several things at a time there is `write_each`.
     - **`write_each(key, send)`** is one write for many things. `key` gives the key of an input, from `Fn(&I) -> K`. One key runs once at a time, and different keys run together. `run(input)` gives `false` while the same key runs.
@@ -179,9 +180,10 @@ All eight cases happen, so a type that has exactly these eight is the right one.
 | **`write_each`, beside `write`** | Each has the state that fits. Both use the same call, limit and cancel. |
 
 24. **`run` starts at once and clears the last `value` and `error`.** It is a call from an event, so the state needs no later step. `send` is called in `run`, and the future that it gives is polled in the next step of the driver. `T` needs no `PartialEq`.
-25. **`on_done(f)`** runs one time for each result, also for a time limit, inside the batch of the state. `f` gets `&I` and `&Result<T, Failure<E>>`: the input says which thing it was, and `TimedOut` has nothing from the app. So `I` is `Clone`. Put a large input into an `Rc`. It can reload a list, close its own dialog, and call `run` again: the state is then that of the newer run. `value` and `error` get the result after `on_done`, in the same batch.
+25. **`on_done(f)`** runs one time for each result, also for a time limit, inside the batch of the state. `f` gets `&I` and `&Result<T, Failure<E>>`: the input says which thing it was, and `TimedOut` has nothing from the app. So `I` is `Clone`. Put a large input into an `Rc`. It can reload a list, close its own dialog, and call `run` again: the state is then that of the newer run. `value` and `error` get the result after `on_done`, in the same batch. When `on_done` panics, they stay empty, `running` is `false`, and `run` works again.
 26. **The end of the scope does not cancel a write.** The request goes on to its answer or its time limit, and nobody is told.
-    - `cancel()` stops the call as in decision 28. `running` is then `false`, `value` and `error` stay empty, `on_done` does not run, and `run` works again. `cancel(&key)` does the same for one key: `running(&key)` is `None`, and the key is free. The server can still have done it, as after a time limit. After the end of the scope, both do nothing.
+    - `cancel()` stops the call as in decision 28. `running` is then `false`, `value` and `error` stay empty, `on_done` does not run, and `run` works again. `cancel(&key)` does the same for one key: `running(&key)` is `None`, and the key is free. The server can still have done it, as after a time limit. After the end of the scope, both do nothing. A call when nothing runs does nothing too: the last result stays.
+    - A function of `on_cancel` runs before the call is over, at a cancel and at the time limit. So `run` gives `false` there, for the same key. `on_done` is the place to run again after a time limit. (Not in the sketch.)
     - Reason: to cancel does not undo what the server did. It can stop a request that the user believes is sent: a click on "Approve", then a change of the screen.
     - So the function of a write takes what it needs from its input. It must not read a signal of its scope after an `await`: that scope can be gone.
     - Where the answer matters after the dialog closes, make the write in the island, not in the dialog. An example is a new API key: the answer has the key, and the server shows it only this one time. The old key does not work any more. When the dialog owns the write and closes first, nobody gets the new key, and it is lost.
