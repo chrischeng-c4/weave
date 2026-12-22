@@ -527,11 +527,16 @@ fn a_function_can_cancel_its_own_run_and_start_another() {
         let told = telling(save);
         own.set(Some(save));
 
+        save.run("again");
+        next(api).answer(Ok(7));
+        clock.run_due();
+        assert_eq!(state(save), (Some(7), None, false));
+
         save.run("first");
         next(api).answer(Ok(1));
         clock.run_due();
-        assert_eq!(state(save), EMPTY);
-        assert_eq!((polled.get(), seen.borrow().len()), (0, 1));
+        assert_eq!(state(save), EMPTY, "not the value of the run before");
+        assert_eq!((polled.get(), seen.borrow().len()), (1, 1));
 
         assert!(save.run("restart"), "it was called");
         assert_eq!(state(save), RUNNING);
@@ -541,8 +546,8 @@ fn a_function_can_cancel_its_own_run_and_start_another() {
         again.answer(Ok(2));
         clock.run_due();
         assert_eq!(state(save), (Some(2), None, false));
-        assert_eq!(*told.borrow(), [("again", Ok(2))]);
-        assert_eq!(polled.get(), 1);
+        assert_eq!(*told.borrow(), [("again", Ok(7)), ("again", Ok(2))]);
+        assert_eq!(polled.get(), 2);
         own.set(None);
     });
 }
