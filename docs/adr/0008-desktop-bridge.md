@@ -57,7 +57,7 @@ The later `weave-surface` crate, for a canvas island in a web page, is a differe
 
 ### The title
 
-1. `Application::title` returns a reference, so the bridge holds the current text. `Setup::title_from` gives the function that makes it. The bridge runs it after `setup`, in `attach_queue`, and after each `update`, `wake` (when receivers ran or `after_change` is set), `viewport_changed`, `cell_grid_fit_changed`, `node_geometry_changed` (when a watched node changed), `appearance_changed`, `display_contrast_changed`, `cancel_transient` and `close_requested`, and after `animation_frame` when it returned `rebuild`.
+1. `Application::title` returns a reference, so the bridge holds the current text. `Setup::title_from` gives the function that makes it. The bridge runs it after `setup`, in `attach_queue`, and after each `update`, `wake` (when a receiver, a timer or a future ran, also when it panicked, or `after_change` is set), `viewport_changed`, `cell_grid_fit_changed`, `node_geometry_changed` (when a watched node changed), `appearance_changed`, `display_contrast_changed`, `cancel_transient` and `close_requested`, and after `animation_frame` when it returned `rebuild`.
 2. At the pinned revision, `surface-platform` reads the title when it creates the window, after `Runtime::new`. It reads it again after a wake, input and each frame that it draws, and sets the window title when it changed. A devtools snapshot shows the same title.
 
 ### State out of `setup`

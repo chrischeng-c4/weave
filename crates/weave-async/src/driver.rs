@@ -447,7 +447,8 @@ impl Driver {
     ///
     /// It works in a batch, outside any scope and with no reader. No driver is
     /// set meanwhile: the code of the app that is dropped here cannot add to
-    /// one.
+    /// one. In the browser the driver of the page is always there, and is not
+    /// one that a host clears.
     pub fn clear(&self) {
         let _unset = Unset::new();
         detached(|| {
