@@ -115,7 +115,7 @@ fn signed_in(session: Session, sign_in: SignIn) -> View {
                 id="notice"
                 class="notice"
                 role="status"
-                on:pointerenter=move |_| session.hold_notice()
+                on:pointerenter=move |_| session.hold_notice("mouse")
                 on:pointerleave=move |_| session.release_notice()
             >
                 {show(

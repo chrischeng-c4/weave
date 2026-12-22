@@ -331,7 +331,10 @@ async fn a_notice_waits_under_the_pointer() {
     page.click(&format!("{} .approve", row(1))).await;
     text_is(&page, "#notice", "\"Laptop\" is approved.").await;
     let pointer = |kind: &str| {
-        format!("document.getElementById('notice').dispatchEvent(new PointerEvent('{kind}'))")
+        format!(
+            "document.getElementById('notice')\
+             .dispatchEvent(new PointerEvent('{kind}', {{ pointerType: 'mouse' }}))"
+        )
     };
     page.eval(&pointer("pointerenter")).await;
     page.eval("__clock.advance(60000)").await;
@@ -412,7 +415,57 @@ async fn a_note_without_an_answer_can_be_checked_from_its_dialog() {
         "There is no answer. The note may be saved: check before you try again.",
     )
     .await;
+    page.expect(
+        "no state",
+        "!document.getElementById('note-state')?.textContent",
+    )
+    .await;
+    let held = gate.hold("/api/items/1", None);
     page.click("#note-check").await;
     came(&gate, "GET /api/items/1 ", 2).await;
-    clean(&page, 1).await;
+    text_is(&page, "#note-state", "Loading…").await;
+    held.add_permits(1);
+    text_is(&page, "#note-state", "Loaded. No notes.").await;
+    gate.answer("/api/items/1", StatusCode::BAD_GATEWAY);
+    page.click("#note-check").await;
+    text_is(&page, "#note-state", "The item did not load. Try again.").await;
+    clean(&page, 2).await;
+}
+
+/// An event of a pointer that the test makes, with its `pointerType`.
+async fn pointer(page: &Page, selector: &str, event: &str, kind: &str) {
+    page.eval(&format!(
+        "document.querySelector('{selector}').dispatchEvent(\
+         new PointerEvent('{event}', {{ pointerType: '{kind}', bubbles: true }}))"
+    ))
+    .await;
+}
+
+/// The mouse stays on the notice: to the page that is the `:hover` that a touch
+/// screen keeps after a tap. `tapped` gets the events of the tap.
+async fn a_tap_does_not_keep_the_notice(tapped: &[(&str, &str)]) {
+    let (_server, page, _gate) = open().await;
+    enter(&page, 1, "Laptop").await;
+    page.click(&format!("{} .approve", row(1))).await;
+    text_is(&page, "#notice", "\"Laptop\" is approved.").await;
+    page.click("#notice").await;
+    pointer(&page, "#notice", "pointerleave", "mouse").await;
+    for (selector, event) in tapped {
+        pointer(&page, selector, event, "touch").await;
+    }
+    page.eval("__clock.advance(6000)").await;
+    text_is(&page, "#notice", "").await;
+    clean(&page, 0).await;
+}
+
+#[tokio::test]
+#[ignore = "needs Chromium"]
+async fn a_touch_on_the_notice_does_not_keep_it() {
+    a_tap_does_not_keep_the_notice(&[("#notice", "pointerenter")]).await;
+}
+
+#[tokio::test]
+#[ignore = "needs Chromium"]
+async fn a_tap_elsewhere_does_not_keep_the_notice_under_its_hover() {
+    a_tap_does_not_keep_the_notice(&[("#filter", "pointerdown")]).await;
 }

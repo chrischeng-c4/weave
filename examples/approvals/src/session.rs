@@ -376,7 +376,10 @@ impl Session {
         self.notice.text
     }
 
-    pub fn hold_notice(self) {
+    /// A pointer of this `pointerType` went down.
+    pub fn pointer(self, _kind: &str) {}
+
+    pub fn hold_notice(self, _kind: &str) {
         self.notice.hold();
     }
 
@@ -427,6 +430,14 @@ impl Dialog {
                 Some(_) => "The note was not saved.",
                 None => "There is no answer. The note may be saved: check before you try again.",
             })
+    }
+
+    /// Loads the item again, to see whether the note is there.
+    pub fn check(self) {}
+
+    /// What the load of [`Dialog::check`] says.
+    pub fn check_state(self) -> Option<String> {
+        None
     }
 
     /// Whether the last save failed and the server may have done it.

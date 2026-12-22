@@ -194,7 +194,7 @@ fn a_notice_waits_while_the_pointer_is_on_it() {
         let second = Duration::from_secs(1);
         say("Laptop");
         clock.advance(NOTICE_TIME - second);
-        session.hold_notice();
+        session.hold_notice("mouse");
         clock.advance(NOTICE_TIME * 2);
         assert!(session.notice().get().is_some(), "it waits");
         session.release_notice();
@@ -224,7 +224,7 @@ fn a_second_result_does_not_end_the_wait_under_the_pointer() {
         let lamp = next(clock, &server.decide);
         laptop.answer(Ok(item(1, "Laptop")));
         clock.run_due();
-        session.hold_notice();
+        session.hold_notice("mouse");
         lamp.answer(Ok(item(2, "Desk lamp")));
         clock.run_due();
         clock.advance(NOTICE_TIME);
@@ -255,6 +255,103 @@ fn a_notice_under_a_still_pointer_stays_without_a_pointer_event() {
         server.on_notice.set(false);
         clock.advance(NOTICE_TIME);
         assert_eq!(session.notice().get(), None);
+    });
+}
+
+/// Decides the laptop, so that the notice says it.
+fn approve(clock: &TestClock, server: &Server, session: Session) {
+    session.decide(item(1, "Laptop"), Status::Approved);
+    next(clock, &server.decide).answer(Ok(item(1, "Laptop")));
+    clock.run_due();
+}
+
+#[test]
+fn a_touch_on_the_notice_does_not_hold_it() {
+    run(|clock, server, sign_in| {
+        let session = session(clock, server, sign_in, Account::Ada);
+        approve(clock, server, session);
+        session.hold_notice("touch");
+        // A touch screen keeps `:hover` after a tap.
+        server.on_notice.set(true);
+        clock.advance(NOTICE_TIME);
+        assert_eq!(session.notice().get(), None);
+    });
+}
+
+#[test]
+fn a_pen_holds_the_notice() {
+    run(|clock, server, sign_in| {
+        let session = session(clock, server, sign_in, Account::Ada);
+        approve(clock, server, session);
+        session.hold_notice("pen");
+        clock.advance(NOTICE_TIME * 2);
+        assert!(session.notice().get().is_some(), "it waits");
+        session.release_notice();
+        clock.advance(NOTICE_TIME);
+        assert_eq!(session.notice().get(), None);
+    });
+}
+
+#[test]
+fn a_notice_under_the_hover_of_a_tap_goes_away_and_a_mouse_holds_it_again() {
+    run(|clock, server, sign_in| {
+        let session = session(clock, server, sign_in, Account::Ada);
+        server.on_notice.set(true);
+        session.pointer("touch");
+        approve(clock, server, session);
+        clock.advance(NOTICE_TIME);
+        assert_eq!(session.notice().get(), None);
+
+        session.pointer("mouse");
+        approve(clock, server, session);
+        clock.advance(NOTICE_TIME);
+        assert!(session.notice().get().is_some(), "the mouse is on it");
+        server.on_notice.set(false);
+        clock.advance(NOTICE_TIME);
+    });
+}
+
+#[test]
+fn the_dialog_says_what_its_check_of_the_item_found() {
+    run(|clock, server, sign_in| {
+        let session = session(clock, server, sign_in, Account::Ada);
+        session.select(1);
+        next(clock, &server.detail).answer(Ok(detail("Laptop")));
+        clock.run_due();
+        session.open_note(1);
+        let dialog = *session.dialog().get().unwrap();
+        dialog.write("why?");
+        dialog.save();
+        next(clock, &server.note).answer(Err(status(502)));
+        clock.run_due();
+        assert_eq!(dialog.check_state(), None, "not asked yet");
+        let says = |text: &str| assert_eq!(dialog.check_state().as_deref(), Some(text));
+
+        dialog.check();
+        says("Loading…");
+        next(clock, &server.detail).answer(Ok(detail("Laptop")));
+        clock.run_due();
+        says("Loaded. No notes.");
+
+        dialog.check();
+        next(clock, &server.detail).answer(Ok(Detail {
+            notes: vec!["why?".to_owned()],
+            ..detail("Laptop")
+        }));
+        clock.run_due();
+        says("Loaded. Notes: why?");
+
+        dialog.check();
+        next(clock, &server.detail).answer(Err(status(502)));
+        clock.run_due();
+        says("The item did not load. Try again.");
+
+        // The next save starts anew: its result has not been checked.
+        dialog.save();
+        assert_eq!(dialog.check_state(), None);
+        next(clock, &server.note).answer(Err(status(502)));
+        clock.run_due();
+        assert_eq!(dialog.check_state(), None);
     });
 }
 
