@@ -14,6 +14,7 @@ mod styles;
 mod tasks;
 mod timers;
 mod version;
+mod write;
 
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};

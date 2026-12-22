@@ -8,13 +8,12 @@ use std::rc::Rc;
 use std::task::Poll;
 use std::time::Duration;
 
-use weave_async::testing::{Call, Calls, TestClock, kept};
+use weave_async::testing::{Calls, TestClock, kept};
 use weave_async::{Cancel, Failure, Load, load, timeout};
 use weave_reactive::{effect, scope, scope_slot, signal};
 
-use crate::{log, millis, secs};
+use crate::{Answer, log, millis, next, secs, with_clock};
 
-type Answer = Result<u32, &'static str>;
 type Api = Calls<&'static str, Answer>;
 type State = (Option<u32>, Option<Failure<&'static str>>, bool);
 
@@ -24,23 +23,11 @@ fn state(load: Load<&'static str, u32, &'static str>) -> State {
     (load.value().get(), load.error().get(), load.running().get())
 }
 
-fn next(api: &Api) -> Call<&'static str, Answer> {
-    api.next().expect("a call")
-}
-
 /// Runs what is due, and answers the call that then waits.
 fn answer(clock: &TestClock, api: &Api, result: Answer) {
     clock.run_due();
     next(api).answer(result);
     clock.run_due();
-}
-
-/// Runs `test` in a scope, with a clock and the calls of the app.
-fn with_clock(test: impl FnOnce(&TestClock, &Api)) {
-    let clock = TestClock::install();
-    let api = Api::new();
-    let ((), owner) = scope(|| test(&clock, &api));
-    owner.dispose();
 }
 
 // Decision 8: one test for each row of the table.
@@ -598,7 +585,7 @@ fn a_limit_of_max_is_none_and_keeps_no_timer() {
 
 #[test]
 fn a_load_whose_future_panicked_is_timed_out_at_its_limit() {
-    with_clock(|clock, _| {
+    with_clock(|clock, _: &Api| {
         let broken: Load<(), u32, ()> =
             load(|| Some(()), |(), _| async { panic!("simulated") }).time_limit(secs(5));
         assert!(catch_unwind(AssertUnwindSafe(|| clock.run_due())).is_err());
@@ -614,7 +601,7 @@ fn a_load_whose_function_panicked_is_timed_out_at_its_limit() {
     fn broken((): (), _: Cancel) -> std::future::Ready<Result<u32, ()>> {
         panic!("simulated")
     }
-    with_clock(|clock, _| {
+    with_clock(|clock, _: &Api| {
         let tasks = load(|| Some(()), broken).time_limit(secs(5));
         assert!(catch_unwind(AssertUnwindSafe(|| clock.run_due())).is_err());
         clock.advance(secs(5));
