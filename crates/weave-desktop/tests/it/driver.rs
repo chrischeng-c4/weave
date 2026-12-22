@@ -272,6 +272,37 @@ fn an_action_a_hook_and_a_receiver_can_set_a_timer() {
 }
 
 #[test]
+fn a_timer_of_the_view_function_ends_with_its_view() {
+    let _clock = TestClock::install();
+    let ran = Rc::new(RefCell::new(Vec::new()));
+    let note = Rc::clone(&ran);
+    let mut harness = harness(|_| {
+        let (count, set_count) = signal(0);
+        timeout(ms(5), move |_| set_count.set(1));
+        move || {
+            let (note, count) = (Rc::clone(&note), count.get());
+            timeout(ms(10), move |_| note.borrow_mut().push(count));
+            count.to_string()
+        }
+    });
+    let newer = TestClock::install();
+    // The first view is still kept while the second one is built. The third
+    // build ends it.
+    harness.advance(ms(5));
+    harness.runtime_mut().wake().unwrap();
+
+    newer.advance(ms(100));
+    assert!(
+        ran.borrow().is_empty(),
+        "the view uses the driver of its app"
+    );
+    harness.advance(ms(10));
+
+    assert!(!ran.borrow().is_empty());
+    assert!(ran.borrow().iter().all(|count| *count == 1), "{ran:?}");
+}
+
+#[test]
 fn two_harnesses_with_their_own_clocks_do_not_mix() {
     let _first_clock = TestClock::install();
     let mut first = ticking(ms(10));
