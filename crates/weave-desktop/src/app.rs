@@ -4,7 +4,6 @@ use std::cell::RefCell;
 use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
 use std::rc::Rc;
 use std::sync::Arc;
-use std::thread;
 
 use surface::CellGridFit;
 use surface_app::{
@@ -160,25 +159,27 @@ impl Application for WeaveApp {
     }
 
     fn wake(&mut self) {
-        // A panic waits: the alarm rang for the driver, and the title and the
-        // hook follow what was delivered before it.
-        let received = catch_unwind(AssertUnwindSafe(|| {
+        // A panic waits: the wake of the other receivers and of the driver is
+        // used up, and the title and the hook follow what was delivered.
+        let mut parts = Vec::with_capacity(self.pumps.len() + 2);
+        // The readers run at the end of the batch.
+        let read = catch_unwind(AssertUnwindSafe(|| {
             self.driver.batch(|| {
-                let mut delivered = false;
                 for pump in &mut self.pumps {
-                    delivered |= pump();
+                    parts.push(catch_unwind(AssertUnwindSafe(pump)));
                 }
-                delivered
-            })
+            });
+            false
         }));
+        parts.push(read);
         // Not in that batch: an effect runs before the next timer, as on each
         // host.
-        let ran = catch_unwind(AssertUnwindSafe(|| self.driver.run()));
-        let changed = |part: &thread::Result<bool>| *part.as_ref().unwrap_or(&true);
-        if changed(&received) || changed(&ran) || self.hooks.after_change.is_some() {
+        parts.push(catch_unwind(AssertUnwindSafe(|| self.driver.run())));
+        let changed = parts.iter().any(|part| *part.as_ref().unwrap_or(&true));
+        if changed || self.hooks.after_change.is_some() {
             self.changed();
         }
-        if let Err(panic) = received.and(ran) {
+        if let Some(panic) = parts.into_iter().find_map(Result::err) {
             resume_unwind(panic);
         }
     }
