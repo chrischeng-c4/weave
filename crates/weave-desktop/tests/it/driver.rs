@@ -828,10 +828,9 @@ fn the_ui_thread_does_not_wait_for_the_wake_function() {
             let _ = told.send(released.is_ok());
         },
         |_| {
-            timeout(ms(1), |_| {});
-            let act = action(|| {
-                timeout(Duration::from_secs(3600), |_| {});
-            });
+            // Another next due time: the host hears of it.
+            let first = timeout(ms(1), |_| {});
+            let act = action(move || first.cancel());
             move || window([button("act", act.clone())])
         },
     );
