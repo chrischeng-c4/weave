@@ -1,5 +1,6 @@
 //! The timers and futures of one thread.
 
+use std::any::Any;
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::future::Future;
@@ -52,6 +53,10 @@ struct Inner {
     running: Cell<Option<Duration>>,
     /// The time of the last call of `wake_at`.
     armed: Cell<Option<Duration>>,
+    /// The calls of [`Driver::finishing`] that go on, one inside the other.
+    depth: Cell<u32>,
+    /// The first panic that waits for the end of the outer one.
+    panic: Cell<Option<Box<dyn Any + Send>>>,
 }
 
 /// The part that a waker of another thread reaches.
@@ -167,6 +172,8 @@ impl Driver {
             next: Cell::new(0),
             running: Cell::new(None),
             armed: Cell::new(None),
+            depth: Cell::new(0),
+            panic: Cell::new(None),
         }))
     }
 
@@ -301,7 +308,43 @@ impl Driver {
     /// Runs code of the app as a callback: in a batch, with this driver,
     /// outside any scope and with no reader.
     pub(crate) fn call<R>(&self, f: impl FnOnce() -> R) -> R {
-        self.enter(|| detached(|| batch(f)))
+        self.finishing(|| self.enter(|| detached(|| batch(f))))
+    }
+
+    /// Runs `f` to its end before a panic that [`Driver::hold`] kept goes on.
+    /// Inside another one, the outer one lets it go on.
+    pub(crate) fn finishing<R>(&self, f: impl FnOnce() -> R) -> R {
+        struct Depth<'a>(&'a Inner);
+        impl Drop for Depth<'_> {
+            fn drop(&mut self) {
+                self.0.depth.set(self.0.depth.get() - 1);
+                // The panic of `f` itself takes the place of one that waits.
+                if self.0.depth.get() == 0 && std::thread::panicking() {
+                    drop(self.0.panic.take());
+                }
+            }
+        }
+        self.0.depth.set(self.0.depth.get() + 1);
+        let depth = Depth(&self.0);
+        let result = f();
+        drop(depth);
+        if self.0.depth.get() == 0
+            && let Some(panic) = self.0.panic.take()
+        {
+            resume_unwind(panic);
+        }
+        result
+    }
+
+    /// Runs code of the app inside [`Driver::finishing`]. A panic waits for
+    /// its end, and so for the end of the batch of [`Driver::call`]: a batch
+    /// that a panic leaves forgets the effects that are due, and a reader
+    /// would keep an old state.
+    pub(crate) fn hold(&self, f: impl FnOnce()) {
+        if let Err(panic) = catch_unwind(AssertUnwindSafe(f)) {
+            let first = self.0.panic.take().unwrap_or(panic);
+            self.0.panic.set(Some(first));
+        }
     }
 
     fn number(&self) -> u64 {

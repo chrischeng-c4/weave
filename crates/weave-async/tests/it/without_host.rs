@@ -5,7 +5,7 @@ use std::future::Ready;
 use std::rc::Rc;
 
 use weave_async::testing::{TestClock, kept};
-use weave_async::{debounce, interval, load, timeout};
+use weave_async::{debounce, interval, load, timeout, write, write_each};
 use weave_view::{View, island, render};
 
 use crate::secs;
@@ -88,5 +88,46 @@ fn render_of_a_load_calls_no_function_and_writes_the_loading_state() {
     assert!(html.contains("None None true"), "{html}");
     let html = render(island("list", None, list)).html;
     assert!(html.contains("None None false"), "{html}");
+    assert_eq!(kept(), 0);
+}
+
+fn dialog((): ()) -> View {
+    let held = Rc::new(());
+    let (sends, tells) = (Rc::clone(&held), Rc::clone(&held));
+    let save = write(move |_: u32, _| -> Ready<Result<u32, u32>> {
+        panic!("no write on the server: {sends:?}")
+    })
+    .time_limit(secs(1))
+    .on_done(move |_, _| panic!("no result on the server: {tells:?}"));
+    let each = write_each(
+        |_: &u32| -> u32 { panic!("no key on the server") },
+        |_: u32, _| -> Ready<Result<u32, u32>> { panic!("no write on the server") },
+    )
+    .time_limit(secs(1))
+    .on_done(|_, _| panic!("no result on the server"));
+    assert_eq!(Rc::strong_count(&held), 1, "the functions are dropped");
+    assert!(!save.run(1));
+    assert!(!each.run(1));
+    save.cancel();
+    each.cancel(&1);
+    assert_eq!(each.running(&1), None);
+    let (value, error, running) = (save.value(), save.error(), save.running());
+    View::Text(
+        format!(
+            "{:?} {:?} {}",
+            value.get_untracked(),
+            error.get_untracked(),
+            running.get_untracked()
+        )
+        .into(),
+    )
+}
+
+#[test]
+fn render_of_a_write_calls_no_function_and_keeps_nothing() {
+    for _ in 0..1000 {
+        let html = render(island("dialog", (), dialog)).html;
+        assert!(html.contains("None None false"), "{html}");
+    }
     assert_eq!(kept(), 0);
 }
