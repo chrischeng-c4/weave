@@ -768,7 +768,8 @@ pub fn Tasks() -> View {
 | `load(key, fetch)` | Data that the screen shows. It loads when the key changes, and `None` loads nothing. | The request is cancelled. |
 | `write(send)` | One change at a time, for example the button of a dialog. | The request goes on, and nobody is told. |
 | `write_each(key, send)` | One change for each key at the same time, for example for each item of a list. | The request goes on, and nobody is told. |
-| `timeout`, `interval`, `debounce` | A notice that goes away, a clock, a search field. `pause` and `resume` hold a timer, `restart` starts it again, and `cancel` ends it for good. | It stops. |
+| `timeout`, `interval` | A notice that goes away, a clock. `pause` and `resume` hold the timer, `restart` starts it again with the whole time, and `cancel` ends it for good. | It stops. |
+| `debounce(after, f)` | A search field. `call(value)` runs `f` when no call follows in time, and `flush` runs it now. `cancel` drops only the value that waits: the handle works on. | The value that waits is dropped. |
 
 **The state** is three signals: `value()`, `error()` and `running()`. A reload keeps the old value, so a list stays on the screen. Another key forgets the value: the text of one item never stands below the title of another. The error is `Failed` with the error of your function, or `TimedOut`. A load has a time limit of 30 seconds, and a write one of 60 seconds. Set another with `time_limit`.
 
@@ -1034,9 +1035,9 @@ The reasons are in [ADR 0003](docs/adr/0003-firebase-crate.md).
 - [ADR 0021: static site generation](docs/adr/0021-static-site-generation.md)
 - [ADR 0022: content hashes and caching for the files of `public/`](docs/adr/0022-hashed-static-files.md)
 - [ADR 0023: styles per component](docs/adr/0023-component-styles.md)
-- [ADR 0028: data loading and timers in islands](docs/adr/0028-loading-and-timers.md)
 - [ADR 0025: web manifest, icons and head elements](docs/adr/0025-web-app-manifest.md)
 - [ADR 0026: a signal for a new version of the app](docs/adr/0026-new-version-signal.md)
+- [ADR 0028: data loading and timers in islands](docs/adr/0028-loading-and-timers.md)
 - [Contributing](CONTRIBUTING.md)
 
 ## License
