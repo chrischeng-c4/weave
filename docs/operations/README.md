@@ -142,6 +142,10 @@ With one server, or when a short sign-out of some users is no problem, step 1 is
 
 **When the key leaked,** use `Sessions::new(new)` at once, without `also_accept`. All users are signed out.
 
+## Upgrading to v0.20.0
+
+Weave v0.20.0 changes no public API and no behavior of its crates. An app without Surface has nothing to do. Since v0.19.0 only the browser tests of this repo changed: a part of them also runs in Firefox ([ADR 0029](../adr/0029-browser-qualification.md)). This is not yet a statement that an app works in Firefox.
+
 ## Upgrading to v0.19.0
 
 Weave v0.19.0 changes no public API of its crates. A web app without Surface runs as before. For a desktop app, and for an app with `weave-surface`, read [Surface v0.19.0](#surface-v0190). This release adds an example and a guide:
