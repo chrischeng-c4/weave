@@ -129,7 +129,7 @@ With one server, or when a short sign-out of some users is no problem, step 1 is
 
 ## Upgrading to v0.19.0
 
-Weave v0.19.0 changes no public API of its crates. An app that runs on v0.18.0 runs as before. This release adds an example and a guide:
+Weave v0.19.0 changes no public API of its crates. A web app without Surface runs as before. For a desktop app, and for an app with `weave-surface`, read [Surface v0.19.0](#surface-v0190). This release adds an example and a guide:
 
 - **An example for loads, writes and timers.** `examples/approvals` is a web app with a list, loads, writes and two accounts. Its tests cover the notice under the pointer, the answers that are unsure, and the loads again.
 - **A guide for loads, writes and timers.** The README section "Loading, writing and timers" covers the scope that ends a load, sign-out and another account, a write whose answer matters, and tests.
@@ -142,12 +142,13 @@ Surface moves from v0.18.0 to v0.19.0, revision `240ab7d74f5dda8e355f6ce4eb08e77
 
 Check these points in a desktop app:
 
-- **A redraw no longer waits for a late GPU,** or on macOS for a display that has no drawable yet. So the window thread does not stand still. The redraw is put off until a frame can be shown, and then draws the newest state. States in between are not drawn.
+- **A redraw no longer waits for a late GPU,** or on macOS for a display that has no drawable yet. So the window thread waits much less. The redraw is put off until a frame can be shown, and then draws the newest state. States in between are not drawn. Some waits stay: up to 2 ms for each redraw on macOS, the next image of the window on Windows and Linux, and the setup of the window surface after it was lost, or on Windows for each new size.
 - **With `Setup::wake_on_redraw`, a held wake waits for that redraw too.** After 100 ms without a drawable, or while the GPU is late, the wakes run without a frame, at most about 60 times a second. The receivers and the timers, loads and writes of `weave-async` run in the wake, so they can run later than before.
 - **A screen reader action right after a change can be rejected** while a redraw is put off, with the feature `macos-accessibility` of Surface.
+- **The hooks of a frame can run without a paint.** Surface also lays out the state when it skips a frame, or when input comes during a put-off redraw. Then `animation_frame`, `cell_grid_fit_changed` and `node_geometry_changed` can run, and nothing is drawn. Do not count the calls as frames or as time.
 - **The renderer reuses its GPU buffers between frames.** On macOS the host has one more thread, `surface-acquire`.
 
-Surface did not try these changes in a real host app, during a live resize, in a hidden or minimized window, with a sleeping display, or on Windows.
+Surface did not see a late GPU on a real device: only tests show that case. It also did not try the input during a put-off redraw in a real window or with a real input method. It did not try these changes in a real host app, during a live resize, in a hidden or minimized window, with a sleeping display, or on Windows.
 
 Check these points when you use the HTML components of `weave-surface`:
 

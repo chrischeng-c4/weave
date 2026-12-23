@@ -236,8 +236,9 @@ impl Setup {
     /// Use it when the state changes many times a second, for example from a
     /// stream of text or a terminal screen. The wakes that arrive before a
     /// frame run once, just before that frame. Input that comes before the
-    /// frame still uses the layout on screen. Without this call, each wake runs
-    /// at once.
+    /// frame uses the layout on screen, unless the host puts the frame off: then
+    /// it lays out the current state first. Without this call, each wake runs at
+    /// once.
     ///
     /// While the window cannot draw, for example when it is hidden or
     /// minimized, the host runs these held wakes at most about 60 times a
@@ -266,7 +267,8 @@ impl Setup {
     /// preference, the DOM and the layout of the frame before. The first frame
     /// has no layout. Return `rebuild` to build the view again, and
     /// `request_next` to get one more frame. Surface also calls the hook for
-    /// frames that the hook did not ask for, so do not count calls as time.
+    /// frames that the hook did not ask for, and when it lays out the state but
+    /// draws nothing, so do not count calls as frames or as time.
     ///
     /// It runs inside a reactive batch. A signal write is shown only when the
     /// hook returns `rebuild`, which also refreshes [`Setup::title_from`]. It
