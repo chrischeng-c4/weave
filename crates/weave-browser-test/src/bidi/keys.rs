@@ -1,3 +1,50 @@
+//! The keys of WebDriver: a character is its own key, and a key without a
+//! character has a code of the private use area of Unicode.
+
+const NAMED: [(&str, char); 13] = [
+    ("Backspace", '\u{e003}'),
+    ("Tab", '\u{e004}'),
+    ("Enter", '\u{e006}'),
+    ("Escape", '\u{e00c}'),
+    ("PageUp", '\u{e00e}'),
+    ("PageDown", '\u{e00f}'),
+    ("End", '\u{e010}'),
+    ("Home", '\u{e011}'),
+    ("ArrowLeft", '\u{e012}'),
+    ("ArrowUp", '\u{e013}'),
+    ("ArrowRight", '\u{e014}'),
+    ("ArrowDown", '\u{e015}'),
+    ("Space", ' '),
+];
+
+/// Whether the character is a key of its own and not a code for another one.
+fn is_text(key: char) -> bool {
+    !key.is_control() && !('\u{e000}'..='\u{f8ff}').contains(&key)
+}
+
+/// The key of a name such as `Enter`, or of one character.
+pub(super) fn of_key(key: &str) -> Result<char, String> {
+    if let Some((_, code)) = NAMED.iter().find(|(name, _)| *name == key) {
+        return Ok(*code);
+    }
+    let mut chars = key.chars();
+    match (chars.next(), chars.next()) {
+        (Some(only), None) if is_text(only) => Ok(only),
+        _ => Err(format!("the driver of Firefox has no key {key:?}")),
+    }
+}
+
+/// The keys that type a text. A new line is Enter.
+pub(super) fn of_text(text: &str) -> Result<Vec<char>, String> {
+    text.chars()
+        .map(|key| match key {
+            '\n' => of_key("Enter"),
+            key if is_text(key) => Ok(key),
+            key => Err(format!("the driver of Firefox cannot type {key:?}")),
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::{of_key, of_text};

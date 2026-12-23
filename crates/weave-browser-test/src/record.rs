@@ -127,4 +127,13 @@ impl Record {
             })
             .collect()
     }
+
+    /// The record as text for a failure.
+    pub(crate) fn report(&self) -> String {
+        let requests = self.request_lines();
+        format!(
+            "status: {:?}\nrequests: {requests:?}\nconsole: {:?}\nviolations: {:?}",
+            self.document_status, self.console, self.violations
+        )
+    }
 }

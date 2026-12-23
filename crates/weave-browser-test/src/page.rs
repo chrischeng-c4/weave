@@ -375,13 +375,7 @@ impl Page {
                 |problem| format!("(the page cannot be read: {problem})"),
                 |value| value.as_str().unwrap_or_default().to_owned(),
             );
-        let record = self.driver.record("describe");
-        let requests = record.request_lines();
-        format!(
-            "the page: {html}\nstatus: {:?}\nrequests: {requests:?}\nconsole: {:?}\n\
-             violations: {:?}",
-            record.document_status, record.console, record.violations
-        )
+        format!("the page: {html}\n{}", self.driver.report())
     }
 }
 

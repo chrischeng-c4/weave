@@ -1,3 +1,91 @@
+//! The BiDi socket: commands and their answers.
+
+use std::collections::HashMap;
+use std::time::Duration;
+
+use futures_util::{SinkExt as _, StreamExt as _};
+use serde_json::{Value, json};
+use tokio::net::TcpStream;
+use tokio::sync::{mpsc, oneshot};
+use tokio_tungstenite::tungstenite::Message;
+use tokio_tungstenite::{MaybeTlsStream, WebSocketStream};
+
+type Stream = WebSocketStream<MaybeTlsStream<TcpStream>>;
+
+struct Command {
+    method: &'static str,
+    params: Value,
+    answer: oneshot::Sender<Value>,
+}
+
+/// One task reads and writes the socket, also while no command is waiting.
+pub(super) struct Socket {
+    commands: mpsc::UnboundedSender<Command>,
+    /// How long a command can take.
+    limit: Duration,
+}
+
+impl Socket {
+    pub(super) async fn connect(address: &str, limit: Duration) -> Result<Self, String> {
+        let (stream, _) = tokio_tungstenite::connect_async(address)
+            .await
+            .map_err(|problem| format!("the BiDi socket of Firefox: {problem}"))?;
+        let (commands, receiver) = mpsc::unbounded_channel();
+        tokio::spawn(run(stream, receiver));
+        Ok(Self { commands, limit })
+    }
+
+    /// Sends a command and waits for its result.
+    pub(super) async fn call(&self, method: &'static str, params: Value) -> Result<Value, String> {
+        let (answer, result) = oneshot::channel();
+        // The task ends only when the browser is gone. Then `answer` is
+        // dropped, and `result` says so.
+        let _ = self.commands.send(Command {
+            method,
+            params,
+            answer,
+        });
+        let mut reply = tokio::time::timeout(self.limit, result)
+            .await
+            .map_err(|_| format!("{method}: no answer from Firefox"))?
+            .map_err(|_| format!("{method}: the BiDi socket closed"))?;
+        if reply["type"] == "success" {
+            return Ok(reply["result"].take());
+        }
+        let text = |name: &str| reply[name].as_str().unwrap_or_default().to_owned();
+        Err(format!("{method}: {}: {}", text("error"), text("message")))
+    }
+}
+
+async fn run(mut stream: Stream, mut commands: mpsc::UnboundedReceiver<Command>) {
+    // When the task ends, a caller that still waits learns it at once.
+    let mut waiting: HashMap<u64, oneshot::Sender<Value>> = HashMap::new();
+    let mut id = 0;
+    loop {
+        tokio::select! {
+            command = commands.recv() => {
+                let Some(command) = command else { break };
+                id += 1;
+                waiting.insert(id, command.answer);
+                let message =
+                    json!({ "id": id, "method": command.method, "params": command.params });
+                if stream.send(Message::text(message.to_string())).await.is_err() {
+                    break;
+                }
+            }
+            message = stream.next() => {
+                let Some(Ok(message)) = message else { break };
+                let Message::Text(text) = message else { continue };
+                let Ok(reply) = serde_json::from_str::<Value>(&text) else { continue };
+                // An event has no id. A late answer has no caller any more.
+                if let Some(answer) = reply["id"].as_u64().and_then(|id| waiting.remove(&id)) {
+                    let _ = answer.send(reply);
+                }
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::time::Duration;
