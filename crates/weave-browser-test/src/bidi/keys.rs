@@ -34,17 +34,6 @@ pub(super) fn of_key(key: &str) -> Result<char, String> {
     }
 }
 
-/// The keys that type a text. A new line is Enter.
-pub(super) fn of_text(text: &str) -> Result<Vec<char>, String> {
-    text.chars()
-        .map(|key| match key {
-            '\n' => of_key("Enter"),
-            key if is_text(key) => Ok(key),
-            key => Err(format!("the driver of Firefox cannot type {key:?}")),
-        })
-        .collect()
-}
-
 #[cfg(test)]
 mod tests {
     use super::of_key;

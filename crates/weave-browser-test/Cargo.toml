@@ -1,6 +1,6 @@
 [package]
 name = "weave-browser-test"
-description = "Browser tests of weave: a real headless Chromium, driven through the DevTools protocol."
+description = "Browser tests of weave: a real headless Chromium or Firefox, driven through its own protocol."
 version.workspace = true
 edition.workspace = true
 license.workspace = true

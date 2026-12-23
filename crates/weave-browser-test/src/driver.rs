@@ -116,12 +116,12 @@ impl Driver {
         on!(self, "set_viewport", each => each.set_viewport(width, height).await)
     }
 
-    /// Starts to load a URL. It does not wait for the page.
+    /// Starts to load a URL. The page can still be loading after it.
     pub(crate) async fn goto(&self, url: &str) -> Result<(), String> {
         on!(self, "goto", each => each.goto(url).await)
     }
 
-    /// Starts to load the page again. It does not wait for the page.
+    /// Starts to load the page again. The page can still be loading after it.
     pub(crate) async fn reload(&self) -> Result<(), String> {
         on!(self, "reload", each => each.reload().await)
     }

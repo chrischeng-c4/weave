@@ -12,10 +12,13 @@ use tokio_tungstenite::{MaybeTlsStream, WebSocketStream};
 
 type Stream = WebSocketStream<MaybeTlsStream<TcpStream>>;
 
+/// The reply, or why there is none.
+type Answer = oneshot::Sender<Result<Value, String>>;
+
 struct Command {
     method: &'static str,
     params: Value,
-    answer: oneshot::Sender<Value>,
+    answer: Answer,
 }
 
 /// One task reads and writes the socket, also while no command is waiting.
@@ -27,8 +30,9 @@ pub(super) struct Socket {
 
 impl Socket {
     pub(super) async fn connect(address: &str, limit: Duration) -> Result<Self, String> {
-        let (stream, _) = tokio_tungstenite::connect_async(address)
+        let (stream, _) = tokio::time::timeout(limit, tokio_tungstenite::connect_async(address))
             .await
+            .map_err(|_| "the BiDi socket of Firefox: no answer".to_owned())?
             .map_err(|problem| format!("the BiDi socket of Firefox: {problem}"))?;
         let (commands, receiver) = mpsc::unbounded_channel();
         tokio::spawn(run(stream, receiver));
@@ -48,7 +52,8 @@ impl Socket {
         let mut reply = tokio::time::timeout(self.limit, result)
             .await
             .map_err(|_| format!("{method}: no answer from Firefox"))?
-            .map_err(|_| format!("{method}: the BiDi socket closed"))?;
+            .map_err(|_| format!("{method}: the BiDi socket closed"))?
+            .map_err(|problem| format!("{method}: {problem}"))?;
         if reply["type"] == "success" {
             return Ok(reply["result"].take());
         }
@@ -59,7 +64,7 @@ impl Socket {
 
 async fn run(mut stream: Stream, mut commands: mpsc::UnboundedReceiver<Command>) {
     // When the task ends, a caller that still waits learns it at once.
-    let mut waiting: HashMap<u64, oneshot::Sender<Value>> = HashMap::new();
+    let mut waiting: HashMap<u64, Answer> = HashMap::new();
     let mut id = 0;
     loop {
         tokio::select! {
@@ -76,10 +81,21 @@ async fn run(mut stream: Stream, mut commands: mpsc::UnboundedReceiver<Command>)
             message = stream.next() => {
                 let Some(Ok(message)) = message else { break };
                 let Message::Text(text) = message else { continue };
-                let Ok(reply) = serde_json::from_str::<Value>(&text) else { continue };
+                let reply = match serde_json::from_str::<Value>(&text) {
+                    Ok(reply) => reply,
+                    Err(problem) => {
+                        // It can be the answer to any of them.
+                        for (_, answer) in waiting.drain() {
+                            let _ = answer.send(Err(format!(
+                                "Firefox sent a message that cannot be read: {problem}"
+                            )));
+                        }
+                        continue;
+                    }
+                };
                 // An event has no id. A late answer has no caller any more.
                 if let Some(answer) = reply["id"].as_u64().and_then(|id| waiting.remove(&id)) {
-                    let _ = answer.send(reply);
+                    let _ = answer.send(Ok(reply));
                 }
             }
         }

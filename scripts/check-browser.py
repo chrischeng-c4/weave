@@ -17,6 +17,10 @@ MARKERS = {
     "needs any browser": {"chromium", "firefox"},
 }
 MARKER = re.compile(r'^\s*#\[ignore(?:\s*=\s*"([^"]*)")?\s*\]', re.M)
+# Each attribute that can ignore a test, in any form. Lines that are only a
+# comment do not count.
+IGNORE = re.compile(r'#\s*\[[^\]]*\bignore\b[^\]]*\]')
+COMMENT = re.compile(r'^\s*//.*$', re.M)
 CASE = re.compile(r'^\s*(?:async\s+)?fn\s+(\w+)\s*\(', re.M)
 LISTED = re.compile(r'^((?:\w+::)*(\w+)): test$', re.M)
 PASS = re.compile(r'^test (?:\w+::)*(\w+)(?: - should panic)? \.\.\. ok$', re.M)
@@ -36,7 +40,10 @@ def inventory(package, browser):
     others = set()
     for folder in ("src", "tests"):
         for path in (root / folder).rglob("*.rs"):
-            text = path.read_text(encoding="utf-8")
+            text = COMMENT.sub("", path.read_text(encoding="utf-8"))
+            # A form that MARKER does not know would leave its test out.
+            for other in IGNORE.finditer(MARKER.sub("", text)):
+                raise SystemExit(f"Unknown marker in {path}: {other[0]}")
             for marker in MARKER.finditer(text):
                 if marker[1] not in MARKERS:
                     raise SystemExit(f"Unknown marker in {path}: {marker[0].strip()}")

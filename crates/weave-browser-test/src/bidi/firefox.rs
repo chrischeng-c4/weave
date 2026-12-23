@@ -39,6 +39,7 @@ pub(super) async fn launch() -> (Process, String) {
         .env("CFFIXED_USER_HOME", &home)
         .env_remove("XDG_CONFIG_HOME")
         .env_remove("XDG_CACHE_HOME")
+        .env_remove("XDG_DATA_HOME")
         .env("MOZ_CRASHREPORTER_DISABLE", "1")
         // The window around the page can give the page the focus. BiDi has no
         // command for it.

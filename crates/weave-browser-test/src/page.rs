@@ -83,6 +83,9 @@ impl Page {
 
     /// Runs a script in each page that loads after this, before the scripts of
     /// the page. The content security policy of the page does not apply to it.
+    ///
+    /// A `var` and a function of the script are globals of the page. A `let` or
+    /// a `const` is one only in Chromium, so set a value on `window` for it.
     pub async fn run_before_load(&self, script: &str) {
         self.done(self.driver.run_before_load(script).await).await;
     }
@@ -188,7 +191,8 @@ impl Page {
         self.done(self.driver.press(key).await).await;
     }
 
-    /// Clicks a text field and types in it. The text replaces the old one.
+    /// Clicks a text field and types in it. The text replaces the old one. It
+    /// comes as one input and without key events, as from the clipboard.
     pub async fn type_into(&self, selector: &str, text: &str) {
         self.click(selector).await;
         self.eval(&format!(
@@ -205,7 +209,8 @@ impl Page {
         self.done(self.driver.compose(text).await).await;
     }
 
-    /// Inserts text into the focused field. It ends an open composition.
+    /// Inserts text into the focused field, as one input and without key events.
+    /// It ends an open composition.
     pub async fn insert_text(&self, text: &str) {
         self.done(self.driver.insert_text(text).await).await;
     }

@@ -13,6 +13,7 @@ use tokio::time::Instant;
 
 use crate::process::Process;
 use socket::Socket;
+use value::Remote;
 
 /// How long a command can take.
 const LIMIT: Duration = Duration::from_secs(20);
@@ -44,12 +45,15 @@ async fn first_tab(socket: &Socket, scope: &str) -> Result<String, String> {
         .ok_or_else(|| format!("Firefox has no tab in the scope `{scope}`"))
 }
 
-/// Presses and releases each key, one after the other.
-fn strokes(keys: &[char]) -> Value {
-    let strokes = keys.iter().flat_map(|key| {
-        ["keyDown", "keyUp"].map(|kind| json!({ "type": kind, "value": key.to_string() }))
-    });
-    json!([{ "type": "key", "id": "keyboard", "actions": strokes.collect::<Vec<_>>() }])
+/// The result of a script, or the text of its exception.
+fn result(mut done: Value) -> Result<Value, String> {
+    if done["type"] == "exception" {
+        return Err(done["exceptionDetails"]["text"]
+            .as_str()
+            .unwrap_or("an exception")
+            .to_owned());
+    }
+    Ok(done["result"].take())
 }
 
 impl Bidi {
@@ -88,9 +92,10 @@ impl Bidi {
         Ok(())
     }
 
-    /// The result of an expression, as a value of BiDi.
+    /// The result of an expression, as a value of BiDi. An object has only its
+    /// handle.
     async fn evaluate(&self, context: &str, expression: &str) -> Result<Value, String> {
-        let mut done = self
+        let done = self
             .socket
             .call(
                 "script.evaluate",
@@ -98,29 +103,47 @@ impl Bidi {
                     "expression": expression,
                     "target": { "context": context },
                     "awaitPromise": true,
+                    "resultOwnership": "root",
+                    "serializationOptions": { "maxObjectDepth": 0 },
                 }),
             )
             .await?;
-        if done["type"] == "exception" {
-            return Err(done["exceptionDetails"]["text"]
-                .as_str()
-                .unwrap_or("an exception")
-                .to_owned());
-        }
-        Ok(done["result"].take())
+        result(done)
     }
 
     pub(crate) async fn eval(&self, expression: &str) -> Result<Value, String> {
-        let remote = self.evaluate(&self.context, expression).await?;
-        Ok(value::json_of(&remote))
+        let handle = match value::read(&self.evaluate(&self.context, expression).await?)? {
+            Remote::Value(value) => return Ok(value),
+            Remote::Object(handle) => handle,
+        };
+        let done = self
+            .socket
+            .call(
+                "script.callFunction",
+                json!({
+                    "functionDeclaration": "value => JSON.stringify(value)",
+                    "arguments": [{ "handle": handle }],
+                    "target": { "context": self.context },
+                    "awaitPromise": false,
+                }),
+            )
+            .await?;
+        match result(done)?["value"].as_str() {
+            Some(text) => serde_json::from_str(text).map_err(|problem| problem.to_string()),
+            None => Err("the value has no JSON".to_owned()),
+        }
     }
 
     pub(crate) async fn run_before_load(&self, script: &str) -> Result<(), String> {
+        // An indirect `eval` runs the text as a script of its own, so that its
+        // `var` and its functions are globals. The policy of the page does not
+        // apply yet.
+        let declaration = format!("() => {{ (0, eval)({}); }}", Value::from(script));
         self.socket
             .call(
                 "script.addPreloadScript",
                 json!({
-                    "functionDeclaration": format!("() => {{\n{script}\n}}"),
+                    "functionDeclaration": declaration,
                     "contexts": [self.context],
                 }),
             )
@@ -189,22 +212,30 @@ impl Bidi {
     }
 
     pub(crate) async fn press(&self, key: &str) -> Result<(), String> {
-        self.perform(strokes(&[keys::of_key(key)?])).await
+        let key = keys::of_key(key)?.to_string();
+        self.perform(json!([{
+            "type": "key",
+            "id": "keyboard",
+            "actions": [
+                { "type": "keyDown", "value": key },
+                { "type": "keyUp", "value": key },
+            ],
+        }]))
+        .await
     }
 
-    /// Types the text with the keyboard, over the selected text.
+    /// Inserts the text as one input, as Chromium does. The keys of BiDi would
+    /// give one input for each character, and a new line would send a form.
     pub(crate) async fn insert_text(&self, text: &str) -> Result<(), String> {
-        let mut keys = keys::of_text(text)?;
-        if keys.is_empty() {
-            // No text still replaces the selection.
-            let selected = "(field => !!field && field.selectionStart !== field.selectionEnd)\
-                            (document.activeElement)";
-            if self.eval(selected).await? != true {
-                return Ok(());
-            }
-            keys.push(keys::of_key("Backspace")?);
+        let insert = format!(
+            "document.execCommand('insertText', false, {})",
+            Value::from(text)
+        );
+        if self.eval(&insert).await? == true || text.is_empty() {
+            Ok(())
+        } else {
+            Err(format!("no field took the text {text:?}"))
         }
-        self.perform(strokes(&keys)).await
     }
 
     pub(crate) async fn set_files(&self, element: &str, paths: &[PathBuf]) -> Result<bool, String> {
