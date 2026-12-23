@@ -497,3 +497,91 @@ impl Page {
         )
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// What the page says when it does `action` with a driver that has nothing.
+    async fn failure<F>(action: impl FnOnce(Page) -> F) -> String
+    where
+        F: Future<Output = ()> + Send + 'static,
+    {
+        let page = Page {
+            driver: Driver::Nothing,
+            timeout: Duration::from_millis(50),
+        };
+        let problem = tokio::spawn(action(page))
+            .await
+            .expect_err("a missing method must not pass");
+        *problem
+            .into_panic()
+            .downcast::<String>()
+            .expect("a message")
+    }
+
+    /// Each method that needs the browser fails with the names of the browser
+    /// and the method. An empty answer would let a test pass without a check.
+    #[tokio::test]
+    async fn a_method_that_the_driver_does_not_have_panics() {
+        macro_rules! check {
+            ($($method:literal: $page:ident => $action:expr;)*) => {$(
+                let message = failure(|$page| async move { let _ = $action; }).await;
+                assert_eq!(message, format!("the browser `nothing` has no `{}`", $method));
+            )*};
+        }
+        check! {
+            "eval": page => page.eval("1").await;
+            "eval": page => page.wait_for("one", "1").await;
+            "eval": page => page.describe().await;
+            "app_manifest": page => page.app_manifest().await;
+            "installability_errors": page => page.installability_errors().await;
+            "disable_javascript": page => page.disable_javascript().await;
+            "run_before_load": page => page.run_before_load("1").await;
+            "set_viewport": page => page.set_viewport(1, 1).await;
+            "press": page => page.press("Enter").await;
+            "compose": page => page.compose("a").await;
+            "insert_text": page => page.insert_text("a").await;
+            "set_files": page => page.set_files("input", &[]).await;
+            "requests": page => page.requests();
+            "requests": page => page.posts();
+            "requests": page => page.wait_for_posts(0).await;
+            "requests": page => page.wait_for_requests("/", 0).await;
+            "cancelled": page => page.cancelled();
+            "cancelled": page => page.wait_for_cancelled(0).await;
+            "on_post": page => page.on_post(PostRule::Hold);
+            "on_path": page => page.on_path("/", PostRule::Hold);
+            "release_requests": page => page.release_requests();
+            "release_requests": page => page.release_posts();
+            "console": page => page.console();
+            "violations": page => page.violations();
+            "violations": page => page.wait_for_violation().await;
+            "status": page => page.status();
+        }
+    }
+
+    #[tokio::test]
+    async fn the_parts_of_a_load_and_a_click_are_named_too() {
+        let driver = Driver::Nothing;
+        let failure = |part: tokio::task::JoinError| {
+            *part.into_panic().downcast::<String>().expect("a message")
+        };
+        let goto = tokio::spawn(async move { driver.goto("http://a/").await });
+        assert_eq!(
+            failure(goto.await.unwrap_err()),
+            "the browser `nothing` has no `goto`"
+        );
+        let driver = Driver::Nothing;
+        let reload = tokio::spawn(async move { driver.reload().await });
+        assert_eq!(
+            failure(reload.await.unwrap_err()),
+            "the browser `nothing` has no `reload`"
+        );
+        let driver = Driver::Nothing;
+        let click = tokio::spawn(async move { driver.click(&Value::Null).await });
+        assert_eq!(
+            failure(click.await.unwrap_err()),
+            "the browser `nothing` has no `click`"
+        );
+    }
+}
