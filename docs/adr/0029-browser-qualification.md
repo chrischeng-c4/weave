@@ -245,7 +245,7 @@ Each one follows the order of `AGENTS.md`: tests first. 1 to 5 are in order. 6 n
 - [ ] Each browser test of the workspace has a marker of decision 8. Each test with `needs Chromium` has a reason beside it.
 - [ ] The job `test: browser (firefox)` passes. The log shows the version of Firefox and the number of tests.
 - [ ] Each defect of Weave has a regression test and a fix, or its own issue.
-- [ ] The tests of ADR 0019 still require a kept page in Chromium. In Firefox they require the page that loads again.
+- [ ] The tests of ADR 0019 still require a kept page in Chromium. In Firefox, a test with an open stream requires the page that loads again, and a test with a closed stream requires a kept page.
 - [ ] The time of the job is in the pull request.
 
 ### 5. `test: a qualification app and suite for every browser`
