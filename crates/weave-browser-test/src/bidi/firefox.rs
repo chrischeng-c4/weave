@@ -29,6 +29,9 @@ pub(super) async fn launch() -> (Process, String) {
     for new in [&downloads, &support, &profile] {
         std::fs::create_dir_all(new).expect("a new folder in the profile");
     }
+    // Under a strict policy the request for `/favicon.ico` is a violation.
+    let settings = "user_pref(\"browser.chrome.site_icons\", false);\n";
+    std::fs::write(profile.join("user.js"), settings).expect("the settings of the profile");
     let mut command = Command::new(&program);
     command
         .args(["--headless", "--no-remote", "--remote-debugging-port", "0"])

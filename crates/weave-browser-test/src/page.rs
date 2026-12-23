@@ -380,7 +380,10 @@ impl Page {
                 |problem| format!("(the page cannot be read: {problem})"),
                 |value| value.as_str().unwrap_or_default().to_owned(),
             );
-        format!("the page: {html}\n{}", self.driver.report())
+        format!(
+            "the page: {html}\n{}",
+            self.driver.record("describe").report()
+        )
     }
 }
 

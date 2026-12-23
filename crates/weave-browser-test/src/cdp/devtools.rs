@@ -16,7 +16,7 @@ use tokio::sync::{mpsc, oneshot};
 use tokio_tungstenite::tungstenite::{Error, Message};
 use tokio_tungstenite::{MaybeTlsStream, WebSocketStream};
 
-use crate::record::{End, PostRule, Record, Request, path_of};
+use crate::record::{End, PostRule, Record, Request};
 
 type Socket = WebSocketStream<MaybeTlsStream<TcpStream>>;
 type Waiting = Arc<Mutex<HashMap<u64, oneshot::Sender<Value>>>>;
@@ -226,11 +226,7 @@ fn decide(params: &Value, session: &str, record: &mut Record) -> Option<Command>
     let id = text(&params["requestId"]);
     let method = text(&request["method"]);
     let url = text(&request["url"]);
-    let rule = match record.paths.get(path_of(&url)) {
-        Some(rule) => rule.clone(),
-        None if method == "POST" => record.rule.clone(),
-        None => PostRule::Send,
-    };
+    let rule = record.rule_for(&method, &url);
     record.requests.push(Request {
         method,
         url,

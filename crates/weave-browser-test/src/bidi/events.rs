@@ -1,3 +1,220 @@
+//! The events of BiDi: what they add to the record, and what a paused request
+//! needs.
+
+use base64::Engine as _;
+use base64::engine::general_purpose::STANDARD;
+use serde_json::{Value, json};
+
+use crate::record::{End, PostRule, Record, Request};
+
+/// What an event needs next.
+#[derive(Debug, PartialEq)]
+pub(super) enum Order {
+    /// A command. Nobody waits for its answer.
+    Send(&'static str, Value),
+    /// The body of this paused request, then [`body_was_read`].
+    ReadBody(Value),
+}
+
+fn text(value: &Value) -> String {
+    value.as_str().unwrap_or_default().to_owned()
+}
+
+/// Records an event.
+pub(super) fn event(message: &Value, record: &mut Record) -> Option<Order> {
+    let params = &message["params"];
+    let method = message["method"].as_str()?;
+    if method == "log.entryAdded" {
+        log(params, record);
+        return None;
+    }
+    // A request without a tab is one of the browser itself.
+    if !method.starts_with("network.") || params["context"].is_null() {
+        return None;
+    }
+    let request = &params["request"];
+    let id = text(&request["request"]);
+    match method {
+        "network.beforeRequestSent" => {
+            // The hops of a redirect have one id, and the hop before ended.
+            record.ended.remove(&id);
+            if request["bodySize"] == 0 {
+                return decide(params, None, record);
+            }
+            return Some(Order::ReadBody(params.clone()));
+        }
+        "network.responseStarted" if request["destination"] == "document" => {
+            let status = params["response"]["status"].as_u64();
+            let status = status.and_then(|status| u16::try_from(status).ok());
+            // The page of a redirect is still to come.
+            if let Some(status) = status.filter(|status| !matches!(status, 301..=303 | 307 | 308)) {
+                record.document_status = Some(status);
+            }
+        }
+        "network.responseCompleted" => {
+            record.ended.insert(id, End::Done);
+        }
+        "network.fetchError" => {
+            // A request that the test failed has `NS_ERROR_ABORT`.
+            let end = if params["errorText"] == "NS_BINDING_ABORTED" {
+                End::Cancelled
+            } else {
+                End::Failed
+            };
+            record.ended.insert(id, end);
+        }
+        _ => {}
+    }
+    None
+}
+
+/// Goes on with a paused request. `reply` is the result of
+/// `network.getData`, or `null` when Firefox does not have the body.
+pub(super) fn body_was_read(params: &Value, reply: &Value, record: &mut Record) -> Option<Order> {
+    let bytes = &reply["bytes"];
+    decide(
+        params,
+        bytes["value"].is_string().then(|| plain(bytes)),
+        record,
+    )
+}
+
+/// The text of a body or of a header.
+fn plain(bytes: &Value) -> String {
+    let value = text(&bytes["value"]);
+    if bytes["type"] != "base64" {
+        return value;
+    }
+    let raw = STANDARD.decode(value).unwrap_or_default();
+    String::from_utf8_lossy(&raw).into_owned()
+}
+
+/// Records a request, and says what happens to it.
+fn decide(params: &Value, body: Option<String>, record: &mut Record) -> Option<Order> {
+    let request = &params["request"];
+    let id = text(&request["request"]);
+    let method = text(&request["method"]);
+    let url = text(&request["url"]);
+    let rule = record.rule_for(&method, &url);
+    let headers = request["headers"].as_array().into_iter().flatten();
+    let headers = headers.map(|header| (text(&header["name"]), plain(&header["value"]).into()));
+    record.requests.push(Request {
+        method,
+        url,
+        body,
+        kind: kind(request).to_owned(),
+        headers: Value::Object(headers.collect()),
+        network_id: id.clone(),
+    });
+    if params["isBlocked"] != true {
+        return None;
+    }
+    let mut next = json!({ "request": id });
+    let method = match rule {
+        PostRule::Send => "network.continueRequest",
+        PostRule::Hold => {
+            record.held.push(id);
+            return None;
+        }
+        PostRule::Fail => "network.failRequest",
+        PostRule::Answer { status, body } => {
+            next["statusCode"] = status.into();
+            next["reasonPhrase"] = "".into();
+            next["headers"] = json!([{
+                "name": "content-type",
+                "value": { "type": "string", "value": "text/html; charset=utf-8" },
+            }]);
+            next["body"] = json!({ "type": "string", "value": body });
+            "network.provideResponse"
+        }
+    };
+    Some(Order::Send(method, next))
+}
+
+/// The kind of a request, with the names of Chromium.
+fn kind(request: &Value) -> &'static str {
+    match request["destination"].as_str().unwrap_or_default() {
+        "document" | "iframe" | "frame" => "Document",
+        "style" => "Stylesheet",
+        "script" => "Script",
+        "image" => "Image",
+        "font" => "Font",
+        "manifest" => "Manifest",
+        "audio" | "video" | "track" => "Media",
+        _ => match request["initiatorType"].as_str().unwrap_or_default() {
+            "fetch" => "Fetch",
+            "xmlhttprequest" => "XHR",
+            _ => "Other",
+        },
+    }
+}
+
+fn log(entry: &Value, record: &mut Record) {
+    let said = text(&entry["text"]);
+    if entry["type"] == "console" {
+        let level = match entry["method"].as_str().unwrap_or("log") {
+            "warn" => "warning",
+            method => method,
+        };
+        let values = entry["args"].as_array().into_iter().flatten();
+        let values: Vec<String> = values.map(|value| console_value(value, &said)).collect();
+        record
+            .console
+            .push(format!("{level}: {}", values.join(" ")));
+        return;
+    }
+    let is_error = entry["level"] == "error";
+    let policy = said.starts_with("Content-Security-Policy");
+    let level = match entry["level"].as_str().unwrap_or("error") {
+        "error" if !policy => "exception",
+        "warn" => "warning",
+        level => level,
+    };
+    record.console.push(format!("{level}: {said}"));
+    if policy {
+        match violation(&said) {
+            Some(violation) => record.violations.push(violation),
+            // It must not get lost.
+            None if is_error => record.violations.push(said),
+            None => {}
+        }
+    }
+}
+
+/// A value of a console message, as text. Only the text of the entry has the
+/// message of an error.
+fn console_value(value: &Value, entry: &str) -> String {
+    match (value["type"].as_str().unwrap_or_default(), &value["value"]) {
+        ("string", Value::String(value)) => value.clone(),
+        ("error", _) => entry.to_owned(),
+        ("object", _) => "Object".to_owned(),
+        ("array", _) => "Array".to_owned(),
+        ("number" | "bigint", Value::String(value)) => value.clone(),
+        ("number" | "boolean", value) => value.to_string(),
+        (kind, _) => kind.to_owned(),
+    }
+}
+
+/// `<directive> blocked <what>` from a message about the policy, for example
+/// `… blocked a script (script-src-elem) at http://a/x.js from being executed
+/// because …`.
+fn violation(message: &str) -> Option<String> {
+    let mut rest = message;
+    let directive = loop {
+        let (_, after) = rest.split_once('(')?;
+        let (inside, after) = after.split_once(')')?;
+        rest = after;
+        if inside.contains("-src") && inside.bytes().all(|b| b.is_ascii_lowercase() || b == b'-') {
+            break inside;
+        }
+    };
+    let what = rest
+        .strip_prefix(" at ")
+        .and_then(|rest| rest.split_whitespace().next())
+        .unwrap_or("inline content");
+    Some(format!("{directive} blocked {what}"))
+}
+
 #[cfg(test)]
 mod tests {
     use serde_json::{Value, json};

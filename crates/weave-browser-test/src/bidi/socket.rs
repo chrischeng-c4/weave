@@ -1,6 +1,10 @@
-//! The BiDi socket: commands and their answers.
+//! The BiDi socket: commands, their answers and the events.
+//!
+//! One task reads and writes the socket. It keeps what the browser reports and
+//! it decides about each request, also while no command is waiting.
 
 use std::collections::HashMap;
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
 use futures_util::{SinkExt as _, StreamExt as _};
@@ -10,6 +14,9 @@ use tokio::sync::{mpsc, oneshot};
 use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::{MaybeTlsStream, WebSocketStream};
 
+use super::events::{self, Order};
+use crate::record::Record;
+
 type Stream = WebSocketStream<MaybeTlsStream<TcpStream>>;
 
 /// The reply, or why there is none.
@@ -18,12 +25,21 @@ type Answer = oneshot::Sender<Result<Value, String>>;
 struct Command {
     method: &'static str,
     params: Value,
-    answer: Answer,
+    then: Then,
 }
 
-/// One task reads and writes the socket, also while no command is waiting.
+/// What happens with the answer to a command.
+enum Then {
+    /// A caller waits for it.
+    Tell(Answer),
+    /// It is the body of this paused request.
+    GoOn(Value),
+    Nothing,
+}
+
 pub(super) struct Socket {
     commands: mpsc::UnboundedSender<Command>,
+    record: Arc<Mutex<Record>>,
     /// How long a command can take.
     limit: Duration,
 }
@@ -35,8 +51,26 @@ impl Socket {
             .map_err(|_| "the BiDi socket of Firefox: no answer".to_owned())?
             .map_err(|problem| format!("the BiDi socket of Firefox: {problem}"))?;
         let (commands, receiver) = mpsc::unbounded_channel();
-        tokio::spawn(run(stream, receiver));
-        Ok(Self { commands, limit })
+        let record = Arc::new(Mutex::new(Record::default()));
+        tokio::spawn(run(stream, receiver, Arc::clone(&record)));
+        Ok(Self {
+            commands,
+            record,
+            limit,
+        })
+    }
+
+    pub(super) fn record(&self) -> MutexGuard<'_, Record> {
+        self.record.lock().expect("the record is not poisoned")
+    }
+
+    /// Sends a command and does not wait for its answer.
+    pub(super) fn send(&self, method: &'static str, params: Value) {
+        let _ = self.commands.send(Command {
+            method,
+            params,
+            then: Then::Nothing,
+        });
     }
 
     /// Sends a command and waits for its result.
@@ -47,7 +81,7 @@ impl Socket {
         let _ = self.commands.send(Command {
             method,
             params,
-            answer,
+            then: Then::Tell(answer),
         });
         let mut reply = tokio::time::timeout(self.limit, result)
             .await
@@ -62,44 +96,109 @@ impl Socket {
     }
 }
 
-async fn run(mut stream: Stream, mut commands: mpsc::UnboundedReceiver<Command>) {
+/// The start of each event. It tells an event that cannot be read from an
+/// answer that cannot be read.
+const EVENT: &str = r#"{"type":"event""#;
+
+async fn run(
+    mut stream: Stream,
+    mut commands: mpsc::UnboundedReceiver<Command>,
+    record: Arc<Mutex<Record>>,
+) {
     // When the task ends, a caller that still waits learns it at once.
-    let mut waiting: HashMap<u64, Answer> = HashMap::new();
+    let mut waiting: HashMap<u64, Then> = HashMap::new();
     let mut id = 0;
     loop {
-        tokio::select! {
+        let command = tokio::select! {
             command = commands.recv() => {
                 let Some(command) = command else { break };
-                id += 1;
-                waiting.insert(id, command.answer);
-                let message =
-                    json!({ "id": id, "method": command.method, "params": command.params });
-                if stream.send(Message::text(message.to_string())).await.is_err() {
-                    break;
-                }
+                Some(command)
             }
             message = stream.next() => {
                 let Some(Ok(message)) = message else { break };
                 let Message::Text(text) = message else { continue };
-                let reply = match serde_json::from_str::<Value>(&text) {
-                    Ok(reply) => reply,
-                    Err(problem) => {
-                        // It can be the answer to any of them.
-                        for (_, answer) in waiting.drain() {
-                            let _ = answer.send(Err(format!(
-                                "Firefox sent a message that cannot be read: {problem}"
-                            )));
-                        }
-                        continue;
-                    }
-                };
-                // An event has no id. A late answer has no caller any more.
-                if let Some(answer) = reply["id"].as_u64().and_then(|id| waiting.remove(&id)) {
-                    let _ = answer.send(Ok(reply));
-                }
+                receive(&text, &mut waiting, &record)
+            }
+        };
+        if let Some(command) = command {
+            id += 1;
+            if !matches!(command.then, Then::Nothing) {
+                waiting.insert(id, command.then);
+            }
+            let message = json!({ "id": id, "method": command.method, "params": command.params });
+            if stream
+                .send(Message::text(message.to_string()))
+                .await
+                .is_err()
+            {
+                break;
             }
         }
     }
+}
+
+/// Takes one message. The result is the command that the message needs.
+fn receive(
+    text: &str,
+    waiting: &mut HashMap<u64, Then>,
+    record: &Mutex<Record>,
+) -> Option<Command> {
+    let mut record = record.lock().expect("the record is not poisoned");
+    let order = match serde_json::from_str::<Value>(text) {
+        Ok(message) if message["type"] == "event" => events::event(&message, &mut record),
+        // A late answer has no caller any more.
+        Ok(mut reply) => match reply["id"].as_u64().and_then(|id| waiting.remove(&id))? {
+            Then::Tell(answer) => {
+                let _ = answer.send(Ok(reply));
+                None
+            }
+            Then::GoOn(request) => {
+                events::body_was_read(&request, &reply["result"].take(), &mut record)
+            }
+            Then::Nothing => None,
+        },
+        Err(problem) if text.starts_with(EVENT) => {
+            record.console.push(format!(
+                "error: Firefox sent an event that cannot be read: {problem}"
+            ));
+            None
+        }
+        Err(problem) => {
+            // It can be the answer to any of them.
+            let mut paused = None;
+            for (id, then) in std::mem::take(waiting) {
+                match then {
+                    Then::Tell(answer) => {
+                        let _ = answer.send(Err(format!(
+                            "Firefox sent a message that cannot be read: {problem}"
+                        )));
+                    }
+                    then if paused.is_none() => paused = Some(then),
+                    then => {
+                        waiting.insert(id, then);
+                    }
+                }
+            }
+            match paused {
+                Some(Then::GoOn(request)) => {
+                    events::body_was_read(&request, &Value::Null, &mut record)
+                }
+                _ => None,
+            }
+        }
+    }?;
+    Some(match order {
+        Order::Send(method, params) => Command {
+            method,
+            params,
+            then: Then::Nothing,
+        },
+        Order::ReadBody(request) => Command {
+            method: "network.getData",
+            params: json!({ "dataType": "request", "request": request["request"]["request"] }),
+            then: Then::GoOn(request),
+        },
+    })
 }
 
 #[cfg(test)]

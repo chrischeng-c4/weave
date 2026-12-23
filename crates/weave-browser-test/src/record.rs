@@ -23,7 +23,7 @@ pub struct Request {
 }
 
 /// The path of a URL such as `http://host/path?query#fragment`.
-pub(crate) fn path_of(url: &str) -> &str {
+fn path_of(url: &str) -> &str {
     let rest = url.split_once("://").map_or(url, |(_, rest)| rest);
     let path = rest.find('/').map_or("/", |at| &rest[at..]);
     path.split(['?', '#']).next().unwrap_or(path)
@@ -91,6 +91,22 @@ pub(crate) struct Record {
 }
 
 impl Record {
+    /// What happens to a request. A rule for the path comes first.
+    pub(crate) fn rule_for(&self, method: &str, url: &str) -> PostRule {
+        match self.paths.get(path_of(url)) {
+            Some(rule) => rule.clone(),
+            None if method == "POST" => self.rule.clone(),
+            None => PostRule::Send,
+        }
+    }
+
+    /// Removes the rules, and gives the ids of the held requests.
+    pub(crate) fn release(&mut self) -> Vec<String> {
+        self.rule = PostRule::Send;
+        self.paths.clear();
+        std::mem::take(&mut self.held)
+    }
+
     /// The requests that the page stopped, in the order in which it sent them.
     pub(crate) fn cancelled(&self) -> Vec<Request> {
         let sent = self.requests.iter().enumerate();

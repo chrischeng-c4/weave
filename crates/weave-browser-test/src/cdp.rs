@@ -10,7 +10,7 @@ use std::sync::MutexGuard;
 use serde_json::{Value, json};
 
 use crate::process::Process;
-use crate::record::{PostRule, Record};
+use crate::record::Record;
 use devtools::DevTools;
 
 /// One tab of a Chromium of its own. Dropping it stops the browser.
@@ -205,12 +205,7 @@ impl Cdp {
     }
 
     pub(crate) fn release_requests(&self) {
-        let held = {
-            let mut record = self.record();
-            record.rule = PostRule::Send;
-            record.paths.clear();
-            std::mem::take(&mut record.held)
-        };
+        let held = self.record().release();
         for id in held {
             self.devtools.send(
                 Some(&self.session),
