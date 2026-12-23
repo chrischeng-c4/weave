@@ -17,7 +17,7 @@ Weave renders pages on the server. Only islands run in the browser.
 | `weave-surface` | Dual-track Material Design 3 (M3 Expressive) bridge to Surface across all 40 component families. Default `html` feature bridges `surface-material-html` (`WeaveHost`, `to_view`, 40-family builders, Density `0..-3`, Motion attributes, `base_path`-aware `<SurfaceStyles>`/`<SurfaceScripts>`/`theme_style`, and `ssr` `assets_router()` under `/_surface/`) with zero Canvas/Taffy/wgpu dependencies. Optional `desktop` feature (`weave_surface::desktop`) bridges `surface-material` + `weave-desktop` + `weave-reactive` with `DesktopTheme` and stateful UX controllers (`MenuState`, `ContextMenuState`, `SegmentedControl`, `BannerView`, `TooltipState`, `SnackbarQueue`, `SearchState`). See [ADR 0013](adr/0013-weave-surface-bridge.md) and [ADR 0014](adr/0014-weave-surface-dual-track-md3.md). |
 | `weave-cli` | The `weave` program: `weave build` and `weave dev`, with the file watch. |
 | `weave-desktop` | Experimental. The bridge from signals to the views of the [Surface](https://github.com/chrischeng-c4/surface) component library, for a native app. See [Desktop apps](#desktop-apps). |
-| `weave-browser-test` | Only for tests, not published. It serves a router on a local port and drives a headless Chromium through the DevTools protocol. See [Browser tests](#browser-tests). |
+| `weave-browser-test` | Only for tests, not published. It serves a router on a local port and drives a headless Chromium through the DevTools protocol, or a headless Firefox through WebDriver BiDi. See [Browser tests](#browser-tests). |
 
 ## Rendering paths
 
@@ -296,10 +296,9 @@ The script of a part moves the nodes of `<weave-part>` into the `<weave-suspense
 - check that there was no full page load (`mark_window`, `window_is_marked`)
 - move the time of the page: with the script `weave_browser_test::CLOCK` (`Page::run_before_load`), `performance.now`, `Date.now` and each `setTimeout` with a delay wait for the test
 
-`Page` holds the waits, the click rules and the failure texts. A driver below it speaks the protocol of one browser. Today there is one driver, for the DevTools protocol of Chromium, and all its commands are in the module `cdp`. The variable `WEAVE_BROWSER` chooses the browser. A method that a driver does not have panics with the name of the browser and the method, and never gives an empty answer ([ADR 0029](adr/0029-browser-qualification.md)).
+`Page` holds the waits, the click rules and the failure texts. A driver below it speaks the protocol of one browser. There are two. The module `cdp` has the commands of the DevTools protocol, for Chromium. The module `bidi` has those of WebDriver BiDi, for Firefox. The driver of Firefox can load, evaluate, click, type, press keys, choose files and set the viewport. A text comes as one input and without key events, as in Chromium. It does not have the requests, the console, the violations, JavaScript off and compositions yet. The variable `WEAVE_BROWSER` chooses the browser. A method that a driver does not have panics with the name of the browser and the method, and never gives an empty answer ([ADR 0029](adr/0029-browser-qualification.md)).
 
-A failed check shows the address and the HTML of the page, the fields, the requests, the console and the violations. The browser job discovers every package with tests marked
-`#[ignore = "needs Chromium"]`. It checks the test driver, the todos form,
+A failed check shows the address and the HTML of the page, the fields, the requests, the console and the violations. A marker says which browsers a test needs: `#[ignore = "needs Chromium"]`, `#[ignore = "needs Chromium or Firefox"]` or `#[ignore = "needs any browser"]`, which is for Safari too. The browser job discovers every package with a marked test. It checks the test driver, the todos form,
 the hello hydration and keyed updates, the static export of the guide from a plain file server, and the Surface showcase under a base path. [Operations](operations/README.md#browser-tests) says how to run them.
 
 ## Thread model

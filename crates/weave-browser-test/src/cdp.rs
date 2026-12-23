@@ -9,20 +9,20 @@ use std::sync::MutexGuard;
 
 use serde_json::{Value, json};
 
+use crate::process::Process;
 use crate::record::{PostRule, Record};
-use chromium::Chromium;
 use devtools::DevTools;
 
 /// One tab of a Chromium of its own. Dropping it stops the browser.
 pub(crate) struct Cdp {
     devtools: DevTools,
     session: String,
-    _browser: Chromium,
+    _browser: Process,
 }
 
 impl Cdp {
     pub(crate) async fn start() -> Self {
-        let (browser, address) = Chromium::launch().await;
+        let (browser, address) = chromium::launch().await;
         let devtools = DevTools::connect(&address).await;
         // The tab that the browser starts with. A second tab can count as
         // hidden, and Chromium then draws it only one time each second.

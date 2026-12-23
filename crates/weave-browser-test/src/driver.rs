@@ -9,6 +9,7 @@ use std::sync::MutexGuard;
 
 use serde_json::Value;
 
+use crate::bidi::Bidi;
 use crate::cdp::Cdp;
 use crate::record::Record;
 
@@ -16,7 +17,7 @@ use crate::record::Record;
 const VARIABLE: &str = "WEAVE_BROWSER";
 
 /// The browsers that [`VARIABLE`] can name. The first one is the default.
-const BROWSERS: [&str; 1] = ["chromium"];
+const BROWSERS: [&str; 2] = ["chromium", "firefox"];
 
 /// The value of [`VARIABLE`] when it is known, or the default.
 fn choose(named: Option<OsString>) -> Result<&'static str, String> {
@@ -37,7 +38,6 @@ fn choose(named: Option<OsString>) -> Result<&'static str, String> {
 
 /// Ends the test. A driver without a method must not give an empty answer: the
 /// test would pass without a check.
-#[cfg(test)]
 fn missing(browser: &str, method: &str) -> ! {
     panic!("the browser `{browser}` has no `{method}`")
 }
@@ -45,16 +45,28 @@ fn missing(browser: &str, method: &str) -> ! {
 pub(crate) enum Driver {
     /// Chromium, through the DevTools protocol.
     Cdp(Cdp),
+    /// Firefox, through WebDriver BiDi.
+    Bidi(Bidi),
     /// A browser that can do nothing.
     #[cfg(test)]
     Nothing,
 }
 
-/// Calls the driver, or says which method it does not have.
+/// Calls the driver, or says which method it does not have. The second form is
+/// for a method that only Chromium has.
 macro_rules! on {
-    ($driver:expr, $method:literal, $cdp:ident => $call:expr) => {
+    ($driver:expr, $method:literal, $each:ident => $call:expr) => {
+        match $driver {
+            Driver::Cdp($each) => $call,
+            Driver::Bidi($each) => $call,
+            #[cfg(test)]
+            Driver::Nothing => missing("nothing", $method),
+        }
+    };
+    ($driver:expr, $method:literal, only $cdp:ident => $call:expr) => {
         match $driver {
             Driver::Cdp($cdp) => $call,
+            Driver::Bidi(_) => missing("firefox", $method),
             #[cfg(test)]
             Driver::Nothing => missing("nothing", $method),
         }
@@ -67,6 +79,7 @@ impl Driver {
     /// [`Driver::prepare`] next.
     pub(crate) async fn start() -> Self {
         match choose(std::env::var_os(VARIABLE)) {
+            Ok("firefox") => Self::Bidi(Bidi::start().await),
             Ok(_) => Self::Cdp(Cdp::start().await),
             Err(problem) => panic!("{problem}"),
         }
@@ -74,87 +87,95 @@ impl Driver {
 
     /// Turns on the reports of the browser, and gives the tab the focus.
     pub(crate) async fn prepare(&self) -> Result<(), String> {
-        on!(self, "prepare", cdp => cdp.prepare().await)
+        on!(self, "prepare", each => each.prepare().await)
     }
 
     /// The value of a JavaScript expression. It waits for a promise.
     pub(crate) async fn eval(&self, expression: &str) -> Result<Value, String> {
-        on!(self, "eval", cdp => cdp.eval(expression).await)
+        on!(self, "eval", each => each.eval(expression).await)
     }
 
     pub(crate) async fn app_manifest(&self) -> Result<Value, String> {
-        on!(self, "app_manifest", cdp => cdp.app_manifest().await)
+        on!(self, "app_manifest", only cdp => cdp.app_manifest().await)
     }
 
     pub(crate) async fn installability_errors(&self) -> Result<Value, String> {
-        on!(self, "installability_errors", cdp => cdp.installability_errors().await)
+        on!(self, "installability_errors", only cdp => cdp.installability_errors().await)
     }
 
     pub(crate) async fn disable_javascript(&self) -> Result<(), String> {
-        on!(self, "disable_javascript", cdp => cdp.disable_javascript().await)
+        on!(self, "disable_javascript", only cdp => cdp.disable_javascript().await)
     }
 
     pub(crate) async fn run_before_load(&self, script: &str) -> Result<(), String> {
-        on!(self, "run_before_load", cdp => cdp.run_before_load(script).await)
+        on!(self, "run_before_load", each => each.run_before_load(script).await)
     }
 
     /// Asks for the size. The page can still have the old one after it.
     pub(crate) async fn set_viewport(&self, width: u32, height: u32) -> Result<(), String> {
-        on!(self, "set_viewport", cdp => cdp.set_viewport(width, height).await)
+        on!(self, "set_viewport", each => each.set_viewport(width, height).await)
     }
 
-    /// Starts to load a URL. It does not wait for the page.
+    /// Starts to load a URL. The page can still be loading after it.
     pub(crate) async fn goto(&self, url: &str) -> Result<(), String> {
-        on!(self, "goto", cdp => cdp.goto(url).await)
+        on!(self, "goto", each => each.goto(url).await)
     }
 
-    /// Starts to load the page again. It does not wait for the page.
+    /// Starts to load the page again. The page can still be loading after it.
     pub(crate) async fn reload(&self) -> Result<(), String> {
-        on!(self, "reload", cdp => cdp.reload().await)
+        on!(self, "reload", each => each.reload().await)
     }
 
     /// Presses and releases the mouse at a point `[x, y]` in CSS pixels.
     pub(crate) async fn click(&self, point: &Value) -> Result<(), String> {
-        on!(self, "click", cdp => cdp.click(point).await)
+        on!(self, "click", each => each.click(point).await)
     }
 
     pub(crate) async fn press(&self, key: &str) -> Result<(), String> {
-        on!(self, "press", cdp => cdp.press(key).await)
+        on!(self, "press", each => each.press(key).await)
     }
 
     pub(crate) async fn compose(&self, text: &str) -> Result<(), String> {
-        on!(self, "compose", cdp => cdp.compose(text).await)
+        on!(self, "compose", only cdp => cdp.compose(text).await)
     }
 
     pub(crate) async fn insert_text(&self, text: &str) -> Result<(), String> {
-        on!(self, "insert_text", cdp => cdp.insert_text(text).await)
+        on!(self, "insert_text", each => each.insert_text(text).await)
     }
 
     /// Chooses files in the element that a JavaScript expression gives. The
     /// result is `false` when there is no such element.
     pub(crate) async fn set_files(&self, element: &str, paths: &[PathBuf]) -> Result<bool, String> {
-        on!(self, "set_files", cdp => cdp.set_files(element, paths).await)
+        on!(self, "set_files", each => each.set_files(element, paths).await)
     }
 
     /// Sends the held requests to the server, and removes the rules.
     pub(crate) fn release_requests(&self) {
-        on!(self, "release_requests", cdp => cdp.release_requests());
+        on!(self, "release_requests", only cdp => cdp.release_requests());
     }
 
     /// What the browser reported, and the rules for the requests. `method` is
     /// the method of `Page` that needs it.
-    pub(crate) fn record(
-        &self,
-        #[cfg_attr(
-            not(test),
-            expect(unused_variables, reason = "Chromium has every method")
-        )]
-        method: &str,
-    ) -> MutexGuard<'_, Record> {
+    pub(crate) fn record(&self, method: &str) -> MutexGuard<'_, Record> {
         match self {
             Self::Cdp(cdp) => cdp.record(),
+            Self::Bidi(_) => missing("firefox", method),
             #[cfg(test)]
             Self::Nothing => missing("nothing", method),
+        }
+    }
+
+    /// What the browser reported, as text for a failure.
+    pub(crate) fn report(&self) -> String {
+        match self {
+            Self::Cdp(cdp) => cdp.record().report(),
+            Self::Bidi(_) => {
+                "requests, console and violations: not known, the browser `firefox` does not \
+                 report them yet"
+                    .to_owned()
+            }
+            #[cfg(test)]
+            Self::Nothing => missing("nothing", "describe"),
         }
     }
 }

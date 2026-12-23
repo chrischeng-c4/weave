@@ -1,4 +1,4 @@
-//! The page clock (ADR 0028, decision 41) in a headless Chromium.
+//! The page clock (ADR 0028, decision 41) in a headless browser.
 
 use axum::Router;
 use axum::response::Html;
@@ -18,7 +18,7 @@ async fn open() -> (TestServer, Page) {
 const TURN: &str = "new Promise(done => setTimeout(done))";
 
 #[tokio::test]
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 async fn both_times_of_the_page_move_only_with_the_clock() {
     let (_server, page) = open().await;
     page.eval("window.__t = [performance.now(), Date.now()]")
@@ -45,7 +45,7 @@ async fn both_times_of_the_page_move_only_with_the_clock() {
 }
 
 #[tokio::test]
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 async fn each_timer_with_a_delay_waits_for_the_clock() {
     let (_server, page) = open().await;
     page.eval(
@@ -91,7 +91,7 @@ async fn each_timer_with_a_delay_waits_for_the_clock() {
 }
 
 #[tokio::test]
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 async fn clear_timeout_works_for_both_kinds() {
     let (_server, page) = open().await;
     page.eval(
@@ -108,7 +108,7 @@ async fn clear_timeout_works_for_both_kinds() {
 }
 
 #[tokio::test]
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 async fn a_timer_that_is_late_after_a_sleep_does_not_move_the_time_back() {
     let (_server, page) = open().await;
     page.eval(
