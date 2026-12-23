@@ -1,6 +1,6 @@
 # ADR 0029: browser tests in Firefox and Safari, and the check on phones
 
-Status: accepted (2026-12-23, proposed 2026-12-22, [issue 174](https://github.com/chrischeng-c4/weave/issues/174), epic [168](https://github.com/chrischeng-c4/weave/issues/168)). Nothing of it is built. The maintainer answered the [questions](#decisions-of-the-maintainer).
+Status: accepted (2026-12-23, proposed 2026-12-22, [issue 174](https://github.com/chrischeng-c4/weave/issues/174), epic [168](https://github.com/chrischeng-c4/weave/issues/168)). Built so far: the driver below `Page` and `WEAVE_BROWSER` ([issue 179](https://github.com/chrischeng-c4/weave/issues/179)). The maintainer answered the [questions](#decisions-of-the-maintainer).
 
 ## Context
 

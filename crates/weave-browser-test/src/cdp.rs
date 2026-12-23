@@ -1,0 +1,227 @@
+//! The driver of Chromium: the commands of the DevTools protocol (CDP).
+
+mod chromium;
+mod devtools;
+mod keyboard;
+
+use std::path::PathBuf;
+use std::sync::MutexGuard;
+
+use serde_json::{Value, json};
+
+use crate::record::{PostRule, Record};
+use chromium::Chromium;
+use devtools::DevTools;
+
+/// One tab of a Chromium of its own. Dropping it stops the browser.
+pub(crate) struct Cdp {
+    devtools: DevTools,
+    session: String,
+    _browser: Chromium,
+}
+
+impl Cdp {
+    pub(crate) async fn start() -> Self {
+        let (browser, address) = Chromium::launch().await;
+        let devtools = DevTools::connect(&address).await;
+        // The tab that the browser starts with. A second tab can count as
+        // hidden, and Chromium then draws it only one time each second.
+        let targets = devtools
+            .call(None, "Target.getTargets", json!({}))
+            .await
+            .unwrap_or_else(|problem| panic!("{problem}"));
+        let target = targets["targetInfos"]
+            .as_array()
+            .and_then(|targets| targets.iter().find(|target| target["type"] == "page"))
+            .expect("the first tab of the browser");
+        let attached = devtools
+            .call(
+                None,
+                "Target.attachToTarget",
+                json!({ "targetId": target["targetId"], "flatten": true }),
+            )
+            .await
+            .unwrap_or_else(|problem| panic!("{problem}"));
+        Self {
+            devtools,
+            session: attached["sessionId"]
+                .as_str()
+                .expect("a session id")
+                .to_owned(),
+            _browser: browser,
+        }
+    }
+
+    pub(crate) async fn prepare(&self) -> Result<(), String> {
+        for domain in [
+            "Page.enable",
+            "Runtime.enable",
+            "Log.enable",
+            "Network.enable",
+            "Audits.enable",
+            // Every request pauses, and the socket task decides about it.
+            "Fetch.enable",
+        ] {
+            self.command(domain, json!({})).await?;
+        }
+        self.command("Page.bringToFront", json!({})).await?;
+        self.command(
+            "Emulation.setFocusEmulationEnabled",
+            json!({ "enabled": true }),
+        )
+        .await?;
+        Ok(())
+    }
+
+    async fn command(&self, method: &'static str, params: Value) -> Result<Value, String> {
+        self.devtools
+            .call(Some(&self.session), method, params)
+            .await
+    }
+
+    pub(crate) async fn eval(&self, expression: &str) -> Result<Value, String> {
+        let mut result = self
+            .command(
+                "Runtime.evaluate",
+                json!({ "expression": expression, "returnByValue": true, "awaitPromise": true }),
+            )
+            .await?;
+        match result.get("exceptionDetails") {
+            Some(details) => Err(details["exception"]["description"]
+                .as_str()
+                .unwrap_or("an exception")
+                .to_owned()),
+            None => Ok(result["result"]["value"].take()),
+        }
+    }
+
+    pub(crate) async fn app_manifest(&self) -> Result<Value, String> {
+        self.command("Page.getAppManifest", json!({})).await
+    }
+
+    pub(crate) async fn installability_errors(&self) -> Result<Value, String> {
+        let mut result = self
+            .command("Page.getInstallabilityErrors", json!({}))
+            .await?;
+        Ok(result["installabilityErrors"].take())
+    }
+
+    pub(crate) async fn disable_javascript(&self) -> Result<(), String> {
+        self.command(
+            "Emulation.setScriptExecutionDisabled",
+            json!({ "value": true }),
+        )
+        .await?;
+        Ok(())
+    }
+
+    pub(crate) async fn run_before_load(&self, script: &str) -> Result<(), String> {
+        self.command(
+            "Page.addScriptToEvaluateOnNewDocument",
+            json!({ "source": script }),
+        )
+        .await?;
+        Ok(())
+    }
+
+    pub(crate) async fn set_viewport(&self, width: u32, height: u32) -> Result<(), String> {
+        self.command(
+            "Emulation.setDeviceMetricsOverride",
+            json!({ "width": width, "height": height, "deviceScaleFactor": 1, "mobile": false }),
+        )
+        .await?;
+        Ok(())
+    }
+
+    pub(crate) async fn goto(&self, url: &str) -> Result<(), String> {
+        self.load("Page.navigate", json!({ "url": url })).await
+    }
+
+    pub(crate) async fn reload(&self) -> Result<(), String> {
+        self.load("Page.reload", json!({})).await
+    }
+
+    async fn load(&self, method: &'static str, params: Value) -> Result<(), String> {
+        let result = self.command(method, params).await?;
+        match result["errorText"].as_str() {
+            Some(problem) => Err(format!("{method}: {problem}")),
+            None => Ok(()),
+        }
+    }
+
+    pub(crate) async fn click(&self, point: &Value) -> Result<(), String> {
+        for kind in ["mousePressed", "mouseReleased"] {
+            self.command(
+                "Input.dispatchMouseEvent",
+                json!({
+                    "type": kind,
+                    "x": point[0],
+                    "y": point[1],
+                    "button": "left",
+                    "clickCount": 1,
+                }),
+            )
+            .await?;
+        }
+        Ok(())
+    }
+
+    pub(crate) async fn press(&self, key: &str) -> Result<(), String> {
+        for params in keyboard::cdp_key_events(key) {
+            self.command("Input.dispatchKeyEvent", params).await?;
+        }
+        Ok(())
+    }
+
+    pub(crate) async fn compose(&self, text: &str) -> Result<(), String> {
+        let end = text.encode_utf16().count();
+        self.command(
+            "Input.imeSetComposition",
+            json!({ "text": text, "selectionStart": end, "selectionEnd": end }),
+        )
+        .await?;
+        Ok(())
+    }
+
+    pub(crate) async fn insert_text(&self, text: &str) -> Result<(), String> {
+        self.command("Input.insertText", json!({ "text": text }))
+            .await?;
+        Ok(())
+    }
+
+    pub(crate) async fn set_files(&self, element: &str, paths: &[PathBuf]) -> Result<bool, String> {
+        let found = self
+            .command("Runtime.evaluate", json!({ "expression": element }))
+            .await?;
+        let Some(object) = found["result"]["objectId"].as_str() else {
+            return Ok(false);
+        };
+        self.command(
+            "DOM.setFileInputFiles",
+            json!({ "objectId": object, "files": paths }),
+        )
+        .await?;
+        Ok(true)
+    }
+
+    pub(crate) fn release_requests(&self) {
+        let held = {
+            let mut record = self.record();
+            record.rule = PostRule::Send;
+            record.paths.clear();
+            std::mem::take(&mut record.held)
+        };
+        for id in held {
+            self.devtools.send(
+                Some(&self.session),
+                "Fetch.continueRequest",
+                json!({ "requestId": id }),
+                None,
+            );
+        }
+    }
+
+    pub(crate) fn record(&self) -> MutexGuard<'_, Record> {
+        self.devtools.record()
+    }
+}

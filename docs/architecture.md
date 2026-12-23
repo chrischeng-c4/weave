@@ -296,6 +296,8 @@ The script of a part moves the nodes of `<weave-part>` into the `<weave-suspense
 - check that there was no full page load (`mark_window`, `window_is_marked`)
 - move the time of the page: with the script `weave_browser_test::CLOCK` (`Page::run_before_load`), `performance.now`, `Date.now` and each `setTimeout` with a delay wait for the test
 
+`Page` holds the waits, the click rules and the failure texts. A driver below it speaks the protocol of one browser. Today there is one driver, for the DevTools protocol of Chromium, and all its commands are in the module `cdp`. The variable `WEAVE_BROWSER` chooses the browser. A method that a driver does not have panics with the name of the browser and the method, and never gives an empty answer ([ADR 0029](adr/0029-browser-qualification.md)).
+
 A failed check shows the address and the HTML of the page, the fields, the requests, the console and the violations. The browser job discovers every package with tests marked
 `#[ignore = "needs Chromium"]`. It checks the test driver, the todos form,
 the hello hydration and keyed updates, the static export of the guide from a plain file server, and the Surface showcase under a base path. [Operations](operations/README.md#browser-tests) says how to run them.
