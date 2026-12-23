@@ -1,6 +1,6 @@
 # ADR 0029: browser tests in Firefox and Safari, and the check on phones
 
-Status: proposed (2026-12-22, [issue 174](https://github.com/chrischeng-c4/weave/issues/174), epic [168](https://github.com/chrischeng-c4/weave/issues/168)). Nothing of it is built. The [questions](#questions-for-the-maintainer) wait for the maintainer.
+Status: accepted (2026-12-23, proposed 2026-12-22, [issue 174](https://github.com/chrischeng-c4/weave/issues/174), epic [168](https://github.com/chrischeng-c4/weave/issues/168)). Nothing of it is built. The maintainer answered the [questions](#decisions-of-the-maintainer).
 
 ## Context
 
@@ -54,7 +54,7 @@ So the restore path of `event_source` (`pagehide` closes, `pageshow` opens) does
 
 | Option | Cost | Can test | Cannot test |
 |---|---|---|---|
-| **WebDriver BiDi, own client (proposed)** | One more protocol in our crate, on the `tokio-tungstenite` that is there. No new dependency and no driver program. Firefox is on the runner image `ubuntu-24.04`. | Every row of the table above, except the manifest | Installation: desktop Firefox has no such check. A real input method. |
+| **WebDriver BiDi, own client (chosen)** | One more protocol in our crate, on the `tokio-tungstenite` that is there. No new dependency and no driver program. Firefox is on the runner image `ubuntu-24.04`. | Every row of the table above, except the manifest | Installation: desktop Firefox has no such check. A real input method. |
 | `geckodriver` with classic WebDriver | A driver program for each machine | Move, click, type, files | Hold or fail a request, the console, violations, scripts before the page |
 | `fantoccini` or `thirtyfour` | The same, and more crates | The same | The same |
 | Playwright | Node, and its own patched Firefox | Most rows | It is not the Firefox that people use |
@@ -63,7 +63,7 @@ So the restore path of `event_source` (`pagehide` closes, `pageshow` opens) does
 
 | Option | Cost | Can test | Cannot test |
 |---|---|---|---|
-| **`safaridriver` on a macOS runner (proposed)** | A small client of classic WebDriver (HTTP and JSON). A macOS job. | The real Safari (27.2 on the images `macos-15` and `macos-26`), in an automation window that is like a private one | No headless mode, so it runs only in CI. One session at a time. Classic WebDriver has no command for intercepts, the console, JavaScript off, a script before the page, or a composition. Choosing a file is in the protocol, but not tried here. |
+| **`safaridriver` on a macOS runner (chosen)** | A small client of classic WebDriver (HTTP and JSON). A macOS job. | The real Safari (27.2 on the images `macos-15` and `macos-26`), in an automation window that is like a private one | No headless mode, so it runs only in CI. One session at a time. Classic WebDriver has no command for intercepts, the console, JavaScript off, a script before the page, or a composition. Choosing a file is in the protocol, but not tried here. |
 | The WebKit build of Playwright, without Node | A download of about 115 MB for Linux, fixed by version and hash. Our client must speak the patched inspector protocol over a pipe. It has no stability promise. | Headless on Linux and macOS. The protocol has intercepts, JavaScript off, scripts before the page and files. | It is not Safari. Playwright itself says that features depend on the platform. The network code on Linux is not the one of Apple, so a result about cookies says nothing about Safari. No composition command was found. |
 | The same build with the Playwright library | Node or Python in the browser tests, and a second set of tests | The same | The same |
 | WebKitGTK with `WebKitWebDriver` | An `apt` package (2.52.6 on Ubuntu 24.04) and a virtual display: it has no headless mode | Classic WebDriver on Linux | It is not Safari. The same gaps as `safaridriver`. |
@@ -75,7 +75,7 @@ The facts about Safari and WebKit come from documents and source code, not from 
 
 | Option | For | Against |
 |---|---|---|
-| **`Page` stays, an enum of drivers below it (proposed)** | The tests do not change. Each driver is a module with its own mock test. | `Page` must say what a driver cannot do. |
+| **`Page` stays, an enum of drivers below it (chosen)** | The tests do not change. Each driver is a module with its own mock test. | `Page` must say what a driver cannot do. |
 | A trait with a type parameter on `Page` | Checked by the compiler | Every test and helper gets a type parameter |
 | A second crate for each browser | No change of the present crate | Two copies of the waits and the failure texts |
 | Use BiDi for Chromium too | One protocol | Chromium needs `chromedriver` or a JavaScript mapper for BiDi. The manifest and the composition stay CDP. It changes 222 tests that work. |
@@ -108,7 +108,7 @@ The facts about Safari and WebKit come from documents and source code, not from 
 ### CI
 
 15. **`test: browser (firefox)`** is a new job on `ubuntu-24.04`, beside the present one. The job of Chromium took 8 minutes on 2026-12-22. The Firefox job is expected to take about 8 to 12 minutes; nobody has measured that. It runs in parallel, so a pull request waits only for the difference.
-16. It first runs without being in `gate`. After two weeks without a failure that has no cause in the code, it goes into `gate` (draft 9).
+16. It first runs without being in `gate`. After two weeks without a failure that has no cause in the code, it goes into `gate` (sub-issue 9).
 17. **`test: browser (safari)`** runs on `macos-26` on a push to `main` and by hand, not on a pull request, and it is not in `gate`. A failure is an issue, not a blocked merge.
 18. The versions of the browsers come from the runner image, as today. The log shows them. `safaridriver --enable` runs first if the image has remote automation off.
 
@@ -144,7 +144,7 @@ Write down for each step: the date, the device, the version of the system and th
 
 - Build a release: `weave build --release --manifest-path examples/qualify/Cargo.toml`, then start the server. `/`, the start page, has a link to each page.
 - Android: connect the phone with USB debugging, run `adb reverse tcp:3000 tcp:3000`, and open `http://localhost:3000` in Chrome. `localhost` counts as secure, so cookies and the installation work without a certificate.
-- iPhone: open the app on an HTTPS address. An address such as `http://192.168.x.y:3000` is not enough: it is not secure, so the browser drops the `Secure` cookie. Where this address comes from is [question 5](#questions-for-the-maintainer).
+- iPhone: open the app on an HTTPS address. An address such as `http://192.168.x.y:3000` is not enough: it is not secure, so the browser drops the `Secure` cookie. Where this address comes from is open ([decision 5 of the maintainer](#decisions-of-the-maintainer)).
 
 **M1. Cookie.** Open `/cookies`. Tap "Sign in". The page shows the name. Load the page again: the name is still there. Close the tab, open the page in a new tab: the name is still there. Tap a link to `/cookies` in another app, for example in a mail or a note: the name is there. Tap "Sign out", load again: no name.
 
@@ -192,19 +192,21 @@ The Safari client cannot be tried in Safari on a developer machine under rule 4.
 - Windows, other browsers on iOS, Samsung Internet, and WebViews in other apps.
 - Speed and memory on a phone.
 
-## Questions for the maintainer
+## Decisions of the maintainer
 
-1. **Is an own BiDi client in Rust right for Firefox?** Proposal: yes. It adds no dependency and no Node or Python.
-2. **May the Firefox tests use the privileged scope of Firefox?** Proposal: yes, for the three things of decision 6. Without it, JavaScript off needs a new browser start, and the composition and the focus are not tested.
-3. **May CI use a macOS runner for Safari, only on `main` and by hand?** Proposal: yes, and not as a required check. The other choice is no automatic Safari check: then every Safari row of the matrix is manual.
-4. **Does the Firefox job block a merge?** Proposal: yes, after two weeks of stable runs. It adds up to about 4 minutes of waiting to a pull request.
-5. **How does an iPhone reach the app on HTTPS, and who has the phones?** Proposal: put `examples/qualify` on a host that the maintainer already has, for the time of the check. Nobody has to answer this before the automatic part starts.
-6. **Is the WebKit build of Playwright wanted for headless WebKit on a developer machine?** Proposal: no, not now. Look at it again if the macOS job finds defects that are slow to fix without a local run.
-7. **Is a third example app right,** in place of pages in `examples/guide`? Proposal: yes. `guide` shows how to write an app, and Lighthouse measures its pages.
+On 2026-12-23 the maintainer accepted the proposals.
 
-## Draft sub-issues
+1. **Firefox gets an own BiDi client in Rust.** It adds no dependency and no Node or Python.
+2. **The Firefox tests may use the privileged scope of Firefox,** for the three things of decision 6. Without it, JavaScript off needs a new browser start, and the composition and the focus are not tested.
+3. **CI uses a macOS runner for Safari,** only on `main` and by hand, and not as a required check.
+4. **The Firefox job blocks a merge after two weeks of stable runs.** It adds up to about 4 minutes of waiting to a pull request.
+5. **The maintainer has an iPhone and an Android phone for the manual steps.** The app needs a host with HTTPS for the time of the check. Which one is open, and the automatic part does not wait for it.
+6. **The WebKit build of Playwright is not used now.** Look at it again if the macOS job finds defects that are slow to fix without a local run.
+7. **The checks get an example app of their own, `examples/qualify`.** `guide` shows how to write an app, and Lighthouse measures its pages.
 
-They are not opened yet. Each one follows the order of `AGENTS.md`: tests first. 1 to 5 are in order. 6 needs 5. 7 needs 6. 8 needs 4 and 6. 9 needs 4 and two weeks of runs.
+## The sub-issues
+
+Each one follows the order of `AGENTS.md`: tests first. 1 to 5 are in order. 6 needs 5. 7 needs 6. 8 needs 4 and 6. 9 needs 4 and two weeks of runs.
 
 ### 1. `refactor: a driver below Page in weave-browser-test`
 
