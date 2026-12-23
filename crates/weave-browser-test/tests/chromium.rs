@@ -193,7 +193,7 @@ async fn a_violation_of_the_policy_is_reported() {
 }
 
 #[tokio::test]
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 #[should_panic(expected = "script ran")]
 async fn a_failed_wait_shows_the_page() {
     let (_server, mut page) = form().await;

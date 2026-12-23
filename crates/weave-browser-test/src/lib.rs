@@ -7,6 +7,7 @@
 //! `cargo test` passes on a machine without a browser. CI runs these tests with
 //! `--include-ignored`. There, a missing browser is a failure.
 
+mod bidi;
 mod cdp;
 mod clock;
 mod driver;

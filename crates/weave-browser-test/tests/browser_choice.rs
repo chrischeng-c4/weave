@@ -8,12 +8,13 @@ use weave_browser_test::Page;
 const CHILD: &str = "WEAVE_BROWSER_CHOICE_CHILD";
 
 /// Runs `test` of this file in a process of its own, with this browser and
-/// with a Chromium that does not exist. The result is what the failure says.
+/// with programs that do not exist. The result is what the failure says.
 fn open_with(test: &str, browser: Option<&str>) -> String {
     let mut command = Command::new(std::env::current_exe().unwrap());
     command
         .env(CHILD, "1")
         .env("WEAVE_CHROMIUM", "/no/such/chromium")
+        .env("WEAVE_FIREFOX", "/no/such/firefox")
         .env_remove("WEAVE_BROWSER")
         .args(["--exact", test, "--nocapture"]);
     if let Some(browser) = browser {
@@ -33,7 +34,8 @@ async fn an_unknown_browser_is_an_error_that_names_the_known_ones() {
     let test = "an_unknown_browser_is_an_error_that_names_the_known_ones";
     for browser in ["netscape", "Chromium", ""] {
         let failure = open_with(test, Some(browser));
-        let expected = format!("WEAVE_BROWSER is `{browser}`. The known values: `chromium`");
+        let expected =
+            format!("WEAVE_BROWSER is `{browser}`. The known values: `chromium`, `firefox`");
         assert!(failure.contains(&expected), "{failure}");
         // It fails before it looks for a program.
         assert!(!failure.contains("WEAVE_CHROMIUM"), "{failure}");
@@ -53,4 +55,18 @@ async fn chromium_is_the_default() {
             "{failure}"
         );
     }
+}
+
+#[tokio::test]
+async fn firefox_is_a_choice_with_a_program_of_its_own() {
+    if std::env::var_os(CHILD).is_some() {
+        Page::open().await;
+        return;
+    }
+    let test = "firefox_is_a_choice_with_a_program_of_its_own";
+    let failure = open_with(test, Some("firefox"));
+    assert!(
+        failure.contains("WEAVE_FIREFOX is `/no/such/firefox`"),
+        "{failure}"
+    );
 }
