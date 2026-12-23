@@ -34,45 +34,74 @@ pub(super) fn read(remote: &Value) -> Result<Remote, String> {
 
 #[cfg(test)]
 mod tests {
-    use serde_json::json;
+    use serde_json::{Value, json};
 
-    use super::{Remote, read};
+    use super::json_of;
 
-    #[test]
-    fn a_simple_value_is_there_at_once() {
-        for (remote, value) in [
-            (json!({ "type": "string", "value": "x" }), json!("x")),
-            (json!({ "type": "boolean", "value": false }), json!(false)),
-            (json!({ "type": "number", "value": 1.5 }), json!(1.5)),
-            (json!({ "type": "number", "value": "NaN" }), json!(null)),
-            (json!({ "type": "null" }), json!(null)),
-            (json!({ "type": "undefined" }), json!(null)),
-            (json!({ "type": "function", "handle": "1" }), json!({})),
-        ] {
-            assert_eq!(read(&remote), Ok(Remote::Value(value)), "{remote}");
-        }
+    fn number(value: impl Into<Value>) -> Value {
+        json!({ "type": "number", "value": value.into() })
     }
 
     #[test]
-    fn an_object_is_read_through_its_handle() {
-        for kind in ["object", "array", "node", "typedarray"] {
-            assert_eq!(
-                read(&json!({ "type": kind, "handle": "7", "value": [] })),
-                Ok(Remote::Object("7".to_owned()))
-            );
-        }
+    fn a_remote_value_is_the_json_that_chromium_gives() {
+        let remote = json!({ "type": "object", "internalId": "1", "value": [
+            ["list", { "type": "array", "value": [
+                number(1), number(1.5), number("NaN"), number("-0"),
+                { "type": "string", "value": "x" },
+                { "type": "boolean", "value": false },
+                { "type": "null" },
+                { "type": "undefined" },
+            ] }],
+            ["gone", { "type": "undefined" }],
+            ["deep", { "type": "object", "value": [["a", { "type": "string", "value": "b" }]] }],
+            ["nodes", { "type": "nodelist", "value": [{ "type": "node", "sharedId": "1", "value": {} }] }],
+            ["date", { "type": "date", "value": "1970-01-01T00:00:00.000Z" }],
+            ["rect", { "type": "object" }],
+        ] });
+        assert_eq!(
+            json_of(&remote),
+            Ok(json!({
+                "list": [1, 1.5, null, 0, "x", false, null, null],
+                "deep": { "a": "b" },
+                "nodes": { "0": {} },
+                "date": {},
+                "rect": {},
+            }))
+        );
+    }
+
+    /// BiDi gives the content of an object only once.
+    #[test]
+    fn an_object_that_is_there_again_has_its_content_again() {
+        let list = json!({ "type": "array", "internalId": "7", "value": [number(1)] });
+        let again = json!({ "type": "array", "internalId": "7" });
+        let remote = json!({ "type": "object", "value": [
+            ["a", list], ["b", again], ["c", { "type": "array", "value": [again] }],
+        ] });
+        assert_eq!(
+            json_of(&remote),
+            Ok(json!({ "a": [1], "b": [1], "c": [[1]] }))
+        );
     }
 
     /// It must not become an empty value.
     #[test]
-    fn a_value_without_json_and_without_a_handle_is_an_error() {
+    fn a_value_that_cannot_be_json_is_an_error() {
+        let circle = json!({ "type": "object", "internalId": "1", "value": [
+            ["self", { "type": "object", "internalId": "1" }],
+        ] });
+        let part = json!({ "type": "array", "value": [{ "type": "symbol" }] });
         for remote in [
-            json!({ "type": "bigint", "value": "10", "handle": "1" }),
-            json!({ "type": "symbol", "handle": "1" }),
-            json!({ "type": "object" }),
+            circle,
+            part,
+            json!({ "type": "bigint", "value": "10" }),
+            json!({ "type": "typedarray" }),
+            json!({ "type": "proxy" }),
+            json!({ "type": "array" }),
+            json!({ "type": "array", "internalId": "unknown" }),
             json!({}),
         ] {
-            assert!(read(&remote).is_err(), "{remote}");
+            assert!(json_of(&remote).is_err(), "{remote}");
         }
     }
 }

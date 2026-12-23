@@ -14,7 +14,7 @@ use weave_browser_test::{Page, TestServer};
 const HTML: &str = r#"<!doctype html><title>Drive</title>
 <form action="/next"><input id="line" name="line"><input id="mail" type="email">
 <input id="number" type="number"></form><textarea id="text"></textarea>
-<p id="editable" contenteditable>abc</p>
+<p id="editable" contenteditable>abc</p><a id="again" href="/">Again</a>
 <input id="files" type="file" multiple>
 <button id="button">Button</button>
 <script nonce="page">
@@ -95,10 +95,14 @@ async fn a_value_is_complete_also_when_a_part_is_there_twice() {
             json!({ "list": [null, null], "there": 1 }),
         ),
         ("NaN", json!(null)),
-        ("new Uint8Array([1, 2])", json!({ "0": 1, "1": 2 })),
         ("document.querySelectorAll('textarea')", json!({ "0": {} })),
         ("document.body", json!({})),
         ("() => 1", json!({})),
+        ("({ run() {}, there: 1 })", json!({ "run": {}, "there": 1 })),
+        (
+            "[new Date(0), /a/, new Map([[1, 2]]), new Error('x')]",
+            json!([{}, {}, {}, {}]),
+        ),
     ] {
         assert_eq!(page.eval(expression).await, value, "{expression}");
     }
@@ -118,6 +122,44 @@ async fn a_value_that_has_no_json_is_a_failure() {
     let (_server, page) = open().await;
     page.eval("(() => { const circle = {}; circle.self = circle; return circle; })()")
         .await;
+}
+
+#[tokio::test]
+#[ignore = "needs Chromium or Firefox"]
+#[should_panic(expected = "part: Symbol")]
+async fn a_part_that_has_no_json_is_a_failure() {
+    let (_server, page) = open().await;
+    page.eval("({ part: Symbol('x'), there: 1 })").await;
+}
+
+#[tokio::test]
+#[ignore = "needs Chromium or Firefox"]
+async fn the_page_cannot_change_a_value() {
+    let (_server, page) = open().await;
+    page.eval("Object.prototype.toJSON = () => 'changed'; JSON.stringify = () => '\"changed\"'; 0")
+        .await;
+    assert_eq!(page.eval("({ a: [1] })").await, json!({ "a": [1] }));
+}
+
+/// The page can leave at any time after a click. Reading a value then gives
+/// the one of the old page or of the new one, and no failure.
+#[tokio::test]
+#[ignore = "needs Chromium or Firefox"]
+async fn a_value_can_be_read_while_the_page_leaves() {
+    let (server, page) = open().await;
+    page.goto(&server.url("/")).await;
+    for _ in 0..15 {
+        page.mark_window().await;
+        page.click("#again").await;
+        for _ in 0..8 {
+            assert_eq!(page.eval("[1, { a: 2 }]").await, json!([1, { "a": 2 }]));
+        }
+        page.wait_for(
+            "the new page",
+            "!window.__weaveMark && document.readyState === 'complete'",
+        )
+        .await;
+    }
 }
 
 #[tokio::test]
@@ -235,6 +277,24 @@ async fn no_text_without_a_selection_changes_nothing() {
         "document.querySelector('#line').value === 'abc'",
     )
     .await;
+}
+
+/// A field can refuse a text before it is there.
+#[tokio::test]
+#[ignore = "needs Chromium or Firefox"]
+async fn a_field_can_refuse_a_typed_text() {
+    let (server, page) = open().await;
+    page.goto(&server.url("/")).await;
+    page.eval(
+        "window.asked = []; \
+         document.querySelector('#line').addEventListener('beforeinput', event => { \
+             asked.push(event.isTrusted, event.inputType, event.data); event.preventDefault(); })",
+    )
+    .await;
+    page.type_into("#line", "new").await;
+    page.expect("no text", "document.querySelector('#line').value === ''")
+        .await;
+    assert_eq!(page.eval("asked").await, json!([true, "insertText", "new"]));
 }
 
 /// The whole text is one input. It presses no key, so a new line does not
