@@ -238,6 +238,62 @@ mod tests {
         }
     }
 
+    /// The page can write anything to its console. The commands go on, and the
+    /// record says that something is missing.
+    #[tokio::test]
+    async fn an_event_that_cannot_be_read_disturbs_no_command() {
+        let socket = mock(
+            async |mut peer| {
+                let id = command(&mut peer).await["id"].clone();
+                let event =
+                    r#"{"type":"event","method":"log.entryAdded","params":{"text":"\ud800"}}"#;
+                peer.send(Message::text(event)).await.unwrap();
+                say(
+                    &mut peer,
+                    json!({ "type": "success", "id": id, "result": 1 }),
+                )
+                .await;
+                std::future::pending().await
+            },
+            LONG,
+        )
+        .await;
+        assert_eq!(socket.call("a.b", json!({})).await, Ok(json!(1)));
+        let console = socket.record().console.clone();
+        assert_eq!(console.len(), 1);
+        assert!(
+            console[0].starts_with("error: Firefox sent an event that cannot be read"),
+            "{console:?}"
+        );
+    }
+
+    /// It happens also while no command waits.
+    #[tokio::test]
+    async fn a_paused_request_goes_on_by_itself() {
+        let (done, went_on) = tokio::sync::oneshot::channel();
+        let socket = mock(
+            async |mut peer| {
+                say(&mut peer, json!({ "type": "event", "method": "network.beforeRequestSent", "params": {
+                    "context": "tab", "isBlocked": true, "redirectCount": 0,
+                    "request": { "request": "7", "method": "POST", "url": "http://a/", "bodySize": 3, "headers": [] },
+                } })).await;
+                let read = command(&mut peer).await;
+                assert_eq!(read["method"], "network.getData");
+                say(&mut peer, json!({ "type": "error", "id": read["id"], "error": "no such network data", "message": "" })).await;
+                let next = command(&mut peer).await;
+                done.send((next["method"].clone(), next["params"].clone())).unwrap();
+                std::future::pending().await
+            },
+            LONG,
+        )
+        .await;
+        assert_eq!(
+            went_on.await,
+            Ok((json!("network.continueRequest"), json!({ "request": "7" })))
+        );
+        assert_eq!(socket.record().requests.len(), 1);
+    }
+
     /// Nobody can say which command it answers.
     #[tokio::test]
     async fn an_answer_that_cannot_be_read_ends_the_waiting_command() {

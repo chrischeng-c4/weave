@@ -1,5 +1,6 @@
 //! The driver of Firefox: the commands of WebDriver BiDi.
 
+mod events;
 mod firefox;
 mod keys;
 mod socket;
