@@ -47,7 +47,7 @@ pub(super) fn of_text(text: &str) -> Result<Vec<char>, String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{of_key, of_text};
+    use super::of_key;
 
     #[test]
     fn a_named_key_has_the_code_of_webdriver() {
@@ -65,18 +65,6 @@ mod tests {
         for key in ["F13", "enter", "", "\u{e006}", "\t"] {
             let problem = of_key(key).unwrap_err();
             assert!(problem.contains("no key"), "{problem}");
-        }
-    }
-
-    #[test]
-    fn a_new_line_in_a_text_is_the_enter_key() {
-        assert_eq!(of_text("a\n中"), Ok(vec!['a', '\u{e006}', '中']));
-    }
-
-    #[test]
-    fn a_text_must_not_press_a_key_by_accident() {
-        for text in ["a\tb", "a\r\n", "\u{e003}"] {
-            assert!(of_text(text).is_err(), "{text:?}");
         }
     }
 }

@@ -84,6 +84,26 @@ class CheckBrowser(unittest.TestCase):
         with self.assertRaisesRegex(SystemExit, "[Uu]nknown marker"):
             self.run_script("firefox", self.ALL + "#[test]\n#[ignore]\nfn bare() {}\n")
 
+    def test_a_marker_in_another_form_is_a_failure(self):
+        for attribute in (
+            '#[ignore = r"needs any browser"]',
+            '#[cfg_attr(unix, ignore = "needs any browser")]',
+            '#[ignore = "needs any browser" /* why */]',
+            '#[ ignore = "needs any browser"]',
+            '#[test] #[ignore = "needs any browser"]',
+            '#[cfg_attr(\n    unix,\n    ignore = "needs any browser"\n)]',
+        ):
+            for browser in ("chromium", "firefox"):
+                with (
+                    self.subTest(attribute=attribute, browser=browser),
+                    self.assertRaisesRegex(SystemExit, "[Uu]nknown marker"),
+                ):
+                    self.run_script(browser, self.ALL + f"{attribute}\nfn odd() {{}}\n")
+
+    def test_a_comment_about_a_marker_is_not_one(self):
+        source = '//! `#[ignore = r"other"]`\n/// #[ignore]\n' + self.ALL
+        self.assertIn("Verified 3 tests", self.run_script("chromium", source))
+
     def test_no_test_for_the_browser_is_a_failure(self):
         with self.assertRaisesRegex(SystemExit, "No tests for firefox"):
             self.run_script("firefox", case("only_chromium", "needs Chromium"))

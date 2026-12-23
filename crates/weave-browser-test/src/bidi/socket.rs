@@ -222,6 +222,36 @@ mod tests {
         }
     }
 
+    /// Nobody can say which command it answers.
+    #[tokio::test]
+    async fn an_answer_that_cannot_be_read_ends_the_waiting_command() {
+        let socket = mock(
+            async |mut peer| {
+                command(&mut peer).await;
+                peer.send(Message::text("{ no json")).await.unwrap();
+                std::future::pending().await
+            },
+            LONG,
+        )
+        .await;
+        let problem = socket.call("a.b", json!({})).await.unwrap_err();
+        assert!(
+            problem.starts_with("a.b: Firefox sent a message that cannot be read"),
+            "{problem}"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_connection_ends_at_the_time_limit_too() {
+        let silent = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = format!("ws://{}/session", silent.local_addr().unwrap());
+        let problem = Socket::connect(&address, Duration::from_millis(100))
+            .await
+            .err()
+            .unwrap();
+        assert_eq!(problem, "the BiDi socket of Firefox: no answer");
+    }
+
     #[tokio::test]
     async fn a_refused_connection_is_an_error() {
         let free = TcpListener::bind("127.0.0.1:0").await.unwrap();

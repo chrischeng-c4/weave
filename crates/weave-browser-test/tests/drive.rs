@@ -12,7 +12,9 @@ use serde_json::json;
 use weave_browser_test::{Page, TestServer};
 
 const HTML: &str = r#"<!doctype html><title>Drive</title>
-<input id="line"><textarea id="text"></textarea>
+<form action="/next"><input id="line" name="line"><input id="mail" type="email">
+<input id="number" type="number"></form><textarea id="text"></textarea>
+<p id="editable" contenteditable>abc</p>
 <input id="files" type="file" multiple>
 <button id="button">Button</button>
 <script nonce="page">
@@ -77,6 +79,47 @@ async fn an_expression_gives_its_value_as_json() {
     assert_eq!(page.eval("Promise.resolve('later')").await, json!("later"));
 }
 
+/// A value that is wrong or empty would let a test pass without a check.
+#[tokio::test]
+#[ignore = "needs Chromium or Firefox"]
+async fn a_value_is_complete_also_when_a_part_is_there_twice() {
+    let (server, page) = open().await;
+    page.goto(&server.url("/")).await;
+    for (expression, value) in [
+        (
+            "(() => { const a = [1, 2], b = { k: 1 }; return { x: a, y: a, z: [b, b] }; })()",
+            json!({ "x": [1, 2], "y": [1, 2], "z": [{ "k": 1 }, { "k": 1 }] }),
+        ),
+        (
+            "({ gone: undefined, list: [undefined, NaN], there: 1 })",
+            json!({ "list": [null, null], "there": 1 }),
+        ),
+        ("NaN", json!(null)),
+        ("new Uint8Array([1, 2])", json!({ "0": 1, "1": 2 })),
+        ("document.querySelectorAll('textarea')", json!({ "0": {} })),
+        ("document.body", json!({})),
+        ("() => 1", json!({})),
+    ] {
+        assert_eq!(page.eval(expression).await, value, "{expression}");
+    }
+    let mut deep = page
+        .eval("(() => { let v = 'end'; for (let i = 0; i < 50; i++) v = [v]; return v; })()")
+        .await;
+    for _ in 0..50 {
+        deep = deep[0].take();
+    }
+    assert_eq!(deep, "end");
+}
+
+#[tokio::test]
+#[ignore = "needs Chromium or Firefox"]
+#[should_panic(expected = "circle.self = circle")]
+async fn a_value_that_has_no_json_is_a_failure() {
+    let (_server, page) = open().await;
+    page.eval("(() => { const circle = {}; circle.self = circle; return circle; })()")
+        .await;
+}
+
 #[tokio::test]
 #[ignore = "needs Chromium or Firefox"]
 #[should_panic(expected = "nothingHere is not defined")]
@@ -111,6 +154,20 @@ async fn a_script_runs_before_the_page_also_under_a_strict_policy() {
 
 #[tokio::test]
 #[ignore = "needs Chromium or Firefox"]
+async fn a_script_before_the_page_can_make_globals() {
+    let (server, page) = open().await;
+    page.run_before_load("var fromTest = 'a var'; function helper() { return 'a function'; }")
+        .await;
+    page.goto(&server.url("/")).await;
+    page.expect(
+        "both are there",
+        "window.early === 'a var' && window.helper() === 'a function'",
+    )
+    .await;
+}
+
+#[tokio::test]
+#[ignore = "needs Chromium or Firefox"]
 async fn a_click_is_trusted_and_comes_once() {
     let (server, page) = open().await;
     page.goto(&server.url("/")).await;
@@ -138,6 +195,65 @@ async fn typed_text_replaces_the_old_one() {
     );
     page.type_into("#line", "").await;
     assert_eq!(page.eval("document.querySelector('#line').value").await, "");
+}
+
+/// Such a field does not say what is selected in it.
+#[tokio::test]
+#[ignore = "needs Chromium or Firefox"]
+async fn a_field_of_any_type_can_be_filled_and_emptied() {
+    let (server, page) = open().await;
+    page.goto(&server.url("/")).await;
+    for (field, text) in [("#mail", "a@b.c"), ("#number", "12")] {
+        let value = format!("document.querySelector('{field}').value");
+        page.type_into(field, text).await;
+        assert_eq!(page.eval(&value).await, text);
+        page.type_into(field, "").await;
+        assert_eq!(page.eval(&value).await, "", "{field}");
+    }
+    page.click("#editable").await;
+    let select = "getSelection().selectAllChildren(document.querySelector('#editable'))";
+    for text in ["new", ""] {
+        page.eval(select).await;
+        page.insert_text(text).await;
+        assert_eq!(
+            page.eval("document.querySelector('#editable').textContent")
+                .await,
+            text
+        );
+    }
+}
+
+#[tokio::test]
+#[ignore = "needs Chromium or Firefox"]
+async fn no_text_without_a_selection_changes_nothing() {
+    let (server, page) = open().await;
+    page.goto(&server.url("/")).await;
+    page.type_into("#line", "abc").await;
+    page.insert_text("").await;
+    page.expect(
+        "the text",
+        "document.querySelector('#line').value === 'abc'",
+    )
+    .await;
+}
+
+/// The whole text is one input. It presses no key, so a new line does not
+/// send the form.
+#[tokio::test]
+#[ignore = "needs Chromium or Firefox"]
+async fn a_typed_text_is_one_input_and_no_key() {
+    let (server, page) = open().await;
+    page.goto(&server.url("/")).await;
+    page.mark_window().await;
+    page.eval("window.inputs = 0; document.addEventListener('input', event => { if (event.isTrusted) inputs++; })")
+        .await;
+    page.type_into("#line", "a\nb").await;
+    page.expect(
+        "one line, one input and no key",
+        "document.querySelector('#line').value === 'a b' && inputs === 1 && keys.length === 0",
+    )
+    .await;
+    assert!(page.window_is_marked().await);
 }
 
 #[tokio::test]

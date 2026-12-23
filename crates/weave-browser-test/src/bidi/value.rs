@@ -33,33 +33,43 @@ pub(super) fn json_of(remote: &Value) -> Value {
 mod tests {
     use serde_json::json;
 
-    use super::json_of;
+    use super::{Remote, read};
 
     #[test]
-    fn a_remote_value_is_the_json_that_chromium_gives() {
-        let remote = json!({ "type": "object", "value": [
-            ["list", { "type": "array", "value": [
-                { "type": "number", "value": 1 },
-                { "type": "number", "value": 1.5 },
-                { "type": "string", "value": "x" },
-                { "type": "boolean", "value": false },
-                { "type": "null" },
-                { "type": "undefined" },
-            ] }],
-            ["deep", { "type": "object", "value": [["a", { "type": "string", "value": "b" }]] }],
-            ["zero", { "type": "number", "value": "-0" }],
-            ["none", { "type": "number", "value": "NaN" }],
-            ["node", { "type": "node", "sharedId": "1", "value": { "nodeType": 1 } }],
-        ] });
-        assert_eq!(
-            json_of(&remote),
-            json!({
-                "list": [1, 1.5, "x", false, null, null],
-                "deep": { "a": "b" },
-                "zero": 0,
-                "none": null,
-                "node": {},
-            })
-        );
+    fn a_simple_value_is_there_at_once() {
+        for (remote, value) in [
+            (json!({ "type": "string", "value": "x" }), json!("x")),
+            (json!({ "type": "boolean", "value": false }), json!(false)),
+            (json!({ "type": "number", "value": 1.5 }), json!(1.5)),
+            (json!({ "type": "number", "value": "NaN" }), json!(null)),
+            (json!({ "type": "null" }), json!(null)),
+            (json!({ "type": "undefined" }), json!(null)),
+            (json!({ "type": "function", "handle": "1" }), json!({})),
+        ] {
+            assert_eq!(read(&remote), Ok(Remote::Value(value)), "{remote}");
+        }
+    }
+
+    #[test]
+    fn an_object_is_read_through_its_handle() {
+        for kind in ["object", "array", "node", "typedarray"] {
+            assert_eq!(
+                read(&json!({ "type": kind, "handle": "7", "value": [] })),
+                Ok(Remote::Object("7".to_owned()))
+            );
+        }
+    }
+
+    /// It must not become an empty value.
+    #[test]
+    fn a_value_without_json_and_without_a_handle_is_an_error() {
+        for remote in [
+            json!({ "type": "bigint", "value": "10", "handle": "1" }),
+            json!({ "type": "symbol", "handle": "1" }),
+            json!({ "type": "object" }),
+            json!({}),
+        ] {
+            assert!(read(&remote).is_err(), "{remote}");
+        }
     }
 }
