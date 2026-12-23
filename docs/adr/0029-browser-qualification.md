@@ -89,7 +89,7 @@ The facts about Safari and WebKit come from documents and source code, not from 
 3. **`WEAVE_BROWSER` chooses the browser:** `chromium` (the default), `firefox` or `safari`. `WEAVE_FIREFOX` names the program, as `WEAVE_CHROMIUM` does. An unknown value is a panic.
 4. **`safari` starts only when the variable `CI` is set.** It opens a window, and a developer machine must not get one from a test run.
 5. **A method that the driver does not have panics** and names the browser and the method. It never returns an empty list: a test would pass without a check.
-6. **Firefox starts with the privileged scope on.** It is a throwaway profile that loads only the server under test. Only three things use it: the focus, JavaScript off, and the composition. When BiDi gets a command for one of them, use the command. Firefox also gets a home folder of its own: it writes to the home folder even with a new profile, and it does not start when it cannot.
+6. **Firefox starts with the privileged scope on.** It is a throwaway profile that loads only the server under test. Only four things use it: the focus, a typed text, JavaScript off, and the composition. BiDi types a text only as keys, one input for each character. The window can insert it as one input, with the same events as in Chromium. When BiDi gets a command for one of them, use the command. Firefox also gets a home folder of its own: it writes to the home folder even with a new profile, and it does not start when it cannot.
 7. The text of a violation differs between browsers. `violations()` of Firefox gives the same form as today, `<directive> blocked <what>`, made from the log text. A test with a fixed text guards this form. When a policy entry cannot be read, it is reported in full and not dropped.
 
 ### Which tests run where
@@ -197,7 +197,7 @@ The Safari client cannot be tried in Safari on a developer machine under rule 4.
 On 2026-12-23 the maintainer accepted the proposals.
 
 1. **Firefox gets an own BiDi client in Rust.** It adds no dependency and no Node or Python.
-2. **The Firefox tests may use the privileged scope of Firefox,** for the three things of decision 6. Without it, JavaScript off needs a new browser start, and the composition and the focus are not tested.
+2. **The Firefox tests may use the privileged scope of Firefox,** for the three things of decision 6: the focus, JavaScript off and the composition. The typed text came later, with [issue 180](https://github.com/chrischeng-c4/weave/issues/180). Without it, JavaScript off needs a new browser start, and the composition and the focus are not tested.
 3. **CI uses a macOS runner for Safari,** only on `main` and by hand, and not as a required check.
 4. **The Firefox job blocks a merge after two weeks of stable runs.** It adds up to about 4 minutes of waiting to a pull request.
 5. **The maintainer has an iPhone and an Android phone for the manual steps.** The app needs a host with HTTPS for the time of the check. Which one is open, and the automatic part does not wait for it.

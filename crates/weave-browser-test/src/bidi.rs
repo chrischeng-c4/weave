@@ -13,7 +13,6 @@ use tokio::time::Instant;
 
 use crate::process::Process;
 use socket::Socket;
-use value::Remote;
 
 /// How long a command can take.
 const LIMIT: Duration = Duration::from_secs(20);
@@ -22,11 +21,21 @@ const LIMIT: Duration = Duration::from_secs(20);
 /// `browsingContext.activate` does not change that.
 const FOCUS: &str = "Services.focus.activeWindow = window; gBrowser.selectedBrowser.focus();";
 
+/// How long a text can take to the field.
+const INPUT: Duration = Duration::from_secs(5);
+
+/// Makes a promise for the next input. It comes to the window before each
+/// handler of the page, and the text is there when the promise is read.
+const WAIT_FOR_INPUT: &str = "window.__weaveInput = new Promise(done => \
+     addEventListener('beforeinput', () => done(), { capture: true, once: true })); 0";
+
 /// One tab of a Firefox of its own. Dropping it stops the browser.
 pub(crate) struct Bidi {
     socket: Socket,
     /// The id of the tab.
     context: String,
+    /// The id of the window around the tab, which has more rights.
+    window: String,
     _browser: Process,
 }
 
@@ -45,43 +54,33 @@ async fn first_tab(socket: &Socket, scope: &str) -> Result<String, String> {
         .ok_or_else(|| format!("Firefox has no tab in the scope `{scope}`"))
 }
 
-/// The result of a script, or the text of its exception.
-fn result(mut done: Value) -> Result<Value, String> {
-    if done["type"] == "exception" {
-        return Err(done["exceptionDetails"]["text"]
-            .as_str()
-            .unwrap_or("an exception")
-            .to_owned());
-    }
-    Ok(done["result"].take())
-}
-
 impl Bidi {
     pub(crate) async fn start() -> Self {
         let (browser, address) = firefox::launch().await;
         match Self::connect(&address).await {
-            Ok((socket, context)) => Self {
+            Ok((socket, context, window)) => Self {
                 socket,
                 context,
+                window,
                 _browser: browser,
             },
             Err(problem) => panic!("{problem}"),
         }
     }
 
-    async fn connect(address: &str) -> Result<(Socket, String), String> {
+    async fn connect(address: &str) -> Result<(Socket, String, String), String> {
         let socket = Socket::connect(address, LIMIT).await?;
         socket
             .call("session.new", json!({ "capabilities": {} }))
             .await?;
         let context = first_tab(&socket, "content").await?;
-        Ok((socket, context))
+        let window = first_tab(&socket, "chrome").await?;
+        Ok((socket, context, window))
     }
 
     /// Gives the page the focus and waits until it has it.
     pub(crate) async fn prepare(&self) -> Result<(), String> {
-        let window = first_tab(&self.socket, "chrome").await?;
-        self.evaluate(&window, FOCUS).await?;
+        self.evaluate(&self.window, FOCUS).await?;
         let end = Instant::now() + Duration::from_secs(5);
         while self.eval("document.hasFocus()").await? != true {
             if Instant::now() > end {
@@ -92,10 +91,9 @@ impl Bidi {
         Ok(())
     }
 
-    /// The result of an expression, as a value of BiDi. An object has only its
-    /// handle.
+    /// The result of an expression, as a value of BiDi.
     async fn evaluate(&self, context: &str, expression: &str) -> Result<Value, String> {
-        let done = self
+        let mut done = self
             .socket
             .call(
                 "script.evaluate",
@@ -103,35 +101,22 @@ impl Bidi {
                     "expression": expression,
                     "target": { "context": context },
                     "awaitPromise": true,
-                    "resultOwnership": "root",
-                    "serializationOptions": { "maxObjectDepth": 0 },
                 }),
             )
             .await?;
-        result(done)
+        if done["type"] == "exception" {
+            return Err(done["exceptionDetails"]["text"]
+                .as_str()
+                .unwrap_or("an exception")
+                .to_owned());
+        }
+        Ok(done["result"].take())
     }
 
+    /// One command gives the whole value. With a second one, the page could
+    /// leave between the two.
     pub(crate) async fn eval(&self, expression: &str) -> Result<Value, String> {
-        let handle = match value::read(&self.evaluate(&self.context, expression).await?)? {
-            Remote::Value(value) => return Ok(value),
-            Remote::Object(handle) => handle,
-        };
-        let done = self
-            .socket
-            .call(
-                "script.callFunction",
-                json!({
-                    "functionDeclaration": "value => JSON.stringify(value)",
-                    "arguments": [{ "handle": handle }],
-                    "target": { "context": self.context },
-                    "awaitPromise": false,
-                }),
-            )
-            .await?;
-        match result(done)?["value"].as_str() {
-            Some(text) => serde_json::from_str(text).map_err(|problem| problem.to_string()),
-            None => Err("the value has no JSON".to_owned()),
-        }
+        value::json_of(&self.evaluate(&self.context, expression).await?)
     }
 
     pub(crate) async fn run_before_load(&self, script: &str) -> Result<(), String> {
@@ -227,14 +212,17 @@ impl Bidi {
     /// Inserts the text as one input, as Chromium does. The keys of BiDi would
     /// give one input for each character, and a new line would send a form.
     pub(crate) async fn insert_text(&self, text: &str) -> Result<(), String> {
+        // The window sends the text to the page on a way of its own, so a
+        // later command could come first. The page says when the text came.
+        self.eval(WAIT_FOR_INPUT).await?;
         let insert = format!(
-            "document.execCommand('insertText', false, {})",
+            "windowUtils.sendContentCommandEvent('insertText', null, {})",
             Value::from(text)
         );
-        if self.eval(&insert).await? == true || text.is_empty() {
-            Ok(())
-        } else {
-            Err(format!("no field took the text {text:?}"))
+        self.evaluate(&self.window, &insert).await?;
+        match tokio::time::timeout(INPUT, self.eval("window.__weaveInput")).await {
+            Ok(came) => came.map(|_| ()),
+            Err(_) => Err(format!("no field took the text {text:?}")),
         }
     }
 
