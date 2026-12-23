@@ -632,6 +632,7 @@ server rendering it includes the response status, body and headers.
 | `WEAVE_ADDR` | The address the server listens on. | `127.0.0.1:3000` |
 | `WEAVE_PKG_DIR` | The folder with the `.wasm` file and its loader. | `pkg` |
 | `WEAVE_PUBLIC_DIR` | The folder with the static files of the app. | `public` |
+| `WEAVE_BROWSER` | Only for the browser tests: which browser runs them. `chromium` is the only value today. Another value is an error. | `chromium` |
 | `WEAVE_CHROMIUM` | Only for the browser tests: the browser program. | an installed Chromium or Google Chrome |
 | `WEAVE_STATIC_DIR` | `weave::serve` writes the static files into this folder and returns. `weave build --static` sets it. | not set |
 | `WEAVE_STATIC_START_SECS` | How long `weave build --static` waits for the export to start. | `60` |
