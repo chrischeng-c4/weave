@@ -50,7 +50,7 @@ Every change follows this order. A step starts when the step before it is comple
   - `cargo test --workspace --locked`
   - `cargo test -p weave-browser-test -p todos -p hello -p events -p guide -p approvals --locked -- --include-ignored`. It needs Chromium or Google Chrome, and `wasm-opt` of binaryen. If the machine has none, say so.
   - `cargo check -p hello --lib --target wasm32-unknown-unknown --no-default-features --features hydrate --locked`
-- A test that needs a browser has `#[ignore = "needs Chromium"]`. CI runs it in the job `test: browser`.
+- A test that needs a browser has a marker that says which one: `#[ignore = "needs Chromium"]`, `#[ignore = "needs Chromium or Firefox"]` or `#[ignore = "needs any browser"]`. "Any browser" is for Safari too. CI runs all of them in the job `test: browser`, and those for Firefox also in `test: browser (firefox)`. `scripts/check-browser.py` fails for another marker.
 - Code that runs only in the browser is behind `cfg(target_arch = "wasm32")`. The native tests do not run it.
   If you change it, build the example with `weave build` and say whether you checked it in a browser.
 - Do not delete or weaken a test to make it pass.

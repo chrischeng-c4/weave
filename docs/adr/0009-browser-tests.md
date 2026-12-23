@@ -25,7 +25,7 @@ The crate `weave-browser-test` is a small client of the DevTools protocol on `to
 
 The own client brings about 20 crates, and most of them are in the build already.
 
-A test that needs Chromium has `#[ignore = "needs Chromium"]`. `cargo test` then passes on a machine without a browser and shows these tests as ignored. CI runs them with `--include-ignored`, and there a missing browser is a failure.
+A test that needs Chromium has `#[ignore = "needs Chromium"]`. Since [ADR 0029](0029-browser-qualification.md) two more markers name the tests that other browsers can run too: `needs Chromium or Firefox` and `needs any browser`. `cargo test` then passes on a machine without a browser and shows these tests as ignored. CI runs them with `--include-ignored`, and there a missing browser is a failure.
 
 The browser is the one that `WEAVE_CHROMIUM` names, else an installed Chromium or Google Chrome. Each browser has a new, empty profile. CI takes the Google Chrome of the `ubuntu-24.04` runner image and downloads none.
 
@@ -34,4 +34,4 @@ The browser is the one that `WEAVE_CHROMIUM` names, else an installed Chromium o
 - The client is our code. A new need can mean a new DevTools command in it.
 - The version of the browser in CI changes with the runner image. A test can fail without a change in the repository. The log of the job shows the version.
 - `cargo test --workspace` on a developer machine does not run the browser tests. Run them by hand after a change to a page or to the client.
-- Firefox and Safari are not tested.
+- Firefox runs a part of the tests since [issue 180](https://github.com/chrischeng-c4/weave/issues/180). Safari is not tested.

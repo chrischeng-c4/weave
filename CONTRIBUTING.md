@@ -24,8 +24,11 @@ cargo run --locked -p weave-cli -- build --manifest-path examples/hello/Cargo.to
 ```
 
 The [browser tests](docs/operations/README.md#browser-tests) need Chromium
-or Google Chrome. The script discovers all packages that mark tests with
-`#[ignore = "needs Chromium"]` and verifies that each test passed.
+or Google Chrome. The script discovers all packages with a browser marker
+and verifies that each test passed. The markers are
+`#[ignore = "needs Chromium"]`, `#[ignore = "needs Chromium or Firefox"]`
+and `#[ignore = "needs any browser"]`. With `--browser firefox` the script
+runs the tests of the last two in Firefox.
 
 CI runs the workspace tests and has no coverage threshold. To measure
 coverage locally (optional), see the

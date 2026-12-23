@@ -82,9 +82,24 @@ CARGO_TARGET_DIR=/tmp/cargo-target/weave python3 scripts/check-browser.py
 
 The test program looks for `chromium` or `google-chrome` in `PATH`, then for the application on macOS. Set `WEAVE_CHROMIUM` to use another program. Each test starts its own browser with a new, empty profile. It does not use your profile. No browser is downloaded.
 
+To run the tests that also support Firefox in Firefox:
+
+```bash
+CARGO_TARGET_DIR=/tmp/cargo-target/weave python3 scripts/check-browser.py --browser firefox
+```
+
+The test program looks for `firefox` in `PATH`, then for the application on macOS. Set `WEAVE_FIREFOX` to use another program. Firefox gets a new home folder too, because it writes to the home folder even with a profile of its own. To run one test in Firefox, set `WEAVE_BROWSER=firefox` for `cargo test`.
+
+| Marker | Chromium | Firefox | Safari, later |
+|---|---|---|---|
+| `#[ignore = "needs Chromium"]` | yes | no | no |
+| `#[ignore = "needs Chromium or Firefox"]` | yes | yes | no |
+| `#[ignore = "needs any browser"]` | yes | yes | yes |
+
 CI uses the same script in `test: browser`. It finds packages with
-`#[ignore = "needs Chromium"]`, runs their suites, and checks each marked
-test against the results. The hello and Surface examples build their Wasm
+a marked test, runs their suites, and checks each marked test against the
+results. An unknown marker is a failure. The job `test: browser (firefox)`
+runs the script with `--browser firefox`. It does not block a merge yet. The hello and Surface examples build their Wasm
 from the current checkout.
 
 ### Lighthouse
@@ -632,8 +647,9 @@ server rendering it includes the response status, body and headers.
 | `WEAVE_ADDR` | The address the server listens on. | `127.0.0.1:3000` |
 | `WEAVE_PKG_DIR` | The folder with the `.wasm` file and its loader. | `pkg` |
 | `WEAVE_PUBLIC_DIR` | The folder with the static files of the app. | `public` |
-| `WEAVE_BROWSER` | Only for the browser tests: which browser runs them. `chromium` is the only value today. Another value is an error. | `chromium` |
+| `WEAVE_BROWSER` | Only for the browser tests: which browser runs them, `chromium` or `firefox`. Another value is an error. | `chromium` |
 | `WEAVE_CHROMIUM` | Only for the browser tests: the browser program. | an installed Chromium or Google Chrome |
+| `WEAVE_FIREFOX` | Only for the browser tests: the program of Firefox. | an installed Firefox |
 | `WEAVE_STATIC_DIR` | `weave::serve` writes the static files into this folder and returns. `weave build --static` sets it. | not set |
 | `WEAVE_STATIC_START_SECS` | How long `weave build --static` waits for the export to start. | `60` |
 | `WEAVE_STATIC_END_SECS` | How long `weave build --static` waits for the server to end after the export. | `30` |
