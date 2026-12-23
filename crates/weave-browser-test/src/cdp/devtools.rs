@@ -16,91 +16,7 @@ use tokio::sync::{mpsc, oneshot};
 use tokio_tungstenite::tungstenite::{Error, Message};
 use tokio_tungstenite::{MaybeTlsStream, WebSocketStream};
 
-/// A request that the page sent.
-#[derive(Clone, Debug)]
-pub struct Request {
-    /// `GET`, `POST` and so on.
-    pub method: String,
-    /// The full URL.
-    pub url: String,
-    /// The body of a post.
-    pub body: Option<String>,
-    /// What asked for it: `Document` for a page load, `XHR` or `Fetch` for a
-    /// script (Chromium reports `XHR` also for `fetch`), `Stylesheet` and so
-    /// on.
-    pub kind: String,
-    headers: Value,
-    /// The id of the request in the events of the `Network` domain.
-    network_id: String,
-}
-
-/// The path of a URL such as `http://host/path?query#fragment`.
-fn path_of(url: &str) -> &str {
-    let rest = url.split_once("://").map_or(url, |(_, rest)| rest);
-    let path = rest.find('/').map_or("/", |at| &rest[at..]);
-    path.split(['?', '#']).next().unwrap_or(path)
-}
-
-impl Request {
-    /// Whether it asks for this path, with any query.
-    pub(crate) fn is_for(&self, path: &str) -> bool {
-        path_of(&self.url) == path
-    }
-
-    /// The value of a header. The case of the name does not matter.
-    pub fn header(&self, name: &str) -> Option<&str> {
-        self.headers
-            .as_object()?
-            .iter()
-            .find(|(key, _)| key.eq_ignore_ascii_case(name))
-            .and_then(|(_, value)| value.as_str())
-    }
-}
-
-/// What the browser does with the next posts, or with the next requests to a
-/// path.
-#[derive(Clone, Debug, Default)]
-pub enum PostRule {
-    /// The request goes to the server.
-    #[default]
-    Send,
-    /// The request waits until `Page::release_requests`.
-    Hold,
-    /// The request fails as if the server cannot be reached. Other requests,
-    /// such as a GET that follows, still reach the server.
-    Fail,
-    /// The server does not get the request. The page gets this answer.
-    Answer {
-        /// The HTTP status.
-        status: u16,
-        /// An HTML body.
-        body: String,
-    },
-}
-
-/// How a request ended.
-#[derive(Clone, Copy, PartialEq)]
-pub(crate) enum End {
-    Done,
-    Failed,
-    /// The page stopped it.
-    Cancelled,
-}
-
-/// What the browser reported.
-#[derive(Default)]
-pub(crate) struct Record {
-    pub(crate) requests: Vec<Request>,
-    /// The requests that ended, by their network id.
-    pub(crate) ended: HashMap<String, End>,
-    pub(crate) console: Vec<String>,
-    pub(crate) violations: Vec<String>,
-    pub(crate) document_status: Option<u16>,
-    pub(crate) rule: PostRule,
-    /// The rules for the paths, for each method.
-    pub(crate) paths: HashMap<String, PostRule>,
-    pub(crate) held: Vec<String>,
-}
+use crate::record::{End, PostRule, Record, Request, path_of};
 
 type Socket = WebSocketStream<MaybeTlsStream<TcpStream>>;
 type Waiting = Arc<Mutex<HashMap<u64, oneshot::Sender<Value>>>>;
@@ -236,45 +152,6 @@ async fn write(
 
 fn text(value: &Value) -> String {
     value.as_str().unwrap_or_default().to_owned()
-}
-
-impl Record {
-    /// The requests that the page stopped, in the order in which it sent them.
-    pub(crate) fn cancelled(&self) -> Vec<Request> {
-        let sent = self.requests.iter().enumerate();
-        sent.filter(|(at, request)| {
-            !self.is_redirected(*at) && self.ended.get(&request.network_id) == Some(&End::Cancelled)
-        })
-        .map(|(_, request)| request.clone())
-        .collect()
-    }
-
-    /// Whether the answer of this request was a redirect. The hops of a
-    /// redirect have one network id, and its events are about the last one.
-    fn is_redirected(&self, at: usize) -> bool {
-        let id = &self.requests[at].network_id;
-        let mut later = self.requests[at + 1..].iter();
-        !id.is_empty() && later.any(|later| later.network_id == *id)
-    }
-
-    /// One line for each request: method, URL and how far it got. A request
-    /// that still sends its answer, such as an event stream, is not finished.
-    pub(crate) fn request_lines(&self) -> Vec<String> {
-        self.requests
-            .iter()
-            .enumerate()
-            .map(|(at, request)| {
-                let state = match self.ended.get(&request.network_id) {
-                    _ if self.is_redirected(at) => "redirected",
-                    Some(End::Done) => "done",
-                    Some(End::Failed) => "failed",
-                    Some(End::Cancelled) => "cancelled",
-                    None => "not finished",
-                };
-                format!("{} {} ({state})", request.method, request.url)
-            })
-            .collect()
-    }
 }
 
 /// Records an event. The result is the command that the event needs.

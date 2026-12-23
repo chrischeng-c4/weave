@@ -7,14 +7,14 @@
 //! `cargo test` passes on a machine without a browser. CI runs these tests with
 //! `--include-ignored`. There, a missing browser is a failure.
 
-mod chromium;
+mod cdp;
 mod clock;
-mod devtools;
-mod keyboard;
+mod driver;
 mod page;
+mod record;
 mod server;
 
 pub use clock::CLOCK;
-pub use devtools::{PostRule, Request};
 pub use page::Page;
+pub use record::{PostRule, Request};
 pub use server::TestServer;
