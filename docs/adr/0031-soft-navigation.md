@@ -44,7 +44,9 @@ pub fn layout(page: View) -> View {
 }
 ```
 
-That is all. The links stay plain links. Between two pages with the shell `console`, a click replaces `<main>`. A login page without this attribute, or with another name, loads as a whole page.
+That is all. The links stay plain links. Between two pages with the shell `console`, a click replaces `<main>`. A page without the attribute, or with another name, loads as a whole page.
+
+**Give a login page a name of its own,** for example `data-weave-shell="login"`. After the login, the console then loads as a whole page. Without a name, the login form is an enhanced form of today, and it puts the console's `<main>` into the login page. `data-weave-reload` on that form is the other way.
 
 ```html
 <a href="/reports/2026.csv" download>Report</a>          <!-- the browser does it, as today -->
@@ -68,7 +70,7 @@ main[aria-busy="true"] { opacity: .6; transition: opacity .2s .15s }
 | `App::enhance_links(true)` alone | One switch for the app, like `enhance_forms`. But the script cannot know that the login page has another shell. It would put the login form into the console, with the menu of the user who is signed out. |
 | The switch, and an attribute for the pages with another shell | Safe only when nobody forgets the attribute. |
 | A mark on each link, or on a `<nav>` | An app can start small. But a link in the content needs the mark too, and it does not say anything about the shell of the target. |
-| **The name of the shell on `<main>`** | One attribute in one place. When it is missing, the page loads as today. |
+| **The name of the shell on `<main>`** | One attribute in one place. When it is missing, the page is as today. |
 
 2. **`data-weave-reload` on a link, or on an element around it, leaves the click to the browser.** On a form it still counts only on the form itself.
 3. **The script takes a click when all of this is true.** Otherwise the browser does what it does today.
@@ -76,6 +78,7 @@ main[aria-busy="true"] { opacity: .6; transition: opacity .2s .15s }
    - The element is an `<a href>`, with no `download` and with no `target`, or `_self`.
    - The address has the same origin and is inside the base path ([ADR 0010](0010-base-path.md)), which the script reads from `<meta name="weave-base-path">`.
    - It is not a link to a place in the same page. The browser scrolls there itself.
+   - A link to the address that is shown now counts. It loads the region again and adds no entry.
    - `element.click()` on a link counts too, so an island can navigate with a link.
 4. **The script is inline, and its text is the same on each marked page,** so `Csp` has one more hash and no new source. It holds the code for links and, with `App::enhance_forms`, the code for forms: a page that a click brings can have the first form. For the same reason, such a page in an app with islands has the policy of a page with a form: the hash of the loader and `'wasm-unsafe-eval'`. The attributes of the `<script>` element carry the two texts that differ, the frame of decision 5 and the loader.
 
@@ -89,13 +92,19 @@ main[aria-busy="true"] { opacity: .6; transition: opacity .2s .15s }
 5. **The server says which pages fit together.** It writes a **frame** on the script of each marked page: a hash of all that a swap cannot change. The script swaps an answer only when its frame is equal to the one of the page. The frame covers:
    - the name of the shell;
    - the attributes of `<html>` and `<body>`, for example the language, and a `<base>`;
-   - each stylesheet, each `<style>` and each script that runs outside the region, without the component styles;
+   - each stylesheet, each `<style>` and each script that runs, when the app wrote it outside the region;
+   - the value of the session, when the app has `App::sessions` and the request carries a valid one;
    - the text of the Weave script, the address of the browser package with its hash ([ADR 0017](0017-hashed-browser-package.md)), and the value of `App::version`, when there is one.
 
    So a page that brings its own stylesheet or script with `Head` loads as a whole page. The hash has only content in it, so two servers with the same build agree.
-6. **A page has no frame, and no script, when a swap would show it wrong.** The browser then loads it, both when a click leads to it and when a click leaves it. The server reports it one time for each path.
-   - Its region has a `<style>` or a script that runs. The policy of the first page stays for the life of the document, and it does not have the hash of that `<style>`. A script in a parsed document never runs. Data such as `application/ld+json` is not concerned.
-   - It sets its own `content-security-policy`. The browser would go on with the policy of the page before.
+
+   **What Weave itself adds to a page is not in the frame,** because it depends on the page: the loader of the islands, the scripts and the `<noscript>` style of a page that streams, the rules for `weave-island` and `weave-suspense`, and the component styles. The address of the package counts on each page, also on one without an island. Under strict style attributes, a marked page has the rule for `weave-island` from the start. The script sets the `display` of a `<weave-suspense>`, as the form script does.
+
+   **The session counts because another tab can change the user.** Without it, a click would put the content of the new user into the shell of the old one. An app with a login of its own must do the same. A layout does not get the request, but a page does, and its `Head` can set an attribute of the document: `<Head><html data-user=key/></Head>`. The value is a text that differs for each user and role, and that everybody who sees the page may read.
+6. **A page has no frame, and no script for links, when a swap would show it wrong.** The browser then loads it, both when a click leads to it and when a click leaves it. A form on it is enhanced as today. The server reports it one time for each route.
+   - Its region has a `<style>` or a script that runs. A script in a parsed document never runs. A `<style>` can be blocked: the policy of the first page stays for the life of the document, and it does not have the hash. The rule is the same for an app without `Csp`, so that turning the policy on does not change a page. Data such as `application/ld+json` is not concerned.
+   - It sets its own `content-security-policy`, or has a `<meta http-equiv>` of its own. The browser would go on with the rules of the page before.
+
 7. **Everything else loads as a whole page:** an answer without a frame or with another one, an answer that is not HTML, no answer, and no complete region within 60 seconds. The limit is the one of an enhanced form, and it is longer than two times `App::timeout`. A shorter one would make the server do the work of a slow page twice.
    - After an answer, the browser loads the address where the answer came from, so a redirect that works only once is not asked again. Without an answer it loads the address of the link, and shows its own error page.
    - The server then sees two GET requests. A message that is shown only once can be lost.
@@ -115,12 +124,12 @@ main[aria-busy="true"] { opacity: .6; transition: opacity .2s .15s }
 | A header of the request, and the server answers with less or with "load it" | The same URL has two answers, so caches need `vary`, and a static export cannot do it. |
 | **A hash from the server** | One comparison in the browser, and the rules have native tests. The answer is the page that everybody gets. |
 
-9. **A new version is the reason for a whole page, and not for a swap.** The props of a new island do not have to fit the old WebAssembly. Such an island would stay without a function. This keeps decision 2 of [ADR 0026](0026-new-version-signal.md): Weave loads no page by itself, because the user asked for another page. What was typed into the shell is lost then, unless decision 19 applies. Without `App::version`, only a change of the browser package is found. While two versions run, a click can load the whole page more than once. `new_version` does not change.
+9. **A new version is the reason for a whole page, and not for a swap.** The props of a new island do not have to fit the old WebAssembly. Such an island would stay without a function. This keeps decision 2 of [ADR 0026](0026-new-version-signal.md): Weave loads no page by itself, because the user asked for another page. The state of the shell is lost then. Decision 19 protects what is not saved. Without `App::version`, a change of the server alone is not found. A change of the package, of a stylesheet or of Weave is. While two versions run, a click can load the whole page more than once. `new_version` does not change.
 
 ### The swap
 
 10. **The order.** The address changes, then `<title>` and the head, then the component styles, then `weave:before-swap`, the new `<main>`, `weave:after-swap`, the focus and the scroll position. So the islands see the new address when they start, as after a form.
-11. **The head.** `<title>`, each `<meta>` with a `name` or a `property`, and `<link rel="canonical">` become those of the answer. An element that is equal stays. So the address that a phone shares and the `theme-color` are right. All other elements of the head stay, and a stylesheet or a script cannot differ (decision 5). The styles of components are added and never removed: their names do not collide.
+11. **The head.** `<title>`, each `<meta>` with a `name` or a `property`, and `<link rel="canonical">` become those of the answer. An element that is equal stays, and so do the ones of Weave, whose names start with `weave-`. So the address that a phone shares and the `theme-color` are right. All other elements of the head stay, and a stylesheet or a script cannot differ (decision 5). The styles of components are added and never removed: their class names do not collide. The names of `@keyframes` and custom properties can: see [Consequences](#consequences).
 12. **The shell stays as it is, with one exception: `aria-current` of its links.** For each link of the shell with the same `href` in the answer, the script takes the `aria-current` that the server wrote there. A link inside an island is left alone. Otherwise the menu would name the wrong page to a screen reader. All else that differs from page to page belongs into the region or into an island.
 13. **While the answer is on its way,** the region has `aria-busy="true"`, and the app styles it. The browser shows no progress of its own for a `fetch`. Weave shows nothing.
 14. **A page with `<Suspense>` shows its fallbacks at once.** The script swaps when it has the region and the frame, and does not wait for the end of the answer. Each late part then goes to its place with the two events, as on a page that streams ([ADR 0018](0018-streaming-suspense.md)). A part for a place in the shell is dropped.
@@ -136,13 +145,16 @@ main[aria-busy="true"] { opacity: .6; transition: opacity .2s .15s }
 
 15. **Back and Forward load the region again, with GET,** by the same rules as a click. When an answer does not fit, the page loads again as a whole. An entry that a form made is the same.
     - Nothing is kept in memory. A copy of the old region would show old data, and its islands are gone.
-    - When only the fragment changed, nothing is loaded.
-    - An island can add entries of its own with `pushState`, for example for a tab. When Back leads to an entry that Weave did not mark, with the path that is shown now, the script leaves it to the island.
+    - **Each entry has a mark in its `history.state`:** its own ID, and the ID of the region that it belongs to. The script marks the entry of the page when it starts, and each entry that it makes. A click on a fragment makes an entry without a mark. The script marks it with the region that is shown.
+    - **When the target belongs to the region that is shown, nothing is loaded.** That is an entry for a fragment, or one of an island. For any other entry the region is loaded, so the address and the content always belong together.
+    - An island can add entries of its own, for example for a tab. It keeps the mark: `pushState({...history.state, tab: 2}, …)`. Then Back inside the page is left to the island. Without the mark, Back loads the region for that address, and the island starts again.
+    - An answer to a form is a new region with a new ID.
+
 16. **The History API, and not the Navigation API.** `popstate` and `pushState` are what the forms use, and all browsers of Weave have them.
 
 | | History API | Navigation API |
 |---|---|---|
-| Browsers ([MDN data](https://github.com/mdn/browser-compat-data)) | All that run the package of Weave | Chrome 102, Firefox 147, Safari 26.2. An older one loads whole pages. |
+| Browsers ([MDN data](https://github.com/mdn/browser-compat-data)) | All that run the package of Weave | `intercept` in Chrome 105, Firefox 147 and Safari 26.2. An older one loads whole pages. |
 | Which clicks count, stop at a new click, scroll position | The script does it | The browser does it |
 | When the address changes | When the answer is there | At the click. A click that is replaced by another one leaves an entry that was never shown (seen in Chrome 159). `precommitHandler` solves it from Chrome 141, Firefox 147 and Safari 27.3. |
 | A redirect | `pushState` with the last address | `replaceState` stops the navigation that runs (seen in Chrome 159), so this also needs `precommitHandler` |
@@ -151,11 +163,13 @@ It is the better base when Safari 27.3 is old enough. The change would not be vi
 
 17. **The scroll position.** After a click the region starts at its top, or at the element of the fragment. After Back or Forward it is where the user left it.
     - The script keeps the position of the region and of each element around it, because a console often scrolls in an inner element. It keeps them for each entry in `sessionStorage`, so they are there after a reload. Without the storage, the page starts at its top.
-    - From the first soft navigation on, it sets `history.scrollRestoration` to `manual`: the browser would scroll before the content is there. When the page goes away it sets `auto`, so the browser restores a reload itself.
+    - `history.scrollRestoration` belongs to one entry, and a new entry copies it. The script sets it to `manual` before it leaves an entry: the browser would scroll before the content is there. From then on the script also handles Back between two fragments of one region. When the page goes away it sets `auto`, so the browser restores a reload itself. When the page comes back from the back/forward cache, it sets `manual` again.
+    - An entry that was made before the first soft navigation is still `auto`. The browser can then scroll the old region for a moment, before the new one is there.
+    - After Back to a page with `<Suspense>`, the region can be too short at first. The script sets the position again after each late part, until the user scrolls, clicks or presses a key.
 
 ### Focus and screen readers
 
-18. **After each soft navigation the focus goes to** the first element of the region with `aria-invalid="true"` or `autofocus`, else to its `<h1>`, else to the region. A screen reader then reads the heading, which says where the user is. Give each page an `<h1>`.
+18. **After each soft navigation the focus goes to** the target of the fragment, when the link has one, else to the first element of the region with `aria-invalid="true"` or `autofocus`, else to its `<h1>`, else to the region. An element that cannot have the focus gets `tabindex="-1"`. A screen reader then reads the heading, which says where the user is. Give each page an `<h1>`.
     - The focus moves when it was on the link, in the old region or nowhere. So it also leaves a link of the menu, which a form in the shell does not do. When the user is typing in the shell by then, it stays.
     - It does not scroll. Decision 17 does.
     - There is no live region that says the title. It would speak at the same time as the heading.
@@ -168,8 +182,9 @@ It is the better base when Safari 27.3 is old enough. The change would not be vi
 
 ### What goes on, and what stops
 
-19. **Work that is not saved is safe.** A soft navigation fires no `beforeunload`, so a page that warns the user would lose its warning. Before each one, the script sends a `beforeunload` event to the window itself. When a handler objects, it leaves the navigation to the browser, which asks the user as today. (Seen in Chrome 159, with `preventDefault` and with `returnValue`.) So an app writes nothing new.
-    - At Back and Forward the address has changed already. The script then loads that page as a whole, and the browser asks. When the user stays, the address is the one of the other page until the next navigation.
+19. **Work that is not saved is safe.** A soft navigation fires no `beforeunload`, so a page that warns the user would lose its warning. Before each one, the script sends a `beforeunload` event to the window itself. When a handler objects, it leaves the navigation to the browser, which asks the user as today. So an app writes nothing new.
+    - The event is a real `BeforeUnloadEvent`, from `document.createEvent`. A handler can object in three ways: `preventDefault`, a `returnValue`, or a text that `onbeforeunload` returns. A plain `Event` would miss the last two. All three were seen in Chrome 159.
+    - At Back and Forward the address has changed already. The script first adds an entry with the address of the region that is shown, and then loads the target as a whole page, so the browser asks. When the user stays, the address and the content belong together. The cost is an entry more, and the entries after it are gone.
     - A `beforeunload` handler that does other work, for example closes a connection, would run too. [MDN](https://developer.mozilla.org/en-US/docs/Web/API/Window/beforeunload_event) says to use it only for this question.
 
 | Option | Why not, or why |
@@ -182,31 +197,40 @@ It is the better base when Safari 27.3 is old enough. The change would not be vi
 
 | Part of an island in the old region | What happens |
 |---|---|
-| `load` | Cancelled, and its request aborted, when its scope ends |
+| `load` | Cancelled when its scope ends. Its request is aborted when the function of the app uses the `Cancel`, as `http::Request` does. |
 | `timeout`, `interval`, `debounce`, `event_source` | Ended with the scope |
 | `write`, `write_each`, also with an upload | It goes on to its answer, and nobody is told ([ADR 0028](0028-loading-and-timers.md), decision 26). On a whole page load, the browser stops the request. |
 | A request of the app's own | It goes on, unless `on_cleanup` ends it |
 | `shared_signal` | It keeps its value. Today a click starts it again. |
-| An island that the app mounted with `mount_islands_with_handles` | Not unmounted. The app does it, for example at `weave:before-swap`. |
+| An island that the app mounted with `mount_islands_with_handles` | Not unmounted, and the islands of the new region are not mounted. The app does both, at `weave:before-swap` and `weave:after-swap`. |
 
-   All of an island in the shell goes on: its state, stream, timers, loads and writes.
+All of an island in the shell goes on: its state, stream, timers, loads and writes.
 
 21. **The last action of the user wins.**
 
 | While this runs | the user does this | What happens |
 |---|---|---|
-| A click waits for its answer | clicks another link, or goes Back | The first request is aborted. No entry is added for it. |
-| A click waits | sends an enhanced form | The click is aborted, and the post goes on. |
-| A click waits | clicks a link that the browser handles | The browser loads the page. |
-| An enhanced form is on its way | clicks a link | The post is not aborted, so the server gets it. Its answer is not shown and does not change the address. The new page can send its forms. |
+| A click or Back waits for its answer | clicks another link, or goes Back or Forward | The first request is aborted. A click that waited has no entry. |
+| A click or Back waits | sends an enhanced form | The request is aborted, and the post goes on. |
+| A click or Back waits | clicks a link or sends a form that the browser handles in this tab | The browser loads the page, and the request ends with the old one. |
+| A click or Back waits | opens another tab, or starts a download | The request goes on. |
+| An enhanced form is on its way | clicks a link, or goes Back | The post is not aborted, so the server gets it. Its answer is not shown and does not change the address. The new page can send its forms. |
 | A late part is on its way | clicks a link | The rest of that answer is aborted. |
 | The first page still streams | clicks a link | Its late parts find no place and are removed ([ADR 0018](0018-streaming-suspense.md), decision 7). The server goes on with them. |
 
-22. **A form on a marked page follows the same rules** for Back, for a newer navigation and for the frame. When a post leads through a redirect to a page with another frame, for example after a login, that page loads as a whole. Today it is put into the shell of the login page. An answer without a redirect is swapped as today, because the post cannot be sent again. On a page without `data-weave-shell`, the form script stays as it is, apart from the fix of step 1.
+While Back waits, the address is already the one of the target, and the old region is still there. The script reads a link and the `action` of a form against the address of the region that is shown. The browser does not do that for a link or a form that it handles itself, when its address is relative or missing.
+
+22. **A form on a marked page.**
+    - Back, a newer navigation, the head, `aria-current` and the marks follow the rules above. The focus and the sending state follow [ADR 0011](0011-server-functions-and-progressive-forms.md), and the scroll position is not touched.
+    - **When a post leads through a redirect to a page with another shell name, that page loads as a whole.** An example is the page after a login. Today the script puts it into the old shell.
+    - Only the name counts here, and not the frame. A page after a new deployment is swapped as today, and the next click loads the whole page. The reason is the one of [ADR 0011](0011-server-functions-and-progressive-forms.md), decision 9, and [ADR 0017](0017-hashed-browser-package.md): the answer was read already, and to load it again loses a message that is shown one time. For another shell name this ADR accepts that loss, because the page would be wrong. `data-weave-reload` on the form avoids it.
+    - A form that changes the user or the role, and stays in the same shell, needs `data-weave-reload`: the shell would still be the one of before.
+    - An answer without a redirect is swapped as today, because the post cannot be sent again.
+    - On a page without `data-weave-shell`, the form script stays as it is, apart from the fix of step 1.
 
 ### Without this feature
 
-23. **An app that does not write the attribute gets the same bytes:** the same HTML, the same form script with the same hash, and the same browser package. The server looks for the attribute only when it writes a `<main>`.
+23. **An app that does not write the attribute gets the same bytes:** the same HTML, the same form script and the same browser package. Only the fix of step 1 changes the form script, and that is not a part of this feature. The server looks for the attribute only when it writes a `<main>`.
 
 ### Prefetch
 
@@ -219,12 +243,12 @@ The sizes are from a throwaway script with all decisions above for the browser, 
 | Text of the script | Raw | gzip |
 |---|---|---|
 | Forms, today and on each page without the attribute | 4,022 | 1,795 |
-| Forms and links | 7,042 | 3,044 |
-| Links alone, with `enhance_forms(false)` | 5,805 | 2,582 |
+| Forms and links | 7,745 | 3,269 |
+| Links alone, with `enhance_forms(false)` | 6,516 | 2,814 |
 
 - The limit for the text with links is 8,192 bytes, and a test holds it. The limit of 4,096 for the form script stays.
 - The answer to a click is the whole page, with its head, shell and script. Only the region is used.
-- The server hashes some short texts for each marked page.
+- The server hashes some short texts for each marked page, and checks the session cookie one more time.
 - How much time a soft navigation saves was not measured. It depends on the size of the WebAssembly and on the shell.
 
 ## What was checked
@@ -235,13 +259,13 @@ The sizes are from a throwaway script with all decisions above for the browser, 
 | `popstate` on a click to a fragment | [HTML](https://html.spec.whatwg.org/multipage/browsing-the-web.html#scroll-to-fragid), and Chrome 159 |
 | A `fetch` hides the fragment of a redirect | [Fetch](https://fetch.spec.whatwg.org/#dom-response-url) |
 | `aria-busy` outside a live region | [MDN](https://developer.mozilla.org/en-US/docs/Web/Accessibility/ARIA/Reference/Attributes/aria-busy) |
-| A click, Back, Forward and Back after a reload with their scroll positions, a newer click, another frame, a redirect, a 404, a CSV, Meta and click, late parts, a `<style>` and a script in the region with and without a policy, `beforeunload` | Chrome 159, headless, with the throwaway script and a small server without Weave |
+| A click, Back, Forward and Back after a reload with their scroll positions, an entry of a fragment and one of an island, a click while Back waits, a newer click, a fragment on another page, another frame, a redirect, a 404, a CSV, Meta and click, late parts, a `<style>` and a script in the region with and without a policy, `beforeunload` | Chrome 159, headless, with the throwaway script and a small server without Weave |
 
 Not checked:
 
 - Firefox and Safari, for all of this. The versions come from the MDN data.
 - A real screen reader.
-- The throwaway script together with Weave: islands, an event stream, the base path and a form. The issues below test them.
+- The throwaway script together with Weave: islands, an event stream, the base path and a form. The frame was a fixed text there. The issues below test them.
 - Whether Google Analytics counts a soft navigation as a page view.
 
 ## Left out
@@ -255,10 +279,12 @@ Not checked:
 ## Consequences
 
 - The document lives longer. A listener on the document or the window that an island adds without `on_cleanup` stays, and with it what it holds.
-- `shared_signal` keeps the data of one user until a whole page load. Let a sign-out lead to a page without the shell.
-- An inline script that counts page views runs once for each whole page.
-- Back shows new data and starts the islands of the region again. Today a browser can show the old page with its state from the back/forward cache.
-- The headers of an answer that is swapped in have no effect on the document, for example a `permissions-policy`. Its cookies are set. A page that needs other headers needs another shell name.
+- `shared_signal` keeps the data of one user until a whole page load. Let a sign-out lead to a page with another shell name. An app without `App::sessions` also puts the user into the frame (decision 5).
+- A new value in the session makes the next click load the whole page. Do not keep in it what changes often.
+- The component styles of earlier pages stay. Two components with the same name for `@keyframes`, `@font-face`, `@layer`, `@property` or a custom property at the root can now meet, and the one that came last wins. Give these names the name of the component. An added style also comes after each `<style>` of the page ([ADR 0023](0023-component-styles.md)), so the order can differ from the one of a whole page load. An enhanced form has both effects today.
+- An inline script that counts page views runs one time for each whole page.
+- Back shows new data and starts the islands of the region again. **A form that is half filled is empty after a click and Back,** when no `beforeunload` handler warned. Today the back/forward cache of the browser can bring the page back with its text and its state.
+- The headers of an answer that is swapped in have no effect on the document, for example a `permissions-policy`. Its cookies are set. A page that needs other headers needs another shell name. This also holds for a policy that a middleware sets for some pages, which Weave does not see.
 - Middleware sees `sec-fetch-mode: cors` and `sec-fetch-dest: empty` for a click, and not `navigate` and `document`.
 - A fragment in the target of a redirect is lost, because `fetch` does not show it. CSS `:target` does not follow a soft navigation.
 - A drawer in the shell stays open. When it is a modal `<dialog>`, the region cannot take the focus. Close it at `weave:before-swap`.
@@ -279,7 +305,7 @@ A bug of today, also without this ADR.
 
 ### 2. The frame
 
-- [ ] Native tests for each item of decisions 5 and 6: a change of it changes the frame, or takes it away. The content of the region, the metadata, `aria-current` and the props of an island in the shell do not change it.
+- [ ] Native tests for each item of decisions 5 and 6: a change of it changes the frame, or takes it away. The content of the region, the metadata, `aria-current`, the props of an island in the shell, a first island, a boundary, and streaming or not do not change it, also under strict style attributes.
 - [ ] The attribute in an island and in a late part does nothing, and the server says so.
 - [ ] The HTML of a page without the attribute is the same as before, byte for byte.
 
@@ -288,17 +314,21 @@ A bug of today, also without this ADR.
 - [ ] A click between two routes changes `<main>`, the address, `<title>`, `aria-current` and the component styles, and `window_is_marked` stays true.
 - [ ] An island in the shell keeps its state, and its `event_source` keeps its connection: the server sees one. The islands in `<main>` run `on_cleanup`, and the new ones hydrate.
 - [ ] Back and Forward show the right page, address and scroll position, also in an inner scroll element and after a reload.
+- [ ] Back to an entry of a fragment that belongs to another region loads that region. Back inside one region loads nothing, also for an entry of an island that keeps the mark.
 - [ ] JavaScript off, `data-weave-reload`, `download`, `target`, a modifier key and another origin: the browser navigates.
 - [ ] Another frame, an answer that is not HTML, a lost connection and the time limit end in a whole page load.
-- [ ] Each row of decision 21 without late parts, and a login through a form as in decision 22.
-- [ ] A `beforeunload` handler that objects stops the click when the user stays.
-- [ ] The focus rules of decision 18, by click and by keyboard.
+- [ ] Each row of decision 21 without late parts, and a login through a form as in decision 22, from a login page with a name of its own.
+- [ ] A `beforeunload` handler that objects, in each of the three ways, stops a click and Back when the user stays. The address is then the one of the content.
+- [ ] A post with a redirect after a new deployment shows its message, and the next click loads the whole page.
+- [ ] Another session in a second tab: the next click in the first tab loads the whole page.
+- [ ] The focus rules of decision 18, by click and by keyboard, also for a link with a fragment.
 - [ ] All of it under `base_path` and `base_path_nested`, and with `Csp::strict_style_attributes`, without a violation.
 - [ ] The size of the script has a test. The script sets attributes, and not properties such as `ariaBusy`, which Firefox has only from version 119.
 
 ### 4. Late parts
 
 - [ ] A click to a page with two slow boundaries shows both fallbacks at once, then each part, with its islands and styles.
+- [ ] Back to such a page ends at the saved scroll position, unless the user scrolled.
 - [ ] A click during the late parts aborts the answer, and the server drops the futures.
 - [ ] It works in Firefox. When a browser cannot do it, the script waits for the complete answer there.
 
