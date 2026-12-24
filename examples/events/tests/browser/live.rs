@@ -2,7 +2,7 @@
 
 use axum::http::StatusCode;
 use axum::routing::get;
-use events::islands::direct::{Direct, DirectProps};
+use events::islands::direct::{Direct, DirectProps, DirectTabs, DirectTabsProps};
 use events::islands::live::{FIRST_SECRET, Live, LiveProps};
 use weave::{Csp, Security, View, view};
 use weave_browser_test::{Page, TestServer};
@@ -34,13 +34,35 @@ fn document(asking: bool, odd: bool) -> View {
     }
 }
 
-fn direct() -> View {
+fn direct(island: View) -> View {
     view! {
         <html lang="en"><head><meta charset="utf-8"/><title>"Direct"</title>
             <SurfaceStyles base_path=""/>
             <SurfaceScripts base_path=""/>
-        </head><body><main><Direct/></main></body></html>
+        </head><body><main>{island}</main></body></html>
     }
+}
+
+async fn open_direct(path: &str, ready: &str) -> (TestServer, Page) {
+    let app = events::app()
+        .package_dir(pkg_dir())
+        .security(Security::new().csp(Csp::new().strict_style_attributes()))
+        .route("/live-direct", |_| async { direct(view! { <Direct/> }) })
+        .route("/live-direct-tabs", |_| async {
+            direct(view! { <DirectTabs/> })
+        })
+        .merge(assets_router());
+    let icon = get(|| async { StatusCode::NO_CONTENT });
+    let server = TestServer::start(app.into_router().route("/favicon.ico", icon)).await;
+    let page = Page::open().await;
+    page.goto(&server.url(path)).await;
+    island_ready(&page, ready).await;
+    page.wait_for(
+        "the script of Surface",
+        "customElements.get('surface-tabs')",
+    )
+    .await;
+    (server, page)
 }
 
 /// Opens the page. `early` runs before the scripts of the page.
@@ -54,7 +76,6 @@ async fn open(path: &str, early: &str) -> (TestServer, Page) {
         .security(Security::new().csp(Csp::new().strict_style_attributes()))
         .route("/live", |_| async { document(false, false) })
         .route("/live-asking", |_| async { document(true, false) })
-        .route("/live-direct", |_| async { direct() })
         .route("/live-odd", |_| async { document(false, true) })
         .merge(assets_router());
     let icon = get(|| async { StatusCode::NO_CONTENT });
@@ -552,15 +573,7 @@ async fn sheets_and_a_drawer_open_and_close() {
 #[tokio::test]
 #[ignore = "needs Chromium"]
 async fn a_live_value_that_was_made_without_live_keeps_its_first_value() {
-    let app = events::app()
-        .package_dir(pkg_dir())
-        .route("/live-direct", |_| async { direct() })
-        .merge(assets_router());
-    let icon = get(|| async { StatusCode::NO_CONTENT });
-    let server = TestServer::start(app.into_router().route("/favicon.ico", icon)).await;
-    let page = Page::open().await;
-    page.goto(&server.url("/live-direct")).await;
-    island_ready(&page, "direct").await;
+    let (_server, page) = open_direct("/live-direct", "direct").await;
     page.click("#turn-off").await;
     page.wait_for(
         "the signal",
@@ -568,8 +581,26 @@ async fn a_live_value_that_was_made_without_live_keeps_its_first_value() {
     )
     .await;
     page.expect(
-        "the button did not follow",
-        "!document.getElementById('save').disabled",
+        "no part of a component follows",
+        "!document.getElementById('save').disabled \
+         && document.getElementById('progress').getAttribute('aria-valuenow') === '25' \
+         && document.querySelector('#progress progress').textContent === '25%' \
+         && document.getElementById('name-support').hidden \
+         && document.getElementById('name-support').textContent === ''",
+    )
+    .await;
+    clean(&page, &[]).await;
+}
+
+#[tokio::test]
+#[ignore = "needs Chromium"]
+async fn live_tabs_follow_a_value_that_was_made_without_live() {
+    let (_server, page) = open_direct("/live-direct-tabs", "direct-tabs").await;
+    page.click("#second").await;
+    page.wait_for(
+        "the second tab",
+        "document.getElementById('views-tab-two').getAttribute('aria-selected') === 'true' \
+         && !document.getElementById('views-panel-two').hidden",
     )
     .await;
     clean(&page, &[]).await;
