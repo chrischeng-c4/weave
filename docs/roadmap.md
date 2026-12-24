@@ -156,6 +156,10 @@ Not planned with it: a store or a cache for the page, a reload on focus or on re
 
 Accepted, and no link is swapped yet: a click on a link that replaces only `<main>`, so the shell of a console with its event stream and its islands goes on. [ADR 0031](adr/0031-soft-navigation.md) gives the design and the steps. Built: step 1, a link inside the page, and step 2, the frame that the server writes.
 
+## Locales
+
+Accepted, and not built: Weave chooses one locale for each request and gives it, with the catalog of the app, to the server and the islands. The app formats its texts. The work waits until an app needs a translation. [ADR 0033](adr/0033-locales.md) gives the design and the parts.
+
 ## SEO
 
 SEO support is in the crate `weave`. It was done ahead of the versions above.
