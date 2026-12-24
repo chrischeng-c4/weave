@@ -8,7 +8,14 @@ use weave_reactive::{ReadSignal, signal};
 use crate::cancel::{Cancel, Failure, Progress};
 use crate::handle::Handle;
 use crate::runs::{Runs, Shown};
-use crate::state::{Pair, State, clear};
+use crate::state::{Pair, State};
+
+/// Writes nothing when the value is equal.
+fn set_progress((read, write): Pair<Option<Progress>>, progress: Option<Progress>) {
+    if read.get_untracked() != progress {
+        write.set(progress);
+    }
+}
 
 /// The facts about the last run, and how far the one is that is on its way.
 struct Facts<T, E> {
@@ -30,22 +37,21 @@ impl<I: 'static, T: 'static, E: 'static> Shown<(), I, T, E> for Facts<T, E> {
         self.state.set_running(true);
     }
 
-    fn progressed(&self, (): &(), progress: Progress) {
-        if self.progress.0.get_untracked() != Some(progress) {
-            self.progress.1.set(Some(progress));
-        }
+    fn progressed(&self, _: u64, progress: Progress) {
+        set_progress(self.progress, Some(progress));
     }
 
-    fn ended(&self, (): &()) {
+    fn ended(&self, (): &(), _: u64) {
         self.state.set_running(false);
-        clear(self.progress);
+        set_progress(self.progress, None);
     }
 
-    fn cancelled(&self, (): &()) {
+    fn cancelled(&self, (): &(), _: u64) {
         // A function can cancel its own run, which cleared nothing yet.
         self.state.clear_value();
         self.state.set_error(None);
-        <Self as Shown<(), I, T, E>>::ended(self, &());
+        self.state.set_running(false);
+        set_progress(self.progress, None);
     }
 
     fn finished(&self, result: Result<T, Failure<E>>) {

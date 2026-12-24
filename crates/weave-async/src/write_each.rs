@@ -10,44 +10,51 @@ use crate::handle::Handle;
 use crate::runs::{Runs, Shown};
 use crate::state::Pair;
 
-/// The runs that are on their way, with their keys. All keys share the two
-/// signals.
-struct Sent<K, I> {
-    inputs: Pair<Vec<(K, I)>>,
-    /// How far they are. A run without a report is not here.
-    progress: Pair<Vec<(K, Progress)>>,
+/// The numbers of the runs that reported, with the last report. It does not
+/// depend on the types of a write, so an app has its code one time.
+type Reports = Pair<Vec<(u64, Progress)>>;
+
+fn find(all: &[(u64, Progress)], number: u64) -> Option<Progress> {
+    let found = all.iter().find(|(run, _)| *run == number);
+    found.map(|(_, progress)| *progress)
 }
 
-/// Takes the entry of `key` out. Without one it writes nothing.
-fn take<K: PartialEq + 'static, V: 'static>((read, write): Pair<Vec<(K, V)>>, key: &K) {
-    let place = |all: &Vec<(K, V)>| all.iter().position(|(busy, _)| busy == key);
-    if let Some(at) = read.with_untracked(place) {
-        let mut old = None;
-        write.update(|all| old = Some(all.remove(at)));
-        // The drop of an input is code of the app: it runs after the borrow.
-        drop(old);
+/// `None` forgets the run. Writes nothing when the value is equal.
+fn set_progress((read, write): Reports, number: u64, progress: Option<Progress>) {
+    if read.with_untracked(|all| find(all, number)) != progress {
+        write.update(|all| {
+            all.retain(|(run, _)| *run != number);
+            all.extend(progress.map(|progress| (number, progress)));
+        });
     }
 }
 
-impl<K: Clone + PartialEq + 'static, I: 'static, T, E> Shown<K, I, T, E> for Sent<K, I> {
+/// The inputs that are on their way, with their keys, and how far they are.
+/// All keys share the two signals.
+struct Sent<K, I> {
+    inputs: Pair<Vec<(K, I)>>,
+    progress: Reports,
+}
+
+impl<K: PartialEq + 'static, I: 'static, T, E> Shown<K, I, T, E> for Sent<K, I> {
     fn started(&self, key: K, input: I) {
         self.inputs.1.update(|sent| sent.push((key, input)));
     }
 
-    fn progressed(&self, key: &K, progress: Progress) {
-        let (read, write) = self.progress;
-        let place = |all: &Vec<(K, Progress)>| all.iter().position(|(busy, _)| busy == key);
-        match read.with_untracked(place) {
-            Some(at) if read.with_untracked(|all| all[at].1 == progress) => {}
-            Some(at) => write.update(|all| all[at].1 = progress),
-            None => write.update(|all| all.push((key.clone(), progress))),
-        }
+    fn progressed(&self, number: u64, progress: Progress) {
+        set_progress(self.progress, number, Some(progress));
     }
 
-    fn ended(&self, key: &K) {
-        // A run that its own function cancelled is not in the lists.
-        take(self.inputs, key);
-        take(self.progress, key);
+    fn ended(&self, key: &K, number: u64) {
+        let place = |sent: &Vec<(K, I)>| sent.iter().position(|(busy, _)| busy == key);
+        // A run that its own function cancelled is not in the list.
+        if let Some(at) = self.inputs.0.with_untracked(place) {
+            let mut old = None;
+            self.inputs.1.update(|sent| old = Some(sent.remove(at)));
+            // The drop of an input is code of the app: it runs after the borrow.
+            drop(old);
+        }
+        set_progress(self.progress, number, None);
     }
 }
 
@@ -81,7 +88,7 @@ type Many<K, I, T, E> = Runs<K, I, T, E, Sent<K, I>>;
 pub struct WriteEach<K, I, T, E> {
     runs: Handle<Many<K, I, T, E>>,
     sent: ReadSignal<Vec<(K, I)>>,
-    progress: ReadSignal<Vec<(K, Progress)>>,
+    progress: ReadSignal<Vec<(u64, Progress)>>,
 }
 
 impl<K, I, T, E> Clone for WriteEach<K, I, T, E> {
@@ -165,10 +172,9 @@ where
     /// `memo` around this stops what follows.
     #[must_use]
     pub fn progress(self, key: &K) -> Option<Progress> {
-        self.progress.with(|all| {
-            let found = all.iter().find(|(busy, _)| busy == key);
-            found.map(|(_, progress)| *progress)
-        })
+        let number = self.runs.get().and_then(|runs| runs.number(key));
+        self.progress
+            .with(|all| number.and_then(|number| find(all, number)))
     }
 
     /// Sends `input` now. `false`, and nothing is sent, while the last run of

@@ -21,13 +21,13 @@ type OnDone<I, T, E> = Rc<RefCell<dyn FnMut(&I, &Result<T, Failure<E>>)>>;
 /// of the signals is there.
 pub(crate) trait Shown<K, I, T, E>: 'static {
     fn started(&self, key: K, input: I);
-    /// The run that is on its way sent more.
-    fn progressed(&self, key: &K, progress: Progress);
+    /// The run with this number is on its way and sent more.
+    fn progressed(&self, number: u64, progress: Progress);
     /// The run is over, and its result can follow.
-    fn ended(&self, key: &K);
+    fn ended(&self, key: &K, number: u64);
     /// The run is over without a result.
-    fn cancelled(&self, key: &K) {
-        self.ended(key);
+    fn cancelled(&self, key: &K, number: u64) {
+        self.ended(key, number);
     }
     /// The result, unless `on_done` started a newer run.
     fn finished(&self, _: Result<T, Failure<E>>) {}
@@ -198,21 +198,26 @@ where
         if !self.alive.get() {
             return;
         }
-        let key = {
+        let shows = {
             let mut busy = self.busy.borrow_mut();
             let Some(run) = busy.iter_mut().find(|run| run.number == number) else {
                 return;
             };
-            match run.phase {
-                Phase::Starting(_) => {
-                    run.early = Some(progress);
-                    return;
-                }
-                Phase::Running(_) => run.key.clone(),
-                Phase::Ending => return,
+            if let Phase::Starting(_) = run.phase {
+                run.early = Some(progress);
             }
+            matches!(run.phase, Phase::Running(_))
         };
-        self.driver.call(|| self.shown.progressed(&key, progress));
+        if shows {
+            self.driver.call(|| self.shown.progressed(number, progress));
+        }
+    }
+
+    /// The number of the run of `key` that is not over.
+    pub(crate) fn number(&self, key: &K) -> Option<u64> {
+        let busy = self.busy.borrow();
+        let run = busy.iter().find(|run| run.key == *key);
+        run.map(|run| run.number)
     }
 
     /// Gives the phase before, or `None` when the run is over.
@@ -228,7 +233,7 @@ where
         };
         let ending = Free(self, number);
         if self.alive.get() {
-            self.shown.ended(key);
+            self.shown.ended(key, number);
         }
         call.end(&self.driver, answer.is_some());
         drop(ending);
@@ -274,7 +279,7 @@ where
     fn stop(&self, number: u64, key: &K, end: impl FnOnce()) {
         let _ending = Free(self, number);
         self.newer.set(true);
-        self.shown.cancelled(key);
+        self.shown.cancelled(key, number);
         end();
     }
 }
