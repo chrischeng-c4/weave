@@ -1,6 +1,6 @@
 # ADR 0030: files over HTTP in islands
 
-Status: proposed (2026-12-24, [issue 171](https://github.com/chrischeng-c4/weave/issues/171), epic [168](https://github.com/chrischeng-c4/weave/issues/168)). Decisions 1 to 10 are built. Decisions 11 to 13, the [progress of an upload](#progress-of-an-upload-proposed), are not. The issue has the questions for the maintainer.
+Status: accepted (2026-12-24, [issue 171](https://github.com/chrischeng-c4/weave/issues/171), epic [168](https://github.com/chrischeng-c4/weave/issues/168)). Decisions 1 to 10 are built. Decisions 11 to 13, the [progress of an upload](#progress-of-an-upload-not-built), are accepted and not built: [issue 194](https://github.com/chrischeng-c4/weave/issues/194).
 
 ## Context
 
@@ -69,13 +69,13 @@ async fn send_photo(photo: File, cancel: Cancel) -> Result<Saved, HttpError> {
 | `text()` gives a `Result` or a `Cow` | It breaks each app that calls it. |
 | **One `Response` with bytes** | Nothing breaks, and text is made when it is asked for. |
 
-## Progress of an upload (proposed)
+## Progress of an upload (not built)
 
-ADR 0028 left this out, and epic 168 asks for it. It is larger than the rest of this ADR, so it is a step of its own.
+ADR 0028 left this out, and epic 168 asks for it. It is larger than the rest of this ADR, so it is a step of its own, [issue 194](https://github.com/chrischeng-c4/weave/issues/194).
 
 **`fetch` cannot do it.** It says nothing about the bytes that were sent. A body from a `ReadableStream` counts only what the browser took from the stream, needs HTTP/2, and does not exist in all browsers. Only `XMLHttpRequest` has the event `progress` for an upload.
 
-The proposal:
+The design:
 
 11. **`Request::send_with_progress(&cancel)`** uses `XMLHttpRequest`, and `send` stays with `fetch`. So an app that shows no progress has none of this code in its `.wasm` file. One `send` that chooses would put both ways into each app.
 12. **The state goes through the `Cancel` and not through a function of the app.** A write goes on after the end of its scope (decision 26 of ADR 0028). A function that writes a signal of that scope would then panic. The write knows whether its scope is there. So it gets a fourth signal, `progress()`, with the bytes that were sent and the total. `Cancel` gets a function that reports them, and after the end of the scope it does nothing. A native test can call it on a call of `Calls`.

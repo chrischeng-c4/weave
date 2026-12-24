@@ -400,7 +400,7 @@ effect(move || {
 
 - **The value of an old key while the new one loads,** for example for a list with a filter. It is a setting that can come later without a break.
 - **A first value from the props of the island,** so that a page with data in its HTML does not load again. It comes later (decision of the maintainer).
-- **Progress of an upload,** paging, and a stream as the answer. [ADR 0030](0030-files-over-http.md) has a proposal for the progress of an upload.
+- **Progress of an upload,** paging, and a stream as the answer. [ADR 0030](0030-files-over-http.md) has the design for the progress of an upload, which is not built.
 - **A request that goes on when the page closes** (`keepalive`).
 - **A public `spawn` or `sleep`.** A `write` runs an async function from an event.
 
