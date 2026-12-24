@@ -55,7 +55,7 @@ Two things stand out:
 Throwaway apps with 1, 10 and 50 islands, not in the repository, all built in one workspace. Each island has its own props type.
 
 - **Similar:** a `div` with a `span` and a button that counts.
-- **Screen:** a list screen of its own: a row type with 4 to 6 fields, a search field, a `<Show>` with two buttons and a keyed `<For>` table.
+- **Screen:** a list screen of its own: a row type with 4 to 6 fields, a search field, two buttons, a `<Show>` and a keyed `<For>` table.
 - **Surface:** a `text_field` and a `button` of `weave-surface` with a live value and a live flag. The screens are alike.
 
 The size profile is `opt-level="z"`, `lto="fat"`, `codegen-units=1`. The measured builds also set `panic="abort"`, which changes nothing: this target already aborts.
@@ -148,7 +148,7 @@ Each group is its own `wasm-bindgen` module, with its own memory.
 
 ### B. A package for each island
 
-A with one island in each group. A page with three islands downloads and starts three copies of the base of 160 to 220 KB. **Rejected.**
+A with one island in each group. A page with three islands downloads and starts three copies of the base of 160 to 230 KB. **Rejected.**
 
 ### C. One core and lazy chunks
 
@@ -230,8 +230,8 @@ An environment variable wins over `Cargo.toml` in Cargo. So `weave build` cannot
 - [ ] `weave build --release` of `surface-showcase` gives a `.wasm` file of at most 290,000 bytes (measured here: 266,693 with `"z"`, 285,006 with `"s"`).
 - [ ] The build of the server has no new setting. A test of the two commands shows it.
 - [ ] For an app that is a member of a workspace, a key that is set in `[profile.release]`, in `.cargo/config.toml` or in the environment wins.
-- [ ] The browser tests of `surface-showcase` run against a package made by `weave build --release`, and pass in Chromium and in Firefox. Today they build a debug file, and only `examples/hello` has a test of a release build.
-- [ ] The pull request has the time to start an island and to update a list of 1,000 rows, today, with `opt-level="s"` and with `"z"`. `"z"` is the default only when it is at most 20% slower than today.
+- [ ] The tests of `surface-showcase` that load the package (`console_e2e`, `responsive`) run against a package made by `weave build --release`. They get the marker `needs Chromium or Firefox` and pass in both. Today they need Chromium and build a debug file, and only `examples/hello` has a test of a release build.
+- [ ] The pull request has the time to start an island and to update a list of 1,000 rows, today, with `opt-level="s"` and with `"z"`. `"z"` is the default when it is at most 20% slower than today, else `"s"` under the same limit. When both are slower, the maintainer chooses again.
 - [ ] `docs/operations/lighthouse.md` and the table of sizes have the new numbers.
 
 ### 2. Surface: only the icons that an app uses (in `chrischeng-c4/surface`)
