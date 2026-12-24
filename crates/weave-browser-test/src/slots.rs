@@ -221,6 +221,67 @@ pub(crate) mod tests {
         let _ = std::fs::remove_dir_all(folder);
     }
 
+    /// A test that ends and the next one of its program must not pass a test
+    /// of another program that waits.
+    #[test]
+    fn a_test_that_waits_is_the_next_one() {
+        let folder = crate::process::new_profile();
+        for _ in 0..5 {
+            let (first, end_first) = another_test(&folder, 1);
+            first.recv_timeout(SOON).expect("the only place");
+            let (waiting, end_waiting) = another_test(&folder, 1);
+            assert!(waiting.recv_timeout(NOT_YET).is_err(), "it waits");
+
+            drop(end_first);
+            let (late, end_late) = another_test(&folder, 1);
+            waiting.recv_timeout(SOON).expect("the one that waited");
+            assert!(late.try_recv().is_err(), "the late one waits");
+            drop(end_waiting);
+            late.recv_timeout(SOON).expect("the late one");
+            drop(end_late);
+        }
+        let _ = std::fs::remove_dir_all(folder);
+    }
+
+    /// Another user of the computer must be able to lock the same files.
+    #[cfg(unix)]
+    #[test]
+    fn each_user_can_read_the_files_of_the_places() {
+        use std::os::unix::fs::PermissionsExt as _;
+
+        let folder = crate::process::new_profile().join("slots");
+        let program = std::env::current_exe().expect("the test program");
+        let mut holder = Command::new("/bin/sh")
+            .args(["-c", "umask 077; exec \"$0\" \"$@\""])
+            .arg(program)
+            .args([
+                "slots::tests::a_program_that_holds_a_place",
+                "--exact",
+                "--nocapture",
+            ])
+            .env(HOLD, &folder)
+            .stdout(Stdio::piped())
+            .spawn()
+            .expect("the test program");
+        let lines = BufReader::new(holder.stdout.take().expect("a pipe")).lines();
+        let held = lines
+            .map_while(Result::ok)
+            .any(|line| line.ends_with("held"));
+        holder.kill().expect("the holder runs");
+        holder.wait().expect("the holder ends");
+
+        assert!(held, "the holder had the place");
+        for file in std::fs::read_dir(&folder).expect("the places") {
+            let file = file.expect("a file").path();
+            let mode = std::fs::metadata(&file)
+                .expect("its mode")
+                .permissions()
+                .mode();
+            assert_eq!(mode & 0o444, 0o444, "{}", file.display());
+        }
+        let _ = std::fs::remove_dir_all(folder.parent().expect("a folder"));
+    }
+
     /// Not a test by itself: the program of the next one.
     #[tokio::test]
     async fn a_program_that_holds_a_place() {

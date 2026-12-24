@@ -468,22 +468,23 @@ mod tests {
         leaves_nothing("sleep", Some(("KILL", false)));
     }
 
-    /// A small container has no `ps`, and a sandbox can refuse it.
-    #[test]
-    fn the_guard_works_without_ps() {
+    /// Runs the guard with only these tools, and ends its input.
+    fn guard_stops_its_browser(shell: &str, links: &[&str], broken: &str) {
         let tools = new_profile();
         let profile = new_profile();
-        for tool in ["rm", "sleep"] {
+        for tool in links {
             std::os::unix::fs::symlink(Path::new("/bin").join(tool), tools.join(tool))
                 .expect("a link to a tool");
         }
-        std::fs::write(tools.join("ps"), "#!/bin/sh\nexit 1\n").expect("a `ps` that fails");
-        std::fs::set_permissions(
-            tools.join("ps"),
-            std::os::unix::fs::PermissionsExt::from_mode(0o755),
-        )
-        .expect("a program");
-        let mut guard = Command::new("/bin/sh")
+        if !broken.is_empty() {
+            std::fs::write(tools.join(broken), "#!/bin/sh\nexit 1\n").expect("a tool that fails");
+            std::fs::set_permissions(
+                tools.join(broken),
+                std::os::unix::fs::PermissionsExt::from_mode(0o755),
+            )
+            .expect("a program");
+        }
+        let mut guard = Command::new(shell)
             .args(["-c", GUARD])
             .env("PATH", &tools)
             .env("WEAVE_PROFILE", &profile)
@@ -512,8 +513,30 @@ mod tests {
         let left = profile.exists();
         let _ = std::fs::remove_dir_all(&profile);
         let _ = std::fs::remove_dir_all(&tools);
-        assert!(gone, "the browser");
-        assert!(!left, "the profile");
+        assert!(gone, "{shell}: the browser");
+        assert!(!left, "{shell}: the profile");
+    }
+
+    /// `/bin/sh` is bash on macOS and dash on Ubuntu.
+    fn shells() -> impl Iterator<Item = &'static str> {
+        ["/bin/sh", "/bin/dash"]
+            .into_iter()
+            .filter(|shell| Path::new(shell).is_file())
+    }
+
+    /// A small container has no `ps`, and a sandbox can refuse it.
+    #[test]
+    fn the_guard_works_without_ps() {
+        for shell in shells() {
+            guard_stops_its_browser(shell, &["rm", "sleep"], "ps");
+        }
+    }
+
+    #[test]
+    fn the_guard_works_without_awk() {
+        for shell in shells() {
+            guard_stops_its_browser(shell, &["rm", "sleep", "ps"], "");
+        }
     }
 
     /// The guard can be killed, for example when the memory runs out.
