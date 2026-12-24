@@ -1081,6 +1081,7 @@ The reasons are in [ADR 0003](docs/adr/0003-firebase-crate.md).
 - For [loads](#loading-writing-and-timers): a cache or a store for the page, a reload when the page gets the focus or the network comes back, and a load during server rendering ([ADR 0028](docs/adr/0028-loading-and-timers.md))
 - For an app on the home screen: a service worker, offline pages, push messages, icons that weave makes, and a manifest in more than one language ([ADR 0025](docs/adr/0025-web-app-manifest.md))
 - `weave upgrade` and `weave issue`
+- For more than one language: choosing a locale for each request and giving it and its texts to the islands ([ADR 0033](docs/adr/0033-locales.md), proposed)
 - For SEO: routes for more than one language, a component for JSON-LD, share images that weave makes, one form of a URL (the `/` at the end, upper case), and a command that checks the pages.
 - For security: a nonce, a `Csp` value for one page, a limit for the time that a client takes to send a request, rate limits, and a check for the origin of the routes of `App::merge`.
 - In `weave-firebase`: replay protection for App Check tokens, App Check for pages, Firebase Auth sign-in, session cookies and revoked tokens, Firestore and Firebase Hosting.
@@ -1114,6 +1115,7 @@ The reasons are in [ADR 0003](docs/adr/0003-firebase-crate.md).
 - [ADR 0030: files over HTTP in islands](docs/adr/0030-files-over-http.md)
 - [ADR 0031: soft navigation for links (accepted, not built)](docs/adr/0031-soft-navigation.md)
 - [ADR 0032: signals in Surface components](docs/adr/0032-signals-in-surface-components.md)
+- [ADR 0033: one locale for the server and the islands (proposed)](docs/adr/0033-locales.md)
 - [Contributing](CONTRIBUTING.md)
 
 ## License
