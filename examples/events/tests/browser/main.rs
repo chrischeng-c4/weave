@@ -12,7 +12,6 @@ mod load;
 #[path = "../common/pkg.rs"]
 mod pkg;
 mod slot;
-mod stress;
 mod styles;
 mod tasks;
 mod timers;

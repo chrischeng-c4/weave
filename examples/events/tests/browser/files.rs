@@ -19,7 +19,7 @@ use super::http::text_is;
 use super::{clean, document, island_ready, pkg_dir};
 
 /// The page with an island that asks `/api/file`, in an app below `base`.
-pub(super) async fn open(base: &str, api: axum::routing::MethodRouter) -> (TestServer, Page) {
+async fn open(base: &str, api: axum::routing::MethodRouter) -> (TestServer, Page) {
     let router = events::app()
         .base_path_nested(base)
         .package_dir(pkg_dir())
@@ -32,11 +32,14 @@ pub(super) async fn open(base: &str, api: axum::routing::MethodRouter) -> (TestS
         .route("/favicon.ico", get(async || StatusCode::NO_CONTENT));
     let server = TestServer::start(router).await;
     let page = Page::open().await;
-    // Counts the answers whose headers the page has.
+    // Counts the answers of the API whose headers the page has. The start of
+    // the island uses `fetch` too.
     page.run_before_load(
         "window.__answers = 0; const send = window.fetch; \
          window.fetch = async (...all) => { \
-             const answer = await send(...all); window.__answers += 1; return answer; };",
+             const answer = await send(...all); \
+             if (answer.url.endsWith('/api/file')) window.__answers += 1; \
+             return answer; };",
     )
     .await;
     page.goto(&server.url(&format!("{base}/files"))).await;
@@ -245,22 +248,16 @@ async fn a_cancel_stops_an_answer_whose_headers_came() {
     // The first bytes come, and the rest never does.
     let route = get(async move || {
         let gone = Gone(sender.clone());
-        let first = futures_util::stream::iter([Ok::<_, std::io::Error>(vec![1_u8; 100])]);
+        let first = futures_util::stream::iter([Ok::<_, std::io::Error>(vec![1_u8; 1024])]);
         let rest = futures_util::stream::poll_fn(move |_| {
             let _ = &gone;
             std::task::Poll::Pending
         });
-        // Without a type the browser waits for more bytes to guess one, and
-        // the page has no answer until then.
-        (
-            [
-                (header::CONTENT_TYPE, "application/pdf"),
-                (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
-            ],
-            Body::from_stream(first.chain(rest)),
-        )
+        Body::from_stream(first.chain(rest))
     });
     let (_server, page) = open("", route).await;
+    page.expect("no answer before the click", "window.__answers === 0")
+        .await;
     page.click("#download").await;
     page.wait_for("the headers of the answer", "window.__answers === 1")
         .await;
