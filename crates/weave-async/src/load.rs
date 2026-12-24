@@ -2,6 +2,7 @@
 
 use std::cell::{Cell, RefCell};
 use std::future::Future;
+use std::mem::needs_drop;
 use std::rc::Rc;
 use std::time::Duration;
 
@@ -48,6 +49,8 @@ struct Core<K, T, E> {
     /// Goes up with each stop: another key, an edit, the end of the scope.
     /// Code of the app runs at the end of a call and can cause one.
     stops: Cell<u64>,
+    /// The scope is there, and with it the signals.
+    alive: Cell<bool>,
     state: State<T, E>,
 }
 
@@ -113,19 +116,21 @@ where
         phase: RefCell::new(Phase::Idle),
         tries: Cell::new(0),
         stops: Cell::new(0),
+        alive: Cell::new(true),
         state,
     });
     let handle = Handle::new();
     // Without a driver nothing is kept: a server has no use for the handle.
     if let Some(driver) = &core.driver {
         handle.keep(driver, &core, |core| {
+            core.alive.set(false);
             core.stop();
         });
     }
     effect(move || {
-        // A function of `on_cancel` can write the key while this effect runs,
-        // and a running effect is not queued again. So after the end of a call
-        // it looks once more.
+        // A function of `on_cancel` or the drop of an old value can write the
+        // key while this effect runs, and a running effect is not queued
+        // again. So after such code it looks once more.
         let follow = || {
             while untrack({
                 let key = key();
@@ -150,14 +155,17 @@ where
     T: PartialEq + 'static,
     E: 'static,
 {
-    /// `true` when the change ended a call, so that code of the app ran, and
-    /// nothing stopped the load meanwhile.
+    /// `true` when the change ended a call or dropped something, so that code
+    /// of the app ran, and nothing stopped the load meanwhile.
     fn change_key(self: &Rc<Self>, key: Option<K>) -> bool {
-        if *self.key.borrow() == key {
+        // The function of the key or the comparison can have ended the scope.
+        if *self.key.borrow() == key || !self.alive.get() {
             return false;
         }
         let some = key.is_some();
         let old_key = self.key.replace(key);
+        // Without an old key there is no old value or error.
+        let drops = old_key.is_some() && needs_drop::<(K, T, E)>();
         self.tries.set(0);
         let ends_a_call = matches!(*self.phase.borrow(), Phase::Running { .. });
         if !self.stop() {
@@ -173,7 +181,7 @@ where
             // Code of the app, which can end the scope: it runs last.
             drop((old_key, old));
         });
-        ends_a_call
+        (ends_a_call || drops) && self.alive.get()
     }
 
     /// Takes `phase`, and removes the timer of the one before.
