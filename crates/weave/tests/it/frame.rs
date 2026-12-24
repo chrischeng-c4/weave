@@ -203,6 +203,58 @@ async fn the_marks_are_the_only_difference_to_a_page_without_the_name() {
     assert!(marked.contains(" data-weave-shell=\"console\""), "{marked}");
 }
 
+/// The marks move what comes after them: the end of the head and of the body.
+#[tokio::test]
+async fn the_marks_are_the_only_difference_also_in_a_page_with_late_parts_and_styles() {
+    fn full(shell: Option<&'static str>) -> Doc {
+        Doc {
+            shell,
+            nav: badge(1),
+            region: view! { <p class=card::card>"card"</p>{suspense(badge(2), true)} },
+            foot: view! { <p>"foot"</p> },
+            ..plain()
+        }
+    }
+    /// The region is before the head here.
+    fn turned(shell: Option<&'static str>) -> View {
+        let Doc { region, .. } = full(shell);
+        let main = with(
+            "main",
+            shell
+                .into_iter()
+                .map(|name| ("data-weave-shell", name))
+                .collect(),
+        );
+        el("html")
+            .child(main.child(region))
+            .child(el("head"))
+            .child(el("body").child("text"))
+            .into()
+    }
+    let views: [fn(Option<&'static str>) -> View; 2] = [|shell| full(shell).build(), turned];
+    for view in views {
+        for security in [Security::new(), strict()] {
+            for streaming in [true, false] {
+                let page = |shell| {
+                    let app =
+                        App::new().route("/", move |_: PageRequest| async move { view(shell) });
+                    with_islands(app)
+                        .security(security.clone())
+                        .streaming(streaming)
+                };
+                let marked = html(page(Some("console"))).await;
+                let start = marked.find(" data-weave-shell-key").expect("the marks");
+                let end = marked.find(" data-weave-shell=").expect("the name");
+                let without = format!("{}{}", &marked[..start], &marked[end..]);
+                assert_eq!(
+                    shortened(&without.replace(" data-weave-shell=\"console\"", "")),
+                    shortened(&html(page(None)).await)
+                );
+            }
+        }
+    }
+}
+
 #[tokio::test]
 async fn two_servers_with_the_same_app_agree() {
     assert_eq!(framed(app(plain)).await, framed(app(plain)).await);
@@ -295,6 +347,11 @@ async fn a_base_counts() {
     };
     only_the_frame_differs(app(plain), app(base)).await;
     only_the_frame_differs(app(base), app(other)).await;
+    let region = || Doc {
+        region: view! { <base href="/docs/"/> },
+        ..plain()
+    };
+    only_the_frame_differs(app(plain), app(region)).await;
 }
 
 #[tokio::test]
@@ -364,6 +421,37 @@ async fn the_order_of_the_stylesheets_counts() {
         ..plain()
     };
     only_the_frame_differs(app(one), app(two)).await;
+}
+
+#[tokio::test]
+async fn the_order_of_the_styles_and_scripts_counts() {
+    let styles = || Doc {
+        head: view! { <style>"p{margin:0}"</style><style>"p{margin:1px}"</style> },
+        ..plain()
+    };
+    let styles_turned = || Doc {
+        head: view! { <style>"p{margin:1px}"</style><style>"p{margin:0}"</style> },
+        ..plain()
+    };
+    only_the_frame_differs(app(styles), app(styles_turned)).await;
+    let scripts = || Doc {
+        head: view! { <script>"a()"</script><script>"b()"</script> },
+        ..plain()
+    };
+    let scripts_turned = || Doc {
+        head: view! { <script>"b()"</script><script>"a()"</script> },
+        ..plain()
+    };
+    only_the_frame_differs(app(scripts), app(scripts_turned)).await;
+}
+
+#[tokio::test]
+async fn the_case_of_a_name_does_not_count() {
+    let upper = || Doc {
+        html: vec![("LANG", "en")],
+        ..plain()
+    };
+    nothing_differs(plain, upper).await;
 }
 
 #[tokio::test]
@@ -663,6 +751,24 @@ async fn a_boundary_does_not_count_whether_it_waits_or_not() {
     assert_eq!(framed(app(waits)).await, framed(whole).await);
 }
 
+/// The frame is sent before the late part.
+#[tokio::test]
+async fn a_style_and_a_script_in_a_late_part_do_not_count() {
+    fn code() -> View {
+        view! { <style>"p{margin:0}"</style><script>"start()"</script> }
+    }
+    let shell = || Doc {
+        nav: suspense(code(), true),
+        ..plain()
+    };
+    let region = || Doc {
+        region: suspense(code(), true),
+        ..plain()
+    };
+    nothing_differs(plain, shell).await;
+    nothing_differs(plain, region).await;
+}
+
 #[tokio::test]
 async fn a_component_style_does_not_count() {
     nothing_differs(plain, || Doc {
@@ -818,6 +924,24 @@ async fn a_policy_of_the_page_takes_the_frame_away() {
             })
             .not_found(|_: PageRequest| async { plain().build() });
         no_frame(missing).await;
+        // The special pages with a policy of their own.
+        let special = || {
+            App::new()
+                .route("/", |_: PageRequest| async { PageResult::NotFound })
+                .route("/fail", |_: PageRequest| async {
+                    PageResult::Error("broken".to_owned())
+                })
+                .not_found(
+                    move |_: PageRequest| async move { own(PageResult::from(plain().build())) },
+                )
+                .error(move |_: PageRequest| async move { own(PageResult::from(plain().build())) })
+        };
+        no_frame(special()).await;
+        for path in ["/missing", "/fail"] {
+            let (_, _, body) = send(special(), path).await;
+            let marks = marks_of(&body);
+            assert!(marks.frame.is_none() && marks.key.is_some(), "{body}");
+        }
     }
     // Another header, and the policy of the app, leave it.
     let other = App::new().route("/", |_: PageRequest| async {
@@ -897,6 +1021,32 @@ async fn the_attribute_does_nothing_on_a_second_main() {
     framed(two).await;
 }
 
+/// Otherwise the speed of the server would decide which one is the first.
+#[tokio::test]
+async fn a_main_in_a_boundary_or_an_island_is_not_the_first_one() {
+    fn early() -> View {
+        view! { <main>"early"</main> }
+    }
+    let navs: [fn() -> View; 3] = [
+        || suspense(early(), false),
+        || suspense(early(), true),
+        || island("Early", (), |()| early()),
+    ];
+    let marks = framed(app(plain)).await;
+    for nav in navs {
+        let page = App::new().route("/", move |_: PageRequest| async move {
+            Doc {
+                nav: nav(),
+                ..plain()
+            }
+            .build()
+        });
+        let body = html(page).await;
+        let at = body.find("<main data-weave-shell-key").expect("the marks");
+        assert_eq!(marks_of(&body[at..]), marks, "{body}");
+    }
+}
+
 // The messages of the server.
 
 fn styled() -> Doc {
@@ -914,7 +1064,7 @@ async fn reported(case: &str) {
         "fallback" => _ = html(page_of(fallback)).await,
         "second" => _ = html(page_of(second)).await,
         "good" => _ = html(app(plain)).await,
-        "routes" => {
+        "special" | "routes" => {
             // One router, as on a server.
             let router = App::new()
                 .route("/styled/{id}", |_: PageRequest| async { styled().build() })
@@ -922,9 +1072,34 @@ async fn reported(case: &str) {
                     PageResult::from(plain().build())
                         .header("content-security-policy", "default-src 'self'")
                 })
+                .route("/item/{id}", |request: PageRequest| async move {
+                    match request.param("id") {
+                        Some("gone") => PageResult::NotFound,
+                        Some("broken") => PageResult::Error("broken".to_owned()),
+                        Some("own") => PageResult::NotFound
+                            .header("content-security-policy", "default-src 'self'"),
+                        _ => PageResult::from(styled().build()),
+                    }
+                })
                 .not_found(|_: PageRequest| async { styled().build() })
+                .error(|_: PageRequest| async { styled().build() })
                 .into_router();
-            for path in ["/styled/1", "/styled/2", "/own", "/own", "/no/1", "/no/2"] {
+            let paths: &[&str] = if case == "special" {
+                &["/item/own", "/item/own", "/item/1", "/item/2"]
+            } else {
+                &[
+                    "/styled/1",
+                    "/styled/2",
+                    "/own",
+                    "/own",
+                    "/item/gone",
+                    "/no/1",
+                    "/no/2",
+                    "/item/broken",
+                    "/item/broken",
+                ]
+            };
+            for path in paths.iter().copied() {
                 let request = axum::http::Request::get(path)
                     .body(axum::body::Body::empty())
                     .expect("a request");
@@ -970,10 +1145,24 @@ fn the_server_says_what_does_nothing_and_why_a_page_has_no_frame() {
 
     let error = run("routes");
     let count = |text: &str| error.lines().filter(|line| line.contains(text)).count();
-    assert_eq!(count("has no frame"), 3, "{error}");
+    assert_eq!(count("has no frame"), 4, "{error}");
     assert_eq!(count("weave: /styled/{id}: "), 1, "{error}");
     assert_eq!(count("weave: /own: "), 1, "{error}");
     assert_eq!(count("weave: the 404 page: "), 1, "{error}");
+    assert_eq!(count("weave: the error page: "), 1, "{error}");
+
+    // One message for each reason: the policy of the route, then its `<style>`.
+    let error = run("special");
+    let count = |text: &str| error.lines().filter(|line| line.contains(text)).count();
+    assert_eq!(
+        count("weave: /item/{id}: the page has no frame"),
+        2,
+        "{error}"
+    );
+    assert_eq!(
+        count("weave: /item/{id}: the page has no frame, because it sets"),
+        1
+    );
 }
 
 // The static export.
