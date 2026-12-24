@@ -14,12 +14,12 @@ use weave::{App, Csp, Security, View, view};
 
 use super::{fetch, send, text};
 
-const HASH: &str = "0123456789abcdef";
-const PREVIOUS: &str = "fedcba9876543210";
+pub(super) const HASH: &str = "0123456789abcdef";
+pub(super) const PREVIOUS: &str = "fedcba9876543210";
 const IMMUTABLE: &str = "public, max-age=31536000, immutable";
 
 /// A package folder of `hello`: a hash folder, the one before it and plain files.
-struct Pkg(PathBuf);
+pub(super) struct Pkg(pub(super) PathBuf);
 
 impl Pkg {
     fn new(case: &str) -> Self {
@@ -40,7 +40,7 @@ impl Pkg {
         Self(dir)
     }
 
-    fn with_manifest(case: &str) -> Self {
+    pub(super) fn with_manifest(case: &str) -> Self {
         let pkg = Self::new(case);
         pkg.manifest(&format!(
             r#"{{"version":1,"package":"hello","hash":"{HASH}","previous":"{PREVIOUS}"}}"#
@@ -48,7 +48,7 @@ impl Pkg {
         pkg
     }
 
-    fn manifest(&self, text: &str) {
+    pub(super) fn manifest(&self, text: &str) {
         std::fs::write(self.0.join("weave-manifest.json"), text).expect("the file can be written");
     }
 

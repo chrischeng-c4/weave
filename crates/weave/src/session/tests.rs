@@ -587,3 +587,14 @@ fn two_random_keys_differ() {
     assert_eq!(read(&one, &token, NOW), Some(ada()));
     assert_eq!(read(&two, &token, NOW), None);
 }
+
+/// The session in the hashes of a frame is not the signature of a cookie.
+#[test]
+fn the_session_of_a_frame_is_signed_for_its_own_purpose() {
+    let login = sessions().start(&ada()).expect("a cookie");
+    let in_frame = sessions().frame_value(&cookies(&pair(&login)));
+    let value = serde_json::to_vec(&ada()).expect("JSON");
+    let of = |purpose: &str| signature(&key(KEY), purpose, SESSION, "", &value);
+    assert_eq!(in_frame, Some(of("frame")));
+    assert_ne!(in_frame, Some(of("session")));
+}

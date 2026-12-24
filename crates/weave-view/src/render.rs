@@ -9,6 +9,8 @@ use crate::head;
 #[cfg(not(target_arch = "wasm32"))]
 use crate::into_view::IntoView;
 #[cfg(not(target_arch = "wasm32"))]
+use crate::shell::{self, Shell};
+#[cfg(not(target_arch = "wasm32"))]
 use crate::style::{self, StyleSheet};
 #[cfg(not(target_arch = "wasm32"))]
 use crate::suspense::{FAILED, content_of};
@@ -134,6 +136,7 @@ pub struct Streamed {
     pub dropped: usize,
     /// The messages for the log of the server.
     pub messages: Vec<String>,
+    pub shell: Shell,
 }
 
 /// Like [`render_with_head`], and gives the boundaries that wait. Each of
@@ -181,6 +184,7 @@ fn streamed((rendered, boundaries): (Rendered, Boundaries<'_>)) -> Streamed {
         wrappers: boundaries.wrappers,
         dropped: boundaries.dropped,
         messages: boundaries.messages,
+        shell: boundaries.shell,
     }
 }
 
@@ -201,7 +205,7 @@ fn close_item(state: &mut State<'_>) {
     }
 }
 
-/// What the renderer holds for the boundaries.
+/// What the renderer holds for the boundaries, and for the frame of the page.
 #[derive(Default)]
 struct Boundaries<'a> {
     /// `None` without a server: a fallback then has no ID.
@@ -214,6 +218,8 @@ struct Boundaries<'a> {
     messages: Vec<String>,
     in_fallback: bool,
     in_head: bool,
+    #[cfg(not(target_arch = "wasm32"))]
+    shell: Shell,
 }
 
 fn render_state<'a>(
@@ -263,7 +269,10 @@ fn render_state<'a>(
         style::take_used(&mut Vec::new());
         match part {
             #[cfg(not(target_arch = "wasm32"))]
-            Some(error) => write_content(view, error, &mut state, Text::Escaped),
+            Some(error) => {
+                state.boundaries.shell.set_in_boundary(true);
+                write_content(view, error, &mut state, Text::Escaped);
+            }
             _ => write(view, &mut state, Text::Escaped),
         }
         // Only the server collects files. The sort would add to the browser package.
@@ -497,6 +506,7 @@ fn write_boundary(node: crate::suspense::SuspenseView, state: &mut State<'_>, te
         html.push_str("\" aria-busy=\"true\"");
     }
     html.push('>');
+    let in_boundary = state.boundaries.shell.set_in_boundary(true);
     match node.state {
         Content::Waiting {
             fallback,
@@ -515,6 +525,7 @@ fn write_boundary(node: crate::suspense::SuspenseView, state: &mut State<'_>, te
         }
         Content::Ready { content, error } => write_content(*content, error, state, text),
     }
+    state.boundaries.shell.set_in_boundary(in_boundary);
     state.rendered.html.push_str("</weave-suspense>");
     state.prev_was_text = false;
 }
@@ -537,6 +548,7 @@ struct Mark {
     in_fallback: bool,
     prev_was_text: bool,
     allow_markers: bool,
+    shell: Shell,
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -558,6 +570,7 @@ impl State<'_> {
             in_fallback: self.boundaries.in_fallback,
             prev_was_text: self.prev_was_text,
             allow_markers: self.allow_markers,
+            shell: self.boundaries.shell.clone(),
         }
     }
 
@@ -578,6 +591,7 @@ impl State<'_> {
         self.boundaries.in_fallback = mark.in_fallback;
         self.prev_was_text = mark.prev_was_text;
         self.allow_markers = mark.allow_markers;
+        self.boundaries.shell.clone_from(&mark.shell);
     }
 }
 
@@ -627,8 +641,13 @@ fn write_element(mut element: Element, state: &mut State<'_>) {
     let tag = element.tag;
     out.html.push('<');
     out.html.push_str(&tag);
+    #[cfg(not(target_arch = "wasm32"))]
+    let (noted, after_name, mut written) = (shell::noted(&tag), out.html.len(), Vec::new());
     // For `<script>`: whether the browser takes its code from the page.
     let mut external = false;
+    // For the frame: an SVG `<script>` loads its code from `href`.
+    #[cfg(not(target_arch = "wasm32"))]
+    let mut linked = false;
     let mut runs = true;
     for (name, value) in element.attrs {
         if !escape::is_name(&name) {
@@ -657,6 +676,13 @@ fn write_element(mut element: Element, state: &mut State<'_>) {
         if name.eq_ignore_ascii_case("type") {
             runs = value.as_deref().is_none_or(is_script_type);
         }
+        #[cfg(not(target_arch = "wasm32"))]
+        if noted.is_some() {
+            linked |= ["href", "xlink:href"]
+                .iter()
+                .any(|link| name.eq_ignore_ascii_case(link));
+            written.push((name.to_string(), value.clone().unwrap_or_default()));
+        }
         out.html.push(' ');
         out.html.push_str(&name);
         if let Some(value) = value {
@@ -666,6 +692,11 @@ fn write_element(mut element: Element, state: &mut State<'_>) {
         }
     }
     out.html.push('>');
+    #[cfg(not(target_arch = "wasm32"))]
+    let region = noted.is_some_and(|name| {
+        let shell = &mut state.boundaries.shell;
+        shell.open(name, &mut written, after_name, state.in_island)
+    });
     if VOID.contains(&tag.as_ref()) {
         return;
     }
@@ -698,8 +729,21 @@ fn write_element(mut element: Element, state: &mut State<'_>) {
         && out.html[start..].starts_with(['\n', '\r'])
     {
         out.html.insert(start, '\n');
+        #[cfg(not(target_arch = "wasm32"))]
+        state.boundaries.shell.inserted(start, 1);
     }
     let content = &out.html[start..];
+    #[cfg(not(target_arch = "wasm32"))]
+    match noted {
+        Some(name @ "style") if !content.is_empty() => {
+            state.boundaries.shell.code(name, &mut written, content);
+        }
+        Some(name @ "script") if runs && (external || linked || !content.is_empty()) => {
+            state.boundaries.shell.code(name, &mut written, content);
+        }
+        _ if region => state.boundaries.shell.close_region(),
+        _ => {}
+    }
     if !content.is_empty() {
         match text {
             Text::Script if runs && !external => out.scripts.push(content.to_owned()),

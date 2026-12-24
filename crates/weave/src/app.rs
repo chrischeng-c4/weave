@@ -20,6 +20,7 @@ use tokio::time::Instant;
 use weave_view::View;
 
 use crate::asset_url::Assets;
+use crate::frame::Reported;
 use crate::page::{PageRequest, PageResult};
 use crate::security::Security;
 use crate::server_fn::ServerFnRoute;
@@ -123,6 +124,8 @@ struct Shared {
     web_app: Option<Arc<Checked>>,
     /// The text of [`App::version`].
     version: Option<String>,
+    /// The routes whose page has no frame (ADR 0031).
+    unframed: Reported,
 }
 
 fn folder(variable: &str, default: &str) -> PathBuf {
