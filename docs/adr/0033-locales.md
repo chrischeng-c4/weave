@@ -15,7 +15,9 @@ Status: proposed (2026-12-25, [issue 173](https://github.com/chrischeng-c4/weave
 Waiting makes nothing in Weave harder: every part below is new and opt-in. Keep these points from now:
 
 - **In Weave.** The attributes of `<html>` stay in the frame and the shell key of [soft navigation](0031-soft-navigation.md). A new text that a user reads can be replaced by the app. A page gets no public cache by default.
-- **In an app.** Make each visible text through one function, and in an island write it as a closure: `{move || text("cart.title")}`. Do not format a date or a number for the first render with the settings of the server. `ServerFnError` has a status and a message only, so put a stable code in the message of your own errors. Map the errors that Weave makes by their status.
+- **In an app.** Make each visible text through one function, also the text of an attribute such as `placeholder` or `aria-label`. A signal holds a code and its arguments, not a made sentence: make the sentence where it is shown. Do not format a date or a number for the first render with the settings of the server. `ServerFnError` has a status and a message only, so put a stable code in the message of your own errors. Map the errors that Weave makes by their status.
+
+Texts do **not** have to be in closures now. In the first version, both sides have the same language, so a static text is right. Closures are needed only for a later [switch without a reload](#6-a-change-of-the-language-loads-the-page-again). A large app can first move its texts into one function, and add closures when it wants that switch.
 
 ## Decisions
 
@@ -46,6 +48,8 @@ So a message with a named argument is work of the app. This is less than [issue 
 
 **The resolver wins over the cookie.** A resolver that reads the account of a user returns `None` when the account has no choice. When the account has one, the switch must write the account, not only the cookie.
 
+Some apps send no login with a page request, for example when the browser holds a token. There the resolver cannot know the account, and the cookie decides. When the island knows the account, it writes [the cookie](#the-cookie-weave-locale).
+
 The lookup cuts a tag from the end. It does not know that `zh-TW` is written in `zh-Hant`. So a locale has **aliases**.
 
 No URL needs a language. An app that wants one URL for each language uses a route such as `[lang]` and reads it in the resolver. A server function and the 404 page have no path parameters. There the cookie and the header decide, so such an app passes the tag to a server function as an argument.
@@ -54,16 +58,49 @@ No URL needs a language. An app that wants one URL for each language uses a rout
 
 A header, a cookie and the answer of the resolver are input. Weave compares them, without case, with the tags and aliases of the app, and gives the tag of the app. So no text of a request reaches HTML, a header, a path or a log. An unknown or a broken value is skipped without a message. Weave reads at most 32 ranges, and no tag of more than 35 characters. `App::locales` panics at the start for a tag that has another character than ASCII letters, digits and `-`.
 
+#### The cookie `weave-locale`
+
+It is a public contract: the server, a script of the browser and a route of `App::merge` can write it.
+
+| Part | Value |
+|---|---|
+| Name | `weave-locale` |
+| Value | a tag of the app, as it is, without quotes or `%XX` |
+| `Path` | `/`, also with `base_path` |
+| `SameSite` | `Lax` |
+| `Secure` | yes on an HTTPS page. For development over plain HTTP, every writer leaves it out |
+| `Max-Age` | `31536000`, one year |
+| `HttpOnly` | **no** |
+
+```js
+document.cookie = "weave-locale=zh-Hant; Path=/; Max-Age=31536000; SameSite=Lax; Secure";
+```
+
+- **Not `HttpOnly`,** because a script [cannot write over](https://www.rfc-editor.org/rfc/rfc6265#section-5.3) an `HttpOnly` cookie. `Cookie::new` sets `HttpOnly`, so the server calls `script_readable`.
+- **One `Path` for every writer.** A second cookie of this name with a longer path would be read first. Two apps on one host share the choice, and each one takes only its own tags.
+- **It is safe that anyone on the page can write it.** It is input like a header. The worst value chooses another language of the app, or the next step of the order.
+- A route of `App::merge` writes the `set-cookie` header itself: `Cookie` gives its header text only to Weave.
+
+**One reload after the island writes it.** The island compares the language of the account, as a tag of the app and not an alias, with `weave::locale()`. It loads the page again only when all of these are true:
+
+1. The tag is one of the app's, and it is not `weave::locale()`.
+2. After the write, `document.cookie` has the value. A blocked cookie stops here.
+3. `sessionStorage` has no mark for this tag, and the island can set one. So a server that still answers in another language, for example through the resolver or a proxy, does not make a loop.
+
+The island removes the mark when `weave::locale()` is the tag. This is code of the app. Weave does not reload a page.
+
 ### 4. The document says the locale, and both sides read it there
 
 - With `App::locales`, Weave sets `lang`, `dir`, `data-weave-locale` and, with a catalog, `data-weave-catalog` (a hash of it) on `<html>`. They replace what a layout or a `Head` wrote there. A page of the app without `<html>` is then an error: its islands could not know the locale. The built-in 404 and error pages stay English, without these headers and attributes.
 - The island reads `data-weave-locale`, not `lang`: a translator of the browser changes `lang`.
 - The catalog of the locale is in `<script type="application/json">` in `<head>`, before the loader, as a JSON string with `<` written as `\u003c`. The browser does not run it. So an island has it before it hydrates, without another request. Each page carries the whole catalog, and each reader can see it: put no secret there.
-- In the browser, `weave::locale()` and `weave::catalog()` read a signal that lives as long as the page. So a closure that calls them runs again when a later version changes the locale.
+- In the browser, `weave::locale()` and `weave::catalog()` read a signal that lives as long as the page. A later version that changes the locale can so run again the closures that call them.
 
 The attributes of `<html>` are in the frame of [soft navigation](0031-soft-navigation.md). So when its links are built, a link to a page with another locale or catalog loads a whole page.
 
 On the server, `weave::locale()` and `weave::catalog()` work in the whole task of the request: the page function, the layouts, components, islands, the late parts of `<Suspense>` (they run in another task, and Weave sets the value there again), server functions, and the 404 and error pages. They give `None` in a task that the app spawns, in a middleware and in a route of `App::merge`. This is wider than the render call, because a page function and its components run before it.
+
+**A text for another user,** for example a push message, takes the language of the receiver. There `weave::locale()` is `None`, or it is the language of the user who made the request. The app stores the tag of each user, and `Locales::catalog(tag)` gives the catalog of a tag or an alias. This is cheap: the app keeps a clone of its `Locales`.
 
 ### 5. A cache gets no page to share
 
@@ -87,7 +124,7 @@ A form posts the choice, the action sets the cookie and redirects, and the next 
 
 **A reload loses unsent text and chosen files.** An app that must keep them saves them first, for example the `File` objects in IndexedDB, and puts them back with `DataTransfer`. Weave does not do this.
 
-A switch without a reload is not in the first version. It can be added later as `weave::set_locale`, which gets the other catalog and keeps the islands. It changes only text in closures, which is why [If this waits](#if-this-waits) asks for them.
+A switch without a reload is not in the first version. It can be added later as `weave::set_locale`, which gets the other catalog and keeps the islands. It changes only text in closures, text and attributes alike. An app that wants it writes `{move || text("cart.title")}` then.
 
 ### 7. Dates, numbers and plurals
 
@@ -109,18 +146,20 @@ Only `weave::locale()` and `weave::catalog()` reach the browser code of this ADR
 
 ```rust
 // src/main.rs, on the server. The catalogs are not in the WASM.
-let app = my_app::app().locales(
-    Locales::new(Locale::new("en").catalog(include_str!("../locales/en.json")))
-        .with(
-            Locale::new("zh-Hant")
-                .alias("zh-TW")
-                .alias("zh-HK")
-                .catalog(include_str!("../locales/zh-Hant.json")),
-        )
-        .with(Locale::new("ar").rtl())
-        // For routes such as `[lang]/about.rs`.
-        .resolve(|request| request.param("lang").map(str::to_owned)),
-);
+let locales = Locales::new(Locale::new("en").catalog(include_str!("../locales/en.json")))
+    .with(
+        Locale::new("zh-Hant")
+            .alias("zh-TW")
+            .alias("zh-HK")
+            .catalog(include_str!("../locales/zh-Hant.json")),
+    )
+    .with(Locale::new("ar").rtl())
+    // For routes such as `[lang]/about.rs`.
+    .resolve(|request| request.param("lang").map(str::to_owned));
+let app = my_app::app().locales(locales.clone());
+
+// For a text to another user. A `Locale::catalog` text is `&'static str`.
+let catalog: Option<&'static str> = locales.catalog(&receiver.locale);
 ```
 
 ```rust
@@ -131,7 +170,7 @@ fn text(key: &str) -> String {
 
 #[island]
 pub fn Cart() -> View {
-    view! { <h1>{move || text("cart.title")}</h1> }
+    view! { <h1>{text("cart.title")}</h1> }
 }
 ```
 
@@ -140,8 +179,8 @@ pub fn Cart() -> View {
 pub async fn action(request: PageRequest) -> PageResult {
     let tag = request.form("locale").unwrap_or_default();
     let year = Duration::from_secs(365 * 24 * 60 * 60);
-    PageResult::Redirect("/settings".into())
-        .cookie(Cookie::new("weave-locale", tag).max_age(year))
+    let cookie = Cookie::new("weave-locale", tag).max_age(year).script_readable();
+    PageResult::Redirect("/settings".into()).cookie(cookie)
 }
 ```
 
@@ -163,7 +202,8 @@ They are sub-issues of [#168](https://github.com/chrischeng-c4/weave/issues/168)
 **A. The server chooses the locale** (decisions 2 to 5)
 
 - [ ] Native tests: each step of the order, the resolver over the cookie, an alias, the lookup, weights and `q=0`, and unknown, broken and too long values.
-- [ ] A test sends a tag with markup and a line break. It is in no part of the response.
+- [ ] A test sends a tag with markup and a line break, in the header and in the cookie. It is in no part of the response, and the next step of the order decides.
+- [ ] `Locales::catalog` gives the catalog of a tag and of an alias, and `None` for another value.
 - [ ] `App::locales` panics for a declared tag with another character.
 - [ ] `<html>` has the attributes on a page and on the app's 404 and error pages, they replace those of the layout, and a right-to-left locale has `dir="rtl"`.
 - [ ] A page without `<html>` is an error. A built-in page has no `content-language`.
@@ -172,15 +212,17 @@ They are sub-issues of [#168](https://github.com/chrischeng-c4/weave/issues/168)
 
 **B. The island has the same locale and catalog** (decisions 1, 4 and 8)
 
-- [ ] An example has two locales and a text with an argument. In Chromium, for each locale and for an unknown tag, which gets the default, the text of the island is the same before and after hydration, and the nodes are the same nodes.
+- [ ] An example has two locales, a text with an argument, a static text and a text in a closure, which gets the value of the browser. In Chromium, for each locale and for an unknown tag, which gets the default, the text of the island is the same before and after hydration, and the nodes are the same nodes.
 - [ ] A catalog and an argument with `</script>` and markup show as text.
 - [ ] The three checks of decision 8.
 
 **C. A change of the language** (decisions 6 and 7)
 
 - [ ] In Chromium, with and without JavaScript, a choice changes the server text and the island text on the next page.
+- [ ] In Chromium, a script writes over the cookie that the action set, and the next request has that language.
+- [ ] The example island reloads one time for another language of the account. When the resolver keeps the old language, it does not reload a second time.
 
-C also writes the guide in the README: the switch, a date in the time zone of the browser, and the cache and search rules.
+C also writes the guide in the README: the switch, the cookie, a date in the time zone of the browser, and the cache and search rules.
 
 Weave logs no warning for a difference in hydration, so the criterion "zero hydration mismatch warnings" of issue 173 is tested as the first line of B.
 
