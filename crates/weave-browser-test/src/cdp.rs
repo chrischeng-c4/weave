@@ -57,22 +57,6 @@ impl Cdp {
 
 impl Cdp {
     pub(crate) async fn start() -> Self {
-        if let Ok(address) = std::env::var("WEAVE_PROTO_SHARED") {
-            let devtools = DevTools::connect(&address).await;
-            let call = async |method: &'static str, params: Value| {
-                devtools.call(None, method, params).await.unwrap_or_else(|problem| panic!("{problem}"))
-            };
-            let context = call("Target.createBrowserContext", json!({ "disposeOnDetach": true })).await;
-            let target = call("Target.createTarget", json!({ "url": "about:blank", "newWindow": true, "browserContextId": context["browserContextId"] })).await;
-            let attached = call("Target.attachToTarget", json!({ "targetId": target["targetId"], "flatten": true })).await;
-            devtools.record().main_frame = target["targetId"].as_str().map(str::to_owned);
-            return Self {
-                session: attached["sessionId"].as_str().expect("a session id").to_owned(),
-                devtools,
-                scripts_off: AtomicBool::new(false),
-                _browser: Process::idle(),
-            };
-        }
         let (browser, address) = chromium::launch().await;
         let devtools = DevTools::connect(&address).await;
         // The tab that the browser starts with. A second tab can count as

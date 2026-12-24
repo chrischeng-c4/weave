@@ -187,11 +187,3 @@ impl Drop for Process {
         }
     }
 }
-
-impl Process {
-    pub(crate) fn idle() -> Self {
-        let mut command = Command::new("sleep");
-        std::os::unix::process::CommandExt::process_group(&mut command, 0);
-        Self { process: command.arg("600").spawn().expect("sleep"), profile: new_profile() }
-    }
-}
