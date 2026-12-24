@@ -1,6 +1,7 @@
 //! The parts of a `multipart/form-data` body, and the files in them.
 
 use std::fmt;
+use std::sync::Arc;
 
 /// The body of [`Request::multipart`](super::Request::multipart): text fields
 /// and files, in the order in which they were added. A name can come more than
@@ -49,24 +50,30 @@ impl Multipart {
 /// can be the input of a [`write`](crate::write()).
 ///
 /// In the browser, `File::from` takes a `web_sys::File`. Its bytes stay
-/// outside of the memory of the island.
+/// outside of the memory of the island. Two of them are equal only when they
+/// are the same object of the browser: the same file chosen again is another
+/// one.
+///
+/// A clone does not copy the bytes.
 #[derive(Clone, PartialEq)]
 pub struct File {
     file_name: String,
     content_type: String,
-    data: Data,
+    pub(super) data: Data,
 }
 
 #[derive(Clone, PartialEq)]
-enum Data {
-    Bytes(Vec<u8>),
+pub(super) enum Data {
+    /// Shared, so that a clone of the file does not copy them.
+    Bytes(Arc<Vec<u8>>),
     #[cfg(target_arch = "wasm32")]
     Chosen(web_sys::File),
 }
 
 impl File {
     /// A file with these bytes. The browser writes the content type in lower
-    /// case, and `application/octet-stream` for an empty one.
+    /// case. It writes `application/octet-stream` for an empty one, and for one
+    /// with a character that is not visible ASCII or a space.
     #[must_use]
     pub fn new(
         file_name: impl Into<String>,
@@ -76,7 +83,7 @@ impl File {
         Self {
             file_name: file_name.into(),
             content_type: content_type.into(),
-            data: Data::Bytes(bytes.into()),
+            data: Data::Bytes(Arc::new(bytes.into())),
         }
     }
 

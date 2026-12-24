@@ -55,8 +55,15 @@ pub struct Request {
 #[derive(Clone, Debug, PartialEq)]
 enum Body {
     Json(String),
-    Multipart(Multipart),
+    Multipart(Form),
 }
+
+/// What `send` needs of a form. In the browser, [`Request::multipart`] makes
+/// it, so an app that never calls that has no code for it.
+#[cfg(target_arch = "wasm32")]
+type Form = web_sys::FormData;
+#[cfg(not(target_arch = "wasm32"))]
+type Form = Multipart;
 
 impl Request {
     /// Reads `url`. A path with one leading `/` is a path of the app and gets
@@ -115,9 +122,16 @@ impl Request {
     /// Sends `form` as `multipart/form-data`. The browser writes the content
     /// type with the boundary, so a `content-type` of
     /// [`header`](Request::header) is not sent. The last call of
-    /// [`json`](Request::json) or `multipart` counts.
+    /// [`json`](Request::json) or `multipart` counts. A browser sends no body
+    /// with a GET: [`send`](Request::send) then gives [`HttpError::Network`].
     pub fn multipart(mut self, form: Multipart) -> Self {
-        self.body = Some(Ok(Body::Multipart(form)));
+        #[cfg(target_arch = "wasm32")]
+        let form = form
+            .into_form_data()
+            .map_err(|error| HttpError::Network(fetch::problem(error)));
+        #[cfg(not(target_arch = "wasm32"))]
+        let form = Ok(form);
+        self.body = Some(form.map(Body::Multipart));
         self
     }
 
@@ -146,15 +160,10 @@ async fn send(
     cancel: &Cancel,
 ) -> Result<Response, HttpError> {
     let headers = with_type(body.as_ref(), headers);
-    let body = match body {
-        Some(Body::Json(text)) => Some(text.into()),
-        Some(Body::Multipart(form)) => {
-            let form = form.into_form_data();
-            let form = form.map_err(|error| HttpError::Network(fetch::problem(error)))?;
-            Some(form.into())
-        }
-        None => None,
-    };
+    let body = body.map(|body| match body {
+        Body::Json(text) => text.into(),
+        Body::Multipart(form) => form.into(),
+    });
     let signal = cancel.abort_signal();
     let answer = fetch::fetch(method, url, &headers, body.as_ref(), &signal)
         .await
