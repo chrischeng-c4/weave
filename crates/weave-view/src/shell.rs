@@ -20,6 +20,7 @@ pub struct Shell {
     pub fixed: Vec<Tag>,
     /// The number of `data-weave-shell` at a place where it does nothing.
     pub misplaced: usize,
+    /// A `<main>` outside of an island and a boundary was there.
     main_seen: bool,
     in_region: bool,
     in_boundary: bool,
@@ -107,11 +108,15 @@ impl Shell {
             "meta" if value(attrs, "http-equiv").is_some() => self.fix(name, attrs, ""),
             "link" if !self.in_region && is_stylesheet(attrs) => self.fix(name, attrs, ""),
             "main" => {
-                let first = !std::mem::replace(&mut self.main_seen, true);
+                // One in an island or a boundary does not count: whether it is in
+                // the first part depends on the speed of the server.
+                let counts = !in_island && !self.in_boundary;
+                let first = counts && !self.main_seen;
+                self.main_seen |= counts;
                 let Some(shell) = value(attrs, NAME) else {
                     return false;
                 };
-                if !first || in_island || self.in_boundary {
+                if !first {
                     self.misplaced += 1;
                     return false;
                 }

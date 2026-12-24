@@ -40,8 +40,9 @@ async fn run(handler: &Handler, request: PageRequest, deadline: Option<Instant>)
     }
 }
 
-/// The name of the 404 page in a message, for a path without a route.
+/// The names of the special pages in a message.
 pub(super) const NOT_FOUND_PAGE: &str = "the 404 page";
+const ERROR_PAGE: &str = "the error page";
 
 /// What the response depends on, beside the page.
 #[derive(Clone, Copy)]
@@ -50,7 +51,7 @@ pub(super) struct Asked<'a> {
     head: bool,
     /// The answer to a form post: see [`App::action`].
     post: bool,
-    /// The route, for a message.
+    /// The route or the special page, for a message.
     route: &'a str,
     /// The response gets the policy of a page that was not found.
     own_policy: bool,
@@ -338,7 +339,15 @@ pub(super) async fn respond(
             {
                 return file;
             }
-            let asked = asked.with_headers(&headers);
+            // With a policy of the route, the route is why there is no frame.
+            let asked = if has_policy(&headers) {
+                asked.with_headers(&headers)
+            } else {
+                Asked {
+                    route: NOT_FOUND_PAGE,
+                    ..asked
+                }
+            };
             let mut response = not_found(again, shared, deadline, asked).await;
             // The 404 page cannot let a cache keep a cookie of the page. Its
             // own `cache-control` of the page still wins in `with`.
@@ -456,6 +465,10 @@ async fn error_page(
     let status = StatusCode::INTERNAL_SERVER_ERROR;
     let headers = request.headers.clone();
     let page = shared.error.as_ref();
+    let asked = Asked {
+        route: ERROR_PAGE,
+        ..asked
+    };
     match special(page, request, status, shared, deadline, asked).await {
         Some(page) => page,
         None => {

@@ -48,8 +48,8 @@ pub(crate) fn mark<'a>(
     let key = hash((&region.name, &server.session, parts(&shell.document)));
     let mut text = format!(" data-weave-shell-key=\"{key}\"");
     let result = match region.unfit {
+        _ if own_policy => Err("it sets its own content security policy".to_owned()),
         Some(tag) => Err(format!("its `<main>` has a `<{tag}>`")),
-        None if own_policy => Err("it sets its own content security policy".to_owned()),
         None => {
             let frame = hash((
                 &key,
@@ -72,14 +72,15 @@ pub(crate) fn mark<'a>(
     result
 }
 
-/// The routes whose page has no frame, for one message for each.
+/// The routes whose page has no frame, each with the reason, for one message for
+/// each.
 #[derive(Default)]
-pub(crate) struct Reported(Mutex<HashSet<String>>);
+pub(crate) struct Reported(Mutex<HashSet<(String, String)>>);
 
 impl Reported {
     pub(crate) fn report(&self, route: &str, reason: &str) {
         let mut routes = self.0.lock().unwrap_or_else(PoisonError::into_inner);
-        if routes.insert(route.to_owned()) {
+        if routes.insert((route.to_owned(), reason.to_owned())) {
             eprintln!("weave: {route}: the page has no frame, because {reason}");
         }
     }
