@@ -9,15 +9,12 @@ use std::time::Duration;
 
 use futures_util::{SinkExt as _, StreamExt as _};
 use serde_json::{Value, json};
-use tokio::net::TcpStream;
 use tokio::sync::{mpsc, oneshot};
 use tokio_tungstenite::tungstenite::Message;
-use tokio_tungstenite::{MaybeTlsStream, WebSocketStream};
 
 use super::events::{self, Order};
 use crate::record::Record;
-
-type Stream = WebSocketStream<MaybeTlsStream<TcpStream>>;
+use crate::web_socket::{Stream, connect};
 
 /// The reply, or why there is none.
 type Answer = oneshot::Sender<Result<Value, String>>;
@@ -46,7 +43,7 @@ pub(super) struct Socket {
 
 impl Socket {
     pub(super) async fn connect(address: &str, limit: Duration) -> Result<Self, String> {
-        let (stream, _) = tokio::time::timeout(limit, tokio_tungstenite::connect_async(address))
+        let stream = tokio::time::timeout(limit, connect(address))
             .await
             .map_err(|_| "the BiDi socket of Firefox: no answer".to_owned())?
             .map_err(|problem| format!("the BiDi socket of Firefox: {problem}"))?;
@@ -109,10 +106,10 @@ async fn run(
     let mut waiting: HashMap<u64, Then> = HashMap::new();
     let mut id = 0;
     loop {
-        let command = tokio::select! {
+        let commands = tokio::select! {
             command = commands.recv() => {
                 let Some(command) = command else { break };
-                Some(command)
+                vec![command]
             }
             message = stream.next() => {
                 let Some(Ok(message)) = message else { break };
@@ -120,7 +117,7 @@ async fn run(
                 receive(&text, &mut waiting, &record)
             }
         };
-        if let Some(command) = command {
+        for command in commands {
             id += 1;
             if !matches!(command.then, Then::Nothing) {
                 waiting.insert(id, command.then);
@@ -131,37 +128,67 @@ async fn run(
                 .await
                 .is_err()
             {
-                break;
+                return;
             }
         }
     }
 }
 
-/// Takes one message. The result is the command that the message needs.
-fn receive(
-    text: &str,
-    waiting: &mut HashMap<u64, Then>,
-    record: &Mutex<Record>,
-) -> Option<Command> {
+/// Takes one message. The result is the commands that the message needs.
+fn receive(text: &str, waiting: &mut HashMap<u64, Then>, record: &Mutex<Record>) -> Vec<Command> {
     let mut record = record.lock().expect("the record is not poisoned");
-    let order = match serde_json::from_str::<Value>(text) {
-        Ok(message) if message["type"] == "event" => events::event(&message, &mut record),
+    let first = first_order(text, waiting, &mut record);
+    let mut orders: Vec<Order> = first.into_iter().collect();
+    orders.extend(std::iter::from_fn(|| events::next(&mut record)));
+    orders.into_iter().map(command).collect()
+}
+
+fn command(order: Order) -> Command {
+    match order {
+        Order::Send(method, params) => Command {
+            method,
+            params,
+            then: Then::Nothing,
+        },
+        Order::ReadBody(request) => Command {
+            method: "network.getData",
+            params: json!({ "dataType": "request", "request": request["request"]["request"] }),
+            then: Then::GoOn(request),
+        },
+    }
+}
+
+/// The id of a paused request, from the text of an event that is no JSON.
+fn paused_id(text: &str) -> Option<&str> {
+    let is_paused = text.contains(r#""method":"network.beforeRequestSent""#)
+        && text.contains(r#""isBlocked":true"#);
+    let (_, id) = text.split_once(r#""request":""#).filter(|_| is_paused)?;
+    id.split('"').next()
+}
+
+fn first_order(text: &str, waiting: &mut HashMap<u64, Then>, record: &mut Record) -> Option<Order> {
+    match serde_json::from_str::<Value>(text) {
+        Ok(message) if message["type"] == "event" => events::event(&message, record),
         // A late answer has no caller any more.
         Ok(mut reply) => match reply["id"].as_u64().and_then(|id| waiting.remove(&id))? {
             Then::Tell(answer) => {
                 let _ = answer.send(Ok(reply));
                 None
             }
-            Then::GoOn(request) => {
-                events::body_was_read(&request, &reply["result"].take(), &mut record)
-            }
+            Then::GoOn(request) => events::body_was_read(&request, &reply["result"].take(), record),
             Then::Nothing => None,
         },
         Err(problem) if text.starts_with(EVENT) => {
             record.console.push(format!(
                 "error: Firefox sent an event that cannot be read: {problem}"
             ));
-            None
+            // Nobody can decide about this request, and it must not wait
+            // for ever.
+            let id = paused_id(text)?;
+            Some(Order::Send(
+                "network.continueRequest",
+                json!({ "request": id }),
+            ))
         }
         Err(problem) => {
             // It can be the answer to any of them.
@@ -180,25 +207,11 @@ fn receive(
                 }
             }
             match paused {
-                Some(Then::GoOn(request)) => {
-                    events::body_was_read(&request, &Value::Null, &mut record)
-                }
+                Some(Then::GoOn(request)) => events::body_was_read(&request, &Value::Null, record),
                 _ => None,
             }
         }
-    }?;
-    Some(match order {
-        Order::Send(method, params) => Command {
-            method,
-            params,
-            then: Then::Nothing,
-        },
-        Order::ReadBody(request) => Command {
-            method: "network.getData",
-            params: json!({ "dataType": "request", "request": request["request"]["request"] }),
-            then: Then::GoOn(request),
-        },
-    })
+    }
 }
 
 #[cfg(test)]

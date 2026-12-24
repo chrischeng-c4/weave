@@ -1,11 +1,12 @@
 //! The events of BiDi: what they add to the record, and what a paused request
 //! needs.
 
+use axum::http::StatusCode;
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
 use serde_json::{Value, json};
 
-use crate::record::{End, PostRule, Record, Request};
+use crate::record::{Body, End, Paused, PostRule, Record, Request};
 
 /// What an event needs next.
 #[derive(Debug, PartialEq)]
@@ -20,63 +21,197 @@ fn text(value: &Value) -> String {
     value.as_str().unwrap_or_default().to_owned()
 }
 
-/// Records an event.
+/// Records an event. Call [`next`] after it.
 pub(super) fn event(message: &Value, record: &mut Record) -> Option<Order> {
     let params = &message["params"];
     let method = message["method"].as_str()?;
-    if method == "log.entryAdded" {
-        log(params, record);
-        return None;
+    match method {
+        "log.entryAdded" => {
+            log(params, record);
+            return None;
+        }
+        "script.message" => {
+            stopped(params, record);
+            return None;
+        }
+        _ => {}
     }
     // A request without a tab is one of the browser itself.
     if !method.starts_with("network.") || params["context"].is_null() {
         return None;
     }
-    let request = &params["request"];
-    let id = text(&request["request"]);
+    let id = text(&params["request"]["request"]);
     match method {
-        "network.beforeRequestSent" => {
-            // The hops of a redirect have one id, and the hop before ended.
-            record.ended.remove(&id);
-            if request["bodySize"] == 0 {
-                return decide(params, None, record);
-            }
-            return Some(Order::ReadBody(params.clone()));
-        }
-        "network.responseStarted" if request["destination"] == "document" => {
-            let status = params["response"]["status"].as_u64();
-            let status = status.and_then(|status| u16::try_from(status).ok());
-            // The page of a redirect is still to come.
-            if let Some(status) = status.filter(|status| !matches!(status, 301..=303 | 307 | 308)) {
-                record.document_status = Some(status);
-            }
-        }
-        "network.responseCompleted" => {
-            record.ended.insert(id, End::Done);
-        }
-        "network.fetchError" => {
-            // A request that the test failed has `NS_ERROR_ABORT`.
-            let end = if params["errorText"] == "NS_BINDING_ABORTED" {
-                End::Cancelled
-            } else {
-                End::Failed
-            };
-            record.ended.insert(id, end);
-        }
+        "network.beforeRequestSent" => return paused(params, &id, record),
+        "network.responseStarted" => answer(params, id, record),
+        "network.responseCompleted" => end(id, End::Done, record),
+        "network.fetchError" => failed(params, id, record),
         _ => {}
     }
     None
 }
 
+/// Takes a request that is on its way.
+fn paused(params: &Value, id: &str, record: &mut Record) -> Option<Order> {
+    // The hops of a redirect have one id, and the hop before ended.
+    record.ended.remove(id);
+    record.answered.remove(id);
+    // Each request to the network pauses. The others have their answer already,
+    // for example a stylesheet in the memory. Chromium does not report them.
+    if params["isBlocked"] != true {
+        return None;
+    }
+    let request = &params["request"];
+    // The policy can block a frame. Firefox reports its request all the same,
+    // and then its end. The answer about its body comes after that.
+    let ask = request["bodySize"] != 0
+        || matches!(request["destination"].as_str(), Some("iframe" | "frame"));
+    if !ask && record.paused.is_empty() {
+        return decide(params, None, record);
+    }
+    record.paused.push_back(Paused {
+        event: params.clone(),
+        body: if ask { Body::Asked } else { Body::Is(None) },
+    });
+    ask.then(|| Order::ReadBody(params.clone()))
+}
+
+/// The headers of an answer are there.
+fn answer(params: &Value, id: String, record: &mut Record) {
+    let status = params["response"]["status"].as_u64();
+    let Some(status) = status.and_then(|status| u16::try_from(status).ok()) else {
+        return;
+    };
+    // The page of a redirect is still to come.
+    if params["request"]["destination"] == "document" && !matches!(status, 301..=303 | 307 | 308) {
+        record.document_status = Some(status);
+    }
+    if status >= 400 {
+        let mut reason = text(&params["response"]["statusText"]);
+        if reason.is_empty() {
+            let known = StatusCode::from_u16(status).ok();
+            let known = known.and_then(|status| status.canonical_reason());
+            known.unwrap_or_default().clone_into(&mut reason);
+        }
+        let problem = format!("the server responded with a status of {status} ({reason})");
+        load_failed(params, &problem, record);
+    }
+    record.answered.insert(id);
+}
+
+fn failed(params: &Value, id: String, record: &mut Record) {
+    // A paused request does not end, also when the page stops it. This one
+    // never paused: the policy blocked it.
+    let blocked = |paused: &Paused| paused.event["request"]["request"] == *id;
+    if let Some(at) = record.paused.iter().position(blocked) {
+        if matches!(record.paused[at].body, Body::Asked) {
+            record.paused[at].body = Body::Blocked;
+        } else {
+            record.paused.remove(at);
+        }
+        return;
+    }
+    let problem = text(&params["errorText"]);
+    if problem == "NS_BINDING_ABORTED" {
+        end(id, End::Cancelled, record);
+        return;
+    }
+    // Chromium says nothing when it refuses an answer that is there, for
+    // example for its type.
+    let network = !record.answered.contains(&id) || problem.starts_with("NS_ERROR_NET_");
+    if network && !is_stopped(&id, record) {
+        load_failed(params, &problem, record);
+    }
+    // A request that the test failed has `NS_ERROR_ABORT`.
+    end(id, End::Failed, record);
+}
+
+/// Whether [`stopped`] knows the end of the request. No other event does.
+fn is_stopped(id: &str, record: &Record) -> bool {
+    matches!(record.ended.get(id), Some(End::Cancelled | End::Left))
+}
+
+fn end(id: String, end: End, record: &mut Record) {
+    if !is_stopped(&id, record) {
+        record.ended.insert(id, end);
+    }
+}
+
+/// Firefox has no line in the console for a load that failed. This is the one
+/// of Chromium.
+fn load_failed(params: &Value, problem: &str, record: &mut Record) {
+    let url = url_of(&params["request"]);
+    record
+        .console
+        .push(format!("error: Failed to load resource: {problem} {url}"));
+}
+
+/// The message of the script [`super::WATCH`]: the number of a request that was
+/// stopped, and the reason.
+fn stopped(params: &Value, record: &mut Record) {
+    let values = &params["data"]["value"];
+    let (number, reason) = (text(&values[0]["value"]), text(&values[1]["value"]));
+    let sent = record.requests.iter().rev();
+    let sent = sent.map(|request| request.network_id.clone());
+    let paused = record.paused.iter();
+    let paused = paused.map(|paused| text(&paused.event["request"]["request"]));
+    // The number is the first part of the id. A request that is not here is
+    // one of the browser itself.
+    let mut all = sent.chain(paused);
+    if let Some(id) = all.find(|id| id.split('-').next() == Some(&*number)) {
+        let end = if reason == "navigation" {
+            End::Left
+        } else {
+            End::Cancelled
+        };
+        record.ended.insert(id, end);
+    }
+}
+
 /// Goes on with a paused request. `reply` is the result of
-/// `network.getData`, or `null` when Firefox does not have the body.
+/// `network.getData`, or `null` when Firefox does not have the body. Call
+/// [`next`] after it.
 pub(super) fn body_was_read(params: &Value, reply: &Value, record: &mut Record) -> Option<Order> {
     let bytes = &reply["bytes"];
-    decide(
-        params,
-        bytes["value"].is_string().then(|| plain(bytes)),
-        record,
-    )
+    let body = bytes["value"].is_string().then(|| plain(bytes));
+    let request = &params["request"];
+    let same = |paused: &Paused| paused.event["request"]["request"] == request["request"];
+    let at = record.paused.iter().position(same);
+    if at.is_some_and(|at| matches!(record.paused[at].body, Body::Blocked)) {
+        record.paused.remove(at?);
+        return None;
+    }
+    if let (None, Some(size @ 1..)) = (&body, request["bodySize"].as_u64()) {
+        record.console.push(format!(
+            "error: Firefox did not give the body of {} {} ({size} bytes)",
+            text(&request["method"]),
+            url_of(request),
+        ));
+    }
+    let Some(at) = at else {
+        return decide(params, body, record);
+    };
+    record.paused[at].body = Body::Is(body);
+    next(record)
+}
+
+/// What the next paused request needs, when it waits for nothing any more.
+pub(super) fn next(record: &mut Record) -> Option<Order> {
+    while let Some(Body::Is(body)) = record.paused.front_mut().map(|first| &mut first.body) {
+        let body = body.take();
+        let first = record.paused.pop_front()?;
+        // A held request needs nothing, and the one after it can go on.
+        if let Some(order) = decide(&first.event, body, record) {
+            return Some(order);
+        }
+    }
+    None
+}
+
+/// The URL without its fragment, which is not a part of the request.
+fn url_of(request: &Value) -> String {
+    let url = request["url"].as_str().unwrap_or_default();
+    url.split('#').next().unwrap_or_default().to_owned()
 }
 
 /// The text of a body or of a header.
@@ -94,7 +229,7 @@ fn decide(params: &Value, body: Option<String>, record: &mut Record) -> Option<O
     let request = &params["request"];
     let id = text(&request["request"]);
     let method = text(&request["method"]);
-    let url = text(&request["url"]);
+    let url = url_of(request);
     let rule = record.rule_for(&method, &url);
     let headers = request["headers"].as_array().into_iter().flatten();
     let headers = headers.map(|header| (text(&header["name"]), plain(&header["value"]).into()));
@@ -106,9 +241,6 @@ fn decide(params: &Value, body: Option<String>, record: &mut Record) -> Option<O
         headers: Value::Object(headers.collect()),
         network_id: id.clone(),
     });
-    if params["isBlocked"] != true {
-        return None;
-    }
     let mut next = json!({ "request": id });
     let method = match rule {
         PostRule::Send => "network.continueRequest",
@@ -134,39 +266,48 @@ fn decide(params: &Value, body: Option<String>, record: &mut Record) -> Option<O
 /// The kind of a request, with the names of Chromium.
 fn kind(request: &Value) -> &'static str {
     match request["destination"].as_str().unwrap_or_default() {
-        "document" | "iframe" | "frame" => "Document",
-        "style" => "Stylesheet",
-        "script" => "Script",
-        "image" => "Image",
-        "font" => "Font",
-        "manifest" => "Manifest",
-        "audio" | "video" | "track" => "Media",
-        _ => match request["initiatorType"].as_str().unwrap_or_default() {
-            "fetch" => "Fetch",
-            "xmlhttprequest" => "XHR",
-            _ => "Other",
-        },
+        "document" | "iframe" | "frame" => return "Document",
+        "style" => return "Stylesheet",
+        "script" => return "Script",
+        "image" => return "Image",
+        "font" => return "Font",
+        "manifest" => return "Manifest",
+        "audio" | "video" | "track" => return "Media",
+        "report" => return "CSPViolationReport",
+        _ => {}
+    }
+    let asks_for_events = || {
+        let mut headers = request["headers"].as_array().into_iter().flatten();
+        headers.any(|header| {
+            text(&header["name"]).eq_ignore_ascii_case("accept")
+                && plain(&header["value"]) == "text/event-stream"
+        })
+    };
+    match (
+        request["initiatorType"].as_str().unwrap_or_default(),
+        request["method"].as_str().unwrap_or_default(),
+    ) {
+        ("fetch", _) => "Fetch",
+        ("xmlhttprequest", _) => "XHR",
+        // Firefox has no name for the next three. The last one is a beacon,
+        // the first one asks if a request to another origin is allowed.
+        ("", "OPTIONS") => "XHR",
+        ("", "GET") if asks_for_events() => "XHR",
+        ("", "POST") => "Ping",
+        _ => "Other",
     }
 }
 
 fn log(entry: &Value, record: &mut Record) {
-    let said = text(&entry["text"]);
     if entry["type"] == "console" {
-        let level = match entry["method"].as_str().unwrap_or("log") {
-            "warn" => "warning",
-            method => method,
-        };
-        let values = entry["args"].as_array().into_iter().flatten();
-        let values: Vec<String> = values.map(|value| console_value(value, &said)).collect();
-        record
-            .console
-            .push(format!("{level}: {}", values.join(" ")));
+        record.console.push(console_line(entry));
         return;
     }
+    let said = text(&entry["text"]);
     let is_error = entry["level"] == "error";
     let policy = said.starts_with("Content-Security-Policy");
     let level = match entry["level"].as_str().unwrap_or("error") {
-        "error" if !policy => "exception",
+        "error" if !policy && is_exception(entry, &said) => "exception",
         "warn" => "warning",
         level => level,
     };
@@ -181,38 +322,126 @@ fn log(entry: &Value, record: &mut Record) {
     }
 }
 
-/// A value of a console message, as text. Only the text of the entry has the
-/// message of an error.
-fn console_value(value: &Value, entry: &str) -> String {
-    match (value["type"].as_str().unwrap_or_default(), &value["value"]) {
-        ("string", Value::String(value)) => value.clone(),
-        ("error", _) => entry.to_owned(),
-        ("object", _) => "Object".to_owned(),
-        ("array", _) => "Array".to_owned(),
-        ("number" | "bigint", Value::String(value)) => value.clone(),
-        ("number" | "boolean", value) => value.to_string(),
-        (kind, _) => kind.to_owned(),
+/// Whether a script threw this error. The other errors are those of the
+/// browser, for example about a cookie. They have no place in a script. An
+/// error of the syntax has none either, but it has the name of its class.
+fn is_exception(entry: &Value, said: &str) -> bool {
+    let class = said.split_once(": ").map_or("", |(class, _)| class);
+    !entry["stackTrace"].is_null()
+        || class.ends_with("Error") && class.bytes().all(|byte| byte.is_ascii_alphanumeric())
+}
+
+/// `<level>: <values>`, with the levels of Chromium.
+fn console_line(entry: &Value) -> String {
+    let said = text(&entry["text"]);
+    let method = entry["method"].as_str().unwrap_or("log");
+    let level = match method {
+        "warn" => "warning",
+        "group" => "startGroup",
+        "groupCollapsed" => "startGroupCollapsed",
+        "timeLog" => "log",
+        method => method,
+    };
+    // The values of these have only the label.
+    if matches!(method, "count" | "timeEnd" | "timeLog") {
+        return format!("{level}: {said}");
+    }
+    let values = entry["args"].as_array().map_or(&[][..], Vec::as_slice);
+    // An error has its message only in the text of the entry.
+    let line = match values {
+        [] if method == "assert" => "console.assert".to_owned(),
+        values if values.iter().any(|value| value["type"] == "error") => said,
+        values => {
+            let values: Vec<String> = values.iter().map(console_value).collect();
+            values.join(" ")
+        }
+    };
+    format!("{level}: {line}")
+}
+
+/// A value of a console message, as text.
+fn console_value(value: &Value) -> String {
+    let content = &value["value"];
+    let count = content.as_array().map_or(0, Vec::len);
+    match value["type"].as_str().unwrap_or_default() {
+        "string" | "number" if content.is_string() => text(content),
+        "bigint" => format!("{}n", text(content)),
+        "number" | "boolean" => content.to_string(),
+        "object" => "Object".to_owned(),
+        "array" => format!("Array({count})"),
+        "map" => format!("Map({count})"),
+        "set" => format!("Set({count})"),
+        kind => kind.to_owned(),
+    }
+}
+
+/// The directives of a policy that can block something.
+const DIRECTIVES: [&str; 23] = [
+    "base-uri",
+    "child-src",
+    "connect-src",
+    "default-src",
+    "fenced-frame-src",
+    "font-src",
+    "form-action",
+    "frame-ancestors",
+    "frame-src",
+    "img-src",
+    "manifest-src",
+    "media-src",
+    "object-src",
+    "prefetch-src",
+    "require-trusted-types-for",
+    "script-src",
+    "script-src-attr",
+    "script-src-elem",
+    "style-src",
+    "style-src-attr",
+    "style-src-elem",
+    "trusted-types",
+    "worker-src",
+];
+
+fn directive(name: &str) -> Option<&'static str> {
+    DIRECTIVES.into_iter().find(|known| *known == name)
+}
+
+/// The part of a URL that Chromium reports: no fragment, only the scheme of a
+/// URL that is not of a server, and only the origin of a page that has this one
+/// in a frame.
+fn blocked<'a>(directive: &str, url: &'a str) -> &'a str {
+    let url = url.split('#').next().unwrap_or(url);
+    let Some((scheme, rest)) = url.split_once("://").filter(|(s, _)| !s.contains(':')) else {
+        return url.split(':').next().unwrap_or(url);
+    };
+    match rest.find('/') {
+        Some(at) if directive == "frame-ancestors" => &url[..scheme.len() + 3 + at + 1],
+        _ => url,
     }
 }
 
 /// `<directive> blocked <what>` from a message about the policy, for example
 /// `… blocked a script (script-src-elem) at http://a/x.js from being executed
-/// because …`.
+/// because …`. A message without a name in brackets has only the directive of
+/// the policy: `… because it violates the following directive: “trusted-types
+/// a“`.
 fn violation(message: &str) -> Option<String> {
     let mut rest = message;
-    let directive = loop {
-        let (_, after) = rest.split_once('(')?;
-        let (inside, after) = after.split_once(')')?;
+    while let Some((_, after)) = rest.split_once('(') {
+        let Some((inside, after)) = after.split_once(')') else {
+            break;
+        };
         rest = after;
-        if inside.contains("-src") && inside.bytes().all(|b| b.is_ascii_lowercase() || b == b'-') {
-            break inside;
+        if let Some(directive) = directive(inside) {
+            let url = rest.strip_prefix(" at ");
+            let url = url.and_then(|rest| rest.split_whitespace().next());
+            let what = url.map_or("inline content", |url| blocked(directive, url));
+            return Some(format!("{directive} blocked {what}"));
         }
-    };
-    let what = rest
-        .strip_prefix(" at ")
-        .and_then(|rest| rest.split_whitespace().next())
-        .unwrap_or("inline content");
-    Some(format!("{directive} blocked {what}"))
+    }
+    let (_, policy) = message.split_once("the following directive: \u{201c}")?;
+    let name = policy.split([' ', '\u{201c}', '\u{201d}']).next()?;
+    directive(name).map(|directive| format!("{directive} blocked inline content"))
 }
 
 #[cfg(test)]

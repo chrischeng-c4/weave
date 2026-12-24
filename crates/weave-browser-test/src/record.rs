@@ -1,6 +1,6 @@
 //! What the browser reported, and the rules for the requests of the page.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet, VecDeque};
 
 use serde_json::Value;
 
@@ -9,13 +9,13 @@ use serde_json::Value;
 pub struct Request {
     /// `GET`, `POST` and so on.
     pub method: String,
-    /// The full URL.
+    /// The full URL, without a fragment.
     pub url: String,
     /// The body of a post.
     pub body: Option<String>,
     /// What asked for it: `Document` for a page load, `XHR` or `Fetch` for a
-    /// script (Chromium reports `XHR` also for `fetch`), `Stylesheet` and so
-    /// on.
+    /// script (Chromium reports `XHR` also for `fetch`), `Stylesheet`, `Ping`
+    /// for a beacon and so on.
     pub kind: String,
     pub(crate) headers: Value,
     /// The id of the request in the events of the browser.
@@ -73,6 +73,24 @@ pub(crate) enum End {
     Failed,
     /// The page stopped it.
     Cancelled,
+    /// The browser stopped it because the page is gone. Only Firefox says so.
+    /// Chromium reports no end for it.
+    Left,
+}
+
+/// A request that Firefox paused, and that is not in the record yet.
+pub(crate) struct Paused {
+    pub(crate) event: Value,
+    pub(crate) body: Body,
+}
+
+pub(crate) enum Body {
+    /// The driver asked for it.
+    Asked,
+    /// Its text, when there is one.
+    Is(Option<String>),
+    /// The policy blocked the request while the driver asked.
+    Blocked,
 }
 
 /// What the browser reported.
@@ -81,6 +99,11 @@ pub(crate) struct Record {
     pub(crate) requests: Vec<Request>,
     /// The requests that ended, by their network id.
     pub(crate) ended: HashMap<String, End>,
+    /// The requests with an answer that started, by their network id.
+    pub(crate) answered: HashSet<String>,
+    /// The paused requests of Firefox, in the order of their events. Each one
+    /// waits for the ones before it, so that `requests` is in order.
+    pub(crate) paused: VecDeque<Paused>,
     pub(crate) console: Vec<String>,
     pub(crate) violations: Vec<String>,
     pub(crate) document_status: Option<u16>,
@@ -137,7 +160,7 @@ impl Record {
                     Some(End::Done) => "done",
                     Some(End::Failed) => "failed",
                     Some(End::Cancelled) => "cancelled",
-                    None => "not finished",
+                    Some(End::Left) | None => "not finished",
                 };
                 format!("{} {} ({state})", request.method, request.url)
             })

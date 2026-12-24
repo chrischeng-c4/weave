@@ -11,14 +11,12 @@ use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
 use futures_util::{SinkExt as _, StreamExt as _};
 use serde_json::{Value, json};
-use tokio::net::TcpStream;
 use tokio::sync::{mpsc, oneshot};
 use tokio_tungstenite::tungstenite::{Error, Message};
-use tokio_tungstenite::{MaybeTlsStream, WebSocketStream};
 
 use crate::record::{End, PostRule, Record, Request};
+use crate::web_socket::{Stream, connect};
 
-type Socket = WebSocketStream<MaybeTlsStream<TcpStream>>;
 type Waiting = Arc<Mutex<HashMap<u64, oneshot::Sender<Value>>>>;
 
 struct Command {
@@ -36,7 +34,7 @@ pub(crate) struct DevTools {
 
 impl DevTools {
     pub(crate) async fn connect(address: &str) -> Self {
-        let (socket, _) = tokio_tungstenite::connect_async(address)
+        let socket = connect(address)
             .await
             .expect("the DevTools socket of Chromium");
         let (commands, receiver) = mpsc::unbounded_channel();
@@ -88,7 +86,7 @@ impl DevTools {
 }
 
 async fn run(
-    mut socket: Socket,
+    mut socket: Stream,
     mut commands: mpsc::UnboundedReceiver<Command>,
     record: Arc<Mutex<Record>>,
 ) {
@@ -121,7 +119,20 @@ fn receive(message: &Message, waiting: &Waiting, record: &Mutex<Record>) -> Opti
     let Message::Text(text) = message else {
         return None;
     };
-    let value: Value = serde_json::from_str(text).ok()?;
+    let value: Value = match serde_json::from_str(text) {
+        Ok(value) => value,
+        // For example a text of the console that is no Unicode.
+        Err(problem) => {
+            record
+                .lock()
+                .expect("the record is not poisoned")
+                .console
+                .push(format!(
+                    "error: Chromium sent a message that cannot be read: {problem}"
+                ));
+            return None;
+        }
+    };
     if let Some(answered) = value["id"].as_u64() {
         if let Some(sender) = waiting.lock().expect("not poisoned").remove(&answered) {
             let _ = sender.send(value);
@@ -135,7 +146,7 @@ fn receive(message: &Message, waiting: &Waiting, record: &Mutex<Record>) -> Opti
 }
 
 async fn write(
-    socket: &mut Socket,
+    socket: &mut Stream,
     waiting: &Waiting,
     id: u64,
     command: Command,
@@ -181,7 +192,12 @@ fn event(value: &Value, record: &mut Record) -> Option<Command> {
                 .iter()
                 .map(|arg| match &arg["value"] {
                     Value::String(value) => value.clone(),
-                    Value::Null => text(&arg["description"]),
+                    // `null` and `undefined` have no description.
+                    Value::Null => ["description", "subtype", "type"]
+                        .iter()
+                        .find_map(|name| arg[name].as_str())
+                        .unwrap_or_default()
+                        .to_owned(),
                     other => other.to_string(),
                 })
                 .collect();
