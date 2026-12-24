@@ -65,5 +65,6 @@ mod tests {
         let ev = Event { _server: () };
         ev.prevent_default();
         assert_eq!(ev.target_value(), None);
+        assert_eq!(ev.target_checked(), None);
     }
 }
