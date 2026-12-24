@@ -242,7 +242,14 @@ All of an island in the shell goes on: its state, stream, timers, loads and writ
 | A late part is on its way | clicks a link | The rest of that answer is aborted. |
 | The first page still streams | clicks a link | Its late parts find no place and are removed ([ADR 0018](0018-streaming-suspense.md), decision 7). The server goes on with them. |
 
-**How the script sees that the browser leaves.** While a post is on its way, it listens for `beforeunload`. A link with `data-weave-reload` or of another origin, a form that the browser sends and each click on a page without a frame fire it, and the answer to the post is then dropped. When a handler of the app objects, the answer is kept, because the user can stay. A click on a link to another program, such as `mailto:` or `tel:`, fires the event too, although the page stays: the answer is kept for that one click.
+**Which leaves drop the answer to a post.** Only the ones that the script sees itself, in this tab:
+
+- a click on an `http` or `https` link that it leaves to the browser: `data-weave-reload`, another origin, outside of the base path, or a page without a frame,
+- a form that the browser sends to an `http` or `https` address.
+
+Before it drops the answer, the script asks the app's `beforeunload` handlers, as in decision 19. When one objects, the answer is kept, because the user can stay.
+
+**When in doubt, the answer is shown, and not dropped without a word:** the server did the post already. The script does not see a navigation that a script of the app starts, such as `location.href`, or a click whose propagation a handler stops. It does not count a link or a form with a `target` other than `_self`, also `_top`, or one for another program, such as `mailto:`. The answer then shows as with the form script of [ADR 0011](0011-server-functions-and-progressive-forms.md), and it can take the place of a page that is still loading.
 
 **How a Back that waits ends.** The address is already the one of the target, and the old region is still there. So before a click or a form does anything, the script aborts the request and adds an entry with the address of the region that is shown. The address and the content belong together again, also when the post then fails or the user stays on the page. A relative link, `#notes` and a form without an `action` then mean the page that the user sees.
 
