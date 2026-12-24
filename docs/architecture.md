@@ -281,6 +281,8 @@ A page without an island did not load the browser package. When the answer has a
 
 Islands that an app mounts with `mount_islands_with_handles` belong to the app. A swap does not unmount or mount them.
 
+Today only a form swaps `<main>`. A click on a link loads a whole page. [ADR 0031](adr/0031-soft-navigation.md) proposes the same swap for links, for an app that turns it on. It is not accepted and not built.
+
 ## Parts of a streamed page
 
 The script of a part moves the nodes of `<weave-part>` into the `<weave-suspense>` with the same ID and fires the two swap events, so the islands follow as after a form swap. `mount_islands` does not mount an island inside a `<weave-part>`. The form script does the same move in the parsed answer before the swap. A part carries the component styles that the answer does not have yet in `data-weave-css`; both scripts add them to `document.adoptedStyleSheets` before they move the nodes, and `window.__weaveCss` holds their ids ([ADR 0023](adr/0023-component-styles.md)).
