@@ -8,7 +8,7 @@ use crate::mark_ready;
 
 /// The file that the user chose.
 #[cfg(target_arch = "wasm32")]
-fn chosen() -> Option<File> {
+pub(crate) fn chosen() -> Option<File> {
     use wasm_bindgen::JsCast;
     let document = web_sys::window()?.document()?;
     let input = document.get_element_by_id("choose")?;
@@ -17,12 +17,17 @@ fn chosen() -> Option<File> {
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-fn chosen() -> Option<File> {
+pub(crate) fn chosen() -> Option<File> {
     None
 }
 
 /// `button` is the id of the button that was clicked.
-async fn ask(button: &'static str, path: String, cancel: Cancel) -> Result<String, HttpError> {
+async fn ask(
+    button: &'static str,
+    path: String,
+    progress: bool,
+    cancel: Cancel,
+) -> Result<String, HttpError> {
     let all: Vec<u8> = (0..=255).collect();
     let request = match button {
         "form" => Request::post(path)
@@ -52,7 +57,11 @@ async fn ask(button: &'static str, path: String, cancel: Cancel) -> Result<Strin
         }
         _ => Request::get(path),
     };
-    let answer = request.send(&cancel).await?;
+    let answer = if progress {
+        request.send_with_progress(&cancel).await?
+    } else {
+        request.send(&cancel).await?
+    };
     let header = |name| answer.header(name).unwrap_or("-");
     let about = format!(
         "{} type={} disposition={} other={}",
@@ -64,10 +73,11 @@ async fn ask(button: &'static str, path: String, cancel: Cancel) -> Result<Strin
     Ok(format!("{about} {:?}", answer.into_bytes()))
 }
 
-/// The requests go to `path`.
+/// The requests go to `path`, with `send_with_progress` when `progress` is
+/// set, and else with `send`.
 #[island]
-pub fn Files(path: String) -> View {
-    let send = write(move |button, cancel| ask(button, path.clone(), cancel));
+pub fn Files(path: String, progress: bool) -> View {
+    let send = write(move |button, cancel| ask(button, path.clone(), progress, cancel));
     let buttons: Vec<View> = ["form", "chosen", "download"]
         .into_iter()
         .map(|id| {

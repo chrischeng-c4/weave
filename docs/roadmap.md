@@ -59,7 +59,7 @@ Scope:
 - Cookies and response headers from a page. Done.
 - Signed cookies and sessions. Done in v0.11.0: see [ADR 0020](adr/0020-sessions-and-signed-cookies.md). Not done: a store on the server, encryption and sliding expiry.
 - Middleware: `App::middleware`. Done.
-- File uploads: `multipart/form-data` in form actions, held in memory, with limits. Done after v0.6.0: see [ADR 0016](adr/0016-file-uploads.md). Not done: streaming to the disk or to a store, and a progress bar.
+- File uploads: `multipart/form-data` in form actions, held in memory, with limits. Done after v0.6.0: see [ADR 0016](adr/0016-file-uploads.md). Not done: streaming to the disk or to a store, and a progress bar of a form.
 - Subpath deployment: `App::base_path` and `App::base_path_nested` with `PageRequest::base_path` and `PageRequest::href`. Done.
 
 Done when:
@@ -148,7 +148,7 @@ Not done: WebSocket, sending data to the server over the connection, a broadcast
 
 ## Data loading and timers in islands
 
-Built: timers, a test clock, `load`, `write` and `write_each`, with a host for the browser and one for the desktop, and `http::Request` for the browser, with `multipart/form-data` and binary answers ([ADR 0030](adr/0030-files-over-http.md)). Not built: the progress of an upload. The example is `examples/approvals`, and the guide is in the README. [ADR 0028](adr/0028-loading-and-timers.md) gives the design, which the maintainer accepted, and the issues in their order.
+Built: timers, a test clock, `load`, `write` and `write_each`, with a host for the browser and one for the desktop, and `http::Request` for the browser, with `multipart/form-data`, binary answers and the progress of an upload ([ADR 0030](adr/0030-files-over-http.md)). The example is `examples/approvals`, and the guide is in the README. [ADR 0028](adr/0028-loading-and-timers.md) gives the design, which the maintainer accepted, and the issues in their order.
 
 Not planned with it: a store or a cache for the page, a reload on focus or on reconnect, a retry by default, a retry of a write, and a load during server rendering.
 

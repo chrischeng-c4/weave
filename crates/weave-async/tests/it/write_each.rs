@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use weave_async::testing::{Calls, TestClock, kept};
 use weave_async::{Failure, WriteEach, timeout, write_each};
-use weave_reactive::{effect, memo, scope, scope_slot};
+use weave_reactive::{ScopeSlot, effect, memo, scope, scope_slot};
 
 use crate::{Answer, log, next, secs, with_clock};
 
@@ -467,5 +467,46 @@ fn the_drop_of_an_input_can_read_the_write() {
         assert_eq!(*seen.borrow(), [0]);
         own.set(None);
         drop(input);
+    });
+}
+
+/// Ends the scope of its write when it is dropped, after `armed` is set.
+#[derive(Clone)]
+struct Ends {
+    armed: Rc<Cell<bool>>,
+    dialog: ScopeSlot,
+}
+
+impl Drop for Ends {
+    fn drop(&mut self) {
+        if self.armed.get() {
+            self.dialog.clear();
+        }
+    }
+}
+
+#[test]
+fn the_drop_of_an_input_can_end_the_scope() {
+    with_clock(|clock, api: &Calls<Ends, Answer>| {
+        for answer in [true, false] {
+            let (armed, dialog) = (Rc::new(Cell::new(false)), scope_slot());
+            let decide = dialog
+                .enter(|| write_each(|_: &Ends| 1, api.function()))
+                .unwrap();
+            decide.run(Ends {
+                armed: Rc::clone(&armed),
+                dialog,
+            });
+            let call = next(api);
+            if answer {
+                call.answer(Ok(1));
+                armed.set(true);
+                clock.run_due();
+            } else {
+                armed.set(true);
+                decide.cancel(&1);
+            }
+            assert!(!decide.run(Ends { armed, dialog }), "the scope is gone");
+        }
     });
 }

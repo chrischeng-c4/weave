@@ -72,12 +72,17 @@ web-sys = { workspace = true, features = [
     "Headers",
     "MessageEvent",
     "PageTransitionEvent",
+    "ProgressEvent",
     "RequestCache",
     "RequestInit",
     "RequestRedirect",
     "Response",
     "VisibilityState",
     "Window",
+    "XmlHttpRequest",
+    "XmlHttpRequestEventTarget",
+    "XmlHttpRequestResponseType",
+    "XmlHttpRequestUpload",
 ] }
 
 [dev-dependencies]

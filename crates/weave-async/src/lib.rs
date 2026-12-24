@@ -26,7 +26,7 @@ mod write_each;
 
 pub mod testing;
 
-pub use cancel::{Cancel, CancelFlag, Failure};
+pub use cancel::{Cancel, CancelFlag, Failure, Progress};
 pub use debounce::{Debounce, debounce};
 pub use driver::{Driver, Host};
 pub use load::{Load, load};

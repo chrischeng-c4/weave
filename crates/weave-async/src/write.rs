@@ -3,41 +3,67 @@
 use std::future::Future;
 use std::time::Duration;
 
-use weave_reactive::ReadSignal;
+use weave_reactive::{ReadSignal, signal};
 
-use crate::cancel::{Cancel, Failure};
+use crate::cancel::{Cancel, Failure, Progress};
 use crate::handle::Handle;
 use crate::runs::{Runs, Shown};
-use crate::state::State;
+use crate::state::{Pair, State};
 
-impl<I: 'static, T: 'static, E: 'static> Shown<(), I, T, E> for State<T, E> {
+/// Writes nothing when the value is equal.
+fn set_progress((read, write): Pair<Option<Progress>>, progress: Option<Progress>) {
+    if read.get_untracked() != progress {
+        write.set(progress);
+    }
+}
+
+/// The facts about the last run, and how far the one is that is on its way.
+struct Facts<T, E> {
+    state: State<T, E>,
+    progress: Pair<Option<Progress>>,
+}
+
+impl<T, E> Clone for Facts<T, E> {
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+impl<T, E> Copy for Facts<T, E> {}
+
+impl<I: 'static, T: 'static, E: 'static> Shown<(), I, T, E> for Facts<T, E> {
     fn started(&self, (): (), _: I) {
-        self.clear_value();
-        self.set_error(None);
-        self.set_running(true);
+        self.state.clear_value();
+        self.state.set_error(None);
+        self.state.set_running(true);
     }
 
-    fn ended(&self, (): &()) {
-        self.set_running(false);
+    fn progressed(&self, _: u64, progress: Progress) {
+        set_progress(self.progress, Some(progress));
     }
 
-    fn cancelled(&self, (): &()) {
+    fn ended(&self, (): &(), _: u64) {
+        self.state.set_running(false);
+        set_progress(self.progress, None);
+    }
+
+    fn cancelled(&self, (): &(), _: u64) {
         // A function can cancel its own run, which cleared nothing yet.
-        self.clear_value();
-        self.set_error(None);
-        self.set_running(false);
+        self.state.clear_value();
+        self.state.set_error(None);
+        self.state.set_running(false);
+        set_progress(self.progress, None);
     }
 
     fn finished(&self, result: Result<T, Failure<E>>) {
         match result {
-            Ok(value) => self.value.1.set(Some(value)),
-            Err(failure) => self.set_error(Some(failure)),
+            Ok(value) => self.state.value.1.set(Some(value)),
+            Err(failure) => self.state.set_error(Some(failure)),
         }
     }
 }
 
 /// The runs of a write, which has one key.
-type One<I, T, E> = Runs<(), I, T, E, State<T, E>>;
+type One<I, T, E> = Runs<(), I, T, E, Facts<T, E>>;
 
 /// A change that is sent one time, which [`write()`] makes. It is `Copy`, as a
 /// signal is.
@@ -63,7 +89,7 @@ type One<I, T, E> = Runs<(), I, T, E, State<T, E>>;
 /// ```
 pub struct Write<I, T, E> {
     runs: Handle<One<I, T, E>>,
-    state: State<T, E>,
+    facts: Facts<T, E>,
 }
 
 impl<I, T, E> Clone for Write<I, T, E> {
@@ -91,10 +117,13 @@ where
     E: 'static,
     F: Future<Output = Result<T, E>> + 'static,
 {
-    let state = State::new();
+    let facts = Facts {
+        state: State::new(),
+        progress: signal(None),
+    };
     Write {
-        runs: Runs::make(|_| (), send, state),
-        state,
+        runs: Runs::make(|_| (), send, facts),
+        facts,
     }
 }
 
@@ -127,19 +156,27 @@ impl<I: Clone + 'static, T: 'static, E: 'static> Write<I, T, E> {
     /// The answer of the last run. The next one clears it.
     #[must_use]
     pub fn value(self) -> ReadSignal<Option<T>> {
-        self.state.value.0
+        self.facts.state.value.0
     }
 
     /// Why the last run failed. The next one clears it.
     #[must_use]
     pub fn error(self) -> ReadSignal<Option<Failure<E>>> {
-        self.state.error.0
+        self.facts.state.error.0
     }
 
     /// Whether a call is on its way.
     #[must_use]
     pub fn running(self) -> ReadSignal<bool> {
-        self.state.running.0
+        self.facts.state.running.0
+    }
+
+    /// How much of the upload was sent, while the call is on its way. It is
+    /// `None` before the first report and after the end of the call. The
+    /// function of the write reports it with [`Cancel::report_progress`].
+    #[must_use]
+    pub fn progress(self) -> ReadSignal<Option<Progress>> {
+        self.facts.progress.0
     }
 
     /// Sends `input` now. `false`, and nothing is sent, while the last run is

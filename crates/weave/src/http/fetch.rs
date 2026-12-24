@@ -33,21 +33,30 @@ impl Answer {
         Ok(js_sys::Uint8Array::new(&buffer).to_vec())
     }
 
-    pub(super) fn header(&self, name: &str) -> Option<String> {
-        self.0.headers().get(name).ok().flatten()
-    }
-
     /// Each header that the browser shows.
     pub(super) fn headers(&self) -> Vec<(String, String)> {
-        let entries = self.0.headers().entries();
-        let pairs = entries.into_iter().filter_map(Result::ok);
-        pairs
-            .filter_map(|pair| {
-                let pair: js_sys::Array = pair.unchecked_into();
-                Some((pair.get(0).as_string()?, pair.get(1).as_string()?))
-            })
-            .collect()
+        pairs(&self.0.headers())
     }
+}
+
+/// The names and the values.
+pub(super) fn pairs(headers: &Headers) -> Vec<(String, String)> {
+    let pairs = headers.entries().into_iter().filter_map(Result::ok);
+    pairs
+        .filter_map(|pair| {
+            let pair: js_sys::Array = pair.unchecked_into();
+            Some((pair.get(0).as_string()?, pair.get(1).as_string()?))
+        })
+        .collect()
+}
+
+/// The headers of a request. The last value of a name counts.
+pub(super) fn request_headers(headers: &[(String, String)]) -> Result<Headers, String> {
+    let all = Headers::new().map_err(problem)?;
+    for (name, value) in headers {
+        all.set(name, value).map_err(problem)?;
+    }
+    Ok(all)
 }
 
 /// Aborts its request when it is dropped. After the answer that does nothing.
@@ -80,10 +89,7 @@ pub(crate) async fn fetch(
     signal: &AbortSignal,
 ) -> Result<Answer, String> {
     let window = web_sys::window().ok_or("there is no window")?;
-    let all = Headers::new().map_err(problem)?;
-    for (name, value) in headers {
-        all.set(name, value).map_err(problem)?;
-    }
+    let all = request_headers(headers)?;
     let init = RequestInit::new();
     init.set_method(method);
     init.set_headers(&all);

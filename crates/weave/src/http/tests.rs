@@ -4,9 +4,12 @@ use serde::{Deserialize, Serialize};
 
 use super::date::retry_after;
 use super::multipart::{Data, Part};
-use super::{Body, File, HttpError, Multipart, Request, Response, is_good, with_type};
+use super::{
+    Body, File, HttpError, Multipart, Request, Response, header_lines, is_good, read_answer,
+    with_type,
+};
 use crate::testing::{Calls, TestClock};
-use crate::{Cancel, load, signal, write};
+use crate::{Cancel, Progress, load, signal, write};
 
 #[derive(Debug, PartialEq, Serialize, Deserialize)]
 struct Problem {
@@ -196,8 +199,16 @@ async fn outside_the_browser_send_gives_an_error() {
         Request::patch("/tasks/1"),
         Request::delete("/tasks/1"),
     ] {
-        let error = request.send(&Cancel::default()).await.unwrap_err();
-        assert!(matches!(error, HttpError::Network(_)), "{error:?}");
+        for progress in [false, true] {
+            let (request, cancel) = (request.clone(), Cancel::default());
+            let answer = if progress {
+                request.send_with_progress(&cancel).await
+            } else {
+                request.send(&cancel).await
+            };
+            let error = answer.unwrap_err();
+            assert!(matches!(error, HttpError::Network(_)), "{error:?}");
+        }
     }
 }
 
@@ -205,7 +216,10 @@ async fn outside_the_browser_send_gives_an_error() {
 async fn a_body_that_cannot_be_json_is_an_error_of_send() {
     let body = std::collections::HashMap::from([((1, 2), 3)]);
     let request = Request::post("/tasks").json(&body);
-    let error = request.send(&Cancel::default()).await.unwrap_err();
+    let cancel = Cancel::default();
+    let error = request.clone().send(&cancel).await.unwrap_err();
+    assert!(matches!(error, HttpError::Decode(_)), "{error:?}");
+    let error = request.send_with_progress(&cancel).await.unwrap_err();
     assert!(matches!(error, HttpError::Decode(_)), "{error:?}");
 }
 
@@ -296,6 +310,48 @@ fn the_app_sets_the_type_of_json_but_not_of_a_form() {
 }
 
 #[test]
+fn the_headers_of_an_answer_are_read_from_one_text() {
+    let own = |name: &str, value: &str| (name.to_owned(), value.to_owned());
+    assert_eq!(header_lines(""), []);
+    assert_eq!(
+        header_lines(
+            "content-disposition: attachment; filename=\"a: b.pdf\"\r\n\
+             x-empty: \r\nx-many: one, two\r\n"
+        ),
+        [
+            own("content-disposition", "attachment; filename=\"a: b.pdf\""),
+            own("x-empty", ""),
+            own("x-many", "one, two"),
+        ]
+    );
+}
+
+#[test]
+fn an_answer_with_the_status_of_an_error_is_one_with_its_text() {
+    let headers = || vec![("retry-after".to_owned(), "7".to_owned())];
+    let read =
+        |status, headers, body: &[u8]| read_answer(status, headers, body.to_vec(), Duration::ZERO);
+    let good = read(200, headers(), &[255]).unwrap();
+    assert_eq!(
+        good,
+        Response::new(200, [255]).with_header("retry-after", "7")
+    );
+    for (headers, retry_after) in [
+        (headers(), Some(Duration::from_secs(7))),
+        (Vec::new(), None),
+    ] {
+        assert_eq!(
+            read(503, headers, b"\xef\xbb\xbffull \xff"),
+            Err(HttpError::Status {
+                status: 503,
+                body: "full \u{fffd}".to_owned(),
+                retry_after,
+            })
+        );
+    }
+}
+
+#[test]
 fn an_answer_gives_its_bytes_unchanged() {
     let pdf = [b'%', b'P', 0, 255, 254, b'\n'];
     let answer = Response::new(200, pdf);
@@ -382,7 +438,11 @@ fn a_test_gets_the_file_of_an_upload_and_the_cancel_stops_it() {
     let call = calls.next().unwrap();
     assert_eq!(call.input, photo());
     assert!(!call.cancel.is_cancelled());
+    let half = Progress { sent: 2, total: 4 };
+    call.cancel.report_progress(half);
+    assert_eq!(upload.progress().get(), Some(half));
     upload.cancel();
+    assert_eq!(upload.progress().get(), None);
     assert!(call.cancel.is_cancelled());
     clock.run_due();
     assert!(!upload.running().get());

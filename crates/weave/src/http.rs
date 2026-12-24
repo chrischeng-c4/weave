@@ -30,6 +30,8 @@ mod date;
 #[cfg(target_arch = "wasm32")]
 pub(crate) mod fetch;
 mod multipart;
+#[cfg(target_arch = "wasm32")]
+mod xhr;
 
 use std::fmt;
 use std::sync::OnceLock;
@@ -149,6 +151,24 @@ impl Request {
         let body = self.body.transpose()?;
         send(self.method, &self.url, self.headers, body, cancel).await
     }
+
+    /// The same as [`send`](Request::send), and it reports how much of the
+    /// body was sent: [`Write::progress`](crate::Write::progress) and
+    /// [`WriteEach::progress`](crate::WriteEach::progress) show it. In a load,
+    /// and for a request without a body, there is no progress.
+    ///
+    /// It uses `XMLHttpRequest` in place of `fetch`. So the browser asks
+    /// another origin first, with an `OPTIONS` request (a CORS preflight), also
+    /// for a form that `send` sends at once. The text of an
+    /// [`HttpError::Network`] does not have the reason.
+    ///
+    /// # Errors
+    ///
+    /// Those of [`send`](Request::send).
+    pub async fn send_with_progress(self, cancel: &Cancel) -> Result<Response, HttpError> {
+        let body = self.body.transpose()?;
+        send_with_progress(self.method, &self.url, self.headers, body, cancel).await
+    }
 }
 
 #[cfg(target_arch = "wasm32")]
@@ -168,21 +188,58 @@ async fn send(
     let answer = fetch::fetch(method, url, &headers, body.as_ref(), &signal)
         .await
         .map_err(HttpError::Network)?;
-    let status = answer.status();
+    let bytes = answer.bytes().await.map_err(HttpError::Network)?;
+    read_answer(answer.status(), answer.headers(), bytes, fetch::now())
+}
+
+#[cfg(target_arch = "wasm32")]
+async fn send_with_progress(
+    method: &str,
+    url: &str,
+    headers: Vec<(String, String)>,
+    body: Option<Body>,
+    cancel: &Cancel,
+) -> Result<Response, HttpError> {
+    let headers = with_type(body.as_ref(), headers);
+    let answer = xhr::send(method, url, &headers, body.as_ref(), cancel).await;
+    let (status, headers, bytes) = answer.map_err(HttpError::Network)?;
+    read_answer(status, headers, bytes, fetch::now())
+}
+
+/// The answer, or the error of its status. `now` is the time since 1970.
+#[cfg(any(test, target_arch = "wasm32"))]
+fn read_answer(
+    status: u16,
+    headers: Vec<(String, String)>,
+    bytes: Vec<u8>,
+    now: Duration,
+) -> Result<Response, HttpError> {
+    let answer = Response {
+        status,
+        headers,
+        bytes,
+        lossy: OnceLock::new(),
+    };
     if is_good(status) {
-        return Ok(Response {
-            status,
-            headers: answer.headers(),
-            bytes: answer.bytes().await.map_err(HttpError::Network)?,
-            lossy: OnceLock::new(),
-        });
+        return Ok(answer);
     }
     let after = answer.header("retry-after");
     Err(HttpError::Status {
         status,
-        body: answer.text().await.map_err(HttpError::Network)?,
-        retry_after: after.and_then(|value| date::retry_after(&value, fetch::now())),
+        body: answer.text().to_owned(),
+        retry_after: after.and_then(|value| date::retry_after(value, now)),
     })
+}
+
+/// The headers in the text that an `XMLHttpRequest` gives: a line for each
+/// name, with CRLF at its end.
+#[cfg(any(test, target_arch = "wasm32"))]
+fn header_lines(text: &str) -> Vec<(String, String)> {
+    let lines = text.split("\r\n");
+    let pairs = lines.filter_map(|line| line.split_once(": "));
+    pairs
+        .map(|(name, value)| (name.to_owned(), value.to_owned()))
+        .collect()
 }
 
 /// The headers of the app with the content type of the body. The one of the
@@ -214,6 +271,9 @@ async fn send(
         "{method} {url} needs a browser"
     )))
 }
+
+#[cfg(not(target_arch = "wasm32"))]
+use send as send_with_progress;
 
 /// Whether an answer with this status is one, and not an error.
 pub(crate) fn is_good(status: u16) -> bool {
