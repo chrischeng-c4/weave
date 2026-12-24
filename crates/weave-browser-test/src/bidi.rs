@@ -37,8 +37,21 @@ const FOCUS: &str = "Services.focus.activeWindow = window; gBrowser.selectedBrow
 /// that Firefox takes.
 const BODIES: u32 = 200_000_000;
 
-/// How long the page can take to draw, or to answer once more.
+/// How long the page can take to draw.
 const FRAME: Duration = Duration::from_secs(1);
+
+/// How often the driver asks the page, one question after the other, until the
+/// record has what the page did.
+///
+/// Firefox puts the line of an exception in the queue of the page. The first
+/// question can be there before it, while a handler still works. The line of a
+/// violation passes the queue twice, and the one of a promise that fails without
+/// a `catch` three times. Each answer shows that one more pass is over. ADR 0029
+/// has the measurement.
+///
+/// One promise in the page would not do: when the page is left, Firefox gives no
+/// answer for it.
+const QUESTIONS: usize = 4;
 
 /// How long a text can take to the field.
 const INPUT: Duration = Duration::from_secs(5);
@@ -351,11 +364,22 @@ impl Bidi {
         value::json_of(&result)
     }
 
-    /// Firefox can send an event of an expression after its value. The answer to
-    /// a second expression comes after both. It does not fail: the page can
-    /// leave.
-    pub(crate) async fn wait_for_events(&self) {
-        let _ = tokio::time::timeout(FRAME, self.eval("0")).await;
+    /// Waits until the record has what the page did before. See [`QUESTIONS`].
+    ///
+    /// An error is an answer too: the page is gone. An `Err` means that there is
+    /// no answer.
+    pub(crate) async fn wait_for_events(&self) -> Result<(), String> {
+        for _ in 0..QUESTIONS {
+            // A world of its own works also when the scripts of the page are
+            // off.
+            let question = json!({
+                "expression": "0",
+                "target": { "context": self.context, "sandbox": "weave" },
+                "awaitPromise": false,
+            });
+            self.socket.answer("script.evaluate", question).await?;
+        }
+        Ok(())
     }
 
     pub(crate) async fn run_before_load(&self, script: &str) -> Result<(), String> {

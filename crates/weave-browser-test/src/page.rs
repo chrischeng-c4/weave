@@ -60,12 +60,19 @@ impl Page {
         }
     }
 
+    /// Waits until the console and the violations have what the page did. A test
+    /// must not go on without it: it would see too little and pass.
+    async fn settle(&self) {
+        self.done(self.driver.wait_for_events().await).await;
+    }
+
     /// The value of a JavaScript expression.
     pub async fn eval(&self, expression: &str) -> Value {
-        let value = self.driver.eval(expression).await;
-        self.driver.wait_for_events().await;
-        match value {
-            Ok(value) => value,
+        match self.driver.eval(expression).await {
+            Ok(value) => {
+                self.settle().await;
+                value
+            }
             Err(problem) => panic!("`{expression}`: {problem}\n{}", self.describe().await),
         }
     }
@@ -189,12 +196,14 @@ impl Page {
             point = next;
         }
         self.done(self.driver.click(&point).await).await;
+        self.settle().await;
     }
 
     /// Presses and releases a key, for example `Enter`, `ArrowDown` or `a`. The
     /// events are trusted, as those of a real keyboard.
     pub async fn press(&self, key: &str) {
         self.done(self.driver.press(key).await).await;
+        self.settle().await;
     }
 
     /// Clicks a text field and types in it. The text replaces the old one. It
@@ -207,21 +216,21 @@ impl Page {
         ))
         .await;
         self.done(self.driver.insert_text(text).await).await;
-        self.driver.wait_for_input().await;
+        self.settle().await;
     }
 
     /// Writes the text of an open composition of an input method, for example
     /// of a Chinese one, at the cursor of the focused field.
     pub async fn compose(&self, text: &str) {
         self.done(self.driver.compose(text).await).await;
-        self.driver.wait_for_input().await;
+        self.settle().await;
     }
 
     /// Inserts text into the focused field, as one input and without key events.
     /// It ends an open composition.
     pub async fn insert_text(&self, text: &str) {
         self.done(self.driver.insert_text(text).await).await;
-        self.driver.wait_for_input().await;
+        self.settle().await;
     }
 
     /// Chooses files in a file input, as the file dialog does. The paths are
@@ -234,7 +243,7 @@ impl Page {
         {
             panic!("no element `{selector}`\n{}", self.describe().await);
         }
-        self.driver.wait_for_input().await;
+        self.settle().await;
     }
 
     /// Waits until the condition is true. `what` names it in the failure.
@@ -244,7 +253,7 @@ impl Page {
             // An error is normal while one page replaces another.
             let last = match self.driver.eval(&format!("Boolean({condition})")).await {
                 Ok(value) if value == true => {
-                    self.driver.wait_for_events().await;
+                    self.done(self.driver.wait_for_condition().await).await;
                     return;
                 }
                 Ok(_) => String::new(),
@@ -357,13 +366,16 @@ impl Page {
     }
 
     /// The console messages, the errors of scripts and the errors of the
-    /// browser. In Chromium, a promise that fails without a `catch` can come a
-    /// moment later.
+    /// browser. They have what the page did before the last method returned. In
+    /// Chromium, a promise that fails without a `catch` can come a moment later.
     pub fn console(&self) -> Vec<String> {
         self.driver.record("console").console.clone()
     }
 
     /// The violations of the content security policy.
+    ///
+    /// The one of a blocked frame can come a moment later. Wait for it with
+    /// [`Page::wait_for_violation`].
     pub fn violations(&self) -> Vec<String> {
         self.driver.record("violations").violations.clone()
     }

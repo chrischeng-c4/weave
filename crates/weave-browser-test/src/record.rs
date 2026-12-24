@@ -112,6 +112,9 @@ pub(crate) struct Record {
     pub(crate) document_status: Option<u16>,
     /// The frame of the page itself. Only Chromium needs it.
     pub(crate) main_frame: Option<String>,
+    /// The load of the next page, by its network id, until its answer comes.
+    /// Only Chromium needs it.
+    pub(crate) next_page: Option<String>,
     /// The pages that Firefox took from its copy, by their network id. The
     /// server only said that the copy is right.
     pub(crate) copies: HashSet<String>,

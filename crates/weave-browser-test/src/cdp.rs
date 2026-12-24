@@ -6,12 +6,16 @@ mod keyboard;
 
 use std::path::PathBuf;
 use std::sync::MutexGuard;
+use std::time::Duration;
 
 use serde_json::{Value, json};
 
 use crate::process::Process;
 use crate::record::Record;
 use devtools::DevTools;
+
+/// How long the page can take to answer while the next page is on its way.
+const LEAVING: Duration = Duration::from_secs(1);
 
 /// One tab of a Chromium of its own. Dropping it stops the browser.
 pub(crate) struct Cdp {
@@ -24,7 +28,7 @@ pub(crate) struct Cdp {
 impl Cdp {
     /// A driver without a browser. See [`DevTools::scripted`].
     pub(crate) fn scripted(
-        script: impl FnMut(&str) -> Vec<(std::time::Duration, Value)> + Send + 'static,
+        script: impl FnMut(&str) -> Vec<(Duration, Value)> + Send + 'static,
     ) -> Self {
         Self {
             devtools: DevTools::scripted(script),
@@ -108,6 +112,31 @@ impl Cdp {
                 .unwrap_or("an exception")
                 .to_owned()),
             None => Ok(result["result"]["value"].take()),
+        }
+    }
+
+    /// Waits until the record has what the page did before. Chromium sends an
+    /// exception and a violation at once, but it can answer while a handler
+    /// still works. The answer to one question comes after the handler. A
+    /// rejection without a `catch` can come after it.
+    ///
+    /// Chromium gives no answer while the next page is on its way, for example
+    /// when the test holds its load. Then this does not wait for it.
+    ///
+    /// An error is an answer too: the page is gone. An `Err` means that there is
+    /// no answer.
+    pub(crate) async fn wait_for_events(&self) -> Result<(), String> {
+        let question = json!({ "expression": "0" });
+        let answer = self
+            .devtools
+            .answer(Some(&self.session), "Runtime.evaluate", question);
+        tokio::pin!(answer);
+        loop {
+            match tokio::time::timeout(LEAVING, &mut answer).await {
+                Ok(answer) => return answer.map(|_| ()),
+                Err(_) if self.record().next_page.is_some() => return Ok(()),
+                Err(_) => {}
+            }
         }
     }
 

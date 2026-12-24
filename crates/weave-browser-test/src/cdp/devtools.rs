@@ -47,8 +47,9 @@ impl DevTools {
         self.record.lock().expect("the record is not poisoned")
     }
 
-    /// Sends a command and waits for its result.
-    pub(crate) async fn call(
+    /// Sends a command and waits for its answer, which can be an error of the
+    /// command. An `Err` means that there is no answer.
+    pub(crate) async fn answer(
         &self,
         session: Option<&str>,
         method: &'static str,
@@ -56,10 +57,20 @@ impl DevTools {
     ) -> Result<Value, String> {
         let (answer, result) = oneshot::channel();
         self.send(session, method, params, Some(answer));
-        let mut reply = tokio::time::timeout(Duration::from_secs(20), result)
+        tokio::time::timeout(Duration::from_secs(20), result)
             .await
             .map_err(|_| format!("{method}: no answer from Chromium"))?
-            .map_err(|_| format!("{method}: the DevTools socket closed"))?;
+            .map_err(|_| format!("{method}: the DevTools socket closed"))
+    }
+
+    /// Sends a command and waits for its result.
+    pub(crate) async fn call(
+        &self,
+        session: Option<&str>,
+        method: &'static str,
+        params: Value,
+    ) -> Result<Value, String> {
+        let mut reply = self.answer(session, method, params).await?;
         match reply.get("error") {
             Some(error) => Err(format!("{method}: {error}")),
             None => Ok(reply["result"].take()),
@@ -228,16 +239,27 @@ fn text(value: &Value) -> String {
     value.as_str().unwrap_or_default().to_owned()
 }
 
+/// Whether an event is about the page itself, and not about a frame in it.
+fn is_of_page(params: &Value, record: &Record) -> bool {
+    params["frameId"].is_null() || params["frameId"].as_str() == record.main_frame.as_deref()
+}
+
 /// Records an event. The result is the command that the event needs.
 fn event(value: &Value, record: &mut Record) -> Option<Command> {
     let params = &value["params"];
+    // The answer to the load of the page, or its end without one.
+    if matches!(
+        value["method"].as_str(),
+        Some("Network.responseReceived" | "Network.loadingFinished" | "Network.loadingFailed")
+    ) && record.next_page.as_deref() == params["requestId"].as_str()
+    {
+        record.next_page = None;
+    }
     match value["method"].as_str()? {
         "Fetch.requestPaused" => return decide(params, value["sessionId"].as_str()?, record),
         // A frame in the page has the same type, and a status of its own.
         "Network.responseReceived"
-            if params["type"] == "Document"
-                && (params["frameId"].is_null()
-                    || params["frameId"].as_str() == record.main_frame.as_deref()) =>
+            if params["type"] == "Document" && is_of_page(params, record) =>
         {
             record.document_status = params["response"]["status"]
                 .as_u64()
@@ -318,6 +340,9 @@ fn decide(params: &Value, session: &str, record: &mut Record) -> Option<Command>
     let rule = record.rule_for(&method, &url);
     let network_id = text(&params["networkId"]);
     let place = record.place_of(&network_id);
+    if params["resourceType"] == "Document" && is_of_page(params, record) {
+        record.next_page = Some(network_id.clone());
+    }
     let request = Request {
         method,
         url,

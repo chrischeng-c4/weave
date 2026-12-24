@@ -72,8 +72,13 @@ impl Socket {
         });
     }
 
-    /// Sends a command and waits for its result.
-    pub(super) async fn call(&self, method: &'static str, params: Value) -> Result<Value, String> {
+    /// Sends a command and waits for its answer, which can be an error of the
+    /// command. An `Err` means that there is no answer.
+    pub(super) async fn answer(
+        &self,
+        method: &'static str,
+        params: Value,
+    ) -> Result<Value, String> {
         let (answer, result) = oneshot::channel();
         // The task ends only when the browser is gone. Then `answer` is
         // dropped, and `result` says so.
@@ -82,11 +87,16 @@ impl Socket {
             params,
             then: Then::Tell(answer),
         });
-        let mut reply = tokio::time::timeout(self.limit, result)
+        tokio::time::timeout(self.limit, result)
             .await
             .map_err(|_| format!("{method}: no answer from Firefox"))?
             .map_err(|_| format!("{method}: the BiDi socket closed"))?
-            .map_err(|problem| format!("{method}: {problem}"))?;
+            .map_err(|problem| format!("{method}: {problem}"))
+    }
+
+    /// Sends a command and waits for its result.
+    pub(super) async fn call(&self, method: &'static str, params: Value) -> Result<Value, String> {
+        let mut reply = self.answer(method, params).await?;
         if reply["type"] == "success" {
             return Ok(reply["result"].take());
         }
