@@ -368,6 +368,10 @@ impl Page {
     /// The console messages, the errors of scripts and the errors of the
     /// browser. They have what the page did before the last method returned. In
     /// Chromium, a promise that fails without a `catch` can come a moment later.
+    ///
+    /// What a handler does after it started a page load can be lost, because the
+    /// next page takes the place of this one. To see it, hold the load of the
+    /// next page with [`Page::on_path`].
     pub fn console(&self) -> Vec<String> {
         self.driver.record("console").console.clone()
     }
