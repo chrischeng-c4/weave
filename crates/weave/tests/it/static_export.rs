@@ -48,6 +48,19 @@ impl Drop for Temp {
     }
 }
 
+// Two folders with one label in one process: they must be different, and
+// removing one must leave the other. The tests of `web_app` use this too.
+#[test]
+fn two_folders_with_one_label_are_different_and_removing_one_keeps_the_other() {
+    let first = Temp::new("same-label");
+    let second = Temp::new("same-label");
+    assert_ne!(first.join("a.txt"), second.join("a.txt"));
+    first.write("a.txt", "first");
+    second.write("a.txt", "second");
+    drop(first);
+    assert_eq!(second.read("a.txt"), "second");
+}
+
 /// Every file below `dir`, with its bytes.
 pub(super) fn files(dir: &Path) -> BTreeMap<String, Vec<u8>> {
     fn walk(root: &Path, dir: &Path, found: &mut BTreeMap<String, Vec<u8>>) {
