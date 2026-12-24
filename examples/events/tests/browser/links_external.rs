@@ -1,18 +1,21 @@
-//! A link to another program, such as `mailto:`, while a post is on its way
-//! (ADR 0031, decision 21).
+//! Which leaves of the page drop the answer to a form that is on its way (ADR
+//! 0031, decision 21).
 //!
-//! The page is in a sandboxed frame: the browser itself refuses to start another
-//! program from there. It still fires `beforeunload`.
+//! The links to a mail or a phone program are in a sandboxed frame: the browser
+//! itself refuses to start another program from there. The other links to a
+//! program use a name that no program has.
 
+use std::sync::atomic::Ordering;
 use std::time::Duration;
 
-use axum::http::header;
+use axum::Router;
+use axum::http::{StatusCode, header};
 use axum::response::{Html, Response};
 use axum::routing::get;
 use weave_browser_test::{Page, TestServer};
 
 use super::hub::Hub;
-use super::links::{Base, Site, feeds, settle, site};
+use super::links::{Base, Run, Site, feeds, heading as region_heading, open, settle, site};
 
 const WRAPPER: &str = "<!doctype html><title>wrapper</title>\
     <iframe id=f src=/form sandbox=\"allow-scripts allow-same-origin allow-forms\"></iframe>";
@@ -143,4 +146,104 @@ async fn a_leave_after_a_link_to_a_program_drops_the_answer_to_a_form() {
     framed.site.switches.send.notify_one();
     settle(page).await;
     heading(page, "Form").await;
+}
+
+/// The browser on `/form`, with a post on its way.
+async fn posted() -> Run {
+    let run = open("/form").await;
+    run.page
+        .eval("document.querySelector('main form').requestSubmit(document.getElementById('wait'))")
+        .await;
+    run.page.wait_for_posts(1).await;
+    run
+}
+
+/// The page does not leave, so the answer is shown.
+async fn the_answer_is_shown_after_running(script: &str) {
+    let run = posted().await;
+    run.page.eval(script).await;
+    settle(&run.page).await;
+    run.site.switches.send.notify_one();
+    region_heading(&run.page, "Late answer").await;
+}
+
+/// Puts a link into the region and gives it to `then` as `a`.
+fn a_link(href: &str, then: &str) -> String {
+    format!(
+        "(()=>{{const a=document.createElement('a');a.href='{href}';\
+         document.querySelector('main').append(a);{then}}})()"
+    )
+}
+
+#[tokio::test]
+#[ignore = "needs Chromium"]
+async fn a_link_to_a_program_for_the_top_window_keeps_the_answer() {
+    the_answer_is_shown_after_running(&a_link("weaveprobe:top", "a.target='_top';a.click()")).await;
+}
+
+#[tokio::test]
+#[ignore = "needs Chromium"]
+async fn a_script_that_goes_to_a_program_keeps_the_answer() {
+    the_answer_is_shown_after_running("location.href='weaveprobe:script'").await;
+}
+
+#[tokio::test]
+#[ignore = "needs Chromium"]
+async fn a_click_that_a_handler_stops_keeps_the_answer() {
+    let then = "a.addEventListener('click',e=>e.stopPropagation());a.click()";
+    the_answer_is_shown_after_running(&a_link("weaveprobe:stopped", then)).await;
+}
+
+#[tokio::test]
+#[ignore = "needs Chromium"]
+async fn a_form_for_a_program_keeps_the_answer() {
+    the_answer_is_shown_after_running(
+        "(()=>{const f=document.createElement('form');f.action='weaveprobe:form';\
+         document.querySelector('main').append(f);f.requestSubmit()})()",
+    )
+    .await;
+}
+
+/// The page leaves, and the browser stays on it for the test: the answer is
+/// 204. So the answer to the post is dropped.
+async fn the_answer_is_dropped_after_running(run: &Run, script: &str, path: &str) {
+    run.page.eval(script).await;
+    run.page.wait_for_requests(path, 1).await;
+    run.site.switches.send.notify_one();
+    settle(&run.page).await;
+    region_heading(&run.page, "Form").await;
+}
+
+#[tokio::test]
+#[ignore = "needs Chromium"]
+async fn a_form_that_the_browser_sends_drops_the_answer() {
+    let run = posted().await;
+    the_answer_is_dropped_after_running(
+        &run,
+        "(()=>{const f=document.createElement('form');f.action='/nothing';\
+         document.querySelector('main').append(f);f.requestSubmit()})()",
+        "/nothing",
+    )
+    .await;
+}
+
+#[tokio::test]
+#[ignore = "needs Chromium"]
+async fn a_link_of_another_origin_drops_the_answer() {
+    let other = Router::new().route("/elsewhere", get(|| async { StatusCode::NO_CONTENT }));
+    let other = TestServer::start(other).await;
+    let run = posted().await;
+    let click = a_link(&other.url("/elsewhere"), "a.click()");
+    the_answer_is_dropped_after_running(&run, &click, "/elsewhere").await;
+}
+
+#[tokio::test]
+#[ignore = "needs Chromium"]
+async fn a_link_on_a_page_without_a_frame_drops_the_answer() {
+    let run = posted().await;
+    run.page
+        .eval("document.querySelector('main').removeAttribute('data-weave-frame')")
+        .await;
+    run.site.switches.stay.store(true, Ordering::SeqCst);
+    the_answer_is_dropped_after_running(&run, &a_link("/doc", "a.click()"), "/doc").await;
 }
