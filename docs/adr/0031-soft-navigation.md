@@ -146,7 +146,7 @@ main[aria-busy="true"] { opacity: .6; transition: opacity .2s .15s }
 ### Back, Forward and the scroll position
 
 15. **Back and Forward load the region again, with GET,** by the same rules as a click. An entry that a form made is the same.
-    - **When an answer does not fit, the page loads as a whole, with a document of its own.** The script first gives the entry the address of the region that is shown, and its mark, with `replaceState`, and then calls `location.replace` with the target. When the two addresses differ only in the fragment, that call loads nothing, so `location.reload()` follows. A plain `location.reload()` is not enough. The entries of one document stay together, and when the new page has no script, for example the built-in 404 page, Forward would change the address and nothing else. Both were seen in Chrome 159.
+    - **When an answer does not fit, the page loads as a whole, with a document of its own.** The script first gives the entry the address of the region that is shown, and its mark, with `replaceState`, and then calls `location.replace` with the target. When the two addresses differ only in the fragment, that call would load nothing. The entry then first gets the address with another query, for example `/orders?weave`, which is gone when the page is there. A plain `location.reload()` is not enough. The entries of one document stay together, and when the new page has no script, for example the built-in 404 page, Forward would change the address and nothing else. Both were seen in Chrome 159.
     - Nothing is kept in memory. A copy of the old region would show old data, and its islands are gone.
     - **Each entry has a mark in its `history.state`:** an ID for its scroll position, and the ID of the region that it belongs to. The script marks the entry of the page when it starts, and each entry that it makes.
     - **When the target belongs to the region that is shown, nothing is loaded.** That is an entry for a fragment, or one of an island. For any other mark the region is loaded.
@@ -188,7 +188,7 @@ It is the better base when Safari 27.3 is old enough. The change would not be vi
 
 19. **Work that is not saved is safe.** A soft navigation fires no `beforeunload`, so a page that warns the user would lose its warning. Before each one, the script sends a `beforeunload` event to the window itself. When a handler objects, it leaves the navigation to the browser, which asks the user as today. So an app writes nothing new.
     - The event is a real `BeforeUnloadEvent`, from `document.createEvent`. A handler can object in three ways: `preventDefault`, a `returnValue`, or a text that `onbeforeunload` returns. A plain `Event` would miss the last two. All three were seen in Chrome 159.
-    - At Back and Forward the address has changed already. The script first adds an entry with the address of the region that is shown, and then calls `location.replace` with the target, so the browser asks. When the user stays, the address and the content belong together. When the user leaves, the target is in the history two times. In both cases the entries after it are gone.
+    - At Back and Forward the address has changed already. The script first adds an entry with the address of the region that is shown, and then calls `location.replace` with the target, so the browser asks. When the two addresses differ only in the fragment, `location.reload()` follows, because `replace` alone loads nothing. When the user stays, the address and the content belong together. When the user leaves, the target is in the history two times. In both cases the entries after it are gone.
     - A `beforeunload` handler that does other work, for example closes a connection, would run too. [MDN](https://developer.mozilla.org/en-US/docs/Web/API/Window/beforeunload_event) says to use it only for this question.
 
 | Option | Why not, or why |
@@ -291,6 +291,7 @@ Not checked:
 - An inline script that counts page views runs one time for each whole page.
 - Back shows new data and starts the islands of the region again. **A form that is half filled is empty after a click and Back,** when no `beforeunload` handler warned. Today the back/forward cache of the browser can bring the page back with its text and its state.
 - The headers of an answer that is swapped in have no effect on the document, for example a `permissions-policy`. Its cookies are set. A page that needs other headers needs another shell name. This also holds for a policy that a middleware sets for some pages, which Weave does not see.
+- A marked page that sets its own `content-security-policy` must allow the script itself, as for the form script today. Otherwise the browser blocks it and reports that, and links and forms work as without JavaScript.
 - Middleware sees `sec-fetch-mode: cors` and `sec-fetch-dest: empty` for a click, and not `navigate` and `document`.
 - When the user reloads a page that the server gives without the script by then, Back and Forward to the other entries of that document change only the address. This happens with the form script today too.
 - A fragment in the target of a redirect is lost, because `fetch` does not show it. CSS `:target` does not follow a soft navigation.
@@ -323,7 +324,7 @@ A bug of today, also without this ADR.
 - [ ] An island in the shell keeps its state, and its `event_source` keeps its connection: the server sees one. The islands in `<main>` run `on_cleanup`, and the new ones hydrate.
 - [ ] Back and Forward show the right page, address and scroll position, also in an inner scroll element and after a reload.
 - [ ] Back to an entry of a fragment that belongs to another region loads that region. Back inside one region loads nothing, also for an entry of an island that keeps the mark. An entry of an island with another query and no mark loads the region.
-- [ ] Back to a page that was deleted shows the 404 page, and Forward then shows the right page. The same holds when the two addresses differ only in the fragment.
+- [ ] Back to a page that was deleted shows the 404 page, and Forward then shows the right page. The same holds when the two addresses differ only in the fragment. One more Back shows the page before, in both cases.
 - [ ] JavaScript off, `data-weave-reload`, `download`, `target`, a modifier key and another origin: the browser navigates.
 - [ ] Another frame, an answer that is not HTML, a lost connection and the time limit end in a whole page load.
 - [ ] Each row of decision 21 without late parts, and a login through a form as in decision 22, from a login page with a name of its own, also when that page has no frame.
