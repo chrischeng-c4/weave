@@ -2,6 +2,7 @@
 
 use axum::http::StatusCode;
 use axum::routing::get;
+use events::islands::direct::{Direct, DirectProps};
 use events::islands::live::{FIRST_SECRET, Live, LiveProps};
 use weave::{Csp, Security, View, view};
 use weave_browser_test::{Page, TestServer};
@@ -33,6 +34,15 @@ fn document(asking: bool, odd: bool) -> View {
     }
 }
 
+fn direct() -> View {
+    view! {
+        <html lang="en"><head><meta charset="utf-8"/><title>"Direct"</title>
+            <SurfaceStyles base_path=""/>
+            <SurfaceScripts base_path=""/>
+        </head><body><main><Direct/></main></body></html>
+    }
+}
+
 /// Opens the page. `early` runs before the scripts of the page.
 async fn start(early: &str) -> (TestServer, Page) {
     open("/live", early).await
@@ -44,6 +54,7 @@ async fn open(path: &str, early: &str) -> (TestServer, Page) {
         .security(Security::new().csp(Csp::new().strict_style_attributes()))
         .route("/live", |_| async { document(false, false) })
         .route("/live-asking", |_| async { document(true, false) })
+        .route("/live-direct", |_| async { direct() })
         .route("/live-odd", |_| async { document(false, true) })
         .merge(assets_router());
     let icon = get(|| async { StatusCode::NO_CONTENT });
@@ -534,5 +545,32 @@ async fn sheets_and_a_drawer_open_and_close() {
     .await;
     page.expect("the same elements", "same('below', 'aside', 'drawer')")
         .await;
+    clean(&page, &[]).await;
+}
+
+/// Only `live` and `live_tabs` bring the binding into the bundle of a page.
+#[tokio::test]
+#[ignore = "needs Chromium"]
+async fn a_live_value_that_was_made_without_live_keeps_its_first_value() {
+    let app = events::app()
+        .package_dir(pkg_dir())
+        .route("/live-direct", |_| async { direct() })
+        .merge(assets_router());
+    let icon = get(|| async { StatusCode::NO_CONTENT });
+    let server = TestServer::start(app.into_router().route("/favicon.ico", icon)).await;
+    let page = Page::open().await;
+    page.goto(&server.url("/live-direct")).await;
+    island_ready(&page, "direct").await;
+    page.click("#turn-off").await;
+    page.wait_for(
+        "the signal",
+        "document.getElementById('off').textContent === 'true'",
+    )
+    .await;
+    page.expect(
+        "the button did not follow",
+        "!document.getElementById('save').disabled",
+    )
+    .await;
     clean(&page, &[]).await;
 }
