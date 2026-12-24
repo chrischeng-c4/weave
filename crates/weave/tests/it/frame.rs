@@ -677,13 +677,14 @@ async fn a_component_style_does_not_count() {
 #[tokio::test]
 async fn a_part_of_the_shell_that_was_not_written_does_not_count() {
     // The boundary writes a style, then it panics, so the page has its error.
-    let broken = || Doc {
-        nav: suspense(
-            view! { <style>"p{margin:0}"</style><p>{|| -> String { panic!("broken") }}</p> },
-            false,
-        ),
-        ..plain()
+    let broken = || {
+        let panics = View::Dynamic(Box::new(|| panic!("broken")));
+        Doc {
+            nav: suspense(view! { <style>"p{margin:0}"</style>{panics} }, false),
+            ..plain()
+        }
     };
+    assert!(html(app(broken)).await.contains(">error</weave-suspense>"));
     nothing_differs(plain, broken).await;
 }
 
