@@ -4,7 +4,7 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use weave::{App, PageRequest, PageResult, View, view};
+use weave::{App, Csp, PageRequest, PageResult, Security, View, view};
 use weave_browser_test::{Page, PostRule, TestServer};
 
 const SEND: &str = "#form button";
@@ -257,4 +257,204 @@ async fn a_post_without_an_answer_is_aborted_and_can_be_sent_again() {
     page.click(SEND).await;
     heading(&page, "Answered").await;
     page.ensure(page.posts().len() == 2, "a second post").await;
+}
+
+/// A page that is higher than the window, with a link to a place at its end.
+fn long(title: &str, to: &str) -> View {
+    let title = title.to_owned();
+    let to = to.to_owned();
+    let lines = vec![(); 100]
+        .into_iter()
+        .map(|()| view! { <p>"A line"</p> })
+        .collect::<Vec<_>>();
+    view! {
+        <html lang="en">
+            <head><title>"Long"</title></head>
+            <body>
+                <main>
+                    <h1>{title}</h1>
+                    <a id="to-notes" href="#notes">"Notes"</a>
+                    <button id="tab" type="button">"Tab"</button>
+                    <form id="form" method="post" action=to>
+                        <input name="word"/>
+                        <button type="submit">"Send"</button>
+                    </form>
+                    {lines}
+                    <h2 id="notes">"Notes"</h2>
+                </main>
+            </body>
+        </html>
+    }
+}
+
+/// Opens `/long`. Its form leads to `/answer`, which shows another heading for
+/// GET than for POST. The policy has the hash of the script.
+async fn start_long() -> (TestServer, Page) {
+    let app = App::new()
+        .route("/long", |_: PageRequest| async { long("Long", "/answer") })
+        .action("/long", |_: PageRequest| async {
+            PageResult::from(long("Long answered", "/long"))
+        })
+        .route("/answer", |_: PageRequest| async { long("Read", "/long") })
+        .action("/answer", |_: PageRequest| async {
+            PageResult::from(long("Answered", "/long"))
+        })
+        .security(Security::new().csp(Csp::new()));
+    let server = TestServer::start(app.into_router()).await;
+    let page = Page::open().await;
+    page.goto(&server.url("/long")).await;
+    page.mark_window().await;
+    (server, page)
+}
+
+/// The document is the one of `mark_window`, and no other one is on its way.
+async fn loads_nothing(page: &Page, loaded: usize) {
+    // A load that has started removes the value, and the wait then fails.
+    page.eval("window.__quiet = false; setTimeout(() => { window.__quiet = true }, 300)")
+        .await;
+    page.wait_for("300 ms in the same document", "window.__quiet === true")
+        .await;
+    page.ensure(page.window_is_marked().await, "no full page load")
+        .await;
+    page.ensure(documents(page) == loaded, "no new document")
+        .await;
+}
+
+/// The address, the heading, and whether the browser shows the notes.
+async fn shows(page: &Page, address: &str, title: &str, notes: bool) {
+    page.wait_for(
+        "the address, the heading and the scroll position",
+        &format!(
+            "location.pathname + location.search + location.hash === '{address}' \
+             && document.querySelector('h1')?.textContent === '{title}' \
+             && (document.querySelector('#notes').getBoundingClientRect().top < innerHeight) === {notes}"
+        ),
+    )
+    .await;
+}
+
+#[tokio::test]
+#[ignore = "needs Chromium"]
+async fn a_link_inside_the_page_loads_nothing_and_neither_do_back_and_forward() {
+    let (_server, page) = start_long().await;
+    let loaded = documents(&page);
+    page.type_into(FIELD, "kept").await;
+    page.click("#to-notes").await;
+    shows(&page, "/long#notes", "Long", true).await;
+    loads_nothing(&page, loaded).await;
+
+    page.eval("history.back()").await;
+    shows(&page, "/long", "Long", false).await;
+    loads_nothing(&page, loaded).await;
+
+    page.eval("history.forward()").await;
+    shows(&page, "/long#notes", "Long", true).await;
+    loads_nothing(&page, loaded).await;
+    page.expect(
+        "the typed text",
+        "document.querySelector('#form input').value === 'kept'",
+    )
+    .await;
+    page.ensure(page.violations().is_empty(), "no violation")
+        .await;
+}
+
+#[tokio::test]
+#[ignore = "needs Chromium"]
+async fn a_link_inside_an_answer_loads_nothing_and_back_from_the_answer_loads_the_page() {
+    let (_server, page) = start_long().await;
+    let loaded = documents(&page);
+    page.click(SEND).await;
+    shows(&page, "/answer", "Answered", false).await;
+
+    // Only the POST gives this answer, so a load would show another heading.
+    page.click("#to-notes").await;
+    shows(&page, "/answer#notes", "Answered", true).await;
+    loads_nothing(&page, loaded).await;
+    page.eval("history.back()").await;
+    shows(&page, "/answer", "Answered", false).await;
+    loads_nothing(&page, loaded).await;
+
+    page.eval("history.back()").await;
+    shows(&page, "/long", "Long", false).await;
+    page.ensure(!page.window_is_marked().await, "a full page load")
+        .await;
+    page.eval("history.forward()").await;
+    shows(&page, "/answer", "Read", false).await;
+}
+
+#[tokio::test]
+#[ignore = "needs Chromium"]
+async fn back_from_an_answer_to_a_place_in_the_page_before_loads_that_page() {
+    let (_server, page) = start_long().await;
+    page.click("#to-notes").await;
+    shows(&page, "/long#notes", "Long", true).await;
+    page.click(SEND).await;
+    shows(&page, "/answer", "Answered", false).await;
+    page.eval("history.back()").await;
+    page.wait_for(
+        "the page before",
+        "location.pathname + location.hash === '/long#notes' \
+         && document.querySelector('h1')?.textContent === 'Long'",
+    )
+    .await;
+}
+
+#[tokio::test]
+#[ignore = "needs Chromium"]
+async fn back_from_an_answer_with_the_same_path_keeps_the_answer() {
+    let (_server, page) = start_long().await;
+    let loaded = documents(&page);
+    page.eval("document.querySelector('#form').setAttribute('action', '/long')")
+        .await;
+    page.click("#to-notes").await;
+    shows(&page, "/long#notes", "Long", true).await;
+    page.click(SEND).await;
+    page.wait_for(
+        "the answer",
+        "location.pathname + location.hash === '/long' \
+         && document.querySelector('h1')?.textContent === 'Long answered'",
+    )
+    .await;
+    page.eval("history.back()").await;
+    page.wait_for("the address", "location.hash === '#notes'")
+        .await;
+    loads_nothing(&page, loaded).await;
+    page.expect(
+        "the answer",
+        "document.querySelector('h1').textContent === 'Long answered'",
+    )
+    .await;
+}
+
+/// The tests set the address as an island does.
+#[tokio::test]
+#[ignore = "needs Chromium"]
+async fn a_link_inside_the_page_loads_nothing_after_an_island_changed_the_query() {
+    let (_server, page) = start_long().await;
+    let loaded = documents(&page);
+    page.eval("history.replaceState(null, '', '?filter=open')")
+        .await;
+    page.click("#to-notes").await;
+    shows(&page, "/long?filter=open#notes", "Long", true).await;
+    loads_nothing(&page, loaded).await;
+    page.eval("history.back()").await;
+    shows(&page, "/long?filter=open", "Long", false).await;
+    loads_nothing(&page, loaded).await;
+}
+
+#[tokio::test]
+#[ignore = "needs Chromium"]
+async fn back_from_a_query_that_an_island_added_at_a_click_loads_the_page() {
+    let (_server, page) = start_long().await;
+    page.eval(
+        "document.querySelector('#tab').addEventListener('click', () => { \
+         history.pushState(null, '', '?tab=2'); \
+         document.querySelector('h1').textContent = 'Second tab' })",
+    )
+    .await;
+    page.click("#tab").await;
+    shows(&page, "/long?tab=2", "Second tab", false).await;
+    page.eval("history.back()").await;
+    shows(&page, "/long", "Long", false).await;
 }
