@@ -88,7 +88,7 @@ To run the tests that also support Firefox in Firefox:
 CARGO_TARGET_DIR=/tmp/cargo-target/weave python3 scripts/check-browser.py --browser firefox
 ```
 
-The test program looks for `firefox` in `PATH`, then for the application on macOS. Set `WEAVE_FIREFOX` to use another program. Firefox gets a new home folder too, because it writes to the home folder even with a profile of its own. To run one test in Firefox, set `WEAVE_BROWSER=firefox` for `cargo test`.
+The test program looks for `firefox` in `PATH`, then for the application on macOS. Set `WEAVE_FIREFOX` to use another program. Firefox gets a new home folder too, because it writes to the home folder even with a profile of its own. It loads nothing from Mozilla in a test. To run one test in Firefox, set `WEAVE_BROWSER=firefox` for `cargo test`.
 
 | Marker | Chromium | Firefox | Safari, later |
 |---|---|---|---|

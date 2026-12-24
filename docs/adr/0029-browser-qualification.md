@@ -33,7 +33,7 @@ On 2026-12-22, on macOS, with a throwaway script and Firefox 162.0.2, headless, 
 | Connect with a plain WebSocket, without `geckodriver` | Works: `--remote-debugging-port 0`. The address is on standard error, as with Chromium. |
 | Trusted click, choose a file, viewport, script before the page under a strict policy | Works |
 | Hold, fail and answer a request; read the body of a post | Works (`network.addIntercept`, `network.addDataCollector`) |
-| A request that the page aborts | `network.fetchError` with `NS_BINDING_ABORTED`. A request that the test fails has `NS_ERROR_ABORT`. |
+| A request that the page aborts | `network.fetchError` with `NS_BINDING_ABORTED`. A request that the test fails has `NS_ERROR_ABORT`. There is no event while the test holds the request, and a closed `EventSource` counts as completed (measured on 2026-12-24, Firefox 161). The status of the channel in the privileged scope shows both at once. |
 | Violations of the policy | They are entries of `log.entryAdded` with a text. There is no structured event. Also with JavaScript off. |
 | JavaScript off | `emulation.setScriptingEnabled` does not exist in Firefox 162. `browsingContext.allowJavascript = false` from the privileged scope works, and the test can still read the page. The profile setting `javascript.enabled` works too. |
 | A composition of an input method | BiDi has no command. `nsITextInputProcessor` from the privileged scope works: the page gets trusted `compositionstart`, `compositionupdate` and `compositionend`, and the field has the text. |
@@ -89,8 +89,27 @@ The facts about Safari and WebKit come from documents and source code, not from 
 3. **`WEAVE_BROWSER` chooses the browser:** `chromium` (the default), `firefox` or `safari`. `WEAVE_FIREFOX` names the program, as `WEAVE_CHROMIUM` does. An unknown value is a panic.
 4. **`safari` starts only when the variable `CI` is set.** It opens a window, and a developer machine must not get one from a test run.
 5. **A method that the driver does not have panics** and names the browser and the method. It never returns an empty list: a test would pass without a check.
-6. **Firefox starts with the privileged scope on.** It is a throwaway profile that loads only the server under test. Only four things use it: the focus, a typed text, JavaScript off, and the composition. BiDi types a text only as keys, one input for each character. The window can insert it as one input, with the same events as in Chromium. When BiDi gets a command for one of them, use the command. Firefox also gets a home folder of its own: it writes to the home folder even with a new profile, and it does not start when it cannot.
-7. The text of a violation differs between browsers. `violations()` of Firefox gives the same form as today, `<directive> blocked <what>`, made from the log text. A test with a fixed text guards this form. When a policy entry cannot be read, it is reported in full and not dropped. Firefox does not ask for `/favicon.ico` in the tests. Under a strict policy it reports that request as a violation, and Chromium does not.
+6. **Firefox starts with the privileged scope on.** It is a throwaway profile that loads only the server under test. Only five things use it: the focus, a typed text, JavaScript off, the composition, and the requests that were stopped. BiDi types a text only as keys, one input for each character. The window can insert it as one input, with the same events as in Chromium. A small script in the window looks at the status of each open request every 10 ms, and tells the driver which one was stopped, and whether the page stopped it or was left. Without it, a test that holds a request cannot see that the page aborted it. When BiDi gets a command or an event for one of them, use that. Firefox also gets a home folder of its own: it writes to the home folder even with a new profile, and it does not start when it cannot.
+7. The text of a violation differs between browsers. `violations()` of Firefox gives the same form as today, `<directive> blocked <what>`, made from the log text. A test with a fixed text guards this form for each directive, also for `form-action`, `base-uri`, `require-trusted-types-for` and `trusted-types`. When a policy entry cannot be read, it is reported in full and not dropped. Firefox does not ask for `/favicon.ico` in the tests. Under a strict policy it reports that request as a violation, and Chromium does not.
+   - **The record of Firefox follows Chromium.** `requests` is in the order of the events: a request waits until the driver has read the body of the one before it. A frame that the policy blocked and a file from the memory of the browser are not in it. A URL has no fragment.
+   - Firefox writes no line for a load that failed. The driver adds the one of Chromium, `error: Failed to load resource: …`. If not, a test that wants an empty console does not see a missing file.
+   - `exception` is only for what a script threw. The other errors of the browser have the level `error`.
+   - A message of the browser that cannot be read has a line in the console, in both browsers. A paused request in it goes on.
+   - **Firefox does not use the network of Mozilla in a test.** It loads settings, lists and a part of itself from there in the first seconds. Two settings of the profile and the variable `MOZ_REMOTE_SETTINGS_DEVTOOLS` turn this off. Before, Firefox 161 sent about 40 requests in the first seconds. Now it sends none.
+   - **After `disable_javascript`, `eval` runs in a world of its own.** In the page no callback runs, so a promise with a `then` would never end. That world has the names of the page: its values on `window` and the elements with an `id`.
+
+   These differences stay, because Firefox gives no sign, or because the text is that of the browser:
+
+   | What | Chromium | Firefox |
+   |---|---|---|
+   | A script cancels only the reader of a body (`reader.cancel()`) | cancelled | The request stays open until the page is left. Use an `AbortController`. |
+   | `console.groupEnd()` and `console.clear()` | a line | no event, so no line |
+   | `console.log('%s', 'a')` | `log: %s a` | `log: a`. Firefox gives only the finished text. |
+   | An error in the console | with the place in the script | only the message. An object beside it is `Object(0)`. |
+   | The name of a problem in the network | `net::ERR_CONNECTION_REFUSED` | `NS_ERROR_CONNECTION_REFUSED`. `NS_ERROR_ABORT` for a request that the test failed. |
+   | A script or a stylesheet with the status 404 | cancelled | done |
+   | A request to another origin that needs a question first (`OPTIONS`) | Only the question, until the answer allows the request | The request, then the question |
+   | `setTimeout` in `eval` after `disable_javascript` | does not run | runs |
 
 ### Which tests run where
 
@@ -197,7 +216,7 @@ The Safari client cannot be tried in Safari on a developer machine under rule 4.
 On 2026-12-23 the maintainer accepted the proposals.
 
 1. **Firefox gets an own BiDi client in Rust.** It adds no dependency and no Node or Python.
-2. **The Firefox tests may use the privileged scope of Firefox,** for the three things of decision 6: the focus, JavaScript off and the composition. The typed text came later, with [issue 180](https://github.com/chrischeng-c4/weave/issues/180). Without it, JavaScript off needs a new browser start, and the composition and the focus are not tested.
+2. **The Firefox tests may use the privileged scope of Firefox,** for the three things of decision 6: the focus, JavaScript off and the composition. The typed text came later, with [issue 180](https://github.com/chrischeng-c4/weave/issues/180), and the requests that were stopped with [issue 181](https://github.com/chrischeng-c4/weave/issues/181). Without it, JavaScript off needs a new browser start, and the composition and the focus are not tested.
 3. **CI uses a macOS runner for Safari,** only on `main` and by hand, and not as a required check.
 4. **The Firefox job blocks a merge after two weeks of stable runs.** It adds up to about 4 minutes of waiting to a pull request.
 5. **The maintainer has an iPhone and an Android phone for the manual steps.** The app needs a host with HTTPS for the time of the check. Which one is open, and the automatic part does not wait for it.
@@ -232,8 +251,8 @@ Each one follows the order of `AGENTS.md`: tests first. 1 to 5 are in order. 6 n
 
 - [ ] `on_post`, `on_path` and `release_requests` hold, fail and answer a request. A held request reaches the server only after the release.
 - [ ] `requests` has the method, the URL, the headers, the body and the kind. A page load has the kind `Document`, a `fetch` of a script does not.
-- [ ] `cancelled` has a request that the page aborted, and not one that the test failed.
-- [ ] `violations` has the form of decision 7 for a blocked script, style attribute and image. An entry that cannot be read is there in full.
+- [ ] `cancelled` has a request that the page aborted, also while the test holds it, and a closed `EventSource`. It does not have one that the test failed, or one that ended because the page was left.
+- [ ] `violations` has the form of decision 7 for a blocked script, style attribute and image, and for the directives without `-src`. An entry that cannot be read is there in full.
 - [ ] `console` has the messages of the console, the uncaught errors and the errors of the browser, in the form of today: `<level>: <text>`. A page without a problem has none.
 - [ ] `status` is the status of the last page, also for 404 and after a redirect.
 - [ ] After `disable_javascript` no script of the page runs, and `eval` still works.
