@@ -771,7 +771,7 @@ pub fn Tasks() -> View {
 | `timeout`, `interval` | A notice that goes away, a clock. `pause` and `resume` hold the timer, `restart` starts it again with the whole time, and `cancel` ends it for good. | It stops. |
 | `debounce(after, f)` | A search field. `call(value)` runs `f` when no call follows in time, and `flush` runs it now. `cancel` drops only the value that waits: the handle works on. | The value that waits is dropped. |
 
-**The state** is three signals: `value()`, `error()` and `running()`. A reload keeps the old value, so a list stays on the screen. Another key forgets the value: the text of one item never stands below the title of another. The error is `Failed` with the error of your function, or `TimedOut`. A load has a time limit of 30 seconds, and a write one of 60 seconds. Set another with `time_limit`.
+**The state** is three signals: `value()`, `error()` and `running()`. A write also has [`progress()`](#files-over-http). A reload keeps the old value, so a list stays on the screen. Another key forgets the value: the text of one item never stands below the title of another. The error is `Failed` with the error of your function, or `TimedOut`. A load has a time limit of 30 seconds, and a write one of 60 seconds. Set another with `time_limit`.
 
 - **On the server nothing loads.** The HTML shows the loading state, and the island starts the load in the browser. For data in the first HTML, load it in the page function and give it to the island.
 - `reload()` loads again, and `edit(f)` changes the value in place, for example with the answer of a write. `gather(time)` joins many calls of `reload` into one request. A load tries again only when you give it `retry`.
@@ -800,8 +800,10 @@ async fn report(month: String, cancel: Cancel) -> Result<Report, HttpError> {
 - The browser writes the `content-type` of a multipart request, with the boundary. One that you set with `header` is not sent.
 - `bytes()`, `into_bytes()`, `text()` and `json()` read the answer, and `header(name)` gives a header of it, for example `content-disposition`. From another origin, the server must list that one in `Access-Control-Expose-Headers`.
 - The whole answer is in memory. For a large file that needs no header of yours, use a link with `download`.
+- **For the progress of an upload,** call `send_with_progress(&cancel)` in place of `send(&cancel)`, and read `progress()` of the write: `Some(Progress { sent, total })` in bytes while the upload runs, and `None` before the first report and after the end. A `write_each` has `progress(&key)`. `sent` can be the total while the server still works on the file. All other rules are those of `send`.
+- `send_with_progress` to another origin always makes the browser ask first (a CORS preflight): the server must answer an `OPTIONS` request with a status from 200 to 299 and `Access-Control-Allow-Origin`, also for a form that `send` sends without one.
 - `cancel()` and the time limit also stop an upload or a download that is on its way. A write has 60 seconds: set `time_limit` for a large file.
-- In a native test, `Response::new(200, bytes).with_header("content-type", "application/pdf")` makes an answer.
+- In a native test, `Response::new(200, bytes).with_header("content-type", "application/pdf")` makes an answer. `call.cancel.report_progress(Progress { sent: 1, total: 2 })` on a call of `testing::Calls` reports a progress.
 
 The rules are in [ADR 0030](docs/adr/0030-files-over-http.md).
 
@@ -1028,8 +1030,8 @@ The reasons are in [ADR 0003](docs/adr/0003-firebase-crate.md).
 - ISR: making a static page again after a time. Also: making only the pages that changed, redirects as files, configuration files for one host, and a preview server ([ADR 0021](docs/adr/0021-static-site-generation.md))
 - A CSS pipeline: a preprocessor, Tailwind or minifying. [Component styles](#component-styles) get only scoped class names ([ADR 0023](docs/adr/0023-component-styles.md))
 - A store of sessions on the server, encrypted cookies, sliding expiry and CSRF tokens ([ADR 0020](docs/adr/0020-sessions-and-signed-cookies.md))
-- For [requests over HTTP](#files-over-http): the progress of an upload, a stream as the body or the answer, a body of plain bytes, and saving an answer as a file ([ADR 0030](docs/adr/0030-files-over-http.md))
-- JSON bodies for form actions. For uploads: streaming to the disk or to a store, and a progress bar
+- For [requests over HTTP](#files-over-http): the progress of a download, a stream as the body or the answer, a body of plain bytes, and saving an answer as a file ([ADR 0030](docs/adr/0030-files-over-http.md))
+- JSON bodies for form actions. For uploads: streaming to the disk or to a store, and a progress bar of a form
 - Rewriting `url()` and `@import` inside CSS files to the hashed names, `cache-control` for the plain names, `last-modified`, subresource integrity and minifying ([ADR 0022](docs/adr/0022-hashed-static-files.md))
 - Preload hints, and more than one WebAssembly file
 - For [loads](#loading-writing-and-timers): a cache or a store for the page, a reload when the page gets the focus or the network comes back, and a load during server rendering ([ADR 0028](docs/adr/0028-loading-and-timers.md))

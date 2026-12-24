@@ -1,12 +1,12 @@
 # ADR 0030: files over HTTP in islands
 
-Status: accepted (2026-12-24, [issue 171](https://github.com/chrischeng-c4/weave/issues/171), epic [168](https://github.com/chrischeng-c4/weave/issues/168)). Decisions 1 to 10 are built. Decisions 11 to 13, the [progress of an upload](#progress-of-an-upload-not-built), are accepted and not built: [issue 194](https://github.com/chrischeng-c4/weave/issues/194).
+Status: accepted (2026-12-24, [issue 171](https://github.com/chrischeng-c4/weave/issues/171), epic [168](https://github.com/chrischeng-c4/weave/issues/168)). All decisions are built: 1 to 10 with issue 171, and 11 to 17, the [progress of an upload](#progress-of-an-upload), with [issue 194](https://github.com/chrischeng-c4/weave/issues/194).
 
 ## Context
 
 `weave::http::Request` ([ADR 0028](0028-loading-and-timers.md), decision 53) sends GET, POST, PATCH and DELETE with a JSON body, and gives the text of the answer. An island that gets a report as a PDF, sends a photo, or talks to an API with PUT must write its own `fetch` with an `AbortController`, the base path and the reading of an error. That is what decision 53 removed for JSON.
 
-This ADR adds the answer as bytes with its headers, PUT, and `multipart/form-data`. The rules of ADR 0028 stay: one request, never sent twice, no login of its own, and a cancel aborts it.
+This ADR adds the answer as bytes with its headers, PUT, `multipart/form-data`, and the progress of an upload. The rules of ADR 0028 stay: one request, never sent twice, no login of its own, and a cancel aborts it.
 
 ## What an app writes
 
@@ -23,6 +23,18 @@ async fn send_photo(photo: File, cancel: Cancel) -> Result<Saved, HttpError> {
     let form = Multipart::new().text("album", "tea").file("photo", photo);
     Request::post("/api/photos").multipart(form).send(&cancel).await?.json()
 }
+```
+
+With a progress, only the name of the last step changes, and the write has one more signal:
+
+```rust
+async fn send_film(film: File, cancel: Cancel) -> Result<Saved, HttpError> {
+    let form = Multipart::new().file("film", film);
+    Request::post("/api/films").multipart(form).send_with_progress(&cancel).await?.json()
+}
+
+let upload = write(send_film).time_limit(Duration::MAX);
+// {move || upload.progress().get().map(|now| format!("{} of {} bytes", now.sent, now.total))}
 ```
 
 ## Decisions
@@ -69,34 +81,46 @@ async fn send_photo(photo: File, cancel: Cancel) -> Result<Saved, HttpError> {
 | `text()` gives a `Result` or a `Cow` | It breaks each app that calls it. |
 | **One `Response` with bytes** | Nothing breaks, and text is made when it is asked for. |
 
-## Progress of an upload (not built)
+## Progress of an upload
 
-ADR 0028 left this out, and epic 168 asks for it. It is larger than the rest of this ADR, so it is a step of its own, [issue 194](https://github.com/chrischeng-c4/weave/issues/194).
+ADR 0028 left this out, and epic 168 asks for it.
 
 **`fetch` cannot do it.** It says nothing about the bytes that were sent. A body from a `ReadableStream` counts only what the browser took from the stream, needs HTTP/2, and does not exist in all browsers. Only `XMLHttpRequest` has the event `progress` for an upload.
 
-The design:
-
 11. **`Request::send_with_progress(&cancel)`** uses `XMLHttpRequest`, and `send` stays with `fetch`. So an app that shows no progress has none of this code in its `.wasm` file. One `send` that chooses would put both ways into each app.
-12. **The state goes through the `Cancel` and not through a function of the app.** A write goes on after the end of its scope (decision 26 of ADR 0028). A function that writes a signal of that scope would then panic. The write knows whether its scope is there. So it gets a fourth signal, `progress()`, with the bytes that were sent and the total. `Cancel` gets a function that reports them, and after the end of the scope it does nothing. A native test can call it on a call of `Calls`.
-13. **The rules of `send` hold there too:** the base path, the last value of a header, the redirect, `HttpError` with `Retry-After`, the bytes and headers of the answer, and the abort by `Cancel`.
+12. **The state goes through the `Cancel` and not through a function of the app.** A write goes on after the end of its scope (decision 26 of ADR 0028). A function that writes a signal of that scope would then panic. The write knows whether its scope is there.
+    - `Cancel::report_progress(Progress { sent, total })` reports the bytes that were sent and the total. `Progress` is a struct with these two `u64`, so a caller cannot change their order by mistake.
+    - It does nothing after the end of the scope, after the answer, after a cancel or a time limit, and in a `load`, which has no progress. So the function of an app never has to ask.
+    - It is public. A function with its own request can report too, and a native test calls it on the `cancel` of a call of `Calls`.
+13. **The rules of `send` hold there too:** the base path, the last value of a header, the redirect, `HttpError` with `Retry-After`, the bytes and headers of the answer, a GET with a body as an error, one request that is never sent twice, and the abort by `Cancel`. Both ways use one function for the headers of the request and one for the answer. Each browser test of a rule of `send` runs for both.
+14. **A `write` has a fourth signal, `progress()`,** with `Option<Progress>`. **`write_each` has `progress(&key)`** for each key, tracked as `running(&key)` is.
+    - It is `None` until the first report and when nothing runs: the end of the run clears it, in the same batch as `running`. So the one rule holds for both kinds, and a bar of an upload that is over does not stay. `write_each` could not keep it: there is no rule for when the entry of a key goes.
+    - The keys of a `write_each` share one signal for the progress, and it is not the one of `running`. So a report does not run the readers of `running`.
+    - A report that is equal to the last one writes nothing.
+    - A report in the function itself, before it gives its future, counts from the start of the run.
+15. **What the numbers mean.** `sent` is what the browser gave to the network, not what the server read. So `sent` can be the total while the server still works: show that as another state, for example "The server checks the file". `total` is the whole body. For a form this is a little more than the file, because of the names and the boundaries. A browser reports some values on the way, about each 50 milliseconds, and the total at the end of the upload. A request without a body, or with an empty one, reports nothing.
+16. **To another origin the browser always asks first.** The listener for the progress makes each request need a CORS preflight, also a plain POST of a form that `send` sends at once. So the server must answer an `OPTIONS` request with a status from 200 to 299 and `Access-Control-Allow-Origin`, and with `Access-Control-Allow-Methods` and `Access-Control-Allow-Headers` for what the app uses. The answer to the request itself needs `Access-Control-Allow-Origin` too, as with `send`. When the first answer is not so, the request is `HttpError::Network`, and no upload starts. In the same origin there is no preflight.
+17. **An error without an answer has no reason.** `XMLHttpRequest` does not say why, so `HttpError::Network` has a fixed text. The console of the browser has the reason.
+
+| Option for the end of a run | Why not, or why |
+|---|---|
+| `progress()` stays until the next run, as `value` and `error` do | It says how far a failed upload got. But each view must then also read `running`, and `write_each` cannot do the same. |
+| **`progress()` belongs to the run that is on its way** | One rule. The app takes the size from the input in `on_done`. |
 
 What it costs:
 
 | Part | Cost |
 |---|---|
-| `XMLHttpRequest` | A second way to send, only for the browser: the listeners and their life time, the headers of the answer as one text that must be split, and the abort without an `AbortSignal`. |
-| Differences from `fetch` | A second value of a header is added and does not replace the first. An error has no text. A listener for the progress makes the browser ask first (a CORS preflight) for each request to another origin. |
-| `weave-async` | A new signal in `write`, a value for each key in `write_each`, and a function of `Cancel`. |
-| Tests | Each browser test of `Request` must also run for the second way, plus tests of the progress itself. |
-| Size of the `.wasm` file | Not measured. Only an app that calls `send_with_progress` pays for it. |
-
-Until then an app shows that an upload runs, with `running()`, and stops it with `cancel()`.
+| `XMLHttpRequest` | A second way to send, only for the browser: a listener and its life time, the headers of the answer as one text that must be split, and the abort without an `AbortSignal`. |
+| Differences from `fetch` | A second value of a header is added and does not replace the first, a body with a GET is left out without an error, and an answer that has no place in memory is empty. Weave handles the three itself. For the rest see decisions 16 and 17. |
+| `weave-async` | A signal in `write` and in `write_each`, and a function of `Cancel`. |
+| Size of the `.wasm` file | See "Consequences". Only an app that calls `send_with_progress` pays for the second way. |
 
 ## Left out
 
 - **Saving the bytes as a file,** and the file name out of `content-disposition`. The app makes a `Blob` and a link with `download`. A name from a server has several forms (RFC 6266), and an app mostly knows the name.
 - **A stream** as the body or as the answer, and the progress of a download.
+- **A speed or a time that is left.** The app can count it from the values of `progress()`.
 - **A body of plain bytes,** for example a PUT to a store of files. It can come later as one more function beside `json` and `multipart`.
 - **Reading the file of an `<input>` for the app.** The app takes it from `Event::raw()`.
 
@@ -109,4 +133,13 @@ Until then an app shows that an upload runs, with `running()`, and stops it with
 - **A file can change on the disk after the user chose it.** Chrome looks at the file when something asks for its `size()`. A change after that ends the request, which is `HttpError::Network`. Without that call, Chrome sends the new content. This was checked by hand in Chrome, not in Firefox or Safari, and has no test.
 - A file from bytes is one time in the memory of the island, and one time in the browser after `multipart`.
 - An app that uses `Request` with JSON only also gets the code for the bytes and the headers of the answer. `examples/approvals` in a release build without `wasm-opt` grew from 805,148 to 819,278 bytes, and with gzip from 205,157 to 208,953.
+- The progress of an upload, measured in the same way with `examples/approvals`, which has a `write` and a `write_each`:
+
+  | Build | Raw | gzip |
+  |---|---|---|
+  | Before decisions 11 to 17 | 819,278 | 208,953 |
+  | With them, and no call of `send_with_progress` | 830,045 | 211,954 |
+  | One request with `send_with_progress` in place of `send` | 855,610 | 219,390 |
+
+  An app without that call has no `XMLHttpRequest` in its package. The difference between the first two rows is mostly the state of the progress in `write` and `write_each`, which each app with a write has.
 - Without a test: what the browser hides from another origin.

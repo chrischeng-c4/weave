@@ -3,6 +3,7 @@
 mod debounce;
 mod host;
 mod load;
+mod progress;
 mod sign_in;
 mod timers;
 mod without_host;

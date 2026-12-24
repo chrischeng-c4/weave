@@ -159,7 +159,7 @@ All eight cases happen, so a type that has exactly these eight is the right one.
 
 ### Write
 
-21. **`write(send)`** gives a `Copy` handle with `run(input) -> bool`, `on_done`, `cancel`, `time_limit`, and the three signals of decision 8.
+21. **`write(send)`** gives a `Copy` handle with `run(input) -> bool`, `on_done`, `cancel`, `time_limit`, and the three signals of decision 8. [ADR 0030](0030-files-over-http.md) adds a fourth, `progress`, and `progress(&key)` to `write_each`.
 22. **A write is never sent again by Weave.** `send` is called in one place only: in `run`, one time for each `run` that gives `true`. (When `send` itself ends the scope, `run` still gives `true`: the request is on its way.) `Write` has no `retry`, no `reload`, no `gather` and no key, so there is no setting that could do it. A test and a `compile_fail` example keep it so. (`cancel`, `time_limit` and the example are not in the sketch.)
     - A time limit does not say that the server did nothing. The state is `TimedOut`, and the app should load again to see.
     - `send` can call `cancel` for its own run. `run` still gives `true`, because `send` was called, but the future that it gives is dropped and never polled. (Not in the sketch.)
@@ -323,7 +323,7 @@ let task: Task = Request::post("/api/v1/tasks/7/decide")
     .json()?;
 ```
 
-   - [ADR 0030](0030-files-over-http.md) adds `put`, `multipart/form-data`, and the bytes and headers of the answer. The rules here stay.
+   - [ADR 0030](0030-files-over-http.md) adds `put`, `multipart/form-data`, the bytes and headers of the answer, and `send_with_progress`. The rules here stay.
    - `get`, `post`, `patch` and `delete`. A path with one leading `/` gets the base path. It sends JSON and gives the text of the answer, also an empty one. An empty answer is not JSON: do not call `json` for a 204.
    - The answer is a `Response` with `status`, `text` and `json`. Only a status from 200 to 299 gives one. A redirect is followed.
    - `json` of a request sets `content-type`, unless the app sets it. A header that is set two times has the last value.
@@ -400,7 +400,7 @@ effect(move || {
 
 - **The value of an old key while the new one loads,** for example for a list with a filter. It is a setting that can come later without a break.
 - **A first value from the props of the island,** so that a page with data in its HTML does not load again. It comes later (decision of the maintainer).
-- **Progress of an upload,** paging, and a stream as the answer. [ADR 0030](0030-files-over-http.md) has the design for the progress of an upload, which is not built.
+- **Paging, and a stream as the answer.** The progress of an upload was left out here too. [ADR 0030](0030-files-over-http.md) adds it.
 - **A request that goes on when the page closes** (`keepalive`).
 - **A public `spawn` or `sleep`.** A `write` runs an async function from an event.
 

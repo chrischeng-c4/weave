@@ -111,6 +111,8 @@ fn dialog((): ()) -> View {
     save.cancel();
     each.cancel(&1);
     assert_eq!(each.running(&1), None);
+    assert_eq!(each.progress(&1), None);
+    assert_eq!(save.progress().get_untracked(), None);
     let (value, error, running) = (save.value(), save.error(), save.running());
     View::Text(
         format!(

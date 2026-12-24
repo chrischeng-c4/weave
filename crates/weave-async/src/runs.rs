@@ -6,7 +6,7 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use crate::call::{Answer, Call};
-use crate::cancel::{Cancel, Failure};
+use crate::cancel::{Cancel, Failure, Progress};
 use crate::driver::Driver;
 use crate::handle::Handle;
 
@@ -21,11 +21,13 @@ type OnDone<I, T, E> = Rc<RefCell<dyn FnMut(&I, &Result<T, Failure<E>>)>>;
 /// of the signals is there.
 pub(crate) trait Shown<K, I, T, E>: 'static {
     fn started(&self, key: K, input: I);
+    /// The run with this number is on its way and sent more.
+    fn progressed(&self, number: u64, progress: Progress);
     /// The run is over, and its result can follow.
-    fn ended(&self, key: &K);
+    fn ended(&self, key: &K, number: u64);
     /// The run is over without a result.
-    fn cancelled(&self, key: &K) {
-        self.ended(key);
+    fn cancelled(&self, key: &K, number: u64) {
+        self.ended(key, number);
     }
     /// The result, unless `on_done` started a newer run.
     fn finished(&self, _: Result<T, Failure<E>>) {}
@@ -43,6 +45,8 @@ struct Run<K> {
     key: K,
     number: u64,
     phase: Phase,
+    /// A report of `send` itself, which waits for the start.
+    early: Option<Progress>,
 }
 
 pub(crate) struct Runs<K, I, T, E, S> {
@@ -148,7 +152,15 @@ where
             key: key.clone(),
             number,
             phase: Phase::Starting(cancel.clone()),
+            early: None,
         };
+        // Weak, because the run keeps the signal, and the app can keep it too.
+        let runs = Rc::downgrade(self);
+        cancel.on_report(move |progress| {
+            if let Some(runs) = runs.upgrade() {
+                runs.report(number, progress);
+            }
+        });
         self.busy.borrow_mut().push(run);
         let starting = Free(self, number);
         let future = (self.send)(input.clone(), cancel.clone());
@@ -170,7 +182,42 @@ where
         // `send` can have ended the scope.
         if self.alive.get() {
             self.shown.started(key, input);
+            let early = {
+                let mut busy = self.busy.borrow_mut();
+                let run = busy.iter_mut().find(|run| run.number == number);
+                run.and_then(|run| run.early.take())
+            };
+            if let Some(progress) = early {
+                self.report(number, progress);
+            }
         }
+    }
+
+    /// Shows how far a run is. A report for a run that is over finds nothing.
+    fn report(&self, number: u64, progress: Progress) {
+        if !self.alive.get() {
+            return;
+        }
+        let shows = {
+            let mut busy = self.busy.borrow_mut();
+            let Some(run) = busy.iter_mut().find(|run| run.number == number) else {
+                return;
+            };
+            if let Phase::Starting(_) = run.phase {
+                run.early = Some(progress);
+            }
+            matches!(run.phase, Phase::Running(_))
+        };
+        if shows {
+            self.driver.call(|| self.shown.progressed(number, progress));
+        }
+    }
+
+    /// The number of the run of `key` that is not over.
+    pub(crate) fn number(&self, key: &K) -> Option<u64> {
+        let busy = self.busy.borrow();
+        let run = busy.iter().find(|run| run.key == *key);
+        run.map(|run| run.number)
     }
 
     /// Gives the phase before, or `None` when the run is over.
@@ -186,7 +233,7 @@ where
         };
         let ending = Free(self, number);
         if self.alive.get() {
-            self.shown.ended(key);
+            self.shown.ended(key, number);
         }
         call.end(&self.driver, answer.is_some());
         drop(ending);
@@ -232,7 +279,7 @@ where
     fn stop(&self, number: u64, key: &K, end: impl FnOnce()) {
         let _ending = Free(self, number);
         self.newer.set(true);
-        self.shown.cancelled(key);
+        self.shown.cancelled(key, number);
         end();
     }
 }
