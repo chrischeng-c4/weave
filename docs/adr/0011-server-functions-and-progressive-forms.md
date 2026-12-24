@@ -32,7 +32,7 @@ Two gaps remained:
 8. **Emitted only when needed and CSP-hashed.** The server scans rendered HTML for an enhanceable `<form method="post">` (skipping `GET` forms, other encodings than urlencoded and `multipart/form-data`, and forms with `data-weave-reload`). Only when one is present does the server emit the small inline enhancement script, and `Csp` hashes it automatically like every other inline script.
 9. **In-place updates for 303 and 422.** When JavaScript is on, the script intercepts same-origin POST forms of the types `application/x-www-form-urlencoded` and `multipart/form-data` (amended 2026-12-19, [ADR 0016](0016-file-uploads.md); the `form…` attributes of the pressed button win), prevents concurrent double submits, and posts with `fetch`, with its defaults: same-origin credentials, and redirects are followed.
    - For an HTML response (including a followed 303 redirect or a 422 validation view), it parses the HTML with `DOMParser`, updates `document.title`, updates the address (decision 15), and swaps `<main>` (or `<body>` children, stripping scripts) in place without a full page reload.
-   - `popstate` reloads the page so Back/Forward stays consistent.
+   - Back and Forward to another page load that page (decision 16).
    - Islands follow the swap (amended 2026-12-18, [issue 38](https://github.com/chrischeng-c4/weave/issues/38)). The script fires `weave:before-swap` and `weave:after-swap`; the islands of the old region are unmounted and the ones of the new region are mounted. See [architecture](../architecture.md#islands-after-a-form-swap).
    - An answer can bring the first island to a page. The POST is already sent then, so a full navigation would post again or read a one-time flash twice. The script loads the browser package instead. For this, a page with an enhanced form in an app with islands has the hash of the loader and `'wasm-unsafe-eval'` in its `script-src`.
 10. **Opt-out at form or app level.** Add `data-weave-reload` to one form to force a full navigation, or call `App::enhance_forms(false)` to disable the script app-wide. With `enhance_forms(false)` and no islands, a page sends no JavaScript.
@@ -49,6 +49,14 @@ Two gaps remained:
 ### The address (amended 2026-12-19, [issue 80](https://github.com/chrischeng-c4/weave/issues/80))
 
 15. **The address is the one that a browser without JavaScript shows.** For a swapped answer without a redirect, it is the address that the form posted to: the `action` of the form or the `formaction` of the pressed button, with its query and fragment, or the address of the page when that attribute is absent or empty. After a followed redirect, it is the address that the redirect led to, as before. The script adds a history entry with `history.pushState` only when the address changes, and it does this before `weave:before-swap`, so the islands and the new content see it. An answer that is not swapped does not change the address. This applies to 2xx and 422.
+
+### Back and Forward (amended 2026-12-24, [issue 201](https://github.com/chrischeng-c4/weave/issues/201))
+
+16. **Back and Forward load the page only when the path or the query changes.** A browser fires `popstate` for each move between two entries of one document, and also for a click on a link inside the page, such as `#notes`. Until this change the script loaded the page again for each of them.
+    - The script keeps the address that the content belongs to, without its fragment. It reads it when it starts, after each swap and at each click. At `popstate` it compares that address with the new one. When they are equal, it does nothing, and the browser scrolls. When they differ, it loads the page with GET.
+    - So a click on `#notes`, Back from it and Forward to it load nothing. This is also true after a post: the answer stays, also one that only a POST gives. Back to the page before the post loads that page.
+    - The script reads the address at a click because an island can change the query with `replaceState` or `pushState`. A click on `#notes` after that loads nothing. Back to the query before an entry that a click added loads the page, as before this change. After a change without a click, for example from a timer, the script knows only the address from before it.
+    - An answer can have the path and the query of the page, but another fragment: a form with `action="/list"` on `/list#notes`. Back then changes only the fragment, and the answer stays.
 
 ## Alternatives
 
