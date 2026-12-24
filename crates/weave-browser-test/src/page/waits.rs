@@ -276,6 +276,33 @@ async fn a_page_of_chromium_that_is_gone_is_no_failure() {
     page.insert_text("a").await;
 }
 
+/// The reader must see what the click waited for.
+#[tokio::test(start_paused = true)]
+async fn a_click_in_chromium_says_which_sign_did_not_come() {
+    for (scripts, sign) in [(true, "requestAnimationFrame"), (false, "screenshot")] {
+        let mut asked = false;
+        let cdp = Cdp::scripted(move |method| {
+            let silent = asked || method == "Page.captureScreenshot";
+            // The next question is the one for the frames.
+            asked |= method == "Page.createIsolatedWorld";
+            if silent {
+                return Vec::new();
+            }
+            let answer =
+                json!({ "result": { "result": { "value": true }, "executionContextId": 1 } });
+            vec![(Duration::ZERO, answer)]
+        });
+        let page = page(Driver::Cdp(cdp));
+        if !scripts {
+            page.disable_javascript().await;
+        }
+        let problem = failure(async move { page.click("#b").await }).await;
+        assert!(problem.contains("waited for a drawn page"), "{problem}");
+        assert!(problem.contains(sign), "{problem}");
+        assert!(problem.contains("no answer from Chromium"), "{problem}");
+    }
+}
+
 /// The commands of a click, and the failure when there is one. The page is not
 /// drawn yet for the first `early` questions about it.
 async fn click_in_firefox(early: usize) -> (Vec<String>, Option<String>) {

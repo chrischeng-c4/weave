@@ -320,6 +320,37 @@ async fn the_requests_are_in_the_order_of_their_numbers(page: &Page, cdp: &MockC
     assert_eq!(sent, ["7.8", "7.9", "7.10", "7.9", "7.11", "8.1", "7.12"]);
 }
 
+/// A screenshot costs time and work for each click. It is only for a page whose
+/// callbacks do not run.
+async fn only_a_click_without_javascript_takes_a_screenshot() {
+    // A mock browser takes one connection.
+    let cdp = MockCdp::start().await;
+    std::fs::write("ws-url", &cdp.ws_url).unwrap();
+    let page = Page::open().await;
+    for scripts in [true, false] {
+        if !scripts {
+            page.disable_javascript().await;
+        }
+        cdp.state.lock().unwrap().commands.clear();
+        page.click("#submit").await;
+        page.type_into("#name", "weave").await;
+        let st = cdp.state.lock().unwrap();
+        let mut signs = Vec::new();
+        for (method, params) in &st.commands {
+            let expression = params["expression"].as_str().unwrap_or_default();
+            if method == "Page.captureScreenshot" {
+                signs.push("screenshot");
+            } else if expression.contains("requestAnimationFrame") {
+                signs.push("frames");
+            } else if params["type"] == "mousePressed" {
+                signs.push("click");
+            }
+        }
+        let sign = if scripts { "frames" } else { "screenshot" };
+        assert_eq!(signs, [sign, "click", sign, "click"], "scripts: {scripts}");
+    }
+}
+
 #[tokio::test]
 async fn full_page_and_devtools_lifecycle_against_mock_cdp() {
     // The browser path belongs to this test. Never change the process environment
@@ -355,6 +386,8 @@ exec sleep 60
         assert!(String::from_utf8_lossy(&out.stdout).contains("1 passed"));
         return;
     }
+
+    only_a_click_without_javascript_takes_a_screenshot().await;
 
     let cdp = MockCdp::start().await;
     std::fs::write("ws-url", &cdp.ws_url).unwrap();
