@@ -34,8 +34,10 @@ const FORMAT: &str = "v1";
 const DOMAIN: &str = "weave-signed-v1";
 
 /// What a signature is for, so one kind of value is not read as the other.
+/// [`FRAME`] is never a cookie: it is the session in the hashes of a frame.
 const SESSION: &str = "session";
 const COOKIE: &str = "cookie";
+const FRAME: &str = "frame";
 
 /// The name of the session cookie, without the prefix.
 const NAME: &str = "session";
@@ -276,6 +278,40 @@ impl Sessions {
         self.first_valid(headers, SESSION, &name, SystemTime::now(), Some)
     }
 
+    /// The session of the request as the frame of a page has it (ADR 0031):
+    /// an HMAC with the current key, so that the hashes in a page cannot test a
+    /// guess of the value.
+    pub(crate) fn frame_value(&self, headers: &HeaderMap) -> Option<[u8; 32]> {
+        let value = self.value(headers)?;
+        let name = self.session_name();
+        Some(signature(&self.key, FRAME, &name, "", &value))
+    }
+
+    /// Whether the browser has another session value after a response with
+    /// these headers than the request has. It keeps the last cookie of the
+    /// name.
+    pub(crate) fn changes(&self, request: &HeaderMap, response: &HeaderMap) -> bool {
+        let name = self.session_name();
+        let last = response
+            .get_all(SET_COOKIE)
+            .iter()
+            .rev()
+            .find_map(|header| {
+                let mut parts = header.as_bytes().split(|byte| *byte == b';');
+                let (set, token) = cookie::split(parts.next()?)?;
+                (set == name.as_bytes()).then_some((token, parts))
+            });
+        let Some((token, mut attributes)) = last else {
+            return false;
+        };
+        let removed = attributes.any(|attribute| is_removal(attribute.trim_ascii()));
+        let after = (!removed)
+            .then(|| seconds(SystemTime::now()))
+            .flatten()
+            .and_then(|now| self.current(SESSION, &name, token, now));
+        after != self.value(request)
+    }
+
     /// The cookie that starts a session with this value. Send it with
     /// [`crate::PageResult::cookie`], after you checked who the user is.
     ///
@@ -417,15 +453,15 @@ impl Sessions {
         parse: impl Fn(Vec<u8>) -> Option<T>,
     ) -> Option<T> {
         let now = seconds(now)?;
-        cookie::values(headers, name).find_map(|token| {
-            let (expiry, value) = self.open(purpose, name, token)?;
-            // The expiry is read only now: the signature is right.
-            if now < expiry.parse::<u64>().ok()? {
-                parse(value)
-            } else {
-                None
-            }
-        })
+        cookie::values(headers, name)
+            .find_map(|token| parse(self.current(purpose, name, token, now)?))
+    }
+
+    /// The value of a token with a right signature that has not expired.
+    fn current(&self, purpose: &str, name: &str, token: &[u8], now: u64) -> Option<Vec<u8>> {
+        let (expiry, value) = self.open(purpose, name, token)?;
+        // The expiry is read only now: the signature is right.
+        (now < expiry.parse::<u64>().ok()?).then_some(value)
     }
 
     /// The text of the expiry and the value of a token, when its signature is
@@ -472,6 +508,13 @@ fn has_signed_form(value: &[u8]) -> bool {
     };
     let digits = rest.iter().take_while(|byte| byte.is_ascii_digit()).count();
     digits > 0 && rest.get(digits) == Some(&b'.')
+}
+
+/// Whether an attribute of `set-cookie` makes the browser delete the cookie at
+/// once.
+fn is_removal(attribute: &[u8]) -> bool {
+    cookie::split(attribute)
+        .is_some_and(|(name, value)| name.eq_ignore_ascii_case(b"max-age") && value == b"0")
 }
 
 /// The cookie, when the browser can keep it.

@@ -11,8 +11,8 @@ use crate::assets::content_hash;
 
 /// What the server adds to the frame, beside the page.
 pub(crate) struct Server<'a> {
-    /// The value of the session of the request.
-    pub(crate) session: Option<Vec<u8>>,
+    /// The HMAC of the session of the request.
+    pub(crate) session: Option<[u8; 32]>,
     /// The text of the script of weave.
     pub(crate) script: Option<&'static str>,
     /// The script that loads the browser package: it has the address.
@@ -38,7 +38,7 @@ fn parts(tags: &[Tag]) -> Vec<impl Serialize + '_> {
 pub(crate) fn mark<'a>(
     rendered: &mut Rendered,
     shell: &Shell,
-    own_policy: bool,
+    refused: Option<&str>,
     server: impl FnOnce() -> Server<'a>,
 ) -> Result<(), String> {
     let Some(region) = &shell.region else {
@@ -47,10 +47,10 @@ pub(crate) fn mark<'a>(
     let server = server();
     let key = hash((&region.name, &server.session, parts(&shell.document)));
     let mut text = format!(" data-weave-shell-key=\"{key}\"");
-    let result = match region.unfit {
-        _ if own_policy => Err("it sets its own content security policy".to_owned()),
-        Some(tag) => Err(format!("its `<main>` has a `<{tag}>`")),
-        None => {
+    let result = match (refused, region.unfit) {
+        (Some(reason), _) => Err(reason.to_owned()),
+        (None, Some(tag)) => Err(format!("its `<main>` has a `<{tag}>`")),
+        (None, None) => {
             let frame = hash((
                 &key,
                 parts(&shell.fixed),

@@ -53,8 +53,8 @@ pub(super) struct Asked<'a> {
     post: bool,
     /// The route or the special page, for a message.
     route: &'a str,
-    /// The response gets the policy of a page that was not found.
-    own_policy: bool,
+    /// Why the headers of the response take the frame away.
+    refused: Option<&'static str>,
 }
 
 impl<'a> Asked<'a> {
@@ -63,7 +63,7 @@ impl<'a> Asked<'a> {
             head,
             post: false,
             route,
-            own_policy: false,
+            refused: None,
         }
     }
 
@@ -75,9 +75,18 @@ impl<'a> Asked<'a> {
     }
 
     /// The same, for a page whose headers the response gets.
-    fn with_headers(self, headers: &HeaderMap) -> Self {
+    fn with_headers(self, headers: &HeaderMap, request: &HeaderMap, shared: &Shared) -> Self {
+        let changed = || {
+            let sessions = shared.sessions.as_ref();
+            sessions.is_some_and(|sessions| sessions.changes(request, headers))
+        };
+        let refused = if has_policy(headers) {
+            Some("it sets its own content security policy")
+        } else {
+            changed().then_some("its response changes the session")
+        };
         Self {
-            own_policy: self.own_policy || has_policy(headers),
+            refused: self.refused.or(refused),
             ..self
         }
     }
@@ -166,13 +175,13 @@ async fn html(
     broken.extend(stream::parts_that_failed(streamed.messages));
     let (mut rendered, shell) = (streamed.rendered, streamed.shell);
     stream::report_misplaced(shell.misplaced, path);
-    let framed = frame::mark(&mut rendered, &shell, asked.own_policy, || {
+    let framed = frame::mark(&mut rendered, &shell, asked.refused, || {
         let (package, folder) = (shared.package.as_deref(), &shared.package_folder);
         frame::Server {
             session: shared
                 .sessions
                 .as_ref()
-                .and_then(|sessions| sessions.value(&request.headers)),
+                .and_then(|sessions| sessions.frame_value(&request.headers)),
             script: shared.enhance_forms.then_some(forms::SCRIPT),
             loader: document::loader(package, folder, &shared.base_path),
             version: shared.version.as_deref(),
@@ -292,7 +301,7 @@ pub(super) async fn respond(
     match outcome {
         Outcome::View(view, status) => {
             let meta = meta.as_deref();
-            let asked = asked.with_headers(&headers);
+            let asked = asked.with_headers(&headers, &again.headers, shared);
             let page = html(view, layouts, meta, &again, shared, deadline, asked).await;
             let status = status.unwrap_or(StatusCode::OK);
             let mut response = answer(status, page, &headers, &again.headers, shared);
@@ -339,15 +348,12 @@ pub(super) async fn respond(
             {
                 return file;
             }
-            // With a policy of the route, the route is why there is no frame.
-            let asked = if has_policy(&headers) {
-                asked.with_headers(&headers)
-            } else {
-                Asked {
-                    route: NOT_FOUND_PAGE,
-                    ..asked
-                }
-            };
+            // With a header of the route that takes the frame away, the route is
+            // why there is none.
+            let mut asked = asked.with_headers(&headers, &again.headers, shared);
+            if asked.refused.is_none() {
+                asked.route = NOT_FOUND_PAGE;
+            }
             let mut response = not_found(again, shared, deadline, asked).await;
             // The 404 page cannot let a cache keep a cookie of the page. Its
             // own `cache-control` of the page still wins in `with`.
@@ -403,7 +409,7 @@ pub(super) async fn special(
     };
     let layouts: Vec<Layout> = shared.layout.into_iter().collect();
     let meta = meta.as_deref();
-    let asked = asked.with_headers(&headers);
+    let asked = asked.with_headers(&headers, &again.headers, shared);
     let page = html(view, &layouts, meta, &again, shared, deadline, asked).await;
     Some(answer(status, page, &headers, &again.headers, shared))
 }

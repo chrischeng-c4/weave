@@ -645,6 +645,9 @@ fn write_element(mut element: Element, state: &mut State<'_>) {
     let (noted, after_name, mut written) = (shell::noted(&tag), out.html.len(), Vec::new());
     // For `<script>`: whether the browser takes its code from the page.
     let mut external = false;
+    // For the frame: an SVG `<script>` loads its code from `href`.
+    #[cfg(not(target_arch = "wasm32"))]
+    let mut linked = false;
     let mut runs = true;
     for (name, value) in element.attrs {
         if !escape::is_name(&name) {
@@ -675,6 +678,9 @@ fn write_element(mut element: Element, state: &mut State<'_>) {
         }
         #[cfg(not(target_arch = "wasm32"))]
         if noted.is_some() {
+            linked |= ["href", "xlink:href"]
+                .iter()
+                .any(|link| name.eq_ignore_ascii_case(link));
             written.push((name.to_string(), value.clone().unwrap_or_default()));
         }
         out.html.push(' ');
@@ -732,7 +738,7 @@ fn write_element(mut element: Element, state: &mut State<'_>) {
         Some(name @ "style") if !content.is_empty() => {
             state.boundaries.shell.code(name, &mut written, content);
         }
-        Some(name @ "script") if runs && (external || !content.is_empty()) => {
+        Some(name @ "script") if runs && (external || linked || !content.is_empty()) => {
             state.boundaries.shell.code(name, &mut written, content);
         }
         _ if region => state.boundaries.shell.close_region(),
