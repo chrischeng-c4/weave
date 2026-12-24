@@ -41,6 +41,11 @@ pub(super) fn event(message: &Value, record: &mut Record) -> Option<Order> {
         return None;
     }
     let id = text(&params["request"]["request"]);
+    // Chromium does not report it as a request, and no rule is for it.
+    if is_web_socket(&params["request"]) {
+        let goes_on = method == "network.beforeRequestSent" && params["isBlocked"] == true;
+        return goes_on.then(|| Order::Send("network.continueRequest", json!({ "request": id })));
+    }
     match method {
         "network.beforeRequestSent" => return paused(params, &id, record),
         "network.responseStarted" => answer(params, id, record),
@@ -65,7 +70,10 @@ fn paused(params: &Value, id: &str, record: &mut Record) -> Option<Order> {
     // The policy can block a frame. Firefox reports its request all the same,
     // and then its end. The answer about its body comes after that.
     let ask = request["bodySize"] != 0
-        || matches!(request["destination"].as_str(), Some("iframe" | "frame"));
+        || matches!(
+            request["destination"].as_str(),
+            Some("iframe" | "frame" | "object" | "embed")
+        );
     if !ask && record.paused.is_empty() {
         return decide(params, None, record);
     }
@@ -82,8 +90,10 @@ fn answer(params: &Value, id: String, record: &mut Record) {
     let Some(status) = status.and_then(|status| u16::try_from(status).ok()) else {
         return;
     };
-    // The page of a redirect is still to come.
-    if params["request"]["destination"] == "document" && !matches!(status, 301..=303 | 307 | 308) {
+    // The page of a redirect is still to come. A copy has its own status.
+    let is_page = params["request"]["destination"] == "document";
+    let is_other = matches!(status, 301..=303 | 307 | 308) || record.copies.contains(&id);
+    if is_page && !is_other {
         record.document_status = Some(status);
     }
     if status >= 400 {
@@ -147,7 +157,8 @@ fn load_failed(params: &Value, problem: &str, record: &mut Record) {
 }
 
 /// The message of the script [`super::WATCH`]: the number of a request that was
-/// stopped, and the reason.
+/// stopped, and the reason. Or the number of a page that is a copy, `copy`, and
+/// its status.
 fn stopped(params: &Value, record: &mut Record) {
     let values = &params["data"]["value"];
     let (number, reason) = (text(&values[0]["value"]), text(&values[1]["value"]));
@@ -159,6 +170,12 @@ fn stopped(params: &Value, record: &mut Record) {
     // one of the browser itself.
     let mut all = sent.chain(paused);
     if let Some(id) = all.find(|id| id.split('-').next() == Some(&*number)) {
+        if reason == "copy" {
+            let status = values[2]["value"].as_u64();
+            record.document_status = status.and_then(|status| u16::try_from(status).ok());
+            record.copies.insert(id);
+            return;
+        }
         let end = if reason == "navigation" {
             End::Left
         } else {
@@ -263,10 +280,22 @@ fn decide(params: &Value, body: Option<String>, record: &mut Record) -> Option<O
     Some(Order::Send(method, next))
 }
 
+/// The value of a header, or nothing.
+fn header(request: &Value, name: &str) -> String {
+    let mut headers = request["headers"].as_array().into_iter().flatten();
+    let found = headers.find(|header| text(&header["name"]).eq_ignore_ascii_case(name));
+    found.map_or_else(String::new, |header| plain(&header["value"]))
+}
+
+/// A script cannot set this header, so no other request has it.
+fn is_web_socket(request: &Value) -> bool {
+    !header(request, "sec-websocket-key").is_empty()
+}
+
 /// The kind of a request, with the names of Chromium.
 fn kind(request: &Value) -> &'static str {
     match request["destination"].as_str().unwrap_or_default() {
-        "document" | "iframe" | "frame" => return "Document",
+        "document" | "iframe" | "frame" | "object" | "embed" => return "Document",
         "style" => return "Stylesheet",
         "script" => return "Script",
         "image" => return "Image",
@@ -276,13 +305,9 @@ fn kind(request: &Value) -> &'static str {
         "report" => return "CSPViolationReport",
         _ => {}
     }
-    let asks_for_events = || {
-        let mut headers = request["headers"].as_array().into_iter().flatten();
-        headers.any(|header| {
-            text(&header["name"]).eq_ignore_ascii_case("accept")
-                && plain(&header["value"]) == "text/event-stream"
-        })
-    };
+    if header(request, "sec-purpose") == "prefetch" {
+        return "Fetch";
+    }
     match (
         request["initiatorType"].as_str().unwrap_or_default(),
         request["method"].as_str().unwrap_or_default(),
@@ -292,7 +317,7 @@ fn kind(request: &Value) -> &'static str {
         // Firefox has no name for the next three. The last one is a beacon,
         // the first one asks if a request to another origin is allowed.
         ("", "OPTIONS") => "XHR",
-        ("", "GET") if asks_for_events() => "XHR",
+        ("", "GET") if header(request, "accept") == "text/event-stream" => "XHR",
         ("", "POST") => "Ping",
         _ => "Other",
     }
@@ -306,7 +331,9 @@ fn log(entry: &Value, record: &mut Record) {
     let said = text(&entry["text"]);
     let is_error = entry["level"] == "error";
     let policy = said.starts_with("Content-Security-Policy");
+    let only_reports = said.contains("(Report-Only policy)");
     let level = match entry["level"].as_str().unwrap_or("error") {
+        "error" if policy && only_reports => "info",
         "error" if !policy && is_exception(entry, &said) => "exception",
         "warn" => "warning",
         level => level,
@@ -342,6 +369,10 @@ fn console_line(entry: &Value) -> String {
         "timeLog" => "log",
         method => method,
     };
+    // For example a timer that does not exist.
+    if entry["level"] == "warn" && method != "warn" {
+        return format!("warning: {said}");
+    }
     // The values of these have only the label.
     if matches!(method, "count" | "timeEnd" | "timeLog") {
         return format!("{level}: {said}");
@@ -349,7 +380,9 @@ fn console_line(entry: &Value) -> String {
     let values = entry["args"].as_array().map_or(&[][..], Vec::as_slice);
     // An error has its message only in the text of the entry.
     let line = match values {
-        [] if method == "assert" => "console.assert".to_owned(),
+        [] if matches!(method, "assert" | "group" | "groupCollapsed" | "trace") => {
+            format!("console.{method}")
+        }
         values if values.iter().any(|value| value["type"] == "error") => said,
         values => {
             let values: Vec<String> = values.iter().map(console_value).collect();
@@ -371,7 +404,29 @@ fn console_value(value: &Value) -> String {
         "array" => format!("Array({count})"),
         "map" => format!("Map({count})"),
         "set" => format!("Set({count})"),
+        "regexp" => format!("/{}/{}", text(&content["pattern"]), text(&content["flags"])),
+        "date" => text(content),
+        "node" => node(content),
         kind => kind.to_owned(),
+    }
+}
+
+/// A node as Chromium writes it: `p#id.class`, `#text` or `#document`.
+fn node(content: &Value) -> String {
+    let named = |name: &str, mark: char| {
+        let value = text(&content["attributes"][name]);
+        let words: Vec<String> = value.split_whitespace().map(str::to_owned).collect();
+        words.iter().map(|word| format!("{mark}{word}")).collect()
+    };
+    match content["nodeType"].as_u64() {
+        Some(3) => "#text".to_owned(),
+        Some(8) => "#comment".to_owned(),
+        Some(9) => "#document".to_owned(),
+        Some(11) => "#document-fragment".to_owned(),
+        _ => {
+            let (id, classes): (String, String) = (named("id", '#'), named("class", '.'));
+            text(&content["localName"]) + &id + &classes
+        }
     }
 }
 

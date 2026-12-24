@@ -47,27 +47,41 @@ const INPUT: Duration = Duration::from_secs(5);
 const METHOD: &str = "window.weaveMethod ??= \
      Cc['@mozilla.org/text-input-processor;1'].createInstance(Ci.nsITextInputProcessor)";
 
+/// The page that is there now.
+const PAGE: &str = "gBrowser.selectedBrowser.browsingContext.currentWindowGlobal.innerWindowId";
+
 /// Says which requests were stopped, and why.
 ///
 /// BiDi has no event for a paused request that the page stops, and it says that
 /// a closed `EventSource` completed. The status of the channel shows both. No
 /// event tells that it changed, so a timer looks. A request that the test
-/// failed has the same status, but also the reason of BiDi.
+/// failed has the same status, but also the reason of BiDi. The page itself
+/// stops only when another one replaces it, so it has no reason here.
+///
+/// It also says the status of a page that Firefox took from its copy: BiDi has
+/// only the 304 of the server.
 const WATCH: &str = "send => { \
     const open = new Set(); \
+    const id = channel => String(ChannelWrapper.get(channel).id); \
+    const isPage = channel => \
+        channel.loadInfo.externalContentPolicyType === Ci.nsIContentPolicy.TYPE_DOCUMENT; \
     const look = channel => { \
         if (![Cr.NS_BINDING_ABORTED, Cr.NS_ERROR_ABORT].includes(channel.status)) return; \
         open.delete(channel); \
         if (channel.loadInfo.requestBlockingReason \
             === Ci.nsILoadInfo.BLOCKING_REASON_WEBDRIVER_BIDI) return; \
-        send([String(ChannelWrapper.get(channel).id), channel.canceledReason]); \
+        send([id(channel), isPage(channel) ? '' : channel.canceledReason]); \
     }; \
     window.weaveWatch = { observe(channel, topic) { \
         channel.QueryInterface(Ci.nsIHttpChannel); \
         if (topic === 'http-on-opening-request') open.add(channel); \
+        else if (topic === 'http-on-examine-merged-response') { \
+            if (isPage(channel)) send([id(channel), 'copy', channel.responseStatus]); \
+        } \
         else if (open.has(channel)) { look(channel); open.delete(channel); } \
     } }; \
-    for (const topic of ['http-on-opening-request', 'http-on-stop-request']) \
+    for (const topic of ['http-on-opening-request', 'http-on-examine-merged-response', \
+                         'http-on-stop-request']) \
         Services.obs.addObserver(window.weaveWatch, topic); \
     setInterval(() => open.forEach(look), 10); \
 }";
@@ -77,17 +91,29 @@ const WATCH: &str = "send => { \
 const WORLD: &str = "weave-eval";
 
 /// Gives [`WORLD`] the names that the page has: the values on `window`, and the
-/// elements that have an `id`. It stands before each expression and works once
-/// for each page.
-const NAMES: &str = "if (!globalThis.weaveNames) { \
-    globalThis.weaveNames = true; \
+/// elements that have an `id`. It stands before each expression. A declaration
+/// has no value, so it does not change the one of the expression.
+///
+/// The world sees each object of the page through a wrapper, and `===` compares
+/// the wrappers. `XPCNativeWrapper` gives the one that the world itself uses,
+/// so an element is the same by each of its names.
+const NAMES: &str = "var weaveNames = (() => { \
     const page = window.wrappedJSObject; \
-    for (const name of Object.keys(page)) if (!(name in window)) window[name] = page[name]; \
-    Object.setPrototypeOf(globalThis, new Proxy(Object.getPrototypeOf(globalThis), { \
-        has: (own, name) => name in own || name in page, \
-        get: (own, name) => name in own ? own[name] : page[name], \
-    })); \
-} ";
+    const own = value => Object(value) === value && typeof value !== 'function' \
+        ? XPCNativeWrapper(value) : value; \
+    if (!globalThis.weaveReady) { \
+        globalThis.weaveReady = true; \
+        for (const name of Object.keys(page)) \
+            if (!(name in window)) window[name] = own(page[name]); \
+        Object.setPrototypeOf(globalThis, new Proxy(Object.getPrototypeOf(globalThis), { \
+            has: (world, name) => name in world || name in page, \
+            get: (world, name) => name in world ? world[name] : own(page[name]), \
+        })); \
+    } \
+    for (const { id } of document.querySelectorAll('[id]')) \
+        if (id && !(id in window)) Object.defineProperty(window, id, \
+            { configurable: true, get: () => own(page[id]) }); \
+})(); ";
 
 /// One tab of a Firefox of its own. Dropping it stops the browser.
 pub(crate) struct Bidi {
@@ -294,6 +320,7 @@ impl Bidi {
     }
 
     pub(crate) async fn click(&self, point: &Value) -> Result<(), String> {
+        self.end_old_composition().await?;
         self.perform(json!([{
             "type": "pointer",
             "id": "mouse",
@@ -309,6 +336,7 @@ impl Bidi {
 
     pub(crate) async fn press(&self, key: &str) -> Result<(), String> {
         let key = keys::of_key(key)?.to_string();
+        self.end_old_composition().await?;
         self.perform(json!([{
             "type": "key",
             "id": "keyboard",
@@ -318,6 +346,17 @@ impl Bidi {
             ],
         }]))
         .await
+    }
+
+    /// Ends a composition that a page before this one left open. Firefox can
+    /// keep it, and the next input would write it into this page. It must not
+    /// end while the pages change: then no later composition works.
+    async fn end_old_composition(&self) -> Result<(), String> {
+        let script = format!(
+            "if (window.weaveMethod?.hasComposition && window.weavePage !== {PAGE}) \
+                 weaveMethod.cancelComposition(); 0"
+        );
+        self.evaluate(&self.window, &script).await.map(|_| ())
     }
 
     /// Writes a text through the window around the page, and waits until the
@@ -357,6 +396,7 @@ impl Bidi {
     /// Ends the open composition with this text. The result is `false` when
     /// there is none.
     async fn end_composition(&self, text: &str) -> Result<bool, String> {
+        self.end_old_composition().await?;
         let composing = self
             .evaluate(&self.window, "!!window.weaveMethod?.hasComposition")
             .await?;
@@ -373,14 +413,28 @@ impl Bidi {
         if text.is_empty() {
             return self.end_composition(text).await.map(|_| ());
         }
+        self.end_old_composition().await?;
+        // The same text again changes nothing, so no event would come.
+        let open = "window.weaveMethod?.hasComposition ? window.weaveText : null";
+        if self.evaluate(&self.window, open).await?["value"] == text {
+            return Ok(());
+        }
+        // When Firefox itself ended the composition of the page before, the
+        // first try only cleans that up.
         let script = format!(
             "{METHOD}; \
-             if (!weaveMethod.beginInputTransactionForTests(window)) throw new Error('no input'); \
-             weaveMethod.setPendingCompositionString(text); \
-             weaveMethod.appendClauseToPendingComposition(\
-                 text.length, weaveMethod.ATTR_RAW_CLAUSE); \
-             weaveMethod.setCaretInPendingComposition(text.length); \
-             weaveMethod.flushPendingComposition();"
+             window.weaveText = text; \
+             window.weavePage = {PAGE}; \
+             const compose = () => {{ \
+                 if (!weaveMethod.beginInputTransactionForTests(window)) \
+                     throw new Error('no input'); \
+                 weaveMethod.setPendingCompositionString(text); \
+                 weaveMethod.appendClauseToPendingComposition(\
+                     text.length, weaveMethod.ATTR_RAW_CLAUSE); \
+                 weaveMethod.setCaretInPendingComposition(text.length); \
+                 return weaveMethod.flushPendingComposition(); \
+             }}; \
+             if (!compose()) {{ weaveMethod.cancelComposition(); compose(); }}"
         );
         self.write("beforeinput", text, &script).await
     }

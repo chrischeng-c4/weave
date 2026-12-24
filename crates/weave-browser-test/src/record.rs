@@ -107,6 +107,11 @@ pub(crate) struct Record {
     pub(crate) console: Vec<String>,
     pub(crate) violations: Vec<String>,
     pub(crate) document_status: Option<u16>,
+    /// The frame of the page itself. Only Chromium needs it.
+    pub(crate) main_frame: Option<String>,
+    /// The pages that Firefox took from its copy, by their network id. The
+    /// server only said that the copy is right.
+    pub(crate) copies: HashSet<String>,
     pub(crate) rule: PostRule,
     /// The rules for the paths, for each method.
     pub(crate) paths: HashMap<String, PostRule>,

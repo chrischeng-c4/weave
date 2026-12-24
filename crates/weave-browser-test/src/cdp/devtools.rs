@@ -123,14 +123,19 @@ fn receive(message: &Message, waiting: &Waiting, record: &Mutex<Record>) -> Opti
         Ok(value) => value,
         // For example a text of the console that is no Unicode.
         Err(problem) => {
-            record
-                .lock()
-                .expect("the record is not poisoned")
-                .console
-                .push(format!(
-                    "error: Chromium sent a message that cannot be read: {problem}"
-                ));
-            return None;
+            let problem = format!("Chromium sent a message that cannot be read: {problem}");
+            let repaired = serde_json::from_str(&without_halves(text)).unwrap_or(Value::Null);
+            // The body of a request can be no text. The request must not wait
+            // for ever, and the rules are for it too.
+            if repaired["method"] == "Fetch.requestPaused" {
+                repaired
+            } else if repaired["id"].is_u64() {
+                json!({ "id": repaired["id"], "error": problem })
+            } else {
+                let mut record = record.lock().expect("the record is not poisoned");
+                record.console.push(format!("error: {problem}"));
+                return None;
+            }
         }
     };
     if let Some(answered) = value["id"].as_u64() {
@@ -143,6 +148,35 @@ fn receive(message: &Message, waiting: &Waiting, record: &Mutex<Record>) -> Opti
         &value,
         &mut record.lock().expect("the record is not poisoned"),
     )
+}
+
+/// JSON in which each half of a surrogate pair that stands alone is U+FFFD.
+/// Chromium writes such a half for a text that is no Unicode.
+fn without_halves(json: &str) -> String {
+    let unit = |at: usize| {
+        let digits = json.get(at..at + 6)?.strip_prefix("\\u")?;
+        u16::from_str_radix(digits, 16).ok()
+    };
+    let mut whole = String::with_capacity(json.len());
+    let mut at = 0;
+    while let Some(next) = json[at..].find('\\') {
+        whole.push_str(&json[at..at + next]);
+        at += next;
+        let length = match (unit(at), unit(at + 6)) {
+            (Some(0xD800..=0xDBFF), Some(0xDC00..=0xDFFF)) => 12,
+            (Some(0xD800..=0xDFFF), _) => {
+                whole.push('\u{FFFD}');
+                at += 6;
+                continue;
+            }
+            // The character after the backslash can be a backslash too.
+            _ => 2,
+        };
+        let end = json.len().min(at + length);
+        whole.push_str(&json[at..end]);
+        at = end;
+    }
+    whole + &json[at..]
 }
 
 async fn write(
@@ -170,7 +204,12 @@ fn event(value: &Value, record: &mut Record) -> Option<Command> {
     let params = &value["params"];
     match value["method"].as_str()? {
         "Fetch.requestPaused" => return decide(params, value["sessionId"].as_str()?, record),
-        "Network.responseReceived" if params["type"] == "Document" => {
+        // A frame in the page has the same type, and a status of its own.
+        "Network.responseReceived"
+            if params["type"] == "Document"
+                && (params["frameId"].is_null()
+                    || params["frameId"].as_str() == record.main_frame.as_deref()) =>
+        {
             record.document_status = params["response"]["status"]
                 .as_u64()
                 .and_then(|status| u16::try_from(status).ok());
@@ -207,11 +246,16 @@ fn event(value: &Value, record: &mut Record) -> Option<Command> {
         }
         "Runtime.exceptionThrown" => {
             let details = &params["exceptionDetails"];
-            record.console.push(format!(
-                "exception: {} {}",
-                text(&details["text"]),
-                text(&details["exception"]["description"])
-            ));
+            let thrown = &details["exception"];
+            // Only an object has a description. A text is a value.
+            let what = match (&thrown["description"], &thrown["value"]) {
+                (Value::String(what), _) | (_, Value::String(what)) => what.clone(),
+                (_, Value::Null) => String::new(),
+                (_, value) => value.to_string(),
+            };
+            record
+                .console
+                .push(format!("exception: {} {what}", text(&details["text"])));
         }
         "Log.entryAdded" => {
             let entry = &params["entry"];
@@ -284,6 +328,22 @@ fn decide(params: &Value, session: &str, record: &mut Record) -> Option<Command>
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_half_that_stands_alone_is_replaced() {
+        for (json, whole) in [
+            (r#""a\ud800b""#, "\"a\u{FFFD}b\""),
+            (
+                r#""\udc00\ud800\ud800\udc00""#,
+                "\"\u{FFFD}\u{FFFD}\\ud800\\udc00\"",
+            ),
+            (r#""\\ud800 \u00e9 \n""#, r#""\\ud800 \u00e9 \n""#),
+            (r#""\\\udfffé""#, "\"\\\\\u{FFFD}é\""),
+        ] {
+            assert_eq!(without_halves(json), whole);
+            assert!(serde_json::from_str::<String>(whole).is_ok(), "{whole}");
+        }
+    }
 
     #[tokio::test(start_paused = true)]
     async fn an_unanswered_command_times_out_and_discards_its_late_reply() {

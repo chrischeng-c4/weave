@@ -42,6 +42,8 @@ impl Cdp {
             )
             .await
             .unwrap_or_else(|problem| panic!("{problem}"));
+        // The id of a tab is the id of its main frame.
+        devtools.record().main_frame = target["targetId"].as_str().map(str::to_owned);
         Self {
             devtools,
             session: attached["sessionId"]
