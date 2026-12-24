@@ -26,6 +26,10 @@ struct MockState {
     missing_click: bool,
     nav_error: Option<String>,
     return_cdp_error_for: Option<String>,
+    /// An event that the page sends after the answer to an input, and before the
+    /// one to the next expression.
+    late: Option<Value>,
+    input_is_done: bool,
 }
 
 struct MockCdp {
@@ -71,6 +75,22 @@ impl MockCdp {
                         let method = req["method"].as_str().unwrap_or("").to_owned();
                         let params = req["params"].clone();
 
+                        let late = {
+                            let mut st = state_bg.lock().unwrap();
+                            st.input_is_done |= ["mouseReleased", "keyUp"]
+                                .iter()
+                                .any(|kind| params["type"] == *kind);
+                            if st.input_is_done && method == "Runtime.evaluate" {
+                                st.late.take()
+                            } else {
+                                None
+                            }
+                        };
+                        if let Some(event) = late
+                            && ws.send(Message::text(event.to_string())).await.is_err()
+                        {
+                            break;
+                        }
                         let reply = {
                             let mut st = state_bg.lock().unwrap();
                             st.commands.push((method.clone(), params.clone()));
@@ -250,6 +270,54 @@ async fn each_method_can_be_held(page: &Page, cdp: &MockCdp) {
     let cancelled = page.cancelled();
     assert_eq!(cancelled.len(), 2);
     assert_eq!(cancelled[1].url, "http://127.0.0.1/tasks/2");
+}
+
+/// Chromium can answer an input before the console has what the input caused.
+async fn the_console_has_what_an_input_caused(page: &Page, cdp: &MockCdp) {
+    for input in ["click", "press"] {
+        {
+            let mut state = cdp.state.lock().unwrap();
+            state.input_is_done = false;
+            state.late = Some(json!({
+                "method": "Runtime.exceptionThrown",
+                "params": { "exceptionDetails": {
+                    "text": "Uncaught",
+                    "exception": { "description": format!("Error: {input}") }
+                } }
+            }));
+        }
+        match input {
+            "click" => page.click("#submit").await,
+            _ => page.press("Enter").await,
+        }
+        let line = format!("exception: Uncaught Error: {input}");
+        assert!(page.console().contains(&line), "{:?}", page.console());
+    }
+}
+
+/// Chromium can tell of a request with a body after the one that follows it. The
+/// second part of the id counts the requests of the page.
+async fn the_requests_are_in_the_order_of_their_numbers(page: &Page, cdp: &MockCdp) {
+    let before = page.requests().len();
+    // The request 7.9 is redirected, and 8.1 is one of another page.
+    for id in ["7.8", "7.10", "7.9", "7.9", "7.11", "8.1", "7.12"] {
+        cdp.push_event(json!({
+            "method": "Fetch.requestPaused",
+            "sessionId": "sess-1",
+            "params": {
+                "requestId": format!("order-{id}"),
+                "networkId": id,
+                "resourceType": "Fetch",
+                "request": { "method": "GET", "url": format!("http://127.0.0.1/order?{id}"), "headers": {} }
+            }
+        }));
+    }
+    page.wait_for_requests("/order", 7).await;
+    let sent: Vec<String> = page.requests()[before..]
+        .iter()
+        .map(|request| request.url.split('?').next_back().unwrap().to_owned())
+        .collect();
+    assert_eq!(sent, ["7.8", "7.9", "7.10", "7.9", "7.11", "8.1", "7.12"]);
 }
 
 #[tokio::test]
@@ -493,6 +561,9 @@ exec sleep 60
             .collect::<Vec<_>>();
         assert_eq!(matches, [expected], "{request}");
     }
+
+    the_requests_are_in_the_order_of_their_numbers(&page, &cdp).await;
+    the_console_has_what_an_input_caused(&page, &cdp).await;
 
     cdp.state.lock().unwrap().fail_next_eval = true;
     assert!(

@@ -285,6 +285,36 @@ async fn the_requests_are_in_the_order_of_the_page() {
     assert_eq!(sent, wanted);
 }
 
+/// Chromium tells of a request without a body sooner than of one with a body.
+#[tokio::test]
+#[ignore = "needs Chromium or Firefox"]
+async fn a_request_with_a_body_keeps_its_place() {
+    let (_server, page, _) = open().await;
+    let before = page.requests().len();
+    for round in 1..=12 {
+        page.eval(
+            "for (let at = 0; at < 5; at++) { \
+                 void fetch(`/save?${at}`, { method: 'POST', body: 'x' }); \
+                 void fetch(`/there?${at}`); \
+             }",
+        )
+        .await;
+        page.wait_for_requests("/save", round * 5).await;
+        page.wait_for_requests("/there", round * 5).await;
+    }
+    let requests = page.requests();
+    let sent: Vec<&str> = requests[before..]
+        .iter()
+        .map(|request| request.url.rsplit('/').next().unwrap())
+        .collect();
+    for round in sent.chunks(10) {
+        let wanted: Vec<String> = (0..5)
+            .flat_map(|at| [format!("save?{at}"), format!("there?{at}")])
+            .collect();
+        assert_eq!(round, wanted);
+    }
+}
+
 #[tokio::test]
 #[ignore = "needs Chromium or Firefox"]
 async fn the_url_of_a_request_has_no_fragment() {
@@ -1081,6 +1111,24 @@ async fn the_console_has_what_an_input_caused() {
     .await;
     let file = std::path::PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/Cargo.toml"));
     let mut missed = Vec::new();
+    page.eval("line.onkeydown = fail; send.type = 'button'; send.onclick = fail; 0")
+        .await;
+    for round in 0..15 {
+        for what in ["click", "press"] {
+            let before = page.console().len();
+            if what == "click" {
+                page.click("#send").await;
+            } else {
+                page.eval("line.focus(); 0").await;
+                page.press("ArrowLeft").await;
+            }
+            if page.console().len() == before {
+                missed.push(format!("{what} {round}"));
+                tokio::time::sleep(Duration::from_millis(200)).await;
+            }
+        }
+    }
+    page.eval("line.onkeydown = null; line.focus(); 0").await;
     for round in 0..5 {
         for what in ["insert", "compose", "end", "files"] {
             let before = page.console().len();
@@ -1101,6 +1149,59 @@ async fn the_console_has_what_an_input_caused() {
         }
     }
     assert!(missed.is_empty(), "{missed:?}");
+}
+
+/// Statuses, and the names that Chromium gives them.
+const STATUS: [(u16, &str); 8] = [
+    (404, "Not Found"),
+    (413, "Request Entity Too Large"),
+    (414, "Request-URI Too Long"),
+    (416, "Requested Range Not Satisfiable"),
+    (418, "Invalid XPrivet Token"),
+    (422, "Unprocessable Content"),
+    (500, "Internal Server Error"),
+    (510, "Not Extended (Obsoleted)"),
+];
+
+/// An answer of the test has no text for its status. The line has one.
+#[tokio::test]
+#[ignore = "needs Chromium or Firefox"]
+async fn a_status_without_a_text_has_its_name_in_the_console() {
+    let (_server, page, _) = open().await;
+    for (status, name) in STATUS {
+        let body = String::new();
+        page.on_path("/answered", PostRule::Answer { status, body });
+        let before = page.console().len();
+        page.eval("fetch('/answered').then(answer => answer.text())")
+            .await;
+        let line = format!(
+            "error: Failed to load resource: the server responded with a status of {status} ({name}) "
+        );
+        let console = page.console()[before..].join("|");
+        assert!(console.starts_with(&line), "{console}");
+        page.release_requests();
+    }
+}
+
+/// The world of `eval` has a frame by its name, as the page has it.
+#[tokio::test]
+#[ignore = "needs Chromium or Firefox"]
+async fn a_frame_has_its_name_without_javascript() {
+    const PAGE: &str = "<!doctype html><link rel='icon' href='data:,'>\
+        <iframe name='inner' srcdoc='<p>text</p>'></iframe><form name='ask'></form>";
+    let server = TestServer::start(Router::new().route("/", get(async || Html(PAGE)))).await;
+    let page = Page::open().await;
+    page.disable_javascript().await;
+    page.goto(&server.url("/")).await;
+    for name in ["inner", "window.inner", "frames.inner"] {
+        let text = format!("{name}.document.querySelector('p').textContent");
+        assert_eq!(page.eval(&text).await, "text", "{name}");
+    }
+    page.expect(
+        "the form",
+        "window.ask === document.forms[0] && ask === document.forms[0]",
+    )
+    .await;
 }
 
 /// `exception` is only for what a script threw.
