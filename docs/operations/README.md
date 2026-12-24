@@ -173,7 +173,7 @@ Surface moves from v0.20.0 to v0.21.0. An app that names Surface crates in its `
 Check these points when you use `weave-surface`:
 
 - **A dialog or a modal sheet that gets `open` after the start is now modal.** The page behind it gets dark and is locked. Before, the page stayed bright and usable. To keep the old look, open it with `show()` of the `<dialog>`, and do not write `open`.
-- **More of your own writes fire `close`.** When your code closes an open dialog, modal sheet or modal drawer, one `close` event fires and the focus goes back, so an `on_close` handler runs after your own write. A modal that a trigger or the server opened did this before. It is new for one that your code opened by writing `open`, and for a standard sheet that your code closes. A modal that your code hides, for example with a closed tab around it, now closes and fires `close` too.
+- **More of your own writes fire `close`,** so an `on_close` handler now runs in three new cases, after your own write. (a) Your code opens a dialog or a modal sheet by writing `open`, and closes it later. (b) Your code closes a standard sheet. (c) Your code hides the place around an open modal, for example a tab: a dialog, a modal sheet or a modal drawer then closes. A modal drawer is new only in case (c): it was modal when your code wrote it open, and it fired `close` when your code closed it, before this release too. The same is true for a dialog or a modal sheet that a trigger or the server opened.
 - **The script follows the other changes of a host too.** A dialog in a hidden place, such as a closed tab, waits until the place is shown, also when the server wrote it open. A dialog inside another one closes with it. When you replace a part inside an element, the element now works with the new part.
 - **A table with selectable rows** takes ArrowUp, ArrowDown, Home and End on the checkbox of a row. Before, these keys scrolled the page. Cell focus with `TableOptions::grid` is off by default.
 - **The small script has short local names and very long lines.** Its exports and all names that a page can use are the same. It has 112,769 bytes in place of 139,216. To debug, format it in the browser tools.
@@ -190,7 +190,7 @@ Check these points in a desktop app:
 
 An app that runs `surface-platform` in a browser itself: composed text now reaches Surface only with the `input` event.
 
-The full list is in ["Upgrading to v0.21.0" of Surface](https://github.com/chrischeng-c4/surface/blob/v0.21.0/docs/consuming.md#upgrading-to-v0210).
+The full list is in [the release of Surface v0.21.0](https://github.com/chrischeng-c4/surface/releases/tag/v0.21.0). The upgrade page in the files of that tag is not exact about `close`, about `_start()` and `_watchParts()`, and about `macos-accessibility`: the points above are correct.
 
 ## Upgrading to v0.20.0
 
