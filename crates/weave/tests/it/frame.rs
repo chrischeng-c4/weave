@@ -290,6 +290,16 @@ async fn the_attributes_of_html_count() {
     both_differ(app(plain), app(user)).await;
 }
 
+/// The browser reads the first attribute of a name, in any case.
+#[tokio::test]
+async fn a_second_attribute_of_a_name_does_not_count() {
+    let twice = || Doc {
+        html: vec![("lang", "en"), ("LANG", "de")],
+        ..plain()
+    };
+    assert_eq!(framed(app(plain)).await, framed(app(twice)).await);
+}
+
 #[tokio::test]
 async fn the_attributes_of_body_count() {
     let dark = || Doc {
@@ -452,6 +462,22 @@ async fn the_case_of_a_name_does_not_count() {
         ..plain()
     };
     nothing_differs(plain, upper).await;
+}
+
+#[tokio::test]
+async fn the_case_of_rel_and_of_the_name_of_the_shell_does_not_count() {
+    let link = || Doc {
+        head: el("link")
+            .attr("REL", "stylesheet")
+            .attr("href", "/a.css")
+            .into(),
+        ..plain()
+    };
+    only_the_frame_differs(app(plain), app(link)).await;
+    let upper = App::new().route("/", |_: PageRequest| async {
+        el("main").attr("DATA-WEAVE-SHELL", "console")
+    });
+    framed(upper).await;
 }
 
 #[tokio::test]
@@ -979,6 +1005,12 @@ async fn a_script_of_an_svg_in_the_region_takes_the_frame_away() {
         ..plain()
     }))
     .await;
+    // Another attribute comes after the address.
+    no_frame(app(|| Doc {
+        region: view! { <svg><script href="/a.js" id="x"></script></svg> },
+        ..plain()
+    }))
+    .await;
     no_frame(app(|| Doc {
         region: el("svg")
             .child(el("script").attr("XLINK:HREF", "/a.js"))
@@ -1132,10 +1164,43 @@ async fn a_response_that_changes_the_session_has_no_frame() {
             let marks = marks_at(change, path, cookie).await;
             let before = marks_at(Change::Nothing, path, cookie).await;
             assert_eq!(marks.frame, None, "{change:?} {path}");
-            // The key is the one of the request.
-            assert_eq!(marks.key, before.key, "{change:?} {path}");
+            assert!(marks.key.is_some(), "{change:?} {path}");
+            assert_ne!(marks.key, before.key, "{change:?} {path}");
         }
     }
+}
+
+/// A form on such a page that leads through a redirect must load a whole page:
+/// its key is not the key of any page that leaves the session as it is.
+#[tokio::test]
+async fn the_key_of_a_changed_session_is_the_key_of_no_other_page() {
+    let ada = signed_in(Sessions::new(key(KEY)), "ada").await;
+    let bob = signed_in(Sessions::new(key(KEY)), "bob").await;
+    let sign_in = marks_at(Change::SignIn("bob"), "/", None).await;
+    let sign_out = marks_at(Change::SignOut, "/", Some(&bob)).await;
+    for cookie in [None, Some(ada.as_str()), Some(bob.as_str())] {
+        let other = marks_at(Change::Nothing, "/", cookie).await;
+        assert_ne!(sign_in.key, other.key, "{cookie:?}");
+        assert_ne!(sign_out.key, other.key, "{cookie:?}");
+    }
+    assert_ne!(sign_in.key, sign_out.key);
+    // Two servers agree.
+    assert_eq!(sign_in, marks_at(Change::SignIn("bob"), "/", None).await);
+}
+
+/// A header that the app writes itself.
+#[tokio::test]
+async fn a_max_age_of_zero_in_any_case_ends_the_session() {
+    let ada = signed_in(Sessions::new(key(KEY)), "ada").await;
+    let set = format!("{ada}; path=/; secure; max-age=0");
+    let app = App::new()
+        .sessions(Sessions::new(key(KEY)))
+        .route("/", move |_: PageRequest| {
+            let result = PageResult::from(plain().build()).header("set-cookie", &set);
+            async move { result }
+        });
+    let marks = marks_with_cookie(app, &ada).await;
+    assert_eq!(marks.frame, None);
 }
 
 #[tokio::test]
