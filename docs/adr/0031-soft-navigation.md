@@ -1,6 +1,6 @@
 # ADR 0031: soft navigation for links
 
-Status: accepted (2026-12-24, [issue 170](https://github.com/chrischeng-c4/weave/issues/170), epic [168](https://github.com/chrischeng-c4/weave/issues/168)). Nothing is built. The maintainer accepted the recommendation in each of the [four choices](#choices-of-the-maintainer).
+Status: accepted (2026-12-24, [issue 170](https://github.com/chrischeng-c4/weave/issues/170), epic [168](https://github.com/chrischeng-c4/weave/issues/168)). [Step 1](#1-a-link-inside-the-page-does-not-load-it-again) is built, the others are not. The maintainer accepted the recommendation in each of the [four choices](#choices-of-the-maintainer).
 
 ## Context
 
@@ -252,6 +252,7 @@ The sizes are from a throwaway script with all decisions above for the browser, 
 | Forms and links | 8,002 | 3,328 |
 | Links alone, with `enhance_forms(false)` | 6,766 | 2,865 |
 
+- The form script has 4,094 bytes since step 1. The other two texts were measured before it.
 - The limit for the text with links is 9,216 bytes, and a test holds it. The rest of the way to the real script needs some room. The limit of 4,096 for the form script stays.
 - The answer to a click is the whole page, with its head, shell and script. Only the region is used.
 - The server hashes some short texts for each marked page, and checks the session cookie one more time.
