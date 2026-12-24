@@ -10,6 +10,7 @@ use std::hint::black_box;
 
 /// The user CPU time of this process in microseconds. The load of the machine
 /// changes it much less than the time on a clock.
+#[cfg(unix)]
 fn user_time() -> u64 {
     // SAFETY: `rusage` is plain data, and `getrusage` fills it.
     let usage = unsafe {
@@ -18,6 +19,11 @@ fn user_time() -> u64 {
         usage
     };
     usage.ru_utime.tv_sec as u64 * 1_000_000 + usage.ru_utime.tv_usec as u64
+}
+
+#[cfg(not(unix))]
+fn user_time() -> u64 {
+    panic!("the time needs a Unix: give `--runs 0` for the counts only");
 }
 
 /// The user CPU time of one call of `work`, in microseconds. It repeats the

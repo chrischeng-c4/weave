@@ -129,3 +129,14 @@ fn view_literals_are_not_copied() {
         View::Text(Cow::Borrowed("text"))
     ));
 }
+
+/// The tests run on several threads at the same time. The end of one count must
+/// not stop another one.
+#[test]
+fn a_count_that_ends_does_not_stop_another() {
+    let (outer, _) = counter::count(|| {
+        counter::count(|| ());
+        std::hint::black_box(Box::new(1_u8));
+    });
+    assert_eq!(outer.allocations, 1);
+}

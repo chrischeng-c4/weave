@@ -34,8 +34,7 @@ fn text_and_attribute_values_are_escaped() {
     );
 }
 
-/// The escape writes the runs between the special characters in one piece, so
-/// the places around them matter: the start, the end, two in a row and a
+/// Special characters at the start, at the end, two in a row and beside a
 /// character of more than one byte.
 #[test]
 fn escapes_at_the_edges_and_beside_characters_of_many_bytes() {

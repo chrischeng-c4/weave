@@ -3,11 +3,12 @@
 
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicUsize, Ordering};
 
-/// Off, the allocator only reads this, so that the count costs no time in the
-/// runs that measure time.
-static ON: AtomicBool = AtomicBool::new(false);
+/// The number of counts that run now, on all threads. With none, the allocator
+/// only reads this, so that the count costs no time in the runs that measure
+/// time. A number and not a switch: the tests count on several threads.
+static COUNTS: AtomicUsize = AtomicUsize::new(0);
 
 thread_local! {
     static COUNT: Cell<u64> = const { Cell::new(0) };
@@ -19,7 +20,7 @@ thread_local! {
 struct Counting;
 
 fn note(bytes: usize) {
-    if !ON.load(Ordering::Relaxed) {
+    if COUNTS.load(Ordering::Relaxed) == 0 {
         return;
     }
     // `try_with`: a thread that ends still frees and allocates.
@@ -67,9 +68,9 @@ pub struct Cost {
 /// result is dropped by the caller, after the count.
 pub fn count<T>(work: impl FnOnce() -> T) -> (Cost, T) {
     let start = (COUNT.get(), BYTES.get());
-    ON.store(true, Ordering::Relaxed);
+    COUNTS.fetch_add(1, Ordering::Relaxed);
     let result = work();
-    ON.store(false, Ordering::Relaxed);
+    COUNTS.fetch_sub(1, Ordering::Relaxed);
     let cost = Cost {
         allocations: COUNT.get() - start.0,
         bytes: BYTES.get() - start.1,
