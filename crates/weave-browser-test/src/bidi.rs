@@ -73,6 +73,13 @@ const PAGE: &str = "gBrowser.selectedBrowser.browsingContext.currentWindowGlobal
 /// for a script, for example one that gives an image another address. So the
 /// script waits a moment and looks if the page went away. A request of a worker
 /// has no end in Chromium, also when the worker stops it, so it has none here.
+/// It belongs to no window. A `fetch` with `keepalive` is the same in each
+/// value, so it has no end here either.
+///
+/// Firefox also stops a request that is over, for example the stream of an
+/// `EventSource` that the server ended, or an image that the server confirmed.
+/// It says the end of such a request twice, and only the first one is true.
+///
 /// A load can also start and keep the page, for example with the answer 204.
 /// Firefox has ended the requests of the page by then, and no script did.
 const WATCH: &str = "send => { \
@@ -81,6 +88,7 @@ const WATCH: &str = "send => { \
     const waiting = new Set(); \
     const answered = new WeakSet(); \
     const there = new WeakSet(); \
+    const over = new WeakSet(); \
     let load = null; \
     const byScript = ['', 'FetchDriver::RunAbortAlgorithm', \
                       'XMLHttpRequestMainThread::CloseRequest']; \
@@ -123,9 +131,14 @@ const WATCH: &str = "send => { \
             || topic === 'http-on-modify-request'; \
         if (isNew && !open.has(channel)) { \
             open.set(channel, page()); \
+            over.delete(channel); \
             if (isPageHere(channel)) load = { from: page(), at: Date.now() }; \
         } \
-        else if (topic === 'http-on-stop-request') { look(channel); open.delete(channel); } \
+        else if (topic === 'http-on-stop-request') { \
+            if (!over.has(channel)) look(channel); \
+            over.add(channel); \
+            open.delete(channel); \
+        } \
         else if (!isNew && isPage(channel)) { \
             if (![301, 302, 303, 307, 308].includes(channel.responseStatus)) \
                 answered.add(channel); \
