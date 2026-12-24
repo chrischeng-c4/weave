@@ -41,7 +41,7 @@ macro_rules! links {
             "swapping=e=>emit(e,\"weave:before-swap\"),",
             "isSelf=t=>[\"\",\"_self\"].includes(t),",
             "hd=(r,n)=>r.headers.get(n)||\"\",",
-            "isHtml=r=>hd(r,\"content-type\").toLowerCase().includes(\"text/html\"),",
+            "isHtml=r=>/text\\/html/i.test(hd(r,\"content-type\")),",
             // The field of the new region that asks for the focus.
             "wanted=e=>e.querySelector(\"[aria-invalid=true],[autofocus]\"),",
             "anchor=e=>e.composedPath().find(a=>a instanceof HTMLAnchorElement&&a.hasAttribute(\"href\"));",
@@ -93,12 +93,10 @@ macro_rules! links {
             "if(back){const u=bare(t);H.replaceState(H.state,\"\",u+(u.includes(\"?\")?\"&\":\"?\"));L.replace(t)}",
             "else hop(t,\"assign\")",
             "},",
-            // The parser reads the content of a `<noscript>` as elements.
-            "parse=html=>{",
-            "const d=new DOMParser().parseFromString(html,\"text/html\");",
-            "for(const s of all(d,\"noscript\"))s.remove();",
-            "return d;",
-            "},",
+            // As a `<noscript>` the parser of the answer would read its content,
+            // and an image there ends the head. In a `<template>` it does nothing.
+            "parse=h=>new DOMParser().parseFromString(",
+            "h.replace(/<(\\/?)noscript\\b/gi,\"<$1template\"),\"text/html\"),",
             // Component styles, and the late parts of an answer that is taken.
             "fill=doc=>{",
             "for(const s of all(doc,\"style[data-weave-css]\"))",
@@ -167,9 +165,10 @@ macro_rules! links {
             "};",
             // Loads the region of `url`, for a click on `link` or for Back.
             "const go=async(url,back,link)=>{",
-            "if(!framed())return whole(url,back);",
+            // Also a whole load ends what was asked before.
             "stop();",
             "nav++;",
+            "if(!framed())return whole(url,back);",
             "const c=new AbortController(),w=wait={c,back},t=setTimeout(()=>c.abort(),60000);",
             "region().setAttribute(B,\"true\");",
             "let res,html,to=url;",
@@ -179,8 +178,8 @@ macro_rules! links {
             // `fetch` does not show a fragment, so the one of the link stays.
             "if(res.redirected)to=res.url+new URL(url).hash;",
             // What a whole page would not show in the tab.
-            "if(isHtml(res)&&!/^attachment/i.test(hd(res,\"content-disposition\"))",
-            "&&!/(^|[;,]) *sandbox/i.test(hd(res,\"content-security-policy\")))",
+            "if(isHtml(res)&&!/^(?!inline)./i.test(hd(res,\"content-disposition\"))",
+            "&&!/(^|[;,])\\s*sandbox/i.test(hd(res,\"content-security-policy\")))",
             "html=await res.text();",
             "}",
             "}catch{}finally{clearTimeout(t);}",
@@ -225,7 +224,7 @@ macro_rules! links {
             "if(!a||e.defaultPrevented||e.button||e.ctrlKey||e.metaKey||e.shiftKey||e.altKey)return;",
             "const target=at(a,\"target\")??at(D.querySelector(\"base[target]\"),\"target\")??\"\";",
             // The request goes on: this tab stays.
-            "if(a.hasAttribute(\"download\")||!isSelf(target.toLowerCase()))return;",
+            "if(a.isContentEditable||a.hasAttribute(\"download\")||!isSelf(target.toLowerCase()))return;",
             "const u=new URL(a.href);",
             "if(!/^https?:$/.test(u.protocol))return;",
             "if(u.href.includes(\"#\")&&bare(u.href)===bare(L.href))return;",
@@ -330,7 +329,8 @@ macro_rules! forms {
             "a=D.activeElement,",
             "move=from.contains(f)&&(idle(a)||from.contains(a)),",
             "index=[...all(from,\"form\")].indexOf(f);",
-            "head(doc);",
+            // An answer without a title is a fragment.
+            "if(doc.title)head(doc);",
             "fill(doc);",
             "let e2=from;",
             "if(main)e2=place(cm,nm);",
