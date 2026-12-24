@@ -4,7 +4,7 @@ use proc_macro2::{Delimiter, Group, Span, TokenStream, TokenTree};
 use quote::{ToTokens, format_ident, quote, quote_spanned};
 use rstml::node::{KeyedAttribute, Node, NodeAttribute, NodeBlock, NodeElement, NodeName};
 use syn::spanned::Spanned;
-use syn::{Error, Expr, ExprPath, Result, Stmt};
+use syn::{Error, Expr, ExprLit, ExprPath, Lit, LitStr, Result, Stmt};
 
 pub(crate) fn expand(tokens: TokenStream) -> Result<TokenStream> {
     let nodes = rstml::parse2(group_closure_types(tokens))?;
@@ -121,10 +121,10 @@ fn children(nodes: &[Node]) -> Result<Vec<TokenStream>> {
             Node::Fragment(inner) => views.push(fragment(&children(inner.children())?)),
             Node::Element(element) => views.push(element_or_component(element)?),
             Node::Block(block) => views.push(block_expr(block)),
-            Node::Text(text) => views.push(text.value.to_token_stream()),
+            Node::Text(text) => views.push(borrowed(&text.value)),
             Node::RawText(text) => {
                 let text = text.to_string_best();
-                views.push(quote!(#text));
+                views.push(borrowed(&text));
             }
             Node::Custom(custom) => views.push(custom.to_token_stream()),
         }
@@ -197,6 +197,9 @@ fn html_element(element: &NodeElement<rstml::Infallible>, tag: &str) -> Result<T
             }
         } else if let Some(list) = value.and_then(|value| class_list(&name, value)) {
             calls.push(quote_spanned!(value.span()=> .attr(#name, #list)));
+        } else if let Some(value) = value.and_then(literal) {
+            let value = borrowed(value);
+            calls.push(quote!(.attr(#name, #value)));
         } else if let Some(value) = value {
             calls.push(quote_spanned!(value.span()=> .attr(#name, #value)));
         } else {
@@ -207,6 +210,23 @@ fn html_element(element: &NodeElement<rstml::Infallible>, tag: &str) -> Result<T
         calls.push(quote_spanned!(child.span()=> .child(#child)));
     }
     Ok(quote!(::weave::el(#tag) #(#calls)*))
+}
+
+/// A literal lives as long as the program, so the view can borrow it and not
+/// make a copy for each answer.
+fn borrowed(literal: impl ToTokens) -> TokenStream {
+    quote!(::std::borrow::Cow::Borrowed(#literal))
+}
+
+/// The value when it is a string literal, without braces around it.
+fn literal(value: &Expr) -> Option<&LitStr> {
+    match value {
+        Expr::Lit(ExprLit {
+            lit: Lit::Str(text),
+            ..
+        }) => Some(text),
+        _ => None,
+    }
 }
 
 /// `class=[a, "b"]` becomes a list, because an array has one type.

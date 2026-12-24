@@ -656,12 +656,12 @@ fn write_element(mut element: Element, state: &mut State<'_>) {
         let value = match value {
             AttrValue::Flag(false) => continue,
             AttrValue::Flag(true) => None,
-            AttrValue::Text(text) => Some(text.into_owned()),
+            AttrValue::Text(text) => Some(text),
             AttrValue::Dynamic(text) => {
                 let text = text();
                 #[cfg(not(target_arch = "wasm32"))]
                 style::take_used(&mut out.sheets);
-                Some(text)
+                Some(Cow::Owned(text))
             }
             AttrValue::DynamicFlag(flag) => {
                 if !flag() {
@@ -681,7 +681,10 @@ fn write_element(mut element: Element, state: &mut State<'_>) {
             linked |= ["href", "xlink:href"]
                 .iter()
                 .any(|link| name.eq_ignore_ascii_case(link));
-            written.push((name.to_string(), value.clone().unwrap_or_default()));
+            written.push((
+                name.to_string(),
+                value.as_deref().unwrap_or_default().to_owned(),
+            ));
         }
         out.html.push(' ');
         out.html.push_str(&name);
