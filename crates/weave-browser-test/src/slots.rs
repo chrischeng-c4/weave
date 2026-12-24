@@ -257,6 +257,20 @@ pub(crate) mod tests {
         let _ = std::fs::remove_dir_all(folder);
     }
 
+    /// A program with a low limit has only the low places.
+    #[test]
+    fn a_high_limit_leaves_the_low_places_free() {
+        let folder = crate::process::new_profile();
+        let (high, end_high) = another_test(&folder, 2);
+        high.recv_timeout(SOON).expect("one of two places");
+
+        let (low, end_low) = another_test(&folder, 1);
+        low.recv_timeout(SOON)
+            .expect("the only place of a low limit");
+        drop((end_high, end_low));
+        let _ = std::fs::remove_dir_all(folder);
+    }
+
     /// Another user of the computer must be able to lock the same files.
     #[cfg(unix)]
     #[test]
