@@ -230,9 +230,15 @@ async fn a_rough_tour(base: Base) {
     heading(page, "Doc").await;
     page.click("#self").await;
     address(page, &run, "/doc").await;
-    page.eval("history.back()").await;
+    page.eval("document.querySelector('main h1').dataset.old = 1; history.back()")
+        .await;
     address(page, &run, "/doc#end").await;
-    heading(page, "Doc").await;
+    // Until the region is there, a click would end this Back first.
+    page.wait_for(
+        "the region of the entry",
+        "!document.querySelector('h1[data-old]')",
+    )
+    .await;
     go(page, &url("/reports")).await;
     heading(page, "Reports").await;
     run.site.switches.gone.store(true, Ordering::SeqCst);

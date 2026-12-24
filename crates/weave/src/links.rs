@@ -88,7 +88,8 @@ macro_rules! links {
             "dispatchEvent(e);",
             "return e.defaultPrevented||!!e.returnValue;",
             "},",
-            "stop=()=>{if(wait){wait.c.abort();region()?.removeAttribute(B);wait=0}},",
+            // A request that is aborted does not count: no region came of it.
+            "stop=()=>{if(wait){wait.c.abort();region()?.removeAttribute(B);nav=wait.n;wait=0}},",
             // The address of a Back that waits is not the one of the content.
             "end=()=>{if(wait?.back){stop();push(here)}},",
             // `replace` and `assign` load nothing for another fragment alone.
@@ -176,7 +177,7 @@ macro_rules! links {
             "stop();",
             "nav++;",
             "if(!framed())return whole(url,back);",
-            "const c=new AbortController(),w=wait={c,back},t=setTimeout(()=>c.abort(),60000);",
+            "const c=new AbortController(),w=wait={c,back,n:nav-1},t=setTimeout(()=>c.abort(),60000);",
             "region().setAttribute(B,\"true\");",
             "let res,html,to=url;",
             "try{",
