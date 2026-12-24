@@ -3,7 +3,7 @@
 
 use serde::{Deserialize, Serialize};
 use weave::http::{HttpError, Request, Response};
-use weave::{Cancel, View, island, load, signal, view, write};
+use weave::{Cancel, View, Write, island, load, signal, view, write};
 
 use crate::api::double;
 use crate::mark_ready;
@@ -26,7 +26,7 @@ async fn ask(
         count: 2,
     };
     let request = match button {
-        "post" | "decode" | "typed" => Request::post(path).json(&order),
+        "post" | "decode" | "typed" | "late" => Request::post(path).json(&order),
         "put" => Request::put(path).json(&order),
         "patch" => Request::patch(path).json(&order),
         "delete" => Request::delete(path),
@@ -60,7 +60,20 @@ pub fn Requests(path: String, progress: bool) -> View {
     let (item, set_item) = signal(None::<u32>);
     let (number, set_number) = signal(None::<u32>);
     let to = path.clone();
-    let send = write(move |button, cancel| ask(button, to.clone(), progress, cancel));
+    let (own, set_own) = signal(None::<Write<&'static str, String, HttpError>>);
+    let send = write(move |button, cancel| {
+        let to = to.clone();
+        async move {
+            // It cancels its own write, and then it still sends.
+            if button == "late"
+                && let Some(own) = own.get_untracked()
+            {
+                own.cancel();
+            }
+            ask(button, to, progress, cancel).await
+        }
+    });
+    set_own.set(Some(send));
     let item_load = load(
         move || item.get(),
         move |item, cancel| ask("get", format!("{path}?item={item}"), progress, cancel),
@@ -74,7 +87,7 @@ pub fn Requests(path: String, progress: bool) -> View {
         }
     };
     let buttons: Vec<View> = [
-        "get", "post", "put", "patch", "delete", "decode", "typed", "invalid", "body",
+        "get", "post", "put", "patch", "delete", "decode", "typed", "invalid", "body", "late",
     ]
     .into_iter()
     .map(button)

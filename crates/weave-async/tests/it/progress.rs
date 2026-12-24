@@ -239,6 +239,27 @@ fn each_key_has_its_own_progress() {
 }
 
 #[test]
+fn a_reader_of_one_key_follows_its_reports() {
+    with_clock(|_, api: &Api| {
+        let upload = each(api);
+        let seen = Rc::new(RefCell::new(Vec::new()));
+        let into = Rc::clone(&seen);
+        effect(move || into.borrow_mut().push(upload.progress(&"a")));
+        upload.run("a");
+        let call = next(api);
+        for bytes in [1, 1, 2] {
+            report(&call, bytes);
+        }
+        upload.cancel(&"a");
+        assert_eq!(
+            *seen.borrow(),
+            [None, Some(sent(1)), Some(sent(2)), None],
+            "an equal report changes nothing"
+        );
+    });
+}
+
+#[test]
 fn a_report_of_the_function_itself_counts_from_the_start() {
     with_clock(|_, api: &Api| {
         let start = |api: &Api| {

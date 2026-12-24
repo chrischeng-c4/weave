@@ -375,6 +375,40 @@ async fn a_cancel_aborts_the_request_of_each_method() {
 
 #[tokio::test]
 #[ignore = "needs Chromium"]
+async fn a_request_after_the_cancel_is_not_sent() {
+    for progress in BOTH_WAYS {
+        let (server, page) = open("", "/api/echo", progress).await;
+        page.click("#late").await;
+        text_is(&page, "running", "false").await;
+        page.click("#get").await;
+        text_is(&page, "value", "200 GET /echo app=yes type=- body=").await;
+        let mut sent = page.requests();
+        sent.retain(|request| request.url == server.url("/api/echo"));
+        let methods: Vec<_> = sent.iter().map(|request| &request.method).collect();
+        assert_eq!(methods, ["GET"]);
+        clean(&page, &[]).await;
+    }
+}
+
+#[tokio::test]
+#[ignore = "needs Chromium"]
+async fn an_answer_that_the_browser_cannot_hold_is_a_network_error() {
+    let (_server, page) = open("", "/api/echo", true).await;
+    // What `XMLHttpRequest` gives when there is no memory for the body.
+    page.eval(
+        "Object.defineProperty(XMLHttpRequest.prototype, 'response', { get: () => null }), 0",
+    )
+    .await;
+    let error = error_after(&page, "get").await;
+    assert_eq!(
+        error,
+        "Some(Failed(Network(\"the browser cannot hold the answer\")))"
+    );
+    clean(&page, &[]).await;
+}
+
+#[tokio::test]
+#[ignore = "needs Chromium"]
 async fn another_key_and_a_time_limit_abort_the_request() {
     for progress in BOTH_WAYS {
         let (server, page) = open("", "/api/echo", progress).await;
