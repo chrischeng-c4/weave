@@ -10,7 +10,7 @@ use std::time::Duration;
 use axum::Router;
 use axum::body::Body;
 use axum::extract::DefaultBodyLimit;
-use axum::http::{StatusCode, header};
+use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::{Html, IntoResponse, Redirect};
 use axum::routing::{get, post};
 use serde_json::json;
@@ -359,6 +359,96 @@ async fn the_status_is_the_one_of_the_last_page() {
     assert_eq!(page.status(), Some(200), "a fetch does not change it");
 }
 
+/// The browser asks if its copy is still right, and the server says yes with
+/// 304. The page has the status of the copy. A frame has its own status.
+#[tokio::test]
+#[ignore = "needs Chromium or Firefox"]
+async fn a_copy_and_a_frame_do_not_change_the_status() {
+    let kept = |status: StatusCode| {
+        get(async move |headers: HeaderMap| {
+            if headers.contains_key(header::IF_NONE_MATCH) {
+                return StatusCode::NOT_MODIFIED.into_response();
+            }
+            let kept = [(header::ETAG, "\"1\""), (header::CACHE_CONTROL, "no-cache")];
+            let body = "<!doctype html><link rel='icon' href='data:,'>kept";
+            (status, kept, Html(body)).into_response()
+        })
+    };
+    let frame = "<!doctype html><link rel='icon' href='data:,'><iframe src='/none'></iframe>";
+    let none = get(async || (StatusCode::NOT_FOUND, Html("none")));
+    let router = Router::new()
+        .route("/", kept(StatusCode::OK))
+        .route("/lost", kept(StatusCode::NOT_FOUND))
+        .route("/none", none)
+        .route("/frame", get(async move || Html(frame)));
+    let server = TestServer::start(router).await;
+    let page = Page::open().await;
+    page.goto(&server.url("/")).await;
+    page.goto(&server.url("/")).await;
+    assert_eq!(page.status(), Some(200));
+    page.reload().await;
+    assert_eq!(page.status(), Some(200));
+    page.goto(&server.url("/lost")).await;
+    page.goto(&server.url("/lost")).await;
+    assert_eq!(page.status(), Some(404));
+    page.goto(&server.url("/frame")).await;
+    page.wait_for_requests("/none", 1).await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(page.status(), Some(200));
+}
+
+/// A page can go to another one before the first one answers.
+#[tokio::test]
+#[ignore = "needs Chromium or Firefox"]
+async fn a_page_load_that_another_one_replaces_is_cancelled() {
+    let (server, page, _) = open().await;
+    let twice = "location.href = '/never'; \
+                 setTimeout(() => location.href = '/there', 300); 0";
+    page.eval(twice).await;
+    page.wait_for_cancelled(1).await;
+    assert_eq!(page.cancelled()[0].url, server.url("/never"));
+    page.goto(&server.url("/")).await;
+    page.on_path("/never", PostRule::Hold);
+    page.eval(twice).await;
+    page.wait_for_cancelled(2).await;
+    assert_eq!(page.cancelled()[1].url, server.url("/never"));
+}
+
+/// A body does not need to be text. The rules apply to it all the same.
+#[tokio::test]
+#[ignore = "needs Chromium or Firefox"]
+async fn a_request_with_a_body_that_is_no_text_is_a_request() {
+    let (_server, page, bodies) = open().await;
+    page.on_path("/save", PostRule::Hold);
+    page.eval(
+        "window.sent = fetch('/save', { method: 'POST', \
+             body: new Uint8Array([0x61, 0xED, 0xA0, 0x80]) }).then(answer => answer.status); 0",
+    )
+    .await;
+    page.wait_for_posts(1).await;
+    let body = page.posts()[0].body.clone().unwrap();
+    assert!(body.starts_with('a') && body.len() > 1, "{body:?}");
+    assert!(bodies.lock().unwrap().is_empty());
+    page.release_requests();
+    // `String` of the server refuses the body, but it has the request.
+    assert_eq!(page.eval("sent").await, 400);
+    assert_eq!(page.console().len(), 1, "{:?}", page.console());
+}
+
+/// The socket is no request, so a rule does not hold it.
+#[tokio::test]
+#[ignore = "needs Chromium or Firefox"]
+async fn a_web_socket_is_no_request() {
+    let (server, page, _) = open().await;
+    let before = page.requests().len();
+    page.on_path("/there", PostRule::Hold);
+    let url = server.url("/there").replace("http:", "ws:");
+    let ended =
+        format!("new Promise(done => {{ new WebSocket('{url}').onerror = () => done('ended'); }})");
+    assert_eq!(page.eval(&ended).await, "ended");
+    assert_eq!(page.requests().len(), before, "{:?}", page.requests());
+}
+
 #[tokio::test]
 #[ignore = "needs Chromium or Firefox"]
 async fn the_console_has_the_problems_of_the_page_and_nothing_else() {
@@ -475,6 +565,34 @@ async fn a_console_line_has_each_value_once() {
             "count: times: 1",
             "assert: wrong",
         ]
+    );
+}
+
+#[tokio::test]
+#[ignore = "needs Chromium or Firefox"]
+async fn a_console_line_shows_what_the_value_is() {
+    let (_server, page, _) = open().await;
+    page.eval(
+        "console.log(/a b/gi, document.querySelector('#out'), document.body, document); \
+         console.group(); console.groupCollapsed(); console.trace(); console.assert(false); \
+         console.timeEnd('none'); setTimeout(() => { throw 'a text' }); 0",
+    )
+    .await;
+    let console = console_of(&page, 7).await;
+    assert_eq!(
+        console[..5],
+        [
+            "log: /a b/gi p#out body #document",
+            "startGroup: console.group",
+            "startGroupCollapsed: console.groupCollapsed",
+            "trace: console.trace",
+            "assert: console.assert",
+        ]
+    );
+    assert!(console[5].starts_with("warning: "), "{console:#?}");
+    assert!(
+        console[6].starts_with("exception: ") && console[6].ends_with("a text"),
+        "{console:#?}"
     );
 }
 
@@ -689,6 +807,31 @@ async fn an_expression_works_without_javascript() {
     assert!(problem.contains("missing is not defined"), "{problem}");
 }
 
+/// An element that an expression names is the same one that the page gives.
+#[tokio::test]
+#[ignore = "needs Chromium or Firefox"]
+async fn an_element_without_javascript_is_the_same_by_each_name() {
+    let (server, page, _) = open().await;
+    page.eval("window.kept = send; window.list = [send]; window.part = { send }; 0")
+        .await;
+    page.disable_javascript().await;
+    let same = "[kept, list[0], part.send, window.kept, window.send, send]\
+                .map(one => one === document.querySelector('#send'))";
+    assert_eq!(page.eval(same).await, json!(vec![true; 6]));
+    page.goto(&server.url("/")).await;
+    // The first expression has no value, and gives none.
+    assert_eq!(page.eval("var first = 1").await, json!(null));
+    assert_eq!(page.eval("var second = 1").await, json!(null));
+    let answers = page
+        .eval(
+            "line.focus(); [document.activeElement === line, window.line === line, \
+             line instanceof HTMLInputElement, out.parentNode === document.body, \
+             [...document.querySelectorAll('input')].indexOf(line), first]",
+        )
+        .await;
+    assert_eq!(answers, json!([true, true, true, true, 0, 1]));
+}
+
 const EVENTS: &str = "window.events = []; \
     for (const kind of ['compositionstart', 'compositionupdate', 'compositionend', 'input']) \
         document.addEventListener(kind, event => { \
@@ -760,6 +903,44 @@ async fn an_empty_composition_is_the_end_of_it() {
         "!events.some(event => event.startsWith('composition'))",
     )
     .await;
+}
+
+/// An input method can say the same text twice, and the page can leave while a
+/// composition is open.
+#[tokio::test]
+#[ignore = "needs Chromium or Firefox"]
+async fn a_composition_can_repeat_and_does_not_outlive_its_page() {
+    let (server, page, _) = open().await;
+    let value = "document.querySelector('#line').value";
+    page.click("#line").await;
+    page.compose("ㄋ").await;
+    page.compose("ㄋ").await;
+    assert_eq!(page.eval(value).await, "ㄋ");
+    page.goto(&server.url("/")).await;
+    page.click("#line").await;
+    page.compose("ㄋ").await;
+    page.insert_text("你").await;
+    assert_eq!(page.eval(value).await, "你");
+    // The page can also leave by itself.
+    page.compose("ㄏ").await;
+    page.eval("window.old = 1; location.href = '/?next'; 0")
+        .await;
+    page.wait_for(
+        "the next page",
+        "!window.old && document.readyState === 'complete'",
+    )
+    .await;
+    page.click("#line").await;
+    page.insert_text("a").await;
+    page.compose("ㄏ").await;
+    page.insert_text("好").await;
+    assert_eq!(page.eval(value).await, "a好");
+    // The keys of the next page are not those of the old composition.
+    page.compose("ㄏ").await;
+    page.goto(&server.url("/")).await;
+    page.click("#line").await;
+    page.press("b").await;
+    assert_eq!(page.eval(value).await, "b");
 }
 
 /// Firefox has no command for the manifest. It must not say "no errors".

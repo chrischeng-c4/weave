@@ -740,6 +740,51 @@ mod tests {
         assert!(record.ended.is_empty());
     }
 
+    /// The two events come from two places, so each one can be first.
+    #[test]
+    fn a_copy_has_its_own_status_in_each_order_of_the_events() {
+        for first in [true, false] {
+            let mut record = Record::default();
+            event(&sent("12-0f", "GET", "/", 0, 0), &mut record);
+            let mut copy = stopped("12", "copy");
+            let data = copy["params"]["data"]["value"].as_array_mut().unwrap();
+            data.push(json!({ "type": "number", "value": 200 }));
+            let mut answer = started("12-0f", 304, "Not Modified");
+            answer["params"]["request"]["destination"] = json!("document");
+            let mut both = [copy, answer];
+            if !first {
+                both.reverse();
+            }
+            for message in both {
+                event(&message, &mut record);
+            }
+            assert_eq!(record.document_status, Some(200));
+            assert_eq!(record.request_lines(), ["GET http://a/ (not finished)"]);
+        }
+    }
+
+    #[test]
+    fn a_web_socket_goes_on_and_is_not_recorded() {
+        let mut record = Record::default();
+        record.paths.insert("/a".to_owned(), PostRule::Hold);
+        let key = json!([
+            { "name": "Sec-WebSocket-Key", "value": { "type": "string", "value": "x==" } },
+        ]);
+        let mut message = sent("1", "GET", "/a", 0, 0);
+        message["params"]["request"]["headers"] = key.clone();
+        assert_eq!(
+            event(&message, &mut record),
+            Some(Order::Send(
+                "network.continueRequest",
+                json!({ "request": "1" })
+            ))
+        );
+        let mut answer = started("1", 404, "Not Found");
+        answer["params"]["request"]["headers"] = key;
+        assert_eq!(event(&answer, &mut record), None);
+        assert!(record.requests.is_empty() && record.console.is_empty());
+    }
+
     fn started(id: &str, status: u16, reason: &str) -> Value {
         json!({ "type": "event", "method": "network.responseStarted", "params": {
             "context": "tab", "request": { "request": id, "url": "http://a/x#y", "destination": "" },
@@ -830,6 +875,11 @@ mod tests {
         assert_eq!(kind("GET", "", json!("xmlhttprequest"), "*/*"), "XHR");
         assert_eq!(kind("GET", "", none.clone(), "text/event-stream"), "XHR");
         assert_eq!(kind("OPTIONS", "", none.clone(), "*/*"), "XHR");
+        // These wait for the answer about their body.
+        for destination in ["object", "embed", "iframe"] {
+            let request = json!({ "destination": destination });
+            assert_eq!(super::kind(&request), "Document");
+        }
         assert_eq!(kind("POST", "", none.clone(), "*/*"), "Ping");
         assert_eq!(
             kind("POST", "report", none.clone(), "*/*"),
@@ -917,6 +967,21 @@ mod tests {
                 "log: a: 1ms b",
             ),
             ("assert", "", json!([]), "assert: console.assert"),
+            ("group", "", json!([]), "startGroup: console.group"),
+            ("trace", "", json!([]), "trace: console.trace"),
+            ("log", "", json!([]), "log: "),
+            (
+                "log",
+                "",
+                json!([
+                    { "type": "regexp", "value": { "pattern": "a", "flags": "g" } },
+                    { "type": "node", "value": { "nodeType": 1, "localName": "p",
+                        "attributes": { "id": "b", "class": "c  d" } } },
+                    { "type": "node", "value": { "nodeType": 3 } },
+                    { "type": "symbol" },
+                ]),
+                "log: /a/g p#b.c.d #text symbol",
+            ),
         ] {
             let mut record = Record::default();
             let message = json!({ "type": "event", "method": "log.entryAdded", "params": {
@@ -976,6 +1041,22 @@ mod tests {
             let text = format!("{PAGE}{text} {policy}\u{201c}{directive}\u{201c}");
             assert_eq!(violation(&text), [form]);
         }
+    }
+
+    #[test]
+    fn a_level_is_the_one_of_chromium() {
+        let mut record = Record::default();
+        let mut timer = log("warn", "Timer \u{201c}a\u{201d} doesn\u{2019}t exist.");
+        timer["params"]["type"] = json!("console");
+        timer["params"]["method"] = json!("timeEnd");
+        timer["params"]["args"] = json!([{ "type": "string", "value": "a" }]);
+        event(&timer, &mut record);
+        let report = "Content-Security-Policy: (Report-Only policy) The page\u{2019}s settings \
+                      would block the loading of a resource (img-src) at http://a/b because";
+        event(&log("error", report), &mut record);
+        assert!(record.console[0].starts_with("warning: Timer"));
+        assert!(record.console[1].starts_with("info: Content-Security-Policy"));
+        assert_eq!(record.violations, ["img-src blocked http://a/b"]);
     }
 
     #[test]
