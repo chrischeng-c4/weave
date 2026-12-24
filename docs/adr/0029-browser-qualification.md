@@ -113,7 +113,7 @@ The facts about Safari and WebKit come from documents and source code, not from 
      - Without the sign, the click panics after the time limit of the page. It does not go on.
      - Before, the driver waited for an entry of the type `paint`. Firefox has none for a page without a text and without an image, for example with only one `<input>`, so `click` and `type_into` panicked there. No other part of the driver uses these entries.
      - After that, the click still waits until the element stays in its place.
-   - **An input goes to the frame that it is for.** BiDi gives a mouse event or a key to the process of the page, and it does not reach a frame of another site. So the driver looks for the frame at the point of the click, or for the one with the focus, and gives the event to that frame.
+   - **An input goes to the frame that it is for.** BiDi gives a mouse event or a key to the process of the page, and it does not reach a frame of another site. For the mouse, the setting `remote.events.async.mouse.enabled` of the profile changes this: Firefox gives the event to its window and looks for the target itself, as for a real mouse. So a frame with a border or with padding, a scaled one and one in a shadow root work too. The driver does not compute a point in a frame. For a key and a text, the driver asks the window which frame has the focus, and gives the input to that one.
    - **A request that Firefox starts again is one request.** When a service worker saw a request and gave no answer, and then the server cannot be reached, Firefox starts the same request a second time, with the same id. That start can come before the end of the first one. The page sent it once. The driver keeps one entry in `requests` and one line in the console, and `PostRule::Fail` is for both starts.
    - `set_files` without a file empties the field, with the events `input` and `change`. The command of Chromium does nothing then, so the driver does it with a script. Its events are not `isTrusted`, see the table.
    - `exception` is only for what a script threw. The other errors of the browser have the level `error`.
@@ -155,6 +155,10 @@ The facts about Safari and WebKit come from documents and source code, not from 
    | A request that a service worker answers | not in `requests` | done. No rule has an effect in either one. |
    | What a frame of another site does: its requests, its console and its violations | not in the record, and no rule is for it. Such a frame is a target of its own, and the driver uses only the one of the page. | in the record |
    | `isTrusted` of the events when `set_files` empties a field | false | true |
+   | `set_files` without a file, for a field that is empty already | nothing | an event `cancel` |
+   | `eval` of `location`, `document` or the `options` of a `<select>` | an object with the fields | `{}`. BiDi gives no fields for an object of the browser. Ask for the field itself. |
+   | `eval` of a `BigInt`, a `Proxy`, a typed array or an `ArrayBuffer` | `null` or an object | panics: the value has no JSON |
+   | `eval` of `-0` | `null` | `0` |
    | Back to the answer of a form post | sends the post again | takes the page from its memory: no request. This is the behavior of each browser, not of the driver (Chrome and Firefox 161, 2026-12-24). |
    | The same violation from the same line, more than once | one entry | one for each |
    | `reportError` with a text | `exception: …` | `error: …` |
