@@ -2,7 +2,8 @@
 //! `cargo test -p todos --test forms -- --include-ignored`
 
 use std::sync::Arc;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::time::Duration;
 
 use weave::{App, Csp, PageRequest, PageResult, Security, View, view};
 use weave_browser_test::{Page, PostRule, TestServer};
@@ -290,13 +291,33 @@ fn long(title: &str, to: &str) -> View {
 /// Opens `/long`. Its form leads to `/answer`, which shows another heading for
 /// GET than for POST. The policy has the hash of the script.
 async fn start_long() -> (TestServer, Page) {
+    let (server, page, _) = start_slow().await;
+    (server, page)
+}
+
+/// As `start_long`. While the value is true, `/long` and `/answer` do not
+/// answer a GET.
+async fn start_slow() -> (TestServer, Page, Arc<AtomicBool>) {
     let reads = Arc::new(AtomicUsize::new(0));
+    let held = Arc::new(AtomicBool::new(false));
+    let gate = |title: &'static str, to: &'static str| {
+        let held = Arc::clone(&held);
+        move |_: PageRequest| {
+            let held = Arc::clone(&held);
+            async move {
+                while held.load(Ordering::SeqCst) {
+                    tokio::time::sleep(Duration::from_millis(20)).await;
+                }
+                long(title, to)
+            }
+        }
+    };
     let app = App::new()
-        .route("/long", |_: PageRequest| async { long("Long", "/answer") })
+        .route("/long", gate("Long", "/answer"))
         .action("/long", |_: PageRequest| async {
             PageResult::from(long("Long answered", "/long"))
         })
-        .route("/answer", |_: PageRequest| async { long("Read", "/long") })
+        .route("/answer", gate("Read", "/long"))
         .action("/answer", |_: PageRequest| async {
             PageResult::from(long("Answered", "/long"))
         })
@@ -316,7 +337,7 @@ async fn start_long() -> (TestServer, Page) {
     let page = Page::open().await;
     page.goto(&server.url("/long")).await;
     page.mark_window().await;
-    (server, page)
+    (server, page, held)
 }
 
 /// The document is the one of `mark_window`, and no other one is on its way.
@@ -491,4 +512,61 @@ async fn forward_from_a_page_that_has_no_script_any_more_shows_the_right_page() 
         .await;
     page.eval("history.back()").await;
     shows(&page, "/long", "Long", false).await;
+}
+
+/// Goes Back, then moves again before the page of Back is there. The page does
+/// it with a timer, because Chromium answers no `eval` in that time.
+async fn back_then(page: &Page, next: &str) {
+    page.eval(&format!(
+        "addEventListener('popstate', () => setTimeout(() => {next}, 500), {{ once: true }}); \
+         history.back()"
+    ))
+    .await;
+}
+
+#[tokio::test]
+#[ignore = "needs Chromium"]
+async fn a_page_that_back_did_not_finish_stays_in_the_history() {
+    let (server, page, held) = start_slow().await;
+    page.goto(&server.url("/once")).await;
+    page.click(SEND).await;
+    shows(&page, "/answer", "Answered", false).await;
+    page.click(SEND).await;
+    shows(&page, "/long", "Long answered", false).await;
+
+    // The post was the first request to this path.
+    held.store(true, Ordering::SeqCst);
+    back_then(&page, "history.back()").await;
+    page.wait_for_requests("/answer", 2).await;
+    page.wait_for(
+        "the page before the one that waits",
+        "location.pathname === '/once' && document.querySelector('h1')?.textContent === 'Gone'",
+    )
+    .await;
+    held.store(false, Ordering::SeqCst);
+    page.eval("history.forward()").await;
+    shows(&page, "/answer", "Read", false).await;
+}
+
+#[tokio::test]
+#[ignore = "needs Chromium"]
+async fn forward_while_back_waits_keeps_the_answer_and_back_still_works() {
+    let (_server, page, held) = start_slow().await;
+    let loaded = documents(&page);
+    page.click(SEND).await;
+    shows(&page, "/answer", "Answered", false).await;
+
+    held.store(true, Ordering::SeqCst);
+    back_then(&page, "history.forward()").await;
+    page.wait_for_requests("/long", 2).await;
+    page.wait_for("the entry of the answer", "location.pathname === '/answer'")
+        .await;
+    shows(&page, "/answer", "Answered", false).await;
+    held.store(false, Ordering::SeqCst);
+    // Only the page that Back asked for.
+    loads_nothing(&page, loaded + 1).await;
+    page.eval("history.back()").await;
+    shows(&page, "/long", "Long", false).await;
+    page.wait_for("the page of the server", "!window.__weaveMark")
+        .await;
 }
