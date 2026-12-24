@@ -12,10 +12,12 @@ use axum::Router;
 use axum::http::{StatusCode, header};
 use axum::response::{Html, Response};
 use axum::routing::get;
-use weave_browser_test::{Page, TestServer};
+use weave_browser_test::{Page, PostRule, TestServer};
 
 use super::hub::Hub;
-use super::links::{Base, Run, Site, feeds, heading as region_heading, open, settle, site};
+use super::links::{
+    Base, Run, Site, feeds, heading as region_heading, open, open_with, settle, site,
+};
 
 const WRAPPER: &str = "<!doctype html><title>wrapper</title>\
     <iframe id=f src=/form sandbox=\"allow-scripts allow-same-origin allow-forms\"></iframe>";
@@ -246,4 +248,69 @@ async fn a_link_on_a_page_without_a_frame_drops_the_answer() {
         .await;
     run.site.switches.stay.store(true, Ordering::SeqCst);
     the_answer_is_dropped_after_running(&run, &a_link("/doc", "a.click()"), "/doc").await;
+}
+
+/// Each link and form without a target of its own opens another tab.
+const BASE_BLANK: &str =
+    "document.head.append(Object.assign(document.createElement('base'),{target:'_blank'}))";
+
+/// Sends a new form to `/nothing`, after `set` has run on it as `f`.
+fn a_form(set: &str) -> String {
+    format!(
+        "(()=>{{const f=document.createElement('form');f.action='/nothing';{set};\
+         document.querySelector('main').append(f);f.requestSubmit()}})()"
+    )
+}
+
+#[tokio::test]
+#[ignore = "needs Chromium"]
+async fn a_form_for_the_tab_of_the_base_keeps_the_answer() {
+    let script = format!("{BASE_BLANK};{}", a_form("f.method='get'"));
+    the_answer_is_shown_after_running(&script).await;
+}
+
+#[tokio::test]
+#[ignore = "needs Chromium"]
+async fn a_form_with_reload_for_the_tab_of_the_base_keeps_the_answer() {
+    let script = format!(
+        "{BASE_BLANK};{}",
+        a_form("f.method='post';f.dataset.weaveReload=''")
+    );
+    the_answer_is_shown_after_running(&script).await;
+}
+
+#[tokio::test]
+#[ignore = "needs Chromium"]
+async fn a_form_with_its_own_target_under_a_base_drops_the_answer() {
+    let run = posted().await;
+    let script = format!("{BASE_BLANK};{}", a_form("f.target='_self'"));
+    the_answer_is_dropped_after_running(&run, &script, "/nothing").await;
+}
+
+/// A form for another tab leaves a click that waits.
+async fn a_click_waits_while_a_form_opens_another_tab(plain_forms: bool) {
+    let mut forms = site(Base::Root);
+    forms.plain_forms = plain_forms;
+    let run = open_with(forms, "/", false).await;
+    run.page.on_path("/reports", PostRule::Hold);
+    run.page.click("#to-reports").await;
+    run.page.wait_for_requests("/reports", 1).await;
+    run.page
+        .eval(&format!("{BASE_BLANK};{}", a_form("f.method='get'")))
+        .await;
+    settle(&run.page).await;
+    run.page.release_requests();
+    region_heading(&run.page, "Reports").await;
+}
+
+#[tokio::test]
+#[ignore = "needs Chromium"]
+async fn a_form_for_the_tab_of_the_base_leaves_a_click_that_waits() {
+    a_click_waits_while_a_form_opens_another_tab(false).await;
+}
+
+#[tokio::test]
+#[ignore = "needs Chromium"]
+async fn without_the_enhanced_forms_it_leaves_a_click_that_waits_too() {
+    a_click_waits_while_a_form_opens_another_tab(true).await;
 }
