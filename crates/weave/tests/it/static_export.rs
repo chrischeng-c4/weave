@@ -17,12 +17,19 @@ use weave::{
     Sitemap, StaticSite, Suspense, SuspenseProps, View, view,
 };
 
+/// The number of the next folder of this process. Two tests may give one label.
+static NEXT: AtomicUsize = AtomicUsize::new(0);
+
 /// A folder of one test. It is removed at the end.
 pub(super) struct Temp(PathBuf);
 
 impl Temp {
     pub(super) fn new(name: &str) -> Self {
-        let dir = std::env::temp_dir().join(format!("weave-export-{}-{name}", std::process::id()));
+        let number = NEXT.fetch_add(1, Ordering::Relaxed);
+        let dir = std::env::temp_dir().join(format!(
+            "weave-export-{}-{number}-{name}",
+            std::process::id()
+        ));
         fs::create_dir(&dir).expect("a new folder");
         Self(dir)
     }
