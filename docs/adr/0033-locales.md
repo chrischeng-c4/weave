@@ -1,6 +1,6 @@
 # ADR 0033: one locale for the server and the islands
 
-Status: proposed (2026-12-25, [issue 173](https://github.com/chrischeng-c4/weave/issues/173), epic [168](https://github.com/chrischeng-c4/weave/issues/168)). Nothing of this is built. No app needs a translation soon, so the work has a low priority.
+Status: accepted (2026-12-25, [issue 173](https://github.com/chrischeng-c4/weave/issues/173), epic [168](https://github.com/chrischeng-c4/weave/issues/168)). **Not implemented:** nothing of this is built. No app needs a translation soon, so the work waits until one does. The maintainer accepted the recommendation in each of the [four choices](#choices-of-the-maintainer).
 
 ## Context
 
@@ -23,7 +23,7 @@ Texts do **not** have to be in closures now. In the first version, both sides ha
 
 ### 1. Weave carries the locale and the texts. It does not format them
 
-Weave chooses one locale for each request, writes it into the document, and gives it to views and islands. It can also carry one **catalog** for each locale: a text that Weave does not read. The app parses it with the crate that it likes: JSON with `serde_json`, or Fluent. Weave adds no message syntax, no plural rule and no date format.
+Weave chooses one locale for each request, writes it into the document, and gives it to views and islands. It can also carry one **catalog** for each locale: a text that Weave does not read. The app parses it with the crate that it likes: JSON with `serde_json`, or Fluent. Weave adds no message syntax, no plural rule and no date format. So the app puts the values into a sentence (choice 1).
 
 | Way | A missing text | Arguments and plurals | Texts in the WASM | Cost and risk |
 |---|---|---|---|---|
@@ -111,7 +111,7 @@ With `App::locales`, each answer of a page or an action, also a redirect and the
 - `cache-control: private, no-cache`, when nothing else set one;
 - `vary: cookie, accept-language`, added to the `vary` of the page, when the resolver did not decide. When the resolver reads a header, a page that sets a public `cache-control` also sets the `vary` for it, with `PageResult::header`.
 
-`vary` alone is not enough. [Cloudflare](https://developers.cloudflare.com/cache/concepts/cache-control/) does not use it for this without a setting. [CloudFront](https://docs.aws.amazon.com/AmazonCloudFront/latest/DeveloperGuide/RequestAndResponseBehaviorCustomOrigin.html) removes `Accept-Language` before the server, unless it is set to cache by it. [Google Cloud CDN](https://docs.cloud.google.com/cdn/docs/caching) keeps no response with `vary: cookie`. So a page that a shared cache may keep needs its language in the URL: the resolver reads it, and the page sets its public `cache-control`.
+`vary` alone is not enough. [Cloudflare](https://developers.cloudflare.com/cache/concepts/cache-control/) does not use it for this without a setting. [CloudFront](https://docs.aws.amazon.com/AmazonCloudFront/latest/DeveloperGuide/RequestAndResponseBehaviorCustomOrigin.html) removes `Accept-Language` before the server, unless it is set to cache by it. [Google Cloud CDN](https://docs.cloud.google.com/cdn/docs/caching) keeps no response with `vary: cookie`. So a page that a shared cache may keep needs its language in the URL: the resolver reads it, and the page sets its public `cache-control`. Without that, no shared cache keeps a page of an app with locales (choice 3).
 
 A static export sends no cookie and no `Accept-Language`, so it has the default locale, and it gets none of these headers. With `[lang]` routes and `StaticSite` entries, the resolver gives each file its language.
 
@@ -119,7 +119,7 @@ For search engines, one URL with a chosen language has no `hreflang`, and a craw
 
 ### 6. A change of the language loads the page again
 
-A form posts the choice, the action sets the cookie and redirects, and the next request has the new language. The form has `data-weave-reload`: an enhanced form replaces only `<main>`, so the shell and the catalog would keep the old language.
+The first version loads the page again (choice 2). A form posts the choice, the action sets the cookie and redirects, and the next request has the new language. The form has `data-weave-reload`: an enhanced form replaces only `<main>`, so the shell and the catalog would keep the old language.
 
 **One case stays open.** A user changes the language in one tab, and then sends an enhanced form in another, older tab. That page then shows two languages until its next whole load. A check in the form script does not fit: it has 4,052 of its limit of 4,096 bytes. When soft navigation is built, a marked page loads as a whole after a redirect to another language ([decision 22 of ADR 0031](0031-soft-navigation.md)).
 
@@ -198,7 +198,7 @@ pub async fn action(request: PageRequest) -> PageResult {
 
 ## Issues and their acceptance criteria
 
-They are sub-issues of [#168](https://github.com/chrischeng-c4/weave/issues/168) and are opened when the maintainer starts the work. The order is A, B, C.
+They are sub-issues of [#168](https://github.com/chrischeng-c4/weave/issues/168). None is opened until an app needs a translation (choice 4), and [issue 173](https://github.com/chrischeng-c4/weave/issues/173) stays open until then. The order is A, B, C.
 
 **A. The server chooses the locale** (decisions 2 to 5)
 
@@ -233,3 +233,14 @@ Weave logs no warning for a difference in hydration, so the criterion "zero hydr
 - A page of an app with locales is not in a shared cache without a setting of the app.
 - A wrong key shows at run time. The app tests its catalogs.
 - After a new version, an island of an old page can lack a text of a new answer to a form. The next whole load ends that ([ADR 0026](0026-new-version-signal.md)).
+
+## Choices of the maintainer
+
+The maintainer took the first way in each case on 2026-12-25.
+
+| Choice | Accepted | The other ways |
+|---|---|---|
+| **1. Who puts a value into a translated sentence** (decision 1) | The app. Weave carries the catalog of one locale | A small `{name}` helper in Weave, or Weave built on Fluent |
+| **2. A change of the language** (decision 6) | The page loads again. A switch without a reload can be added later | A switch without a reload in the first version |
+| **3. Shared caches** (decision 5) | A shared cache keeps no page unless the app says so | Only `vary`, which some CDNs ignore, or no cache at all, also not in the browser |
+| **4. When it is built** | When an app needs a translation. No issue is opened before | Part A now, or all three parts now |
