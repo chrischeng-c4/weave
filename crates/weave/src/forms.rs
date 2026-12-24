@@ -10,7 +10,9 @@
 //! While a post is on its way, the form has `aria-busy`. When the server
 //! cannot be reached, gives no answer within 60 seconds, or answers with another status than 2xx or 422, nothing is
 //! swapped and the form gets `data-weave-error` and the event `weave:error`.
-//! After a swap the script moves the focus. ADR 0011 gives the rules.
+//! After a swap the script moves the focus. Back and Forward to another path
+//! or query load that page. A move inside the page loads nothing.
+//! ADR 0011 gives the rules.
 //!
 //! The script fires `weave:before-swap` and `weave:after-swap` on the region
 //! that it replaces, so that the islands there are unmounted and mounted. When
@@ -24,13 +26,29 @@ pub(crate) const SCRIPT: &str = concat!(
     "(()=>{",
     "if(window.__weaveForms)return;window.__weaveForms=1;",
     adopt_css!(),
-    "let busy=false;",
+    "let busy,here;",
     "const D=document,L=location,",
     "loader=d=>[...d.querySelectorAll(\"script[type=module]\")]",
     ".find(s=>s.textContent.startsWith(\"import init from \")),",
-    "emit=(el,name)=>el.dispatchEvent(new Event(name,{bubbles:true}));",
+    "emit=(el,name)=>el.dispatchEvent(new Event(name,{bubbles:true})),",
+    // Keeps the address of the content, without its fragment.
+    "seen=()=>here=L.href.split(\"#\")[0];",
+    "seen();",
     "if(loader(D))window.__weaveLoader=1;",
-    "window.addEventListener(\"popstate\",()=>L.reload());",
+    // An island can change the query, so a click reads the address again.
+    "addEventListener(\"click\",seen);",
+    // A click on a link inside the page fires `popstate` too. Only another
+    // path or query is another page. It gets a document of its own: after a
+    // reload, a page without this script would not follow Forward. For that,
+    // the entry needs another address before `replace`. It stays one of the
+    // target, because the user can go on before the page is there.
+    "addEventListener(\"popstate\",()=>{",
+    "const t=L.href,u=t.split(\"#\")[0];",
+    "if(here!==u){",
+    "history.replaceState(null,\"\",u+(u.includes(\"?\")?\"&\":\"?\"));",
+    "L.replace(t);",
+    "}",
+    "});",
     "D.addEventListener(\"submit\",async e=>{",
     "const f=e.target;",
     "if(!(f instanceof HTMLFormElement)||e.defaultPrevented)return;",
@@ -47,19 +65,16 @@ pub(crate) const SCRIPT: &str = concat!(
     "const url=new URL(own(\"action\")||L.href,L.href);",
     "if(url.origin!==L.origin)return;",
     "e.preventDefault();",
-    "if(busy)return;busy=true;",
+    "if(busy)return;busy=1;",
     "const fail=s=>{",
     "f.setAttribute(\"data-weave-error\",s||\"network\");",
     "f.dispatchEvent(new CustomEvent(\"weave:error\",{bubbles:true,detail:{status:s}}));",
     "};",
     "try{",
-    "const fd=new FormData(f,b||undefined),",
+    "const fd=new FormData(f,b),",
     "body=new URLSearchParams();",
     // As the browser: a urlencoded form sends the name of a file.
     "if(!multi)for(const[k,v]of fd)body.append(k,typeof v===\"string\"?v:v.name);",
-    "const h={accept:\"text/html\"};",
-    // For `FormData` the browser writes the type, with its boundary.
-    "if(!multi)h[\"content-type\"]=\"application/x-www-form-urlencoded;charset=UTF-8\";",
     "f.removeAttribute(\"data-weave-error\");",
     "f.setAttribute(\"aria-busy\",\"true\");",
     "b?.setAttribute(\"aria-disabled\",\"true\");",
@@ -70,28 +85,29 @@ pub(crate) const SCRIPT: &str = concat!(
     // Only the exchange with the server is in this `try`: an error of the
     // page after it must not look like a lost connection.
     "try{",
-    "res=await fetch(url.href,{",
+    "res=await fetch(url,{",
     "method:\"POST\",",
-    "headers:h,",
-    "body:multi?fd:body.toString(),",
+    "headers:{accept:\"text/html\"},",
+    // The browser writes the `content-type` of both, with the boundary or
+    // with `charset=UTF-8`.
+    "body:multi?fd:body,",
     "signal:c.signal",
     "});",
-    "if(!res.ok&&res.status!==422){",
-    "if(res.redirected)L.assign(res.url);else fail(res.status);",
-    "return;",
-    "}",
+    "if(!res.ok&&res.status!==422)",
+    "return res.redirected?L.assign(res.url):fail(res.status);",
     "const ct=(res.headers.get(\"content-type\")||\"\").toLowerCase();",
-    "if(!ct.includes(\"text/html\")){L.assign(res.url||url.href);return;}",
+    "if(!ct.includes(\"text/html\"))return L.assign(res.url||url);",
     "html=await res.text();",
-    "}catch{fail(0);return;}finally{clearTimeout(t);}",
+    "}catch{return fail(0)}finally{clearTimeout(t);}",
     "const doc=new DOMParser().parseFromString(html,\"text/html\");",
     "if(doc.title)D.title=doc.title;",
     // The address that a browser without JavaScript shows. It is set before
     // the swap, so that the islands and the new content see it.
     "const next=res.redirected?new URL(res.url):url;",
-    "if(next.origin!==L.origin){L.assign(next.href);return;}",
+    "if(next.origin!==L.origin)return L.assign(next);",
     "const same=next.pathname===L.pathname;",
-    "if(next.href!==L.href)history.pushState(null,\"\",next.href);",
+    "if(next.href!==L.href)history.pushState(null,\"\",next);",
+    "seen();",
     // The loader of the answer, also when only a part has it.
     "const code=loader(doc)?.textContent",
     "||doc.querySelector(\"[data-weave-loader]\")?.dataset.weaveLoader;",
@@ -135,7 +151,7 @@ pub(crate) const SCRIPT: &str = concat!(
     "window.__weaveLoader=1;",
     "}",
     "}finally{",
-    "busy=false;",
+    "busy=0;",
     "f.removeAttribute(\"aria-busy\");",
     "b?.removeAttribute(\"aria-disabled\");",
     "}",
