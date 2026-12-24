@@ -6,7 +6,7 @@ use std::mem::needs_drop;
 use std::rc::Rc;
 use std::time::Duration;
 
-use weave_reactive::{ReadSignal, batch, effect, untrack};
+use weave_reactive::{ReadSignal, batch, effect, on_cleanup, untrack};
 
 use crate::call::{Answer, Call};
 use crate::cancel::{Cancel, Failure};
@@ -123,10 +123,13 @@ where
     // Without a driver nothing is kept: a server has no use for the handle.
     if let Some(driver) = &core.driver {
         handle.keep(driver, &core, |core| {
-            core.alive.set(false);
             core.stop();
         });
     }
+    // Also without a driver. The newest cleanup runs first, so this one runs
+    // before the stop.
+    let ends = Rc::clone(&core);
+    on_cleanup(move || ends.alive.set(false));
     effect(move || {
         // A function of `on_cancel` or the drop of an old value can write the
         // key while this effect runs, and a running effect is not queued
