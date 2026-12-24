@@ -19,7 +19,7 @@ use super::http::text_is;
 use super::{clean, document, island_ready, pkg_dir};
 
 /// The page with an island that asks `/api/file`, in an app below `base`.
-async fn open(base: &str, api: axum::routing::MethodRouter) -> (TestServer, Page) {
+pub(super) async fn open(base: &str, api: axum::routing::MethodRouter) -> (TestServer, Page) {
     let router = events::app()
         .base_path_nested(base)
         .package_dir(pkg_dir())
@@ -245,12 +245,20 @@ async fn a_cancel_stops_an_answer_whose_headers_came() {
     // The first bytes come, and the rest never does.
     let route = get(async move || {
         let gone = Gone(sender.clone());
-        let first = futures_util::stream::iter([Ok::<_, std::io::Error>(vec![1_u8; 1024])]);
+        let first = futures_util::stream::iter([Ok::<_, std::io::Error>(vec![1_u8; 100])]);
         let rest = futures_util::stream::poll_fn(move |_| {
             let _ = &gone;
             std::task::Poll::Pending
         });
-        Body::from_stream(first.chain(rest))
+        // Without a type the browser waits for more bytes to guess one, and
+        // the page has no answer until then.
+        (
+            [
+                (header::CONTENT_TYPE, "application/pdf"),
+                (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
+            ],
+            Body::from_stream(first.chain(rest)),
+        )
     });
     let (_server, page) = open("", route).await;
     page.click("#download").await;
