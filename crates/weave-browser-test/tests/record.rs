@@ -1034,6 +1034,75 @@ async fn the_console_has_what_the_expression_caused() {
     }
 }
 
+/// A part of the page renders, works, and then fails.
+#[tokio::test]
+#[ignore = "needs Chromium or Firefox"]
+async fn the_console_has_what_the_page_did_before_the_condition() {
+    const PAGE: &str = "<!doctype html><meta charset='utf-8'><link rel='icon' href='data:,'>\
+        <p id='out'>none</p><script>window.work = (name, last) => setTimeout(() => {\
+        out.textContent = name; const end = performance.now() + 40;\
+        while (performance.now() < end); last(); }, 25)</script>";
+    let policy = [(header::CONTENT_SECURITY_POLICY, "img-src data:")];
+    let router = Router::new().route("/", get(async move || (policy, Html(PAGE))));
+    let server = TestServer::start(router).await;
+    let page = Page::open().await;
+    page.goto(&server.url("/")).await;
+    for round in 1..=8 {
+        page.eval(&format!(
+            "work('throws {round}', () => {{ throw new Error('mine') }}); 0"
+        ))
+        .await;
+        page.wait_for("the text", &format!("out.textContent === 'throws {round}'"))
+            .await;
+        assert_eq!(page.console().len(), round);
+    }
+    for round in 1..=8 {
+        page.eval(&format!(
+            "work('image {round}', () => {{ new Image().src = '/{round}.png' }}); 0"
+        ))
+        .await;
+        page.wait_for("the text", &format!("out.textContent === 'image {round}'"))
+            .await;
+        assert_eq!(page.violations().len(), round);
+    }
+}
+
+#[tokio::test]
+#[ignore = "needs Chromium or Firefox"]
+async fn the_console_has_what_an_input_caused() {
+    let (_server, page, _) = open().await;
+    page.eval(
+        "window.fail = () => { const end = performance.now() + 20; \
+             while (performance.now() < end); throw new Error('mine') }; \
+         line.oninput = fail; \
+         document.body.insertAdjacentHTML('beforeend', '<input id=\"file\" type=\"file\">'); \
+         document.querySelector('#file').onchange = fail; line.focus(); 0",
+    )
+    .await;
+    let file = std::path::PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/Cargo.toml"));
+    let mut missed = Vec::new();
+    for round in 0..5 {
+        for what in ["insert", "compose", "end", "files"] {
+            let before = page.console().len();
+            match what {
+                "insert" => page.insert_text("a").await,
+                "compose" => page.compose("b").await,
+                "end" => page.insert_text("b").await,
+                _ => {
+                    page.eval("document.querySelector('#file').value = ''; 0")
+                        .await;
+                    page.set_files("#file", std::slice::from_ref(&file)).await;
+                }
+            }
+            if page.console().len() == before {
+                missed.push(format!("{what} {round}"));
+                tokio::time::sleep(Duration::from_millis(200)).await;
+            }
+        }
+    }
+    assert!(missed.is_empty(), "{missed:?}");
+}
+
 /// `exception` is only for what a script threw.
 #[tokio::test]
 #[ignore = "needs Chromium or Firefox"]
