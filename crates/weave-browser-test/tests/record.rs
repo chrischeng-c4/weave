@@ -1081,6 +1081,7 @@ async fn the_console_has_what_a_busy_page_does_after_the_value() {
     let server = TestServer::start(router).await;
     let page = Page::open().await;
     page.goto(&server.url("/")).await;
+    let firefox = std::env::var("WEAVE_BROWSER").is_ok_and(|browser| browser == "firefox");
     let mut missed = Vec::new();
     // The last one works for longer than the driver waited before.
     for time in [50, 50, 50, 100, 100, 100, 200, 1300] {
@@ -1098,6 +1099,17 @@ async fn the_console_has_what_a_busy_page_does_after_the_value() {
         .await;
         if page.violations().len() == before.1 {
             missed.push(format!("violation after {time} ms"));
+        }
+        // In Chromium it can come a moment later, see ADR 0029.
+        if firefox {
+            let before = page.console().len();
+            page.eval(&format!(
+                "work({time}, () => {{ Promise.reject(new Error('mine')) }})"
+            ))
+            .await;
+            if page.console().len() == before {
+                missed.push(format!("rejection after {time} ms"));
+            }
         }
         // What came late does not count for the next one.
         tokio::time::sleep(Duration::from_millis(1500).min(Duration::from_millis(time * 2))).await;

@@ -24,9 +24,9 @@ fn page(driver: Driver) -> Page {
 /// What a page of Firefox does with the questions after a value or an input.
 #[derive(Clone, Copy)]
 enum Questions {
-    /// The first one waited while a handler worked. The exception of the
-    /// handler comes after its answer, and before the next one.
-    BeforeTheException,
+    /// The first one waited while a handler worked. The line of the handler
+    /// comes after this many answers.
+    Answers(usize),
     /// The page is gone.
     Fail,
     /// The page works for ever.
@@ -55,13 +55,13 @@ async fn firefox(method: &'static str, questions: Questions) -> Page {
             if let Some(asked) = &mut asked {
                 *asked += 1;
                 match questions {
-                    Questions::BeforeTheException if *asked == 2 => say.insert(
+                    Questions::Answers(before) if *asked == before + 1 => say.insert(
                         0,
                         json!({ "type": "event", "method": "log.entryAdded", "params": {
                             "type": "javascript", "level": "error", "text": "Error: mine",
                         } }),
                     ),
-                    Questions::BeforeTheException => {}
+                    Questions::Answers(_) => {}
                     Questions::Fail => {
                         say = vec![json!({
                             "type": "error", "id": id, "error": "unknown error",
@@ -90,15 +90,23 @@ async fn failure(work: impl Future<Output = ()> + Send + 'static) -> String {
     *problem.into_panic().downcast().expect("a message")
 }
 
+/// An exception comes after one answer, a violation after two, and a promise that
+/// fails after three. ADR 0029 has the measurement.
 #[tokio::test]
-async fn firefox_can_answer_before_the_exception_of_a_busy_handler() {
-    let page = firefox("script.evaluate", Questions::BeforeTheException).await;
-    assert_eq!(page.eval("1").await, 1);
-    assert_eq!(page.console(), ["exception: Error: mine"]);
+async fn firefox_can_answer_before_the_line_of_a_busy_handler() {
+    for answers in 0..=3 {
+        let page = firefox("script.evaluate", Questions::Answers(answers)).await;
+        assert_eq!(page.eval("1").await, 1);
+        assert_eq!(page.console(), ["exception: Error: mine"], "eval {answers}");
 
-    let page = firefox("input.performActions", Questions::BeforeTheException).await;
-    page.press("Enter").await;
-    assert_eq!(page.console(), ["exception: Error: mine"], "press");
+        let page = firefox("input.performActions", Questions::Answers(answers)).await;
+        page.press("Enter").await;
+        assert_eq!(
+            page.console(),
+            ["exception: Error: mine"],
+            "press {answers}"
+        );
+    }
 }
 
 /// The console can miss something then, so a test must not go on.
