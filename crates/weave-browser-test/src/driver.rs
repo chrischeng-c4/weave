@@ -6,6 +6,7 @@
 use std::ffi::OsString;
 use std::path::PathBuf;
 use std::sync::MutexGuard;
+use std::time::Duration;
 
 use serde_json::Value;
 
@@ -15,6 +16,9 @@ use crate::record::Record;
 
 /// The variable that chooses the browser.
 const VARIABLE: &str = "WEAVE_BROWSER";
+
+/// How long the page can take to be done with an input.
+const INPUT: Duration = Duration::from_secs(1);
 
 /// The browsers that [`VARIABLE`] can name. The first one is the default.
 const BROWSERS: [&str; 2] = ["chromium", "firefox"];
@@ -135,8 +139,22 @@ impl Driver {
         }
     }
 
-    /// Waits for what an expression caused in the console and the violations.
-    /// Chromium sends that before the value.
+    /// Waits for what an input caused, as [`Self::wait_for_events`]. Chromium
+    /// can answer an input before the page is done with it.
+    pub(crate) async fn wait_for_input(&self) {
+        match self {
+            Self::Cdp(cdp) => {
+                let _ = tokio::time::timeout(INPUT, cdp.eval("0")).await;
+            }
+            Self::Bidi(bidi) => bidi.wait_for_events().await,
+            #[cfg(test)]
+            Self::Nothing => {}
+        }
+    }
+
+    /// Waits for what the page did before the last value, in the console and the
+    /// violations. Chromium sends an exception and a violation before the value.
+    /// A rejection without a `catch` can come after it.
     pub(crate) async fn wait_for_events(&self) {
         if let Self::Bidi(bidi) = self {
             bidi.wait_for_events().await;

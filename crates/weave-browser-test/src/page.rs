@@ -204,18 +204,21 @@ impl Page {
         ))
         .await;
         self.done(self.driver.insert_text(text).await).await;
+        self.driver.wait_for_input().await;
     }
 
     /// Writes the text of an open composition of an input method, for example
     /// of a Chinese one, at the cursor of the focused field.
     pub async fn compose(&self, text: &str) {
         self.done(self.driver.compose(text).await).await;
+        self.driver.wait_for_input().await;
     }
 
     /// Inserts text into the focused field, as one input and without key events.
     /// It ends an open composition.
     pub async fn insert_text(&self, text: &str) {
         self.done(self.driver.insert_text(text).await).await;
+        self.driver.wait_for_input().await;
     }
 
     /// Chooses files in a file input, as the file dialog does. The paths are
@@ -228,6 +231,7 @@ impl Page {
         {
             panic!("no element `{selector}`\n{}", self.describe().await);
         }
+        self.driver.wait_for_input().await;
     }
 
     /// Waits until the condition is true. `what` names it in the failure.
@@ -236,7 +240,10 @@ impl Page {
         loop {
             // An error is normal while one page replaces another.
             let last = match self.driver.eval(&format!("Boolean({condition})")).await {
-                Ok(value) if value == true => return,
+                Ok(value) if value == true => {
+                    self.driver.wait_for_events().await;
+                    return;
+                }
                 Ok(_) => String::new(),
                 Err(problem) => problem,
             };
@@ -347,7 +354,8 @@ impl Page {
     }
 
     /// The console messages, the errors of scripts and the errors of the
-    /// browser.
+    /// browser. In Chromium, a promise that fails without a `catch` can come a
+    /// moment later.
     pub fn console(&self) -> Vec<String> {
         self.driver.record("console").console.clone()
     }
