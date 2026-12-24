@@ -1,9 +1,13 @@
 //! The pages of the benchmark: their bytes stay the same, and their
 //! allocations stay below a limit. See `docs/operations/render-cost.md`.
 
+mod counter;
 mod pages;
 
+use std::borrow::Cow;
+
 use sha2::{Digest, Sha256};
+use weave::{View, view};
 
 /// Each page: its name, the length of its answer and the SHA-256 of it.
 const ANSWERS: [(&str, usize, &str); 5] = [
@@ -75,4 +79,53 @@ async fn the_answers_are_byte_for_byte_the_same() {
         .map(|(name, length, hash)| (*name, *length, (*hash).to_owned()))
         .collect();
     assert_eq!(actual, expected);
+}
+
+/// The most allocations of one GET of each page, in a test build. Each limit
+/// has room, so that a small change passes.
+const LIMITS: [(&str, u64); 5] = [
+    ("small", 160),
+    ("table", 24_000),
+    ("islands", 1_300),
+    ("suspense", 1_600),
+    ("surface", 5_000),
+];
+
+#[test]
+fn the_allocations_stay_below_the_limits() {
+    // One runtime thread, the thread of this test: the count is of this thread.
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_time()
+        .build()
+        .expect("a runtime");
+    let router = pages::router();
+    let mut over = Vec::new();
+    for ((name, path, _), (limited, limit)) in pages::PAGES.into_iter().zip(LIMITS) {
+        assert_eq!(name, limited);
+        let request = || runtime.block_on(pages::get(router.clone(), path));
+        // The first request makes what the process keeps.
+        request();
+        let (cost, _body) = counter::count(request);
+        println!(
+            "{name}: {} allocations, {} bytes",
+            cost.allocations, cost.bytes
+        );
+        if cost.allocations > limit {
+            over.push((name, cost.allocations, limit));
+        }
+    }
+    assert_eq!(over, [], "(page, allocations, limit)");
+}
+
+/// A string literal of `view!` lives as long as the program, so the view
+/// borrows it.
+#[test]
+fn view_literals_are_not_copied() {
+    let (cost, _view) = counter::count(|| view! { <p class="note">"text"</p> });
+    // The list of attributes and the list of children.
+    assert_eq!(cost.allocations, 2);
+    assert!(matches!(
+        view! { "text" },
+        View::Text(Cow::Borrowed("text"))
+    ));
 }
