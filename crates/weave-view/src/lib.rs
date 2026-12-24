@@ -14,6 +14,8 @@ mod island;
 #[cfg(any(test, target_arch = "wasm32"))]
 mod keyed_order;
 mod render;
+#[cfg(not(target_arch = "wasm32"))]
+mod shell;
 mod style;
 mod suspense;
 mod view;
@@ -32,6 +34,9 @@ pub use island::{IslandEntry, island, island_from_json};
 #[doc(hidden)]
 pub use render::{Boundary, Streamed, in_island, render_part, render_streamed};
 pub use render::{Rendered, render, render_with_head, render_with_head_bare_islands};
+#[cfg(not(target_arch = "wasm32"))]
+#[doc(hidden)]
+pub use shell::{Region, Shell, Tag};
 pub use style::{Class, ClassList, IntoClass, StyleSheet};
 #[cfg(not(target_arch = "wasm32"))]
 #[doc(hidden)]

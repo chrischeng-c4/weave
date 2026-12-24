@@ -12,9 +12,10 @@ use std::sync::Arc;
 use tower_http::compression::CompressionLayer;
 
 use super::request::{accept, page_request, params_of, respond_server_fn};
-use super::response::{Asked, not_found, respond};
+use super::response::{Asked, NOT_FOUND_PAGE, not_found, respond};
 use super::{App, Layout, Route, Shared, deadline, export};
 use crate::asset_url::{Assets, Log, Scope};
+use crate::frame::Reported;
 use crate::page::Form;
 use crate::server_fn::ServerFnRoute;
 use crate::sitemap::Written;
@@ -111,6 +112,7 @@ impl App {
             public_files: export.is_none(),
             web_app: web_app.clone(),
             version: version.clone(),
+            unframed: Reported::default(),
         });
         let mut router = Router::new();
         if export.is_some() {
@@ -176,9 +178,15 @@ impl App {
             let layouts: Arc<[Layout]> = layouts
                 .unwrap_or_else(|| self.layout.into_iter().collect())
                 .into();
+            // The name of the route in a message.
+            let name: Arc<str> = path.as_str().into();
             let mut route = get({
-                let (handler, layouts, shared) =
-                    (handler, Arc::clone(&layouts), Arc::clone(&shared));
+                let (handler, layouts, shared, name) = (
+                    handler,
+                    Arc::clone(&layouts),
+                    Arc::clone(&shared),
+                    Arc::clone(&name),
+                );
                 move |params: RawPathParams,
                       Query(query): Query<HashMap<String, String>>,
                       uri: Uri,
@@ -194,15 +202,16 @@ impl App {
                         request.into_parts().0.extensions,
                         Form::default(),
                     );
-                    let (handler, layouts, shared) = (
+                    let (handler, layouts, shared, name) = (
                         Arc::clone(&handler),
                         Arc::clone(&layouts),
                         Arc::clone(&shared),
+                        Arc::clone(&name),
                     );
                     async move {
                         let deadline = deadline(shared.timeout);
-                        let method = Asked { head, post: false };
-                        respond(&handler, request, &layouts, &shared, deadline, method).await
+                        let asked = Asked::get(&name, head);
+                        respond(&handler, request, &layouts, &shared, deadline, asked).await
                     }
                 }
             });
@@ -215,10 +224,11 @@ impl App {
                           headers: HeaderMap,
                           request: Request| {
                         let params = params_of(&params);
-                        let (action, layouts, shared) = (
+                        let (action, layouts, shared, name) = (
                             Arc::clone(&action),
                             Arc::clone(&layouts),
                             Arc::clone(&shared),
+                            Arc::clone(&name),
                         );
                         async move {
                             let deadline = deadline(shared.timeout);
@@ -230,11 +240,8 @@ impl App {
                             let request = page_request(
                                 &uri, params, query, headers, &shared, extensions, form,
                             );
-                            let method = Asked {
-                                head: false,
-                                post: true,
-                            };
-                            respond(&action, request, &layouts, &shared, deadline, method).await
+                            let asked = Asked::post(&name);
+                            respond(&action, request, &layouts, &shared, deadline, asked).await
                         }
                     },
                 );
@@ -274,7 +281,8 @@ impl App {
                             request.into_parts().0.extensions,
                             Form::default(),
                         );
-                        not_found(request, &shared, deadline(shared.timeout), head).await
+                        let asked = Asked::get(NOT_FOUND_PAGE, head);
+                        not_found(request, &shared, deadline(shared.timeout), asked).await
                     }
                 },
             );

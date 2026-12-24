@@ -270,6 +270,12 @@ impl Sessions {
         })
     }
 
+    /// The JSON of the session of a request with these headers.
+    pub(crate) fn value(&self, headers: &HeaderMap) -> Option<Vec<u8>> {
+        let name = self.session_name();
+        self.first_valid(headers, SESSION, &name, SystemTime::now(), Some)
+    }
+
     /// The cookie that starts a session with this value. Send it with
     /// [`crate::PageResult::cookie`], after you checked who the user is.
     ///

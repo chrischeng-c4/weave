@@ -26,7 +26,7 @@ use tower::ServiceExt;
 
 use self::files::{Content, Source, Tree};
 use super::request::page_request;
-use super::response::{Broken, Failure, not_found, special};
+use super::response::{Asked, Broken, Failure, NOT_FOUND_PAGE, not_found, special};
 use super::{App, Shared, deadline};
 use crate::asset_url::{Log, Use};
 use crate::page::Form;
@@ -78,11 +78,12 @@ pub(super) async fn not_found_page(request: Request, shared: &Shared) -> Respons
         Form::default(),
     );
     let deadline = deadline(shared.timeout);
+    let asked = Asked::get(NOT_FOUND_PAGE, false);
     let Some(page) = shared.not_found.as_ref() else {
-        return not_found(request, shared, deadline, false).await;
+        return not_found(request, shared, deadline, asked).await;
     };
     let status = StatusCode::NOT_FOUND;
-    match special(Some(page), request, status, shared, deadline, false).await {
+    match special(Some(page), request, status, shared, deadline, asked).await {
         Some(response) => response,
         // The server would show its own 404 page. A file must not hide that.
         None => {

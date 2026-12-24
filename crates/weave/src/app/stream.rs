@@ -59,6 +59,15 @@ pub(super) fn report_dropped(count: usize, path: &str) {
     }
 }
 
+pub(super) fn report_misplaced(count: usize, path: &str) {
+    if count > 0 {
+        eprintln!(
+            "weave: {path}: `data-weave-shell` does nothing on a second `<main>`, in an island \
+             and in a `<Suspense>`"
+        );
+    }
+}
+
 /// Polls the future of each boundary one time, and also the ones in content
 /// that is ready. With `wait`, it waits for all of them. They run at the same
 /// time. Gives the messages of the parts that failed.
@@ -251,6 +260,7 @@ impl Parts {
         };
         report(&streamed.messages, &self.path);
         report_dropped(streamed.dropped, &self.path);
+        report_misplaced(streamed.shell.misplaced, &self.path);
         self.report_blocked(&streamed.rendered);
         self.running.extend(streamed.waiting.into_iter().map(run));
         let loader = self

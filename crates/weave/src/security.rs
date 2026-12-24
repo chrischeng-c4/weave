@@ -364,7 +364,8 @@ impl Csp {
     /// It is off at the start.
     ///
     /// - `<weave-island>` then has no `style` attribute. A page with an island,
-    ///   or with an enhanced form that can bring one, gets
+    ///   with an enhanced form that can bring one, or, in an app with islands,
+    ///   with `<main data-weave-shell>`, gets
     ///   `<style>weave-island{display:contents}</style>`, and `style-src` gets
     ///   its hash.
     /// - Your views must not use a `style` attribute, also not in an island:
