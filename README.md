@@ -532,7 +532,7 @@ img-src 'self' data:; object-src 'none'; base-uri 'self'; form-action 'self'; fr
 
 **Strict style attributes.** `Csp::new().strict_style_attributes()` sends `style-src-attr 'none'`. It is off at the start.
 
-- The `<weave-island>` wrapper then has no `style` attribute. A page that has an island, or an enhanced form that can bring one, gets `<style>weave-island{display:contents}</style>`, and `style-src` gets its hash.
+- The `<weave-island>` wrapper then has no `style` attribute. A page that has an island, or an enhanced form that can bring one, or, in an app with islands, `<main data-weave-shell>` ([ADR 0031](docs/adr/0031-soft-navigation.md)), gets `<style>weave-island{display:contents}</style>`, and `style-src` gets its hash.
 - Your views must not use a `style` attribute: the browser blocks it, also in an island after hydration. Use a class. In the browser, `element.style` (CSSOM) still works.
 - A CSS rule of yours that sets `display` on the wrapper and is stronger than the type selector `weave-island`, for example `main > weave-island` or `.list > *`, now wins.
 - Let Weave own the policy. A second `content-security-policy` header, from a reverse proxy, an Axum layer or a host, also applies, and the browser enforces both. Each one must allow the page. To keep `frame-ancestors 'none'` at the proxy, send only `content-security-policy: frame-ancestors 'none'` there. To send it from Weave instead, use `Security::new().allow_framing().csp(Csp::new().source("frame-ancestors", "'none'"))`, which also drops `x-frame-options`.

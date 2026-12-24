@@ -1,12 +1,11 @@
 //! Execute page handlers, apply layouts and construct success or error responses.
 
 use super::{Handler, Layout, Shared, stream};
-use crate::asset_url::Scope;
 use crate::document::{self, Document};
 use crate::metadata::Metadata;
 use crate::page::{Outcome, PageRequest, PageResult};
 use crate::redirect::Kind;
-use crate::{assets, redirect};
+use crate::{assets, forms, frame, redirect};
 use axum::http::header::{
     CACHE_CONTROL, CONTENT_SECURITY_POLICY, CONTENT_SECURITY_POLICY_REPORT_ONLY, LOCATION,
     SET_COOKIE,
@@ -41,13 +40,66 @@ async fn run(handler: &Handler, request: PageRequest, deadline: Option<Instant>)
     }
 }
 
+/// The names of the special pages in a message.
+pub(super) const NOT_FOUND_PAGE: &str = "the 404 page";
+const ERROR_PAGE: &str = "the error page";
+
 /// What the response depends on, beside the page.
 #[derive(Clone, Copy)]
-pub(super) struct Asked {
+pub(super) struct Asked<'a> {
     /// The method is HEAD: nobody reads the parts.
-    pub(super) head: bool,
+    head: bool,
     /// The answer to a form post: see [`App::action`].
-    pub(super) post: bool,
+    post: bool,
+    /// The route or the special page, for a message.
+    route: &'a str,
+    /// Why the headers of the response take the frame away.
+    refused: Option<&'static str>,
+    /// See [`crate::Sessions::changed`].
+    changed: Option<Option<[u8; 32]>>,
+}
+
+impl<'a> Asked<'a> {
+    pub(super) fn get(route: &'a str, head: bool) -> Self {
+        Self {
+            head,
+            post: false,
+            route,
+            refused: None,
+            changed: None,
+        }
+    }
+
+    pub(super) fn post(route: &'a str) -> Self {
+        Self {
+            post: true,
+            ..Self::get(route, false)
+        }
+    }
+
+    /// The same, for a page whose headers the response gets.
+    fn with_headers(self, headers: &HeaderMap, request: &HeaderMap, shared: &Shared) -> Self {
+        let sessions = shared.sessions.as_ref();
+        let changed = sessions.and_then(|sessions| sessions.changed(request, headers));
+        let refused = if has_policy(headers) {
+            Some("it sets its own content security policy")
+        } else {
+            changed.map(|_| "its response changes the session")
+        };
+        // A change that the first call found wins: the browser gets the cookies
+        // of that call last. A change by a later call counts too (ADR 0031).
+        Self {
+            refused: self.refused.or(refused),
+            changed: self.changed.or(changed),
+            ..self
+        }
+    }
+}
+
+/// Whether a page sets a content security policy itself.
+fn has_policy(headers: &HeaderMap) -> bool {
+    headers.contains_key(CONTENT_SECURITY_POLICY)
+        || headers.contains_key(CONTENT_SECURITY_POLICY_REPORT_ONLY)
 }
 
 /// A document, and the boundaries that it still waits for.
@@ -74,17 +126,16 @@ impl From<Document> for Page {
 /// on the place of `Head` in a layout: the outer layout is first, then the
 /// metadata and then the page. The last item of a kind wins, so the metadata
 /// wins over the layouts, and a `Head` of the page wins over the metadata.
-#[allow(clippy::too_many_arguments)]
 async fn html(
     mut view: View,
     layouts: &[Layout],
     meta: Option<&Metadata>,
-    path: &str,
+    request: &PageRequest,
     shared: &Shared,
     deadline: Option<Instant>,
-    head_only: bool,
-    assets: &Scope,
+    asked: Asked<'_>,
 ) -> Page {
+    let (path, assets) = (request.path.as_str(), &request.assets);
     let page = weave_view::take_head(&mut view);
     let mut steps = Vec::with_capacity(layouts.len());
     for layout in layouts.iter().rev() {
@@ -117,7 +168,7 @@ async fn html(
         .as_ref()
         .map_or_else(Vec::new, |web_app| web_app.head(&shared.base_path, assets));
     // A HEAD request never waits for a part.
-    let wait = !shared.streaming && !head_only;
+    let wait = !shared.streaming && !asked.head;
     let mut broken = stream::settle(&mut view, wait, deadline, path).await;
     let bare = shared.security.strict_style_attributes();
     let mut ids = stream::ids();
@@ -126,7 +177,24 @@ async fn html(
     stream::report_dropped(streamed.dropped, path);
     stream::report(&streamed.messages, path);
     broken.extend(stream::parts_that_failed(streamed.messages));
-    let rendered = streamed.rendered;
+    let (mut rendered, shell) = (streamed.rendered, streamed.shell);
+    stream::report_misplaced(shell.misplaced, path);
+    let framed = frame::mark(&mut rendered, &shell, asked.refused, asked.changed, || {
+        let (package, folder) = (shared.package.as_deref(), &shared.package_folder);
+        frame::Server {
+            session: shared
+                .sessions
+                .as_ref()
+                .and_then(|sessions| sessions.frame_value(&request.headers)),
+            script: shared.enhance_forms.then_some(forms::SCRIPT),
+            loader: document::loader(package, folder, &shared.base_path),
+            version: shared.version.as_deref(),
+            dev: shared.dev.as_deref(),
+        }
+    });
+    if let Err(reason) = framed {
+        shared.unframed.report(asked.route, &reason);
+    }
     if meta.is_some() && !rendered.html.contains("</head>") {
         eprintln!("weave: {path}: the document has no <head>, so the metadata is not written");
     }
@@ -140,6 +208,7 @@ async fn html(
         shared.enhance_forms,
         shared.islands,
         bare,
+        shell.region.is_some(),
         document::Boundaries {
             wrappers: streamed.wrappers > 0,
             waiting: streams,
@@ -177,8 +246,7 @@ fn answer(
         parts,
         broken,
     } = page;
-    let own = headers.contains_key(CONTENT_SECURITY_POLICY)
-        || headers.contains_key(CONTENT_SECURITY_POLICY_REPORT_ONLY);
+    let own = has_policy(headers);
     let policy = if own {
         None
     } else {
@@ -229,17 +297,16 @@ pub(super) async fn respond(
     layouts: &[Layout],
     shared: &Shared,
     deadline: Option<Instant>,
-    asked: Asked,
+    asked: Asked<'_>,
 ) -> Response {
-    let Asked { head, post: action } = asked;
+    let action = asked.post;
     let again = request.clone();
     let (outcome, headers, meta) = run(handler, request, deadline).await.into_parts();
     match outcome {
         Outcome::View(view, status) => {
-            let path = &again.path;
             let meta = meta.as_deref();
-            let assets = &again.assets;
-            let page = html(view, layouts, meta, path, shared, deadline, head, assets).await;
+            let asked = asked.with_headers(&headers, &again.headers, shared);
+            let page = html(view, layouts, meta, &again, shared, deadline, asked).await;
             let status = status.unwrap_or(StatusCode::OK);
             let mut response = answer(status, page, &headers, &again.headers, shared);
             if action {
@@ -259,7 +326,7 @@ pub(super) async fn respond(
             // A `location` header of the page would replace the checked target.
             if headers.contains_key(LOCATION) {
                 let error = "a redirect cannot also set the `location` header";
-                return failed(again, error, shared, deadline, head).await;
+                return failed(again, error, shared, deadline, asked).await;
             }
             // A browser sends the post again after 308, so an action never gives it.
             let kind = match kind {
@@ -271,7 +338,7 @@ pub(super) async fn respond(
                     private(response, &again.headers, &headers, shared),
                     &headers,
                 ),
-                Err(error) => failed(again, &error, shared, deadline, head).await,
+                Err(error) => failed(again, &error, shared, deadline, asked).await,
             }
         }
         // A route with a parameter at the root, for example `/{city}`, also
@@ -285,7 +352,13 @@ pub(super) async fn respond(
             {
                 return file;
             }
-            let mut response = not_found(again, shared, deadline, head).await;
+            // With a header of the route that takes the frame away, the route is
+            // why there is none.
+            let mut asked = asked.with_headers(&headers, &again.headers, shared);
+            if asked.refused.is_none() {
+                asked.route = NOT_FOUND_PAGE;
+            }
+            let mut response = not_found(again, shared, deadline, asked).await;
             // The 404 page cannot let a cache keep a cookie of the page. Its
             // own `cache-control` of the page still wins in `with`.
             if shared
@@ -299,7 +372,7 @@ pub(super) async fn respond(
             }
             with(response, &headers)
         }
-        Outcome::Error(error) => failed(again, &error, shared, deadline, head).await,
+        Outcome::Error(error) => failed(again, &error, shared, deadline, asked).await,
     }
 }
 
@@ -326,36 +399,35 @@ pub(super) async fn special(
     status: StatusCode,
     shared: &Shared,
     deadline: Option<Instant>,
-    head: bool,
+    asked: Asked<'_>,
 ) -> Option<Response> {
-    let path = request.path.clone();
-    let asked = request.headers.clone();
-    let assets = request.assets.clone();
+    let again = request.clone();
     let (outcome, headers, meta) = run(handler?, request, deadline).await.into_parts();
     let view = match outcome {
         Outcome::View(view, _) => view,
         Outcome::Error(error) => {
-            eprintln!("weave: {path}: {error}");
+            eprintln!("weave: {}: {error}", again.path);
             return None;
         }
         _ => return None,
     };
     let layouts: Vec<Layout> = shared.layout.into_iter().collect();
     let meta = meta.as_deref();
-    let page = html(view, &layouts, meta, &path, shared, deadline, head, &assets).await;
-    Some(answer(status, page, &headers, &asked, shared))
+    let asked = asked.with_headers(&headers, &again.headers, shared);
+    let page = html(view, &layouts, meta, &again, shared, deadline, asked).await;
+    Some(answer(status, page, &headers, &again.headers, shared))
 }
 
 pub(super) async fn not_found(
     request: PageRequest,
     shared: &Shared,
     deadline: Option<Instant>,
-    head: bool,
+    asked: Asked<'_>,
 ) -> Response {
     let status = StatusCode::NOT_FOUND;
-    let asked = request.headers.clone();
+    let headers = request.headers.clone();
     let page = shared.not_found.as_ref();
-    match special(page, request, status, shared, deadline, head).await {
+    match special(page, request, status, shared, deadline, asked).await {
         Some(page) => page,
         None => {
             let page = document::plain(
@@ -363,7 +435,7 @@ pub(super) async fn not_found(
                 shared.dev.as_deref(),
                 &shared.base_path,
             );
-            answer(status, page.into(), &HeaderMap::new(), &asked, shared)
+            answer(status, page.into(), &HeaderMap::new(), &headers, shared)
         }
     }
 }
@@ -375,11 +447,11 @@ async fn failed(
     error: &str,
     shared: &Shared,
     deadline: Option<Instant>,
-    head: bool,
+    asked: Asked<'_>,
 ) -> Response {
     eprintln!("weave: {}: {error}", request.path);
     let failure = Failure(error.to_owned());
-    let mut response = error_page(request, shared, deadline, head).await;
+    let mut response = error_page(request, shared, deadline, asked).await;
     // The static export says why a page failed.
     response.extensions_mut().insert(failure);
     response
@@ -398,16 +470,20 @@ async fn error_page(
     request: PageRequest,
     shared: &Shared,
     deadline: Option<Instant>,
-    head: bool,
+    asked: Asked<'_>,
 ) -> Response {
     let status = StatusCode::INTERNAL_SERVER_ERROR;
-    let asked = request.headers.clone();
+    let headers = request.headers.clone();
     let page = shared.error.as_ref();
-    match special(page, request, status, shared, deadline, head).await {
+    let asked = Asked {
+        route: ERROR_PAGE,
+        ..asked
+    };
+    match special(page, request, status, shared, deadline, asked).await {
         Some(page) => page,
         None => {
             let page = document::plain(document::ERROR, shared.dev.as_deref(), &shared.base_path);
-            answer(status, page.into(), &HeaderMap::new(), &asked, shared)
+            answer(status, page.into(), &HeaderMap::new(), &headers, shared)
         }
     }
 }

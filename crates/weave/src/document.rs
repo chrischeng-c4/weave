@@ -92,6 +92,14 @@ pub(crate) struct Document {
     pub(crate) end: usize,
 }
 
+/// The script that loads the browser package, when its name is one.
+pub(crate) fn loader(package: Option<&str>, folder: &str, base_path: &str) -> Option<String> {
+    let package = package.filter(|package| is_package_name(package))?;
+    Some(format!(
+        "import init from \"{base_path}/_weave/{folder}{package}.js\";init({{module_or_path:\"{base_path}/_weave/{folder}{package}_bg.wasm\"}});"
+    ))
+}
+
 /// Add the loader for the islands in this document. An enhanced form can
 /// also bring the first island to a page, so the policy must allow that
 /// loader before the form submits. Development mode adds a reload script.
@@ -104,6 +112,7 @@ pub(crate) struct Document {
 /// With `bare_islands` the document was rendered without the `style` attribute
 /// of the islands, so it gets the rule for them. The answer to a form does not
 /// change the head, so a page that can get an island from one has it at once.
+/// So does a page that is `marked` with a shell: a link can bring an island.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn page(
     rendered: Rendered,
@@ -114,18 +123,13 @@ pub(crate) fn page(
     enhance_forms: bool,
     islands: bool,
     bare_islands: bool,
+    marked: bool,
     boundaries: Boundaries,
 ) -> (Document, Option<String>) {
     let streams = boundaries.waiting;
     let form = enhance_forms && (streams || forms::has_post_form(&rendered.html));
     let wanted = rendered.islands > 0 || ((form || streams) && islands);
-    let loader = package
-        .filter(|package| wanted && is_package_name(package))
-        .map(|package| {
-            format!(
-                "import init from \"{base_path}/_weave/{folder}{package}.js\";init({{module_or_path:\"{base_path}/_weave/{folder}{package}_bg.wasm\"}});"
-            )
-        });
+    let loader = loader(package.filter(|_| wanted), folder, base_path);
     let wasm = loader.is_some();
     let late_loader = loader.clone().filter(|_| streams && rendered.islands == 0);
     let early = if streams { " async" } else { "" };
@@ -159,7 +163,7 @@ pub(crate) fn page(
         let at = rendered.head_end.unwrap_or(0);
         let rules = [
             (boundaries.wrappers, SUSPENSE_STYLE),
-            (wanted, ISLAND_STYLE),
+            (wanted || (marked && islands), ISLAND_STYLE),
         ];
         for (needed, rule) in rules {
             if needed {
