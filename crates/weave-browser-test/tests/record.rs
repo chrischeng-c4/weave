@@ -1741,6 +1741,52 @@ async fn a_text_goes_to_the_field_in_a_frame_of_another_site() {
     page.wait_for("the key", "window.got === 'a你b'").await;
 }
 
+/// In Firefox the menu of a `<select>` is a part of the window. It must not take
+/// the clicks after it, also when the page has a frame of another site.
+#[tokio::test]
+#[ignore = "needs Chromium or Firefox"]
+async fn an_open_select_does_not_take_the_next_clicks() {
+    const PAGE: &str = "<!doctype html><meta charset='utf-8'><link rel='icon' href='data:,'>\
+        <p><select id='choice'><option>a<option>b</select> <button id='button'>Button</button>\
+        <script>window.clicks = 0; button.onclick = () => clicks++; window.got = 0; \
+        onmessage = () => got++</script>";
+    const FRAME: &str = "<!doctype html><meta charset='utf-8'><link rel='icon' href='data:,'>\
+        <p>Frame</p><script>onclick = () => parent.postMessage(0, '*')</script>";
+    let router = Router::new()
+        .route("/", get(async || Html(PAGE)))
+        .route("/frame", get(async || Html(FRAME)));
+    let server = TestServer::start(router).await;
+    let page = Page::open().await;
+    let source = server.url("/frame").replace("127.0.0.1", "localhost");
+    for frame in [false, true] {
+        page.goto(&server.url("/")).await;
+        if frame {
+            page.eval(&format!(
+                "new Promise(done => {{ const frame = document.createElement('iframe'); \
+                     frame.id = 'frame'; frame.onload = () => done(0); frame.src = '{source}'; \
+                     document.body.append(frame) }})"
+            ))
+            .await;
+        }
+        for round in 1..=3 {
+            page.click("#choice").await;
+            // A key can open the menu again.
+            if round == 2 {
+                page.press("ArrowDown").await;
+                page.press("Enter").await;
+            }
+            if frame {
+                page.click("#frame").await;
+                page.wait_for("the click in the frame", &format!("got === {round}"))
+                    .await;
+                page.click("#choice").await;
+            }
+            page.click("#button").await;
+            assert_eq!(page.eval("clicks").await, round, "frame: {frame}");
+        }
+    }
+}
+
 /// The browser finds the target: the point in the frame is not the one in the
 /// page.
 #[tokio::test]
