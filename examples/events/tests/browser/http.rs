@@ -79,7 +79,7 @@ async fn open(base: &str, path: &'static str) -> (TestServer, Page) {
     (server, page)
 }
 
-async fn text_is(page: &Page, id: &str, text: &str) {
+pub(super) async fn text_is(page: &Page, id: &str, text: &str) {
     let text = serde_json::Value::from(text);
     page.wait_for(
         &format!("{text} in #{id}"),
@@ -106,12 +106,13 @@ const FAILED: &str = "Failed to load resource";
 
 #[tokio::test]
 #[ignore = "needs Chromium"]
-async fn the_four_methods_send_the_headers_and_the_json_of_the_app() {
+async fn the_five_methods_send_the_headers_and_the_json_of_the_app() {
     let (_server, page) = open("", "/api/echo").await;
     let json = r#"type=application/json body={"name":"茶","count":2}"#;
     for (button, answer) in [
         ("get", "200 GET /echo app=yes type=- body=".to_owned()),
         ("post", format!("200 POST /echo app=yes {json}")),
+        ("put", format!("200 PUT /echo app=yes {json}")),
         ("patch", format!("200 PATCH /echo app=yes {json}")),
         ("delete", "200 DELETE /echo app=yes type=- body=".to_owned()),
         (
@@ -269,7 +270,10 @@ async fn a_cancel_after_a_redirect_is_one_cancelled_request() {
 async fn a_cancel_aborts_the_request_of_each_method() {
     let (server, page) = open("", "/api/echo").await;
     page.on_path("/api/echo", PostRule::Hold);
-    for (at, button) in ["get", "post", "patch", "delete"].into_iter().enumerate() {
+    for (at, button) in ["get", "post", "put", "patch", "delete"]
+        .into_iter()
+        .enumerate()
+    {
         page.click(&format!("#{button}")).await;
         text_is(&page, "running", "true").await;
         page.wait_for_requests("/api/echo", at + 1).await;
