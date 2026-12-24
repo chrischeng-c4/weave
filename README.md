@@ -909,6 +909,50 @@ The crate `weave-surface` bridges Surface's `surface-material-html` and `surface
 - With the `ssr` feature, `app().merge(weave_surface::assets_router())` serves the hashed CSS (`/_surface/surface-material.<hash>.css`) and Light-DOM Custom Elements JS (`/_surface/surface-elements.<hash>.js`) with immutable cache headers. Both are the small files of Surface, without comments.
 - `<SurfaceStyles base_path=.../>`, `<SurfaceScripts base_path=.../>`, `css_href`, `elements_js_href`, and `theme_style(seed)` wire assets and seed themes into `<Head>` while respecting `App::base_path` and Weave's default `Csp::new()`. Non-`ssr` browser builds omit the axum router and static CSS/JS strings.
 
+**A component that follows a signal.** In an island, give a signal or a closure to `live`, and the result to a `live_…` setter. The component changes in place, and the focus stays:
+
+```rust
+use weave_surface::{ButtonOptions, TextFieldOptions, button, live, on_event, text_field};
+
+let (note, set_note) = signal(String::new());
+
+let field = text_field(
+    TextFieldOptions::new("note", "note", "Note")
+        .live_value(live(note))
+        .live_error(live(move || note.with(|note| {
+            (note.len() > 60).then(|| "The note is too long.".to_owned())
+        })))
+        .on_input(on_event(move |event| {
+            if let Some(text) = event.target_value() {
+                set_note.set(text);
+            }
+        })),
+);
+let save = button(
+    ButtonOptions::new("save", "Save", action)
+        .live_disabled(live(move || note.with(|note| note.len() > 60))),
+);
+```
+
+| Component | Live options |
+|---|---|
+| `button`, `baseline_button` | `live_disabled` |
+| `text_field` | `live_value`, `live_disabled`, `live_error`, `live_supporting_text` |
+| `checkbox`, `switch`, `radio` | `live_checked`, `live_disabled` |
+| `select` | `live_disabled`, `live_error` |
+| `chip` | `live_selected`, `live_disabled` |
+| `dialog`, `nav_drawer`, `bottom_sheet`, `side_sheet` | `live_open` |
+| `progress_indicator` | `live_value` |
+| `live_tabs(options, live(active))` in place of `tabs` | the index of the active tab |
+
+- The last change wins, also one of the user. Listen to `on_input`, `on_change` and `on_close`, and write the signal there. `Event::target_checked` gives the state of a checkbox, and `selected_tab(&event)` the index of a tab.
+- A text that the user typed before the island started stays. The island gets it through `on_input`.
+- A dialog or a modal sheet that a signal opens locks the page and makes it dark. `show()` of the element keeps the page free. This is new for a page that writes `open` itself.
+- A button that is disabled while it has the focus loses it.
+- `nav_drawer` has no `on_close` yet. When the user closes a modal drawer, its signal does not hear it.
+
+The rules are in [ADR 0032](docs/adr/0032-signals-in-surface-components.md).
+
 ## Firebase
 
 The crate `weave-firebase` adds Google Analytics, Firebase App Check and the check of Firebase Auth ID tokens to an app. The crate `weave` does not depend on it.
@@ -1069,6 +1113,7 @@ The reasons are in [ADR 0003](docs/adr/0003-firebase-crate.md).
 - [ADR 0028: data loading and timers in islands](docs/adr/0028-loading-and-timers.md)
 - [ADR 0030: files over HTTP in islands](docs/adr/0030-files-over-http.md)
 - [ADR 0031: soft navigation for links (accepted, not built)](docs/adr/0031-soft-navigation.md)
+- [ADR 0032: signals in Surface components](docs/adr/0032-signals-in-surface-components.md)
 - [Contributing](CONTRIBUTING.md)
 
 ## License
