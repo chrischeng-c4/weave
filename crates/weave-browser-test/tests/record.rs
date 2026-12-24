@@ -1759,6 +1759,7 @@ async fn a_click_finds_its_place_in_a_frame_of_another_site() {
         .route("/field", get(async || Html(FIELD)));
     let server = TestServer::start(router).await;
     let page = Page::open().await;
+    let firefox = std::env::var("WEAVE_BROWSER").is_ok_and(|browser| browser == "firefox");
     let field = server.url("/field").replace("127.0.0.1", "localhost");
     // The place of a click in the frame, or `page` when it is not in it.
     for (name, tag, style, shadow, place) in [
@@ -1826,16 +1827,21 @@ async fn a_click_finds_its_place_in_a_frame_of_another_site() {
             "100,50",
         ),
     ] {
+        // The first click can reach the page around it, see ADR 0029.
+        if tag == "object" && firefox {
+            continue;
+        }
         page.goto(&server.url("/")).await;
         let source = if tag == "object" { "data" } else { "src" };
         page.eval(&format!(
             "new Promise(done => {{ const box = document.createElement('div'); box.id = 'box'; \
                  box.style = 'position: fixed; left: 0; top: 0'; document.body.append(box); \
                  const frame = document.createElement('{tag}'); frame.style = '{style}; display: block'; \
-                 frame.onload = () => done(0); frame.{source} = '{field}'; \
-                 ('{shadow}' ? box.attachShadow({{ mode: '{shadow}' }}) : box).append(frame); \
-                 const size = frame.getBoundingClientRect(); \
-                 box.style.width = size.width + 'px'; box.style.height = size.height + 'px' }})"
+                 frame.onload = () => {{ const size = frame.getBoundingClientRect(); \
+                     box.style.width = size.width + 'px'; \
+                     box.style.height = size.height + 'px'; done(0) }}; \
+                 frame.{source} = '{field}'; \
+                 ('{shadow}' ? box.attachShadow({{ mode: '{shadow}' }}) : box).append(frame); }})"
         ))
         .await;
         page.click("#box").await;

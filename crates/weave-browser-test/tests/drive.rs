@@ -404,7 +404,9 @@ async fn delete_removes_the_character_after_the_caret() {
     let (server, page) = open().await;
     page.goto(&server.url("/")).await;
     page.type_into("#line", "abc").await;
-    page.press("Home").await;
+    // On macOS, `Home` does not move the caret in Firefox.
+    page.eval("document.querySelector('#line').setSelectionRange(0, 0)")
+        .await;
     page.press("Delete").await;
     page.expect("the text", "document.querySelector('#line').value === 'bc'")
         .await;
