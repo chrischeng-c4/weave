@@ -34,27 +34,23 @@ pub(crate) fn normalize(raw: &str) -> String {
 
 /// Joins a base path with an app-relative path for links and navigation.
 ///
-/// `base_path` is normalized with [`normalize_base_path`]. When `base_path` is
-/// non-empty, `"/"` and `""` resolve to the base path without a trailing slash
-/// (for example `"/tw/springs"`), and paths starting with a single `/` are
-/// prefixed with it (`"/tw/springs/guanziling"`).
+/// `base_path` is normalized with [`normalize_base_path`]. A path that starts
+/// with a single `/` gets it as a prefix (`"/tw/springs/guanziling"`). The home
+/// page keeps its `/`, with or without a query or a fragment: `"/"` gives
+/// `"/tw/springs/"`, `"/?tab=1"` gives `"/tw/springs/?tab=1"` and `"/#map"`
+/// gives `"/tw/springs/#map"`. These are the addresses that
+/// `PageResult::Redirect` and `PageRequest::href` give.
 ///
-/// External URLs (`https://...`), protocol-relative URLs (`//host/...`),
-/// fragments (`#section`), and query-only strings (`?tab=1`) are returned
-/// unchanged.
+/// An empty path gives the base path alone (`"/tw/springs"`). External URLs
+/// (`https://...`), protocol-relative URLs (`//host/...`), and a fragment
+/// (`#section`) or a query (`?tab=1`) without a path are returned unchanged.
 #[must_use]
 pub fn join_base_path(base_path: &str, path: &str) -> String {
     let base = normalize_base_path(base_path);
-    if base.is_empty() {
-        return path.to_owned();
-    }
-    if path.is_empty() || path == "/" {
+    if path.is_empty() && !base.is_empty() {
         return base;
     }
-    if !path.starts_with('/') || path.starts_with("//") {
-        return path.to_owned();
-    }
-    format!("{base}{path}")
+    join(&base, path)
 }
 
 /// Prepends a normalized `base_path` (`""` or `"/prefix"`) to an app-relative path.
@@ -117,6 +113,19 @@ mod tests {
         assert_eq!(from_meta("", "/feed"), "/feed");
         assert_eq!(from_meta("/", "/feed"), "/feed");
         assert_eq!(from_meta("/app", "relative"), "relative");
+    }
+
+    #[test]
+    fn the_three_joins_give_one_address_for_the_home_page() {
+        for path in ["/", "/?x", "/#x"] {
+            let address = format!("/app{path}");
+            assert_eq!(join("/app", path), address);
+            assert_eq!(super::join_base_path("/app", path), address);
+            assert_eq!(from_meta("/app", path), address);
+            assert_eq!(join("", path), path);
+            assert_eq!(super::join_base_path("", path), path);
+            assert_eq!(from_meta("", path), path);
+        }
     }
 
     #[test]

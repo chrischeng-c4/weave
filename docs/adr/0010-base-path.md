@@ -23,6 +23,12 @@ Local testing without a reverse proxy needs the same URLs while the server itsel
    - `Site` URLs in metadata (canonical, alternates, share images), `/sitemap.xml`, and `/robots.txt`.
 5. **Browser discovery via `<meta name="weave-base-path">`.** When `base_path` is non-empty, the server injects `<meta name="weave-base-path" content="/prefix">` into `<head>`. Browser-side `#[server]` calls read this tag to target `{base_path}/_weave/fn/<name>` without hardcoding a deployment prefix into the WebAssembly bundle.
 
+6. **The home page keeps its `/` (2026-12-25, issue 213).** Below a prefix, a path that starts with one `/` is the prefix followed by the path, the home page included: `/` gives `/prefix/`, `/?q=1` gives `/prefix/?q=1` and `/#top` gives `/prefix/#top`. `PageResult::Redirect`, `PageRequest::href`, `join_base_path` and the browser functions follow the same rule.
+   - `join_base_path` gives `/prefix` for an empty path, which names no page. A query or a fragment without a path, a relative path and an external URL do not change.
+   - `/prefix/` is inside the `scope` of the web app manifest, and a proxy that routes only `/prefix/*` serves it. `/prefix` is neither.
+   - `base_path_nested` serves `/prefix` and `/prefix/`, with and without a query.
+   - A proxy that strips the prefix must forward `/prefix/?q=1` as `/?q=1`. `Router::nest` of axum is not such a proxy: it has no route for `/prefix/`.
+
 ## Alternatives
 
 - **Infer the prefix from `X-Forwarded-Prefix`.** Proxy headers vary and are easy to spoof when misconfigured. An explicit setting on `App` is deterministic and matches how `Site` refuses to trust the `Host` header.
