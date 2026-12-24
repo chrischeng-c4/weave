@@ -102,8 +102,8 @@ main[aria-busy="true"] { opacity: .6; transition: opacity .2s .15s }
 
    **The session counts because another tab can change the user.** Without it, a click would put the content of the new user into the shell of the old one. An app with a login of its own must do the same. A layout does not get the request, but a page does, and its `Head` can set an attribute of the document: `<Head><html data-user=key/></Head>`. The value is a text that differs for each user and role, and that everybody who sees the page may read.
 
-   **A part of the frame is also a text of its own, the shell key:** a hash of the name, the session and the attributes of `<html>` and `<body>`. The server writes it on the marked `<main>`. Forms use it (decision 22).
-6. **A page has no frame, and no script for links, when a swap would show it wrong.** The browser then loads it, both when a click leads to it and when a click leaves it. A form on it is enhanced as today. The server reports it one time for each route.
+   **A part of the frame is also a text of its own, the shell key:** a hash of the name, the session and the attributes of `<html>` and `<body>`. The server writes it on the marked `<main>`, also when the page has no frame. Forms use it (decision 22). The script reads the key of the page one time, when it starts, because a swap replaces `<main>` and not the shell.
+6. **A page with the attribute has no frame when a swap would show it wrong.** The browser then loads it, both when a click leads to it and when a click leaves it. The page still has the script, which then leaves each link to the browser. Its forms follow decision 22, so a login page with a `<style>` in its region works too. The server reports it one time for each route.
    - Its region has a `<style>` or a script that runs. A script in a parsed document never runs. A `<style>` can be blocked: the policy of the first page stays for the life of the document, and it does not have the hash. The rule is the same for an app without `Csp`, so that turning the policy on does not change a page. Data such as `application/ld+json` is not concerned.
    - It sets its own `content-security-policy`. The browser would go on with the policy of the page before.
 
@@ -146,7 +146,7 @@ main[aria-busy="true"] { opacity: .6; transition: opacity .2s .15s }
 ### Back, Forward and the scroll position
 
 15. **Back and Forward load the region again, with GET,** by the same rules as a click. An entry that a form made is the same.
-    - **When an answer does not fit, the page loads as a whole, with a document of its own.** The script first gives the entry the address of the region that is shown, with `replaceState`, and then calls `location.replace` with the target. A plain `location.reload()` is not enough. The entries of one document stay together, and when the new page has no script, for example the built-in 404 page, Forward would change the address and nothing else. Both were seen in Chrome 159.
+    - **When an answer does not fit, the page loads as a whole, with a document of its own.** The script first gives the entry the address of the region that is shown, and its mark, with `replaceState`, and then calls `location.replace` with the target. When the two addresses differ only in the fragment, that call loads nothing, so `location.reload()` follows. A plain `location.reload()` is not enough. The entries of one document stay together, and when the new page has no script, for example the built-in 404 page, Forward would change the address and nothing else. Both were seen in Chrome 159.
     - Nothing is kept in memory. A copy of the old region would show old data, and its islands are gone.
     - **Each entry has a mark in its `history.state`:** an ID for its scroll position, and the ID of the region that it belongs to. The script marks the entry of the page when it starts, and each entry that it makes.
     - **When the target belongs to the region that is shown, nothing is loaded.** That is an entry for a fragment, or one of an island. For any other mark the region is loaded.
@@ -220,7 +220,8 @@ All of an island in the shell goes on: its state, stream, timers, loads and writ
 | A click waits | clicks a link to a place in the page, opens another tab, or starts a download | The request goes on. |
 | Back or Forward waits | goes Back or Forward again | The request is aborted. |
 | Back or Forward waits | clicks any link, or sends any form | Back ends first, as described below. Then the click or the form does what it always does. |
-| An enhanced form is on its way | clicks a link, or goes Back | The post is not aborted, so the server gets it. Its answer is not shown and does not change the address. The new page can send its forms. |
+| An enhanced form is on its way | clicks a link, or goes Back, so that another region or page is loaded | The post is not aborted, so the server gets it. Its answer is not shown and does not change the address. The new page can send its forms. |
+| An enhanced form is on its way | clicks a link to a place in the page, goes Back inside the region, opens another tab, or starts a download | The post goes on, and its answer is shown. Its address follows [ADR 0011](0011-server-functions-and-progressive-forms.md), decision 15: an entry is added when it differs from the address of that moment. |
 | A late part is on its way | clicks a link | The rest of that answer is aborted. |
 | The first page still streams | clicks a link | Its late parts find no place and are removed ([ADR 0018](0018-streaming-suspense.md), decision 7). The server goes on with them. |
 
@@ -248,10 +249,10 @@ The sizes are from a throwaway script with all decisions above for the browser, 
 | Text of the script | Raw | gzip |
 |---|---|---|
 | Forms, today and on each page without the attribute | 4,022 | 1,795 |
-| Forms and links | 7,891 | 3,308 |
-| Links alone, with `enhance_forms(false)` | 6,655 | 2,845 |
+| Forms and links | 8,002 | 3,328 |
+| Links alone, with `enhance_forms(false)` | 6,766 | 2,865 |
 
-- The limit for the text with links is 8,192 bytes, and a test holds it. The limit of 4,096 for the form script stays.
+- The limit for the text with links is 9,216 bytes, and a test holds it. The rest of the way to the real script needs some room. The limit of 4,096 for the form script stays.
 - The answer to a click is the whole page, with its head, shell and script. Only the region is used.
 - The server hashes some short texts for each marked page, and checks the session cookie one more time.
 - How much time a soft navigation saves was not measured. It depends on the size of the WebAssembly and on the shell.
@@ -322,10 +323,11 @@ A bug of today, also without this ADR.
 - [ ] An island in the shell keeps its state, and its `event_source` keeps its connection: the server sees one. The islands in `<main>` run `on_cleanup`, and the new ones hydrate.
 - [ ] Back and Forward show the right page, address and scroll position, also in an inner scroll element and after a reload.
 - [ ] Back to an entry of a fragment that belongs to another region loads that region. Back inside one region loads nothing, also for an entry of an island that keeps the mark. An entry of an island with another query and no mark loads the region.
-- [ ] Back to a page that was deleted shows the 404 page, and Forward then shows the right page.
+- [ ] Back to a page that was deleted shows the 404 page, and Forward then shows the right page. The same holds when the two addresses differ only in the fragment.
 - [ ] JavaScript off, `data-weave-reload`, `download`, `target`, a modifier key and another origin: the browser navigates.
 - [ ] Another frame, an answer that is not HTML, a lost connection and the time limit end in a whole page load.
-- [ ] Each row of decision 21 without late parts, and a login through a form as in decision 22, from a login page with a name of its own.
+- [ ] Each row of decision 21 without late parts, and a login through a form as in decision 22, from a login page with a name of its own, also when that page has no frame.
+- [ ] A post without a redirect does not change the shell key that the script compares with.
 - [ ] A `beforeunload` handler that objects, in each of the three ways, stops a click and Back when the user stays. The address is then the one of the content. After the user leaves with Back, one more Back does not return to the page just left.
 - [ ] A post with a redirect after a new deployment shows its message, and the next click loads the whole page.
 - [ ] Another session in a second tab: the next click in the first tab loads the whole page, and so does a form there that redirects.
