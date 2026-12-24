@@ -693,6 +693,9 @@ mod tests {
             event(&sent(id, "GET", &format!("/{id}"), 0, 0), &mut record);
             event(&ended(method, id, problem), &mut record);
         }
+        // Firefox alone does not say who stopped a request.
+        assert!(record.cancelled().is_empty());
+        event(&stopped("3", ""), &mut record);
         assert_eq!(
             record.request_lines(),
             [
@@ -774,6 +777,9 @@ mod tests {
                     }
                     for message in both {
                         event(&message, &mut record);
+                        if reason == "navigation" {
+                            assert!(record.cancelled().is_empty(), "not for a moment");
+                        }
                     }
                     assert_eq!(
                         record.request_lines(),
@@ -789,6 +795,13 @@ mod tests {
                 }
             }
         }
+        // The message can come before the request too.
+        let mut record = Record::default();
+        event(&stopped("12", ""), &mut record);
+        event(&sent("12-0f", "GET", "/a", 0, 0), &mut record);
+        let end = ended("network.fetchError", "12-0f", "NS_BINDING_ABORTED");
+        event(&end, &mut record);
+        assert_eq!(record.request_lines(), ["GET http://a/a (cancelled)"]);
         // A request of the browser itself.
         let mut record = Record::default();
         event(&stopped("7", ""), &mut record);
@@ -904,6 +917,31 @@ mod tests {
                 .collect();
             assert_eq!(record.console, lines, "{messages:?}");
         }
+    }
+
+    #[test]
+    fn a_page_that_cannot_be_loaded_has_no_line() {
+        for destination in ["document", "iframe"] {
+            let mut record = Record::default();
+            let mut message = ended("network.fetchError", "1", "NS_ERROR_CONNECTION_REFUSED");
+            message["params"]["request"]["destination"] = json!(destination);
+            event(&message, &mut record);
+            assert!(record.console.is_empty());
+        }
+    }
+
+    /// Firefox has one body for all hops of a redirect.
+    #[test]
+    fn a_hop_without_a_body_does_not_get_the_one_before() {
+        let mut record = Record::default();
+        let mut hop = sent("1", "GET", "/there", 0, 1);
+        hop["params"]["request"]["destination"] = json!("iframe");
+        let Some(Order::ReadBody(params)) = event(&hop, &mut record) else {
+            panic!("a frame waits");
+        };
+        let reply = json!({ "bytes": { "type": "string", "value": "a=1" } });
+        body_was_read(&params, &reply, &mut record);
+        assert_eq!(record.requests[0].body, None);
     }
 
     #[test]

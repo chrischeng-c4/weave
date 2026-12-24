@@ -414,6 +414,99 @@ async fn a_page_load_that_another_one_replaces_is_cancelled() {
     assert_eq!(page.cancelled()[1].url, server.url("/never"));
 }
 
+/// Firefox stops the requests of a page that is left. The page did not, so they
+/// do not count, also not for a moment.
+#[tokio::test]
+#[ignore = "needs Chromium or Firefox"]
+async fn a_request_that_ends_with_its_page_is_never_cancelled() {
+    let (server, page, _) = open().await;
+    for _ in 0..3 {
+        page.goto(&server.url("/")).await;
+        page.eval("for (let at = 0; at < 4; at++) void fetch('/never?' + at); 0")
+            .await;
+        page.wait_for_requests("/never", 4).await;
+        page.eval("location.href = '/there'; 0").await;
+        let end = tokio::time::Instant::now() + Duration::from_millis(500);
+        while tokio::time::Instant::now() < end {
+            assert!(page.cancelled().is_empty(), "{:?}", page.cancelled());
+            tokio::time::sleep(Duration::from_millis(1)).await;
+        }
+        page.goto(&server.url("/")).await;
+    }
+}
+
+/// Chromium does not send a request that the page aborts at once. Firefox can
+/// have begun it, and then it is cancelled.
+#[tokio::test]
+#[ignore = "needs Chromium or Firefox"]
+async fn a_request_that_is_aborted_at_once_does_not_stay_open() {
+    let (_server, page, _) = open().await;
+    page.eval(
+        "for (let at = 0; at < 6; at++) { \
+             const stop = new AbortController(); \
+             fetch('/never?' + at, { signal: stop.signal }).catch(() => {}); \
+             stop.abort(); \
+         } 0",
+    )
+    .await;
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    let sent = page.requests();
+    let sent = sent.iter().filter(|request| request.url.contains("/never"));
+    assert_eq!(page.cancelled().len(), sent.count());
+}
+
+/// `PostRule::Fail` is a server that cannot be reached, also for a page: the
+/// page before it is gone.
+#[tokio::test]
+#[ignore = "needs Chromium or Firefox"]
+async fn a_page_load_that_fails_leaves_the_page() {
+    for scripts in [true, false] {
+        let (server, page, _) = open().await;
+        if !scripts {
+            page.disable_javascript().await;
+            page.goto(&server.url("/")).await;
+        }
+        page.on_post(PostRule::Fail);
+        page.click("#line").await;
+        page.insert_text("typed").await;
+        page.click("#send").await;
+        page.wait_for("the next page", "!document.querySelector('#line')")
+            .await;
+        assert_eq!(page.posts().len(), 1);
+        assert!(page.cancelled().is_empty());
+        // The browser shows a page about it, and writes no line.
+        assert_eq!(console_of(&page, 0).await, Vec::<String>::new());
+    }
+}
+
+/// The hops of a redirect are one request for Firefox, and only the first one
+/// has the body.
+#[tokio::test]
+#[ignore = "needs Chromium or Firefox"]
+async fn a_redirect_in_a_frame_has_no_body() {
+    let router = Router::new()
+        .route(
+            "/",
+            get(async || {
+                Html(
+                    "<!doctype html><link rel='icon' href='data:,'><p>Frame</p>\
+                     <form method='post' action='/save' target='frame'><input name='a' value='b'>\
+                     <button id='send'>Send</button></form><iframe name='frame'></iframe>",
+                )
+            }),
+        )
+        .route("/save", post(async || Redirect::to("/there")))
+        .route("/there", get(async || Html("there")));
+    let server = TestServer::start(router).await;
+    let page = Page::open().await;
+    page.goto(&server.url("/")).await;
+    page.click("#send").await;
+    page.wait_for_requests("/there", 1).await;
+    let requests = page.requests();
+    assert_eq!(find(&requests, "/save").body.as_deref(), Some("a=b"));
+    assert_eq!(find(&requests, "/there").body, None);
+}
+
 /// A body does not need to be text. The rules apply to it all the same.
 #[tokio::test]
 #[ignore = "needs Chromium or Firefox"]
@@ -941,6 +1034,35 @@ async fn a_composition_can_repeat_and_does_not_outlive_its_page() {
     page.click("#line").await;
     page.press("b").await;
     assert_eq!(page.eval(value).await, "b");
+}
+
+#[tokio::test]
+#[ignore = "needs Chromium or Firefox"]
+async fn a_text_goes_to_the_field_in_a_frame() {
+    let router = Router::new()
+        .route(
+            "/",
+            get(async || {
+                Html(
+                    "<!doctype html><link rel='icon' href='data:,'><p>Frame</p>\
+                     <iframe src='/field'></iframe>",
+                )
+            }),
+        )
+        .route(
+            "/field",
+            get(async || Html("<!doctype html><input id='in'>")),
+        );
+    let server = TestServer::start(router).await;
+    let page = Page::open().await;
+    page.goto(&server.url("/")).await;
+    let field = "document.querySelector('iframe').contentDocument.querySelector('#in')";
+    page.wait_for("the field", field).await;
+    page.eval(&format!("{field}.focus(); 0")).await;
+    page.insert_text("a").await;
+    page.compose("ㄋ").await;
+    page.insert_text("你").await;
+    assert_eq!(page.eval(&format!("{field}.value")).await, "a你");
 }
 
 /// Firefox has no command for the manifest. It must not say "no errors".
