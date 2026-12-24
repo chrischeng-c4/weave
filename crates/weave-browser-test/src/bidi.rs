@@ -58,6 +58,8 @@ const PAGE: &str = "gBrowser.selectedBrowser.browsingContext.currentWindowGlobal
 /// failed has the same status, but also the reason of BiDi. The page itself
 /// stops only when another one replaces it, so it has no reason here.
 ///
+/// `refuse` fails a request as a server that cannot be reached.
+///
 /// It also says the status of a page that Firefox took from its copy: BiDi has
 /// only the 304 of the server.
 const WATCH: &str = "send => { \
@@ -78,7 +80,10 @@ const WATCH: &str = "send => { \
         else if (topic === 'http-on-examine-merged-response') { \
             if (isPage(channel)) send([id(channel), 'copy', channel.responseStatus]); \
         } \
-        else if (open.has(channel)) { look(channel); open.delete(channel); } \
+        else { look(channel); open.delete(channel); } \
+    }, refuse(number) { \
+        for (const channel of open) \
+            if (id(channel) === number) channel.cancel(Cr.NS_ERROR_CONNECTION_REFUSED); \
     } }; \
     for (const topic of ['http-on-opening-request', 'http-on-examine-merged-response', \
                          'http-on-stop-request']) \
@@ -189,6 +194,7 @@ impl Bidi {
         });
         let watch = self.socket.call("script.callFunction", watch).await?;
         value_of(watch)?;
+        self.record().window = Some(self.window.clone());
         for (method, params) in [
             (
                 "session.subscribe",
@@ -365,11 +371,17 @@ impl Bidi {
     async fn write(&self, event: &str, text: &str, script: &str) -> Result<(), String> {
         // A world of its own in the page: the page does not see it, and it
         // works also when the scripts of the page are off. The event comes to
-        // the window before each handler of the page.
+        // the window before each handler of the page. The field can be in a
+        // frame, which has a window of its own.
         let world = json!({ "context": self.context, "sandbox": "weave" });
         let wait = format!(
-            "globalThis.came = new Promise(done => window.addEventListener(\
-             '{event}', () => done(), {{ capture: true, once: true }})); 0"
+            "globalThis.came = new Promise(done => {{ \
+                 let at = window; \
+                 while (at.document.activeElement?.contentDocument) \
+                     at = at.document.activeElement.contentWindow; \
+                 at.addEventListener('{event}', () => done(), \
+                     {{ capture: true, once: true }}); \
+             }}); 0"
         );
         self.evaluate_in(world.clone(), &wait).await?;
         let script = format!(

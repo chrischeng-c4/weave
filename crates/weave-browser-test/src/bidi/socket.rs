@@ -31,6 +31,8 @@ enum Then {
     Tell(Answer),
     /// It is the body of this paused request.
     GoOn(Value),
+    /// Fail this request. These are the parameters of `network.failRequest`.
+    Fail(Value),
     Nothing,
 }
 
@@ -140,11 +142,38 @@ fn receive(text: &str, waiting: &mut HashMap<u64, Then>, record: &Mutex<Record>)
     let first = first_order(text, waiting, &mut record);
     let mut orders: Vec<Order> = first.into_iter().collect();
     orders.extend(std::iter::from_fn(|| events::next(&mut record)));
-    orders.into_iter().map(command).collect()
+    let window = record.window.as_deref();
+    let commands = orders.into_iter().map(|order| command(order, window));
+    commands.collect()
 }
 
-fn command(order: Order) -> Command {
+fn command(order: Order, window: Option<&str>) -> Command {
     match order {
+        // `network.failRequest` stops a page load in the same way as a person
+        // does, and then the old page stays. So the window first gives the
+        // request the error of a server that cannot be reached. The first error
+        // counts.
+        Order::Fail(params) => match window {
+            Some(window) => {
+                let id = params["request"].as_str().unwrap_or_default();
+                let number = id.split('-').next().unwrap_or_default();
+                let refuse = format!("weaveWatch.refuse({}); 0", Value::from(number));
+                Command {
+                    method: "script.evaluate",
+                    params: json!({
+                        "expression": refuse,
+                        "target": { "context": window },
+                        "awaitPromise": false,
+                    }),
+                    then: Then::Fail(params),
+                }
+            }
+            None => Command {
+                method: "network.failRequest",
+                params,
+                then: Then::Nothing,
+            },
+        },
         Order::Send(method, params) => Command {
             method,
             params,
@@ -176,6 +205,7 @@ fn first_order(text: &str, waiting: &mut HashMap<u64, Then>, record: &mut Record
                 None
             }
             Then::GoOn(request) => events::body_was_read(&request, &reply["result"].take(), record),
+            Then::Fail(params) => Some(Order::Send("network.failRequest", params)),
             Then::Nothing => None,
         },
         Err(problem) if text.starts_with(EVENT) => {
@@ -208,6 +238,7 @@ fn first_order(text: &str, waiting: &mut HashMap<u64, Then>, record: &mut Record
             }
             match paused {
                 Some(Then::GoOn(request)) => events::body_was_read(&request, &Value::Null, record),
+                Some(Then::Fail(params)) => Some(Order::Send("network.failRequest", params)),
                 _ => None,
             }
         }

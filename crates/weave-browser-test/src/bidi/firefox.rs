@@ -16,10 +16,12 @@ const PROGRAM: Program = Program {
 /// - Under a strict policy the request for `/favicon.ico` is a violation.
 /// - A test needs only the server under test. Firefox loads settings, lists and
 ///   a part of itself from Mozilla in the first seconds. The first address is
-///   the one that Firefox knows as "no server".
+///   the one that Firefox knows as "no server". After about 20 seconds it loads
+///   the plugins for videos, also from other companies.
 const SETTINGS: &str = r#"user_pref("browser.chrome.site_icons", false);
 user_pref("services.settings.server", "data:,#remote-settings-dummy/v1");
 user_pref("browser.newtabpage.trainhopAddon.xpiBaseURL", "data:,");
+user_pref("media.gmp-manager.updateEnabled", false);
 "#;
 
 /// Starts a headless Firefox with a new, empty profile. It returns the address

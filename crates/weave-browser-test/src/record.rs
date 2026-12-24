@@ -36,6 +36,9 @@ impl Request {
     }
 
     /// The value of a header. The case of the name does not matter.
+    ///
+    /// Chromium does not give the headers that its network part adds later, for
+    /// example `Host`, `Accept-Language` and `Sec-Fetch-Site`. Firefox does.
     pub fn header(&self, name: &str) -> Option<&str> {
         self.headers
             .as_object()?
@@ -112,6 +115,11 @@ pub(crate) struct Record {
     /// The pages that Firefox took from its copy, by their network id. The
     /// server only said that the copy is right.
     pub(crate) copies: HashSet<String>,
+    /// The requests that Firefox stopped before their event came, by the first
+    /// part of their network id.
+    pub(crate) early: HashMap<String, End>,
+    /// The window around the page of Firefox.
+    pub(crate) window: Option<String>,
     pub(crate) rule: PostRule,
     /// The rules for the paths, for each method.
     pub(crate) paths: HashMap<String, PostRule>,

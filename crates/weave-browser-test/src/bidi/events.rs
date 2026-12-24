@@ -15,6 +15,9 @@ pub(super) enum Order {
     Send(&'static str, Value),
     /// The body of this paused request, then [`body_was_read`].
     ReadBody(Value),
+    /// The failure of this request, as if the server cannot be reached. The
+    /// value is the parameters of `network.failRequest`.
+    Fail(Value),
 }
 
 fn text(value: &Value) -> String {
@@ -122,17 +125,22 @@ fn failed(params: &Value, id: String, record: &mut Record) {
         return;
     }
     let problem = text(&params["errorText"]);
+    // The page stopped it, or the page was left. Only the message for
+    // [`stopped`] says which one, and it comes for each of them.
     if problem == "NS_BINDING_ABORTED" {
-        end(id, End::Cancelled, record);
+        if let Some(end) = record.early.remove(number_of(&id)) {
+            record.ended.insert(id, end);
+        }
         return;
     }
+    // The browser shows a page about it. Chromium writes no line then.
+    let is_page = kind(&params["request"]) == "Document";
     // Chromium says nothing when it refuses an answer that is there, for
     // example for its type.
     let network = !record.answered.contains(&id) || problem.starts_with("NS_ERROR_NET_");
-    if network && !is_stopped(&id, record) {
+    if network && !is_page && !is_stopped(&id, record) {
         load_failed(params, &problem, record);
     }
-    // A request that the test failed has `NS_ERROR_ABORT`.
     end(id, End::Failed, record);
 }
 
@@ -166,23 +174,32 @@ fn stopped(params: &Value, record: &mut Record) {
     let sent = sent.map(|request| request.network_id.clone());
     let paused = record.paused.iter();
     let paused = paused.map(|paused| text(&paused.event["request"]["request"]));
-    // The number is the first part of the id. A request that is not here is
-    // one of the browser itself.
+    // The number is the first part of the id.
     let mut all = sent.chain(paused);
-    if let Some(id) = all.find(|id| id.split('-').next() == Some(&*number)) {
-        if reason == "copy" {
+    let id = all.find(|id| number_of(id) == number);
+    if reason == "copy" {
+        if let Some(id) = id {
             let status = values[2]["value"].as_u64();
             record.document_status = status.and_then(|status| u16::try_from(status).ok());
             record.copies.insert(id);
-            return;
         }
-        let end = if reason == "navigation" {
-            End::Left
-        } else {
-            End::Cancelled
-        };
-        record.ended.insert(id, end);
+        return;
     }
+    let end = if reason == "navigation" {
+        End::Left
+    } else {
+        End::Cancelled
+    };
+    match id {
+        Some(id) => record.ended.insert(id, end),
+        // Its event can still come. Or it is one of the browser itself.
+        None => record.early.insert(number, end),
+    };
+}
+
+/// The first part of an id. The window knows only this one.
+fn number_of(id: &str) -> &str {
+    id.split('-').next().unwrap_or(id)
 }
 
 /// Goes on with a paused request. `reply` is the result of
@@ -190,8 +207,11 @@ fn stopped(params: &Value, record: &mut Record) {
 /// [`next`] after it.
 pub(super) fn body_was_read(params: &Value, reply: &Value, record: &mut Record) -> Option<Order> {
     let bytes = &reply["bytes"];
-    let body = bytes["value"].is_string().then(|| plain(bytes));
     let request = &params["request"];
+    // The hops of a redirect have one id. Firefox gives the body of the first
+    // one for each of them.
+    let has_body = bytes["value"].is_string() && request["bodySize"] != 0;
+    let body = has_body.then(|| plain(bytes));
     let same = |paused: &Paused| paused.event["request"]["request"] == request["request"];
     let at = record.paused.iter().position(same);
     if at.is_some_and(|at| matches!(record.paused[at].body, Body::Blocked)) {
@@ -265,7 +285,7 @@ fn decide(params: &Value, body: Option<String>, record: &mut Record) -> Option<O
             record.held.push(id);
             return None;
         }
-        PostRule::Fail => "network.failRequest",
+        PostRule::Fail => return Some(Order::Fail(next)),
         PostRule::Answer { status, body } => {
             next["statusCode"] = status.into();
             next["reasonPhrase"] = "".into();
@@ -611,6 +631,7 @@ mod tests {
     fn command(record: &mut Record, method: &str, path: &str) -> Option<(&'static str, Value)> {
         match event(&sent("1", method, path, 0, 0), record)? {
             Order::Send(method, params) => Some((method, params)),
+            Order::Fail(params) => Some(("network.failRequest", params)),
             Order::ReadBody(_) => panic!("there is no body"),
         }
     }
