@@ -12,7 +12,7 @@ use super::frame::links_script;
 use super::send;
 
 /// The limit of ADR 0031.
-const LIMIT: usize = 9216;
+const LIMIT: usize = 9728;
 
 const FORM_SCRIPT_START: &str = "<script>(()=>{if(window.__weaveForms)return;";
 

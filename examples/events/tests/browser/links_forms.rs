@@ -416,7 +416,7 @@ async fn what_a_whole_page_would_not_run_does_not_run_after_a_swap() {
         "no script ran, the data stays and no noscript",
         "window.ran === undefined \
          && !document.querySelector('main script:not([type=\"application/ld+json\"])') \
-         && document.querySelector('main script[type=\"application/ld+json\"]') \
+         && document.querySelector('main script[type=\"application/ld+json\"]')?.textContent.includes('<noscript>') \
          && !document.querySelector('main noscript') \
          && !document.head.querySelector('meta[http-equiv=refresh]')",
     )

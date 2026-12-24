@@ -567,3 +567,63 @@ async fn a_tour_under_a_base_path() {
 async fn a_tour_under_a_nested_base_path() {
     a_tour(Base::Nested).await;
 }
+
+/// A post is on its way on `/form`, and the browser stays on the page when it
+/// is asked to load `/doc`. The post is sent without a gesture of the user, so
+/// the browser asks nothing before it leaves.
+async fn a_post_waits() -> Run {
+    let run = open("/form").await;
+    run.page
+        .eval("document.querySelector('main form').requestSubmit(document.getElementById('wait'))")
+        .await;
+    run.page.wait_for_posts(1).await;
+    run.site.switches.stay.store(true, Ordering::SeqCst);
+    run
+}
+/// A link that the browser follows, clicked by a script.
+const LEAVE: &str = "const a=document.createElement('a');a.href='/doc';a.dataset.weaveReload='';\
+     document.querySelector('main').append(a);a.click()";
+
+#[tokio::test]
+#[ignore = "needs Chromium"]
+async fn the_answer_to_a_form_is_not_shown_after_the_browser_leaves() {
+    let run = a_post_waits().await;
+    let page = &run.page;
+    page.eval(LEAVE).await;
+    page.wait_for_requests("/doc", 1).await;
+    run.site.switches.send.notify_one();
+    settle(page).await;
+    heading(page, "Form").await;
+}
+
+#[tokio::test]
+#[ignore = "needs Chromium"]
+async fn the_answer_to_a_form_is_shown_when_a_handler_objects_to_leaving() {
+    let run = a_post_waits().await;
+    let page = &run.page;
+    // Without a gesture of the user the browser does not ask, and goes on.
+    page.eval("addEventListener('beforeunload', e => e.preventDefault())")
+        .await;
+    page.eval(LEAVE).await;
+    page.wait_for_requests("/doc", 1).await;
+    run.site.switches.send.notify_one();
+    heading(page, "Late answer").await;
+}
+
+#[tokio::test]
+#[ignore = "needs Chromium"]
+async fn a_request_whose_answer_is_not_taken_is_stopped() {
+    let (server, _hub, _page_hub) = serve(site(Base::Root), false).await;
+    let page = Page::open().await;
+    page.run_before_load(
+        "const real = window.fetch; \
+         window.fetch = (url, options) => { if (options?.signal) window.signal = options.signal; return real(url, options) }",
+    )
+    .await;
+    page.goto(&server.url("/")).await;
+    super::links::ready(&page).await;
+    // A stream that does not end, and is no page. The browser gets 204 for it.
+    go(&page, "/notes").await;
+    page.wait_for("the request is stopped", "window.signal?.aborted === true")
+        .await;
+}

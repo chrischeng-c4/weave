@@ -271,7 +271,7 @@ impl Site {
                     <h1 id="scripted">"Scripted"</h1>
                     <script>"window.ran = 1"</script>
                     <script type="module">"window.ran = 2"</script>
-                    <script type="application/ld+json">"{}"</script>
+                    <script type="application/ld+json">"{\"a\":\"<noscript>\"}"</script>
                     <noscript><img id="hidden-image" src="/never"/></noscript>
                 };
                 self.console("/form", "Scripted", body).into()
@@ -438,7 +438,8 @@ async fn alter(State(switches): State<Switches>, request: Request, next: Next) -
         .headers()
         .get("sec-fetch-dest")
         .is_some_and(|value| value == "document");
-    if document && (doc || path.ends_with("/reports")) && switches.stay.load(Ordering::SeqCst) {
+    let page = doc || path.ends_with("/reports") || path.ends_with("/notes");
+    if document && page && switches.stay.load(Ordering::SeqCst) {
         return StatusCode::NO_CONTENT.into_response();
     }
     if let Some(target) = read(&switches.abroad).filter(|_| doc) {
