@@ -2,6 +2,7 @@
 //! 17).
 
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use axum::Router;
 use axum::extract::Request;
@@ -164,9 +165,16 @@ async fn an_upload_goes_on_after_the_end_of_its_scope_and_tells_nobody() {
 #[tokio::test]
 #[ignore = "needs Chromium"]
 async fn a_reader_of_the_progress_can_cancel_the_upload() {
-    let route = post(async |request: Request| {
+    // The first upload never gets an answer, so only the cancel can end it. An
+    // answer could come before the cancel when the upload is fast.
+    let first = Arc::new(AtomicBool::new(true));
+    let route = post(async move |request: Request| {
+        let first = first.swap(false, Ordering::Relaxed);
         let mut body = request.into_body().into_data_stream();
         while let Some(Ok(_)) = body.next().await {}
+        if first {
+            std::future::pending::<()>().await;
+        }
         StatusCode::CREATED
     });
     let (_server, page) = open(route, None).await;
