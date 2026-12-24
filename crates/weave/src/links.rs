@@ -57,6 +57,8 @@ macro_rules! links {
             "wait,",
             // Counts the navigations to another region.
             "nav=0,",
+            // A click on a link to another program is on its way.
+            "away,",
             "manual;",
             // A function of the window can be called without it.
             "const on=addEventListener,",
@@ -229,7 +231,14 @@ macro_rules! links {
             // The request goes on: this tab stays.
             "if(a.isContentEditable||a.hasAttribute(\"download\")||!isSelf(target.toLowerCase()))return;",
             "const u=new URL(a.href);",
-            "if(!/^https?:$/.test(u.protocol))return;",
+            // Another program opens, and the page stays. The browser fires
+            // `beforeunload` for it all the same, before the next task. A
+            // `blob:` address does leave.
+            "if(!/^https?:$/.test(u.protocol)){",
+            "away=u.protocol!==\"blob:\";",
+            "setTimeout(()=>away=0);",
+            "return;",
+            "}",
             "if(u.href.includes(\"#\")&&bare(u.href)===bare(L.href))return;",
             // The browser loads the page, or asks the user first.
             "if(a.closest(\"[data-weave-reload]\")||u.origin!==O",
@@ -287,7 +296,7 @@ macro_rules! forms {
             // A later navigation to another region drops the answer.
             "const mine=busy=nav,",
             // The browser leaves, unless a handler of the app objects.
-            "gone=e=>{if(e.isTrusted&&!e.defaultPrevented&&!e.returnValue)nav++};",
+            "gone=e=>{if(e.isTrusted&&!away&&!e.defaultPrevented&&!e.returnValue)nav++};",
             "const fail=s=>{",
             "f.setAttribute(\"data-weave-error\",s||\"network\");",
             "f.dispatchEvent(new CustomEvent(\"weave:error\",{bubbles:true,detail:{status:s}}));",
