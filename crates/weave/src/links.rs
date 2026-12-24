@@ -40,6 +40,9 @@ macro_rules! links {
             "fresh=()=>({s:uid(),r:uid()}),",
             "swapping=e=>emit(e,\"weave:before-swap\"),",
             "isSelf=t=>[\"\",\"_self\"].includes(t),",
+            // This tab, by the `target` of a link or a form, or else by the one
+            // of `<base>`.
+            "tab=t=>isSelf((t??at(D.querySelector(\"base[target]\"),\"target\")??\"\").toLowerCase()),",
             "hd=(r,n)=>r.headers.get(n)||\"\",",
             "isHtml=r=>/text\\/html/i.test(hd(r,\"content-type\")),",
             // The field of the new region that asks for the focus.
@@ -230,9 +233,9 @@ macro_rules! links {
             "on(\"click\",e=>{",
             "const a=anchor(e);",
             "if(!a||e.defaultPrevented||e.button||e.ctrlKey||e.metaKey||e.shiftKey||e.altKey)return;",
-            "const target=at(a,\"target\")??at(D.querySelector(\"base[target]\"),\"target\")??\"\";",
+
             // The request goes on: this tab stays.
-            "if(a.isContentEditable||a.hasAttribute(\"download\")||!isSelf(target.toLowerCase()))return;",
+            "if(a.isContentEditable||a.hasAttribute(\"download\")||!tab(at(a,\"target\")))return;",
             "const u=new URL(a.href);",
             "if(!/^https?:$/.test(u.protocol))return;",
             "if(u.href.includes(\"#\")&&bare(u.href)===bare(L.href))return;",
@@ -283,7 +286,8 @@ macro_rules! forms {
             "||enc&&!multi&&enc!==\"application/x-www-form-urlencoded\"",
             "||url.origin!==O){",
             // The browser loads the page in this tab.
-            "if(self&&own(\"method\").toLowerCase()!==\"dialog\"){",
+            "if(tab(b?.getAttribute(\"formtarget\")??at(f,\"target\"))",
+            "&&own(\"method\").toLowerCase()!==\"dialog\"){",
             "stop();",
             "if(/^https?:$/.test(url.protocol))leave();",
             "}",
@@ -373,9 +377,9 @@ macro_rules! plain_forms {
     () => {
         concat!(
             "D.addEventListener(\"submit\",e=>{",
-            "const own=n=>e.submitter?.getAttribute(\"form\"+n)??e.target.getAttribute(n)??\"\";",
-            "if(!e.defaultPrevented&&isSelf(own(\"target\"))",
-            "&&own(\"method\").toLowerCase()!==\"dialog\")stop();",
+            "const own=n=>e.submitter?.getAttribute(\"form\"+n)??at(e.target,n);",
+            "if(!e.defaultPrevented&&tab(own(\"target\"))",
+            "&&own(\"method\")?.toLowerCase()!==\"dialog\")stop();",
             "});",
         )
     };

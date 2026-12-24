@@ -293,7 +293,10 @@ async fn a_click_waits_while_a_form_opens_another_tab(plain_forms: bool) {
     forms.plain_forms = plain_forms;
     let run = open_with(forms, "/", false).await;
     run.page.on_path("/reports", PostRule::Hold);
-    run.page.click("#to-reports").await;
+    // Without a gesture of the user, so no other tab opens.
+    run.page
+        .eval("document.getElementById('to-reports').click()")
+        .await;
     run.page.wait_for_requests("/reports", 1).await;
     run.page
         .eval(&format!("{BASE_BLANK};{}", a_form("f.method='get'")))
