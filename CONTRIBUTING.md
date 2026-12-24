@@ -30,6 +30,8 @@ and verifies that each test passed. The markers are
 and `#[ignore = "needs any browser"]`. With `--browser firefox` the script
 runs the tests of the last two in Firefox.
 
+On one computer, only a few tests have a browser at the same time. Set `WEAVE_BROWSER_LIMIT` to change the number ([ADR 0032](docs/adr/0032-browser-limit-and-cleanup.md)).
+
 CI runs the workspace tests and has no coverage threshold. To measure
 coverage locally (optional), see the
 [coverage instructions](docs/operations/README.md#native-coverage).
