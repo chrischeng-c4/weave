@@ -105,7 +105,18 @@ fn leaves_nothing(signal: &str, whole_group: bool) {
         .args(["-s", signal, "--", &target])
         .status()
         .expect("the program `kill`");
-    program.wait().expect("the program ends");
+    let status = program.wait().expect("the program ends");
+    // Not by itself: a signal that is ignored would test nothing.
+    let number = match signal {
+        "INT" => 2,
+        "TERM" => 15,
+        _ => 9,
+    };
+    assert_eq!(
+        std::os::unix::process::ExitStatusExt::signal(&status),
+        Some(number),
+        "kill -s {signal}"
+    );
     assert!(open && sent.success(), "the page was open");
     assert!(
         !processes.is_empty() && !profiles.is_empty(),

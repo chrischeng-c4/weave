@@ -416,7 +416,9 @@ mod tests {
         } else {
             drop(program.stdin.take());
         }
-        program.wait().expect("the program ends");
+        let status = program.wait().expect("the program ends");
+        // Not by itself: a signal that is ignored would test nothing.
+        let ended_by = std::os::unix::process::ExitStatusExt::signal(&status);
 
         // The place is free only when the browser is gone.
         let (free, _done) = another_test(&places, 1);
@@ -435,6 +437,14 @@ mod tests {
         }
         let _ = std::fs::remove_dir_all(&places);
         let _ = std::fs::remove_dir_all(&profile);
+        let number = signal.map(|(name, _)| match name {
+            "INT" => 2,
+            "TERM" => 15,
+            _ => 9,
+        });
+        if number.is_some() {
+            assert_eq!(ended_by, number, "{end}: the signal ends the program");
+        }
         assert_eq!(left, Vec::<u32>::new(), "{end}: processes");
         assert!(got.is_ok(), "{end}: the place");
         assert!(!left_profile, "{end}: the profile when the place is free");
