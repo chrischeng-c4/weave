@@ -92,7 +92,7 @@ The facts about Safari and WebKit come from documents and source code, not from 
 6. **Firefox starts with the privileged scope on.** It is a throwaway profile that loads only the server under test. Only five things use it: the focus, a typed text, JavaScript off, the composition, and the requests that were stopped. BiDi types a text only as keys, one input for each character. The window can insert it as one input, with the same events as in Chromium. A small script in the window looks at the status of each open request every 10 ms, and tells the driver which one was stopped, and whether the page stopped it or was left. It also tells the status of a page that Firefox took from its copy, because BiDi has only the 304 of the server. And it fails a request in the way of a server that cannot be reached: after the command of BiDi for it, the page before stays. Without it, a test that holds a request cannot see that the page aborted it. When BiDi gets a command or an event for one of them, use that. Firefox also gets a home folder of its own: it writes to the home folder even with a new profile, and it does not start when it cannot.
 7. The text of a violation differs between browsers. `violations()` of Firefox gives the same form as today, `<directive> blocked <what>`, made from the log text. A test with a fixed text guards this form for each directive, also for `form-action`, `base-uri`, `require-trusted-types-for` and `trusted-types`. When a policy entry cannot be read, it is reported in full and not dropped. Firefox does not ask for `/favicon.ico` in the tests. Under a strict policy it reports that request as a violation, and Chromium does not.
    - **The record of Firefox follows Chromium.** `requests` is in the order of the events: a request waits until the driver has read the body of the one before it. A frame that the policy blocked, a file from the memory of the browser and a WebSocket are not in it, and no rule is for them. A URL has no fragment.
-   - A page load that another page load replaces is `cancelled`. Any other request that ends because the page is left is not, also not for a moment.
+   - A page load that another page load replaces is `cancelled`. Any other request that ends because the page is left is not, also not for a moment. Firefox names a reason for each stop, but only some of them tell a script from a page that is left. For the others the script in the window waits up to 200 ms and looks if the page went away.
    - `status()` is the one of the page itself, in both browsers: not the one of a frame, and not the 304 for a copy.
    - Firefox writes no line for a load that failed. The driver adds the one of Chromium, `error: Failed to load resource: …`. If not, a test that wants an empty console does not see a missing file. For a page or a frame that cannot be reached, the browser shows a page about it, and there is no line in both browsers.
    - `exception` is only for what a script threw. The other errors of the browser have the level `error`.
@@ -113,15 +113,21 @@ The facts about Safari and WebKit come from documents and source code, not from 
    | A script or a stylesheet with the status 404 | cancelled | done |
    | A request to another origin that needs a question first (`OPTIONS`) | Only the question, until the answer allows the request | The request, then the question |
    | `setTimeout` and an event listener in `eval` after `disable_javascript` | do not run | run |
-   | A value that the page itself wrote on an element (`line.own = 5`), in `eval` after `disable_javascript` | there | not there, until the next page. The world of `eval` does not see it. |
+   | What the scripts of the page made, in `eval` after `disable_javascript` and before the next page: a value on an element (`line.own = 5`), a method or a getter of an object | there | not there. The world of `eval` does not see it. |
    | A frame that goes to another page while its request is open | cancelled | not finished. Firefox gives the same reason as for a page that is left. |
    | A download | cancelled | done |
+   | A `fetch` that followed a redirect and is aborted then | cancelled | not finished. Firefox keeps the request open: the server sees no end either. |
+   | An image or a frame that a script stops less than 200 ms before the page is left | cancelled | not finished, as if the page had been left |
+   | `press` while a composition is open | the page gets the key, also `Enter` for the form | panics. Firefox drops the key and says nothing. |
+   | A click into the field of an open composition | the composition stays | it ends |
+   | A text file in a form (`FormData`) in `body` | without the content of the file | with it |
    | A page that cannot be reached, in the text of a failed check | done, because the page about the error is there | failed |
    | The headers that the network part adds, for example `Host`, `Accept-Language`, `Content-Length` and `Sec-Fetch-Site` | not there | there |
    | The body of a request that is no text | its bytes have different signs in the two browsers | each wrong byte is U+FFFD |
    | An `EventSource` that the server refuses or ends with 204 | the line for the status, and nothing for 204 | also a line of Firefox: `can’t establish a connection to the server` |
+   | A request of a worker that is stopped | not finished | not finished. This is alike, but it hides that the worker stopped it. |
    | The console of a worker | `info: …` and `error: …` with the URL | `log: …` and `exception: …` |
-   | `compose` when no field has the focus | does nothing | panics after 5 seconds |
+   | `compose` and `insert_text` when no field has the focus | does nothing | panics after 5 seconds |
    | A function, a symbol, an object of a class or a typed array in the console | its content, for example `Symbol(a)` or the name of the class | only the type, for example `symbol` or `Object`. BiDi does not give the content. A date has the ISO form. |
    | An answer that the browser refuses to a script of another origin (CORS) | failed, with a second line `Failed to load resource` | done, because the request did end. The line about the refusal is there in both. |
    | A manifest that the policy blocks | a violation | nothing: BiDi gives no message about it |
