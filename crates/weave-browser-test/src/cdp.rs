@@ -6,6 +6,7 @@ mod keyboard;
 
 use std::path::PathBuf;
 use std::sync::MutexGuard;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use serde_json::{Value, json};
@@ -16,6 +17,11 @@ use devtools::DevTools;
 
 /// How long the page can take to answer while the next page is on its way.
 const LEAVING: Duration = Duration::from_secs(1);
+
+/// Is done when the page drew. The second callback shows that the frame of the
+/// first one is over.
+const DRAWN: &str = "new Promise(done => \
+     requestAnimationFrame(() => requestAnimationFrame(() => done(true))))";
 
 /// Removes the files of a field, with the events of a choice.
 const EMPTY: &str = "function () { \
@@ -29,6 +35,8 @@ const EMPTY: &str = "function () { \
 pub(crate) struct Cdp {
     devtools: DevTools,
     session: String,
+    /// Whether the scripts of the page are off. Then no callback runs.
+    scripts_off: AtomicBool,
     _browser: Process,
 }
 
@@ -41,6 +49,7 @@ impl Cdp {
         Self {
             devtools: DevTools::scripted(script),
             session: "tab".to_owned(),
+            scripts_off: AtomicBool::new(false),
             _browser: Process::nothing(),
         }
     }
@@ -76,6 +85,7 @@ impl Cdp {
                 .as_str()
                 .expect("a session id")
                 .to_owned(),
+            scripts_off: AtomicBool::new(false),
             _browser: browser,
         }
     }
@@ -165,6 +175,7 @@ impl Cdp {
             json!({ "value": true }),
         )
         .await?;
+        self.scripts_off.store(true, Ordering::Relaxed);
         Ok(())
     }
 
@@ -242,15 +253,40 @@ impl Cdp {
         Ok(())
     }
 
-    /// The browser can answer a screenshot only with a drawn page. A callback of
-    /// the page is no such sign: it runs before the page is drawn, and after
-    /// `disable_javascript` none runs. The picture is the one of the whole page:
-    /// with a `clip`, a click after it can miss a frame of another site. ADR 0029
-    /// has the measurements.
+    /// An `Err` says which sign did not come. ADR 0029 has the measurements.
     pub(crate) async fn is_drawn(&self) -> Result<bool, String> {
-        let picture = json!({ "format": "jpeg", "quality": 1 });
-        self.command("Page.captureScreenshot", picture).await?;
-        Ok(true)
+        if self.scripts_off.load(Ordering::Relaxed) {
+            // The browser can answer only with a drawn page. It takes the whole
+            // page: with a `clip`, a click after it can miss a frame of another
+            // site.
+            let picture = json!({ "format": "jpeg", "quality": 1 });
+            let picture = self.command("Page.captureScreenshot", picture).await;
+            return picture.map(|_| true).map_err(|problem| {
+                format!("(a screenshot, because the scripts of the page are off): {problem}")
+            });
+        }
+        let frames = self.wait_for_frames().await;
+        frames
+            .map(|()| true)
+            .map_err(|problem| format!("(two callbacks of requestAnimationFrame): {problem}"))
+    }
+
+    /// In a world of its own: the page can replace `requestAnimationFrame`.
+    async fn wait_for_frames(&self) -> Result<(), String> {
+        let frame = self.record().main_frame.clone();
+        let world = self
+            .command(
+                "Page.createIsolatedWorld",
+                json!({ "frameId": frame, "worldName": "weave" }),
+            )
+            .await?;
+        let question = json!({
+            "expression": DRAWN,
+            "contextId": world["executionContextId"],
+            "awaitPromise": true,
+        });
+        self.command("Runtime.evaluate", question).await?;
+        Ok(())
     }
 
     pub(crate) async fn set_files(&self, element: &str, paths: &[PathBuf]) -> Result<bool, String> {
