@@ -517,6 +517,77 @@ async fn what_the_page_itself_stops_is_cancelled() {
     page.wait_for_cancelled(3).await;
 }
 
+/// An image that a browser has to confirm with the server each time.
+async fn confirmed_image(headers: HeaderMap) -> impl IntoResponse {
+    let kept = [
+        (header::ETAG, "\"1\""),
+        (header::CACHE_CONTROL, "no-cache"),
+        (header::CONTENT_TYPE, "image/svg+xml"),
+    ];
+    let image = "<svg xmlns='http://www.w3.org/2000/svg' width='9' height='9'/>";
+    if headers.contains_key(header::IF_NONE_MATCH) {
+        (StatusCode::NOT_MODIFIED, kept, "")
+    } else {
+        (StatusCode::OK, kept, image)
+    }
+}
+
+/// Firefox stops such a request itself after its end. The page did not.
+#[tokio::test]
+#[ignore = "needs Chromium or Firefox"]
+async fn what_the_server_ends_is_not_cancelled() {
+    const EVENTS: [(header::HeaderName, &str); 1] = [(header::CONTENT_TYPE, "text/event-stream")];
+    const EVENT: &str = "retry: 100\ndata: 1\n\n";
+    let cut = || {
+        let parts = futures_util::stream::unfold(true, async |first| {
+            if first {
+                return Some((Ok(EVENT), false));
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+            Some((Err(std::io::Error::other("cut")), false))
+        });
+        Body::from_stream(parts)
+    };
+    let router = Router::new()
+        .route(
+            "/",
+            get(async || {
+                Html(
+                    "<!doctype html><link rel='icon' href='data:,'><img src='/image.svg'>\
+                     <p style='background: url(/back.svg)'>text</p>",
+                )
+            }),
+        )
+        .route("/image.svg", get(confirmed_image))
+        .route("/back.svg", get(confirmed_image))
+        .route("/once", get(async || (EVENTS, EVENT)))
+        .route("/cut", get(async move || (EVENTS, cut())))
+        .route("/text", get(async || Html("no video")));
+    let server = TestServer::start(router).await;
+    let page = Page::open().await;
+    for round in 1..=3 {
+        page.goto(&server.url("/")).await;
+        page.wait_for_requests("/image.svg", round).await;
+        page.wait_for_requests("/back.svg", round).await;
+    }
+    page.eval(
+        "window.once = new EventSource('/once'); window.cut = new EventSource('/cut'); \
+         window.video = document.createElement('video'); video.src = '/text'; \
+         document.body.append(video); 0",
+    )
+    .await;
+    page.wait_for_requests("/once", 3).await;
+    page.wait_for_requests("/cut", 3).await;
+    page.wait_for_requests("/text", 1).await;
+    // The browser waits for the next try. There is no request to stop.
+    page.eval("once.onerror = () => once.close(); cut.onerror = () => cut.close(); 0")
+        .await;
+    page.wait_for("the end", "once.readyState + cut.readyState === 4")
+        .await;
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert!(page.cancelled().is_empty(), "{:?}", page.cancelled());
+}
+
 /// The end of such a page did not come yet, but nobody leaves it.
 #[tokio::test]
 #[ignore = "needs Chromium or Firefox"]
