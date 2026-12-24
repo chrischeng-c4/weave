@@ -458,4 +458,309 @@ mod tests {
         assert_eq!(event(&other, &mut record), None);
         assert!(record.requests.is_empty());
     }
+
+    /// The message of the script in the window.
+    fn stopped(number: &str, reason: &str) -> Value {
+        json!({ "type": "event", "method": "script.message", "params": {
+            "channel": "weave", "source": { "realm": "r" },
+            "data": { "type": "array", "value": [
+                { "type": "string", "value": number }, { "type": "string", "value": reason },
+            ] },
+        } })
+    }
+
+    /// The end of the browser can come before the message or after it. A stopped
+    /// request is no problem for the console.
+    #[test]
+    fn a_stopped_request_is_cancelled_in_each_order_of_the_events() {
+        for (method, problem) in [
+            ("network.responseCompleted", ""),
+            ("network.fetchError", "NS_BINDING_ABORTED"),
+            ("network.fetchError", "NS_ERROR_ABORT"),
+        ] {
+            for (reason, state) in [("", "cancelled"), ("navigation", "not finished")] {
+                for first in [true, false] {
+                    let mut record = Record::default();
+                    let id = "12-0f";
+                    event(&sent("1-0f", "GET", "/other", 0, 0), &mut record);
+                    event(&sent(id, "GET", "/a", 0, 0), &mut record);
+                    let mut both = [stopped("12", reason), ended(method, id, problem)];
+                    if !first {
+                        both.reverse();
+                    }
+                    for message in both {
+                        event(&message, &mut record);
+                    }
+                    assert_eq!(
+                        record.request_lines(),
+                        [
+                            "GET http://a/other (not finished)".to_owned(),
+                            format!("GET http://a/a ({state})"),
+                        ],
+                        "{method} {problem} {reason} {first}"
+                    );
+                    if first {
+                        assert_eq!(record.console, Vec::<String>::new());
+                    }
+                }
+            }
+        }
+        // A request of the browser itself.
+        let mut record = Record::default();
+        event(&stopped("7", ""), &mut record);
+        assert!(record.ended.is_empty());
+    }
+
+    fn started(id: &str, status: u16, reason: &str) -> Value {
+        json!({ "type": "event", "method": "network.responseStarted", "params": {
+            "context": "tab", "request": { "request": id, "url": "http://a/x#y", "destination": "" },
+            "response": { "status": status, "statusText": reason },
+        } })
+    }
+
+    #[test]
+    fn a_failed_load_has_one_line() {
+        let failed = |problem: &str| {
+            let mut message = ended("network.fetchError", "1", problem);
+            message["params"]["request"]["url"] = json!("http://a/x#y");
+            message
+        };
+        for (messages, lines) in [
+            (
+                vec![started("1", 404, "Not Found")],
+                vec!["the server responded with a status of 404 (Not Found) http://a/x"],
+            ),
+            // The test gives no reason.
+            (
+                vec![started("1", 503, "")],
+                vec!["the server responded with a status of 503 (Service Unavailable) http://a/x"],
+            ),
+            (vec![started("1", 200, "OK")], vec![]),
+            (
+                vec![failed("NS_ERROR_CONNECTION_REFUSED")],
+                vec!["NS_ERROR_CONNECTION_REFUSED http://a/x"],
+            ),
+            // The connection broke in the body.
+            (
+                vec![
+                    started("1", 200, "OK"),
+                    failed("NS_ERROR_NET_PARTIAL_TRANSFER"),
+                ],
+                vec!["NS_ERROR_NET_PARTIAL_TRANSFER http://a/x"],
+            ),
+            // The browser does not want the answer, and says why itself.
+            (
+                vec![
+                    started("1", 200, "OK"),
+                    failed("NS_ERROR_CORRUPTED_CONTENT"),
+                ],
+                vec![],
+            ),
+            (
+                vec![
+                    started("1", 404, "Not Found"),
+                    failed("NS_ERROR_CORRUPTED_CONTENT"),
+                ],
+                vec!["the server responded with a status of 404 (Not Found) http://a/x"],
+            ),
+        ] {
+            let mut record = Record::default();
+            event(&sent("1", "GET", "/x", 0, 0), &mut record);
+            for message in &messages {
+                event(message, &mut record);
+            }
+            let lines: Vec<String> = lines
+                .iter()
+                .map(|line| format!("error: Failed to load resource: {line}"))
+                .collect();
+            assert_eq!(record.console, lines, "{messages:?}");
+        }
+    }
+
+    #[test]
+    fn a_request_has_the_kind_of_chromium() {
+        let kind = |method: &str, destination: &str, initiator: Value, accept: &str| {
+            let mut message = sent("1", method, "/#part", 0, 0);
+            let request = &mut message["params"]["request"];
+            request["destination"] = json!(destination);
+            request["initiatorType"] = initiator;
+            request["headers"] =
+                json!([{ "name": "Accept", "value": { "type": "string", "value": accept } }]);
+            let mut record = Record::default();
+            event(&message, &mut record);
+            let request = record.requests.remove(0);
+            assert_eq!(request.url, "http://a/");
+            request.kind
+        };
+        let none = Value::Null;
+        assert_eq!(kind("GET", "document", none.clone(), "*/*"), "Document");
+        assert_eq!(
+            kind("GET", "", json!("fetch"), "text/event-stream"),
+            "Fetch"
+        );
+        assert_eq!(kind("GET", "", json!("xmlhttprequest"), "*/*"), "XHR");
+        assert_eq!(kind("GET", "", none.clone(), "text/event-stream"), "XHR");
+        assert_eq!(kind("OPTIONS", "", none.clone(), "*/*"), "XHR");
+        assert_eq!(kind("POST", "", none.clone(), "*/*"), "Ping");
+        assert_eq!(
+            kind("POST", "report", none.clone(), "*/*"),
+            "CSPViolationReport"
+        );
+        assert_eq!(kind("GET", "", none, "*/*"), "Other");
+    }
+
+    /// Only what a script threw is an exception.
+    #[test]
+    fn an_error_of_the_browser_is_no_exception() {
+        let mut record = Record::default();
+        let place = json!({ "callFrames": [] });
+        for (said, place) in [
+            (
+                "Cookie \u{201c}a\u{201d} has been rejected for invalid prefix.",
+                Value::Null,
+            ),
+            (
+                "Cross-Origin Request Blocked: The Same Origin Policy",
+                Value::Null,
+            ),
+            ("XML Parsing Error: syntax error", Value::Null),
+            ("SyntaxError: missing name", Value::Null),
+            ("uncaught exception: text", place.clone()),
+            ("Own: mine", place),
+        ] {
+            let mut message = log("error", said);
+            message["params"]["stackTrace"] = place;
+            event(&message, &mut record);
+        }
+        let levels: Vec<&str> = record
+            .console
+            .iter()
+            .map(|line| line.split_once(": ").unwrap().0)
+            .collect();
+        assert_eq!(
+            levels,
+            [
+                "error",
+                "error",
+                "error",
+                "exception",
+                "exception",
+                "exception"
+            ]
+        );
+    }
+
+    #[test]
+    fn a_line_of_the_console_has_the_level_of_chromium_and_each_value_once() {
+        let error = json!({ "type": "error", "value": {} });
+        let word = |word: &str| json!({ "type": "string", "value": word });
+        for (method, text, args, line) in [
+            (
+                "error",
+                "a Error: b c",
+                json!([word("a"), error, word("c")]),
+                "error: a Error: b c",
+            ),
+            ("error", "Error: b", json!([error]), "error: Error: b"),
+            (
+                "log",
+                "",
+                json!([
+                    { "type": "array", "value": [1, 2] }, { "type": "map", "value": [[1, 2]] },
+                    { "type": "set", "value": [] }, { "type": "bigint", "value": "3" },
+                    { "type": "number", "value": "NaN" }, { "type": "null" },
+                ]),
+                "log: Array(2) Map(1) Set(0) 3n NaN null",
+            ),
+            ("group", "a", json!([word("a")]), "startGroup: a"),
+            (
+                "groupCollapsed",
+                "a",
+                json!([word("a")]),
+                "startGroupCollapsed: a",
+            ),
+            ("count", "a: 1", json!([word("a")]), "count: a: 1"),
+            ("timeEnd", "a: 1ms", json!([word("a")]), "timeEnd: a: 1ms"),
+            (
+                "timeLog",
+                "a: 1ms b",
+                json!([word("a"), word("b")]),
+                "log: a: 1ms b",
+            ),
+            ("assert", "", json!([]), "assert: console.assert"),
+        ] {
+            let mut record = Record::default();
+            let message = json!({ "type": "event", "method": "log.entryAdded", "params": {
+                "type": "console", "level": "info", "method": method, "text": text, "args": args,
+            } });
+            event(&message, &mut record);
+            assert_eq!(record.console, [line]);
+        }
+    }
+
+    #[test]
+    fn each_directive_has_the_form_of_chromium() {
+        let policy = "because it violates the following directive: ";
+        for (text, form) in [
+            (
+                "blocked the loading of a resource (form-action) at http://a/f?b#c",
+                "form-action blocked http://a/f?b",
+            ),
+            (
+                "blocked the loading of a resource (base-uri) at http://a/",
+                "base-uri blocked http://a/",
+            ),
+            (
+                "blocked the loading of a resource (frame-ancestors) at http://a:1/b/c",
+                "frame-ancestors blocked http://a:1/",
+            ),
+            (
+                "blocked the loading of a resource (img-src) at data:image/png,a://b/c",
+                "img-src blocked data",
+            ),
+            (
+                "blocked the loading of a resource (connect-src) at blob:http://a/b",
+                "connect-src blocked blob",
+            ),
+            (
+                "blocked a JavaScript eval (script-src) from being executed",
+                "script-src blocked inline content",
+            ),
+        ] {
+            let text = format!("{PAGE}{text} {policy}\u{201c}default-src 'none'\u{201d}");
+            assert_eq!(violation(&text), [form]);
+        }
+        // These have no name in brackets. Firefox closes them with the wrong
+        // mark.
+        for (text, directive, form) in [
+            (
+                "blocked assigning to an injection sink",
+                "require-trusted-types-for \u{2019}script\u{2019}",
+                "require-trusted-types-for blocked inline content",
+            ),
+            (
+                "blocked creating a Trusted Types policy",
+                "trusted-types",
+                "trusted-types blocked inline content",
+            ),
+        ] {
+            let text = format!("{PAGE}{text} {policy}\u{201c}{directive}\u{201c}");
+            assert_eq!(violation(&text), [form]);
+        }
+    }
+
+    #[test]
+    fn a_body_that_is_missing_has_a_line() {
+        let mut record = Record::default();
+        let Some(Order::ReadBody(params)) = event(&sent("1", "POST", "/a", 3, 0), &mut record)
+        else {
+            panic!("the body is read first");
+        };
+        body_was_read(&params, &Value::Null, &mut record);
+        assert_eq!(
+            record.console,
+            ["error: Firefox did not give the body of POST http://a/a (3 bytes)"]
+        );
+        assert_eq!(record.requests[0].body, None);
+    }
 }

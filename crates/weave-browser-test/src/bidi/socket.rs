@@ -212,6 +212,7 @@ mod tests {
     use tokio_tungstenite::tungstenite::Message;
 
     use super::Socket;
+    use crate::record::PostRule;
 
     type Peer = WebSocketStream<TcpStream>;
 
@@ -391,6 +392,160 @@ mod tests {
             Ok((json!("network.continueRequest"), json!({ "request": "7" })))
         );
         assert_eq!(socket.record().requests.len(), 1);
+    }
+
+    fn paused(id: &str, method: &str, size: u32, destination: &str) -> Value {
+        json!({ "type": "event", "method": "network.beforeRequestSent", "params": {
+            "context": "tab", "isBlocked": true, "redirectCount": 0,
+            "request": {
+                "request": id, "method": method, "url": format!("http://a/{id}"),
+                "destination": destination, "bodySize": size, "headers": [],
+            },
+        } })
+    }
+
+    fn body(asked: &Value, text: &str) -> Value {
+        json!({ "type": "success", "id": asked["id"], "result": {
+            "bytes": { "type": "string", "value": text },
+        } })
+    }
+
+    /// The method and the request of a command.
+    fn parts(command: &Value) -> (String, String) {
+        let text = |value: &Value| value.as_str().unwrap().to_owned();
+        (
+            text(&command["method"]),
+            text(&command["params"]["request"]),
+        )
+    }
+
+    /// A request without a body waits for the one before it. Then each of them
+    /// goes on, also when one between them is held.
+    #[tokio::test]
+    async fn requests_keep_their_order_while_a_body_is_read() {
+        let (done, went_on) = tokio::sync::oneshot::channel();
+        let (go, ready) = tokio::sync::oneshot::channel::<()>();
+        let socket = mock(
+            async |mut peer| {
+                ready.await.unwrap();
+                say(&mut peer, paused("1", "POST", 3, "")).await;
+                say(&mut peer, paused("hold", "GET", 0, "")).await;
+                say(&mut peer, paused("3", "POST", 3, "")).await;
+                say(&mut peer, paused("4", "GET", 0, "")).await;
+                let first = command(&mut peer).await;
+                let third = command(&mut peer).await;
+                let mut commands = vec![parts(&first), parts(&third)];
+                // The later body comes first.
+                say(&mut peer, body(&third, "three")).await;
+                say(&mut peer, body(&first, "one")).await;
+                for _ in 0..3 {
+                    commands.push(parts(&command(&mut peer).await));
+                }
+                done.send(commands).unwrap();
+                std::future::pending().await
+            },
+            LONG,
+        )
+        .await;
+        let hold = ("/hold".to_owned(), PostRule::Hold);
+        socket.record().paths.extend([hold]);
+        go.send(()).unwrap();
+        let commands = tokio::time::timeout(Duration::from_secs(5), went_on);
+        let commands = commands.await.expect("each request goes on").unwrap();
+        let wanted = [
+            ("network.getData", "1"),
+            ("network.getData", "3"),
+            ("network.continueRequest", "1"),
+            ("network.continueRequest", "3"),
+            ("network.continueRequest", "4"),
+        ];
+        assert_eq!(
+            commands,
+            wanted.map(|(method, id)| (method.to_owned(), id.to_owned()))
+        );
+        let record = socket.record();
+        let sent = record.requests.iter();
+        let sent: Vec<_> = sent
+            .map(|sent| (&*sent.url, sent.body.as_deref()))
+            .collect();
+        assert_eq!(
+            sent,
+            [
+                ("http://a/1", Some("one")),
+                ("http://a/hold", None),
+                ("http://a/3", Some("three")),
+                ("http://a/4", None),
+            ]
+        );
+        assert_eq!(record.held, ["hold"]);
+    }
+
+    /// Firefox reports a frame that the policy blocked as paused, and its end
+    /// at once.
+    #[tokio::test]
+    async fn a_blocked_frame_is_no_request() {
+        let (done, went_on) = tokio::sync::oneshot::channel();
+        let socket = mock(
+            async |mut peer| {
+                say(&mut peer, paused("1", "GET", 0, "iframe")).await;
+                say(
+                    &mut peer,
+                    json!({ "type": "event", "method": "network.fetchError", "params": {
+                        "context": "tab", "errorText": "NS_BINDING_ABORTED",
+                        "request": { "request": "1", "url": "http://a/1" },
+                    } }),
+                )
+                .await;
+                say(&mut peer, paused("2", "GET", 0, "iframe")).await;
+                for _ in 0..2 {
+                    let asked = command(&mut peer).await;
+                    say(
+                        &mut peer,
+                        json!({ "type": "error", "id": asked["id"], "error": "no such network data" }),
+                    )
+                    .await;
+                }
+                done.send(parts(&command(&mut peer).await)).unwrap();
+                std::future::pending().await
+            },
+            LONG,
+        )
+        .await;
+        let next = tokio::time::timeout(Duration::from_secs(5), went_on);
+        let next = next.await.expect("the second frame goes on").unwrap();
+        assert_eq!(next, ("network.continueRequest".to_owned(), "2".to_owned()));
+        let record = socket.record();
+        assert_eq!(record.requests.len(), 1, "{:?}", record.requests);
+        assert_eq!(record.requests[0].url, "http://a/2");
+        assert_eq!(record.console, Vec::<String>::new());
+    }
+
+    /// Without a command it would wait for ever, and the page with it.
+    #[tokio::test]
+    async fn a_paused_request_that_cannot_be_read_goes_on() {
+        let (done, went_on) = tokio::sync::oneshot::channel();
+        let socket = mock(
+            async |mut peer| {
+                let event = paused("7-a", "GET", 0, "").to_string();
+                let event = event.replace("\"headers\":[]", "\"headers\":[\"\\ud800\"]");
+                // The keys as Firefox orders them.
+                let event = format!("{{\"type\":\"event\",{}", &event[1..]);
+                peer.send(Message::text(event)).await.unwrap();
+                done.send(parts(&command(&mut peer).await)).unwrap();
+                std::future::pending().await
+            },
+            LONG,
+        )
+        .await;
+        let next = tokio::time::timeout(Duration::from_secs(5), went_on);
+        let next = next.await.expect("the request goes on").unwrap();
+        assert_eq!(
+            next,
+            ("network.continueRequest".to_owned(), "7-a".to_owned())
+        );
+        let record = socket.record();
+        assert_eq!(record.console.len(), 1, "the record says it");
+        assert!(record.requests.is_empty());
     }
 
     /// Nobody can say which command it answers.

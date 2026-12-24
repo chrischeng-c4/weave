@@ -8,8 +8,10 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use axum::Router;
+use axum::body::Body;
+use axum::extract::DefaultBodyLimit;
 use axum::http::{StatusCode, header};
-use axum::response::{Html, Redirect};
+use axum::response::{Html, IntoResponse, Redirect};
 use axum::routing::{get, post};
 use serde_json::json;
 use weave_browser_test::{Page, PostRule, Request, TestServer};
@@ -19,6 +21,20 @@ const HTML: &str = r#"<!doctype html><title>Record</title><link rel="icon" href=
 <form method="post" action="/save"><input id="line" name="line"><button id="send">Send</button></form>
 <p id="out">none</p>
 <script src="/script.js"></script>"#;
+
+/// An event stream with one event. It stays open.
+fn stream() -> impl IntoResponse {
+    let events = futures_util::stream::unfold(true, async |first| {
+        if !first {
+            std::future::pending::<()>().await;
+        }
+        Some((Ok::<_, std::io::Error>("data: 1\n\n"), false))
+    });
+    (
+        [(header::CONTENT_TYPE, "text/event-stream")],
+        Body::from_stream(events),
+    )
+}
 
 /// The page, and the bodies that the server got.
 async fn open() -> (TestServer, Page, Arc<Mutex<Vec<String>>>) {
@@ -43,11 +59,13 @@ async fn open() -> (TestServer, Page, Arc<Mutex<Vec<String>>>) {
                 )
             }),
         )
-        .route("/save", post(save.clone()).put(save))
+        .route("/save", post(save.clone()).put(save.clone()).delete(save))
+        .layer(DefaultBodyLimit::disable())
         .route("/moved", get(async || Redirect::to("/there")))
         .route("/there", get(async || Html("<title>There</title>")))
         .route("/gone", get(async || (StatusCode::NOT_FOUND, Html("gone"))))
-        .route("/never", get(async || std::future::pending::<()>().await));
+        .route("/never", get(async || std::future::pending::<()>().await))
+        .route("/stream", get(async || stream()));
     let server = TestServer::start(router).await;
     let page = Page::open().await;
     page.goto(&server.url("/")).await;
@@ -59,6 +77,18 @@ fn find<'a>(requests: &'a [Request], path: &str) -> &'a Request {
         .iter()
         .find(|request| request.url.ends_with(path))
         .unwrap_or_else(|| panic!("no request to {path}: {requests:?}"))
+}
+
+/// Waits for `count` lines in the console, and a moment for one too many.
+async fn console_of(page: &Page, count: usize) -> Vec<String> {
+    let end = tokio::time::Instant::now() + Duration::from_secs(10);
+    while page.console().len() < count && tokio::time::Instant::now() < end {
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let console = page.console();
+    assert_eq!(console.len(), count, "{console:#?}");
+    console
 }
 
 #[tokio::test]
@@ -158,6 +188,161 @@ async fn a_cancelled_request_is_not_one_that_the_test_failed() {
     assert_eq!(cancelled[0].url, server.url("/never"));
 }
 
+/// The page can stop a request that never left the browser. It must not need the
+/// release to show it.
+#[tokio::test]
+#[ignore = "needs Chromium or Firefox"]
+async fn a_held_request_that_the_page_stops_is_cancelled_at_once() {
+    let (server, page, bodies) = open().await;
+    page.on_path("/save", PostRule::Hold);
+    page.on_path("/stream", PostRule::Hold);
+    page.eval(
+        "window.stop = new AbortController(); \
+         void fetch('/save', { method: 'POST', body: 'x', signal: stop.signal }).catch(() => 0); \
+         window.source = new EventSource('/stream'); 0",
+    )
+    .await;
+    page.wait_for_requests("/save", 1).await;
+    page.wait_for_requests("/stream", 1).await;
+    assert!(page.cancelled().is_empty());
+    page.eval("stop.abort()").await;
+    page.wait_for_cancelled(1).await;
+    assert_eq!(page.cancelled()[0].url, server.url("/save"));
+    assert_eq!(page.cancelled()[0].body.as_deref(), Some("x"));
+    page.eval("source.close()").await;
+    page.wait_for_cancelled(2).await;
+    page.release_requests();
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(page.cancelled().len(), 2, "the release changes nothing");
+    assert!(bodies.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+#[ignore = "needs Chromium or Firefox"]
+async fn a_closed_event_source_is_cancelled_and_an_open_one_is_not() {
+    let (server, page, _) = open().await;
+    let open = "new Promise(done => { window.source = new EventSource('/stream?SIDE'); \
+                source.onmessage = () => done(1); })";
+    page.eval(&open.replace("SIDE", "closed")).await;
+    page.eval("source.close()").await;
+    page.wait_for_cancelled(1).await;
+    assert_eq!(page.cancelled()[0].url, server.url("/stream?closed"));
+    assert_eq!(page.cancelled()[0].kind, "XHR");
+    // Only what a script stopped counts, and not what ends with the page.
+    page.eval(&open.replace("SIDE", "open")).await;
+    page.goto(&server.url("/there")).await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let cancelled = page.cancelled();
+    assert_eq!(cancelled.len(), 1, "{cancelled:?}");
+}
+
+/// The driver reads a body with a command of its own. A request after it must
+/// not come first.
+#[tokio::test]
+#[ignore = "needs Chromium or Firefox"]
+async fn the_requests_are_in_the_order_of_the_page() {
+    let (server, page, _) = open().await;
+    let before = page.requests().len();
+    page.eval(
+        "for (let at = 0; at < 5; at++) { \
+             void fetch(`/save?with=${at}`, { method: 'POST', body: 'x'.repeat(100000) }); \
+             void fetch(`/save?without=${at}`, { method: 'DELETE' }); \
+         }",
+    )
+    .await;
+    page.wait_for_requests("/save", 10).await;
+    let sent: Vec<String> = page.requests()[before..]
+        .iter()
+        .map(|request| request.url.clone())
+        .collect();
+    let wanted: Vec<String> = (0..5)
+        .flat_map(|at| [format!("/save?with={at}"), format!("/save?without={at}")])
+        .map(|path| server.url(&path))
+        .collect();
+    assert_eq!(sent, wanted);
+}
+
+#[tokio::test]
+#[ignore = "needs Chromium or Firefox"]
+async fn the_url_of_a_request_has_no_fragment() {
+    let (server, page, _) = open().await;
+    page.goto(&server.url("/there?a=1#top")).await;
+    page.eval("fetch('/gone#part').then(answer => answer.text())")
+        .await;
+    let urls: Vec<String> = page.requests().into_iter().map(|sent| sent.url).collect();
+    assert!(urls.contains(&server.url("/there?a=1")), "{urls:?}");
+    assert!(urls.contains(&server.url("/gone")), "{urls:?}");
+    page.expect("the page has it", "location.hash === '#top'")
+        .await;
+}
+
+#[tokio::test]
+#[ignore = "needs Chromium or Firefox"]
+async fn a_beacon_has_its_kind_and_a_large_body_is_there() {
+    let (_server, page, bodies) = open().await;
+    page.eval("navigator.sendBeacon('/save?beacon', 'left')")
+        .await;
+    page.wait_for_posts(1).await;
+    let beacon = page.posts().remove(0);
+    assert_eq!(
+        (&*beacon.kind, beacon.body.as_deref()),
+        ("Ping", Some("left"))
+    );
+    // More than one message of a socket can usually have.
+    let size = 21_000_000;
+    page.eval(&format!(
+        "fetch('/save?large', {{ method: 'POST', body: 'x'.repeat({size}) }})\
+         .then(answer => answer.text())"
+    ))
+    .await;
+    assert_eq!(page.posts()[1].body.as_ref().map(String::len), Some(size));
+    assert_eq!(bodies.lock().unwrap()[1].len(), size);
+    assert_eq!(page.console(), Vec::<String>::new());
+}
+
+/// A stylesheet that the browser still has is no request.
+#[tokio::test]
+#[ignore = "needs Chromium or Firefox"]
+async fn a_file_from_the_memory_is_no_request() {
+    let asked = Arc::new(AtomicUsize::new(0));
+    let seen = Arc::clone(&asked);
+    let router = Router::new()
+        .route(
+            "/",
+            get(async || {
+                Html(
+                    "<!doctype html><title>Cached</title><link rel=\"icon\" href=\"data:,\">\
+                     <link rel=\"stylesheet\" href=\"/kept.css\"><p>text</p>",
+                )
+            }),
+        )
+        .route(
+            "/kept.css",
+            get(async move || {
+                seen.fetch_add(1, Ordering::Relaxed);
+                (
+                    [
+                        (header::CONTENT_TYPE, "text/css"),
+                        (header::CACHE_CONTROL, "max-age=1000"),
+                    ],
+                    "p { color: green }",
+                )
+            }),
+        );
+    let server = TestServer::start(router).await;
+    let page = Page::open().await;
+    page.goto(&server.url("/")).await;
+    page.goto(&server.url("/")).await;
+    let requests = page.requests();
+    let sheets = requests.iter().filter(|sent| sent.kind == "Stylesheet");
+    assert_eq!(sheets.count(), 1, "{requests:?}");
+    assert_eq!(asked.load(Ordering::Relaxed), 1);
+    assert!(
+        requests.iter().all(|sent| sent.url.starts_with("http")),
+        "{requests:?}"
+    );
+}
+
 #[tokio::test]
 #[ignore = "needs Chromium or Firefox"]
 async fn the_status_is_the_one_of_the_last_page() {
@@ -202,6 +387,220 @@ async fn the_console_has_the_problems_of_the_page_and_nothing_else() {
         console[2].starts_with("exception: ") && console[2].contains("Error: thrown"),
         "{console:?}"
     );
+}
+
+/// A test that asks for an empty console must see a missing file too.
+#[tokio::test]
+#[ignore = "needs Chromium or Firefox"]
+async fn a_load_that_failed_is_in_the_console() {
+    let (server, page, _) = open().await;
+    let line = |problem: &str, path: &str| {
+        format!(
+            "error: Failed to load resource: {problem} {}",
+            server.url(path)
+        )
+    };
+    page.eval("fetch('/gone?a').then(answer => answer.text())")
+        .await;
+    let gone = "the server responded with a status of 404 (Not Found)";
+    assert_eq!(console_of(&page, 1).await, [line(gone, "/gone?a")]);
+
+    // The test fails or answers the request. The name of a problem in the
+    // network is the one of the browser.
+    page.on_path("/save", PostRule::Fail);
+    page.eval("fetch('/save', { method: 'POST', body: 'x' }).catch(() => 0)")
+        .await;
+    let failed = &console_of(&page, 2).await[1];
+    assert!(
+        failed.starts_with("error: Failed to load resource: ")
+            && failed.ends_with(&server.url("/save")),
+        "{failed}"
+    );
+    page.on_path(
+        "/save",
+        PostRule::Answer {
+            status: 503,
+            body: "later".to_owned(),
+        },
+    );
+    page.eval("fetch('/save', { method: 'POST', body: 'x' }).then(answer => answer.text())")
+        .await;
+    let busy = "the server responded with a status of 503 (Service Unavailable)";
+    assert_eq!(console_of(&page, 3).await[2], line(busy, "/save"));
+
+    // A request that the page stops is no problem.
+    page.eval(
+        "window.stop = new AbortController(); \
+         void fetch('/never', { signal: stop.signal }).catch(() => 0); 0",
+    )
+    .await;
+    page.wait_for_requests("/never", 1).await;
+    page.eval("stop.abort()").await;
+    page.wait_for_cancelled(1).await;
+    // Chromium then asks for the icon too.
+    page.goto(&server.url("/gone")).await;
+    let page_line = line(gone, "/gone");
+    let end = tokio::time::Instant::now() + Duration::from_secs(10);
+    while !page.console().contains(&page_line) && tokio::time::Instant::now() < end {
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    let console = page.console();
+    assert_eq!(console[3], page_line, "{console:#?}");
+}
+
+#[tokio::test]
+#[ignore = "needs Chromium or Firefox"]
+async fn a_console_line_has_each_value_once() {
+    let (_server, page, _) = open().await;
+    page.eval(
+        "console.error('before', new Error('inner'), 'after', 7); \
+         console.log('list', [1, 2], {}, null, undefined, new Map([[1, 2]]), 3n); \
+         console.group('part'); console.groupCollapsed('small'); console.count('times'); \
+         console.assert(false, 'wrong'); 0",
+    )
+    .await;
+    let console = console_of(&page, 6).await;
+    // Chromium adds the place of the error.
+    assert!(
+        console[0].starts_with("error: before Error: inner") && console[0].ends_with(" after 7"),
+        "{console:#?}"
+    );
+    assert_eq!(console[0].matches("before").count(), 1, "{console:#?}");
+    assert_eq!(
+        console[1..],
+        [
+            "log: list Array(2) Object null undefined Map(1) 3n",
+            "startGroup: part",
+            "startGroupCollapsed: small",
+            "count: times: 1",
+            "assert: wrong",
+        ]
+    );
+}
+
+/// `exception` is only for what a script threw.
+#[tokio::test]
+#[ignore = "needs Chromium or Firefox"]
+async fn an_error_of_the_browser_is_no_exception() {
+    let (_server, page, _) = open().await;
+    // The type of the file is wrong for a module.
+    page.eval(
+        "document.head.append(Object.assign(document.createElement('script'), \
+         { type: 'module', src: '/there' })); 0",
+    )
+    .await;
+    let console = console_of(&page, 1).await;
+    assert!(console[0].starts_with("error: "), "{console:?}");
+    page.eval(
+        "setTimeout(() => { throw 'a text' }); setTimeout('var = 1'); \
+         setTimeout(() => { throw new (class Own extends Error { name = 'Own' })('mine') }); 0",
+    )
+    .await;
+    let console = console_of(&page, 4).await;
+    assert!(
+        console[1..]
+            .iter()
+            .all(|line| line.starts_with("exception: ")),
+        "{console:?}"
+    );
+}
+
+/// The page can write a text that is no Unicode. The line is not lost without
+/// a word.
+#[tokio::test]
+#[ignore = "needs Chromium or Firefox"]
+async fn a_console_line_that_cannot_be_read_is_not_silent() {
+    let (_server, page, _) = open().await;
+    page.eval("console.log('half \\ud800'); 0").await;
+    let console = console_of(&page, 1).await;
+    assert!(
+        console[0].starts_with("error: ") && console[0].contains("cannot be read"),
+        "{console:?}"
+    );
+}
+
+/// Each directive, also those without `-src`, and a frame that never loads.
+#[tokio::test]
+#[ignore = "needs Chromium or Firefox"]
+async fn each_directive_has_the_same_form() {
+    const POLICY: &str = "default-src 'self'; script-src 'unsafe-inline'; img-src 'none'; \
+        frame-src 'self' http://127.0.0.1:1; form-action 'none'; base-uri 'none'; \
+        trusted-types one; require-trusted-types-for 'script'; object-src 'none'";
+    let page_of = |policy: &'static str, body: &'static str| {
+        get(async move || ([(header::CONTENT_SECURITY_POLICY, policy)], Html(body)))
+    };
+    let router = Router::new()
+        .route(
+            "/",
+            page_of(
+                POLICY,
+                "<!doctype html><title>Policy</title><base href='http://a.test/b#c'>\
+                 <form id='form' method='post' action='/save'></form>\
+                 <img src='data:image/png,x'>\
+                 <script>\
+                 try { document.createElement('p').innerHTML = 'x' } catch {}\
+                 try { trustedTypes.createPolicy('two', {}) } catch {}\
+                 document.getElementById('form').submit()</script>",
+            ),
+        )
+        .route(
+            "/frames",
+            page_of(
+                "default-src 'self'; frame-src http://127.0.0.1:1",
+                "<!doctype html><title>Frames</title><link rel='icon' href='/icon'>\
+                 <iframe src='/blocked'></iframe>",
+            ),
+        )
+        .route(
+            "/outer",
+            get(async || {
+                Html(
+                    "<!doctype html><title>Outer</title><link rel='icon' href='data:,'>\
+                     <iframe src='/alone'></iframe>",
+                )
+            }),
+        )
+        .route("/alone", page_of("frame-ancestors 'none'", "alone"));
+    let server = TestServer::start(router).await;
+    let page = Page::open().await;
+    page.goto(&server.url("/")).await;
+    let form = format!("form-action blocked {}", server.url("/save"));
+    let wanted = [
+        "base-uri blocked http://a.test/b",
+        &form,
+        "img-src blocked data",
+        "require-trusted-types-for blocked inline content",
+        "trusted-types blocked inline content",
+    ];
+    let wait = async |count: usize| {
+        let end = tokio::time::Instant::now() + Duration::from_secs(10);
+        loop {
+            let mut violations = page.violations();
+            violations.sort();
+            // Chromium also reports the icon that every page has.
+            violations.dedup();
+            if violations.len() >= count || tokio::time::Instant::now() > end {
+                return violations;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    };
+    assert_eq!(wait(5).await, wanted);
+
+    // The rule must not hold a request that does not exist.
+    page.on_path("/blocked", PostRule::Hold);
+    page.goto(&server.url("/frames")).await;
+    let frame = format!("frame-src blocked {}", server.url("/blocked"));
+    assert!(wait(6).await.contains(&frame), "{:?}", page.violations());
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let requests = page.requests();
+    assert!(
+        requests.iter().all(|sent| !sent.url.ends_with("/blocked")),
+        "{requests:?}"
+    );
+    page.goto(&server.url("/outer")).await;
+    let outer = format!("frame-ancestors blocked {}", server.url("/"));
+    assert!(wait(7).await.contains(&outer), "{:?}", page.violations());
 }
 
 #[tokio::test]
@@ -264,6 +663,32 @@ async fn a_page_without_javascript_can_still_be_used() {
     assert_eq!(page.posts()[0].kind, "Document");
 }
 
+/// The test uses the page as before: promises, the elements with an `id`, and
+/// the values on `window`.
+#[tokio::test]
+#[ignore = "needs Chromium or Firefox"]
+async fn an_expression_works_without_javascript() {
+    let (server, page, _) = open().await;
+    page.eval("window.before = { list: [1] }; 0").await;
+    page.disable_javascript().await;
+    assert_eq!(page.eval("[before, window.before.list[0]]").await, {
+        json!([{ "list": [1] }, 1])
+    });
+    page.goto(&server.url("/")).await;
+    let status = "fetch('/there').then(answer => answer.status)";
+    assert_eq!(page.eval(status).await, 200);
+    assert_eq!(page.eval("out.textContent").await, "none");
+    page.eval("window.kept = 1; var also = 2; 0").await;
+    assert_eq!(
+        page.eval("[kept, also, typeof before]").await,
+        json!([1, 2, "undefined"])
+    );
+    let problem = tokio::spawn(async move { page.eval("missing.value").await });
+    let problem = problem.await.unwrap_err().into_panic();
+    let problem = problem.downcast::<String>().unwrap();
+    assert!(problem.contains("missing is not defined"), "{problem}");
+}
+
 const EVENTS: &str = "window.events = []; \
     for (const kind of ['compositionstart', 'compositionupdate', 'compositionend', 'input']) \
         document.addEventListener(kind, event => { \
@@ -307,6 +732,34 @@ async fn a_composition_is_open_until_a_text_ends_it() {
     page.compose("ㄏ").await;
     page.insert_text("好").await;
     assert_eq!(page.eval(value).await, "a你好!好");
+}
+
+/// An input method can also take its text back.
+#[tokio::test]
+#[ignore = "needs Chromium or Firefox"]
+async fn an_empty_composition_is_the_end_of_it() {
+    let (_server, page, _) = open().await;
+    page.type_into("#line", "a").await;
+    page.eval(EVENTS).await;
+    page.compose("").await;
+    assert_eq!(page.eval("events").await, json!([]), "nothing was open");
+    page.compose("ㄋ").await;
+    page.compose("").await;
+    let value = "document.querySelector('#line').value";
+    assert_eq!(page.eval(value).await, "a");
+    page.expect(
+        "the end",
+        "events.filter(event => event.startsWith('compositionend')).length === 1",
+    )
+    .await;
+    page.eval("events.length = 0").await;
+    page.insert_text("b").await;
+    assert_eq!(page.eval(value).await, "ab");
+    page.expect(
+        "an ordinary text",
+        "!events.some(event => event.startsWith('composition'))",
+    )
+    .await;
 }
 
 /// Firefox has no command for the manifest. It must not say "no errors".
