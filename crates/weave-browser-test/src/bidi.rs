@@ -239,6 +239,21 @@ fn value_of(mut done: Value) -> Result<Value, String> {
     Ok(done["result"].take())
 }
 
+#[cfg(test)]
+impl Bidi {
+    /// A driver for a server that speaks as Firefox does.
+    pub(crate) async fn at(address: &str, limit: Duration) -> Self {
+        let socket = Socket::connect(address, limit).await;
+        Self {
+            socket: socket.expect("the socket of the test"),
+            context: "tab".to_owned(),
+            window: "window".to_owned(),
+            scripts_off: AtomicBool::new(false),
+            _browser: Process::nothing(),
+        }
+    }
+}
+
 impl Bidi {
     pub(crate) async fn start() -> Self {
         let (browser, address) = firefox::launch().await;

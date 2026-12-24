@@ -20,6 +20,20 @@ pub(crate) struct Cdp {
     _browser: Process,
 }
 
+#[cfg(test)]
+impl Cdp {
+    /// A driver without a browser. See [`DevTools::scripted`].
+    pub(crate) fn scripted(
+        script: impl FnMut(&str) -> Vec<(std::time::Duration, Value)> + Send + 'static,
+    ) -> Self {
+        Self {
+            devtools: DevTools::scripted(script),
+            session: "tab".to_owned(),
+            _browser: Process::nothing(),
+        }
+    }
+}
+
 impl Cdp {
     pub(crate) async fn start() -> Self {
         let (browser, address) = chromium::launch().await;

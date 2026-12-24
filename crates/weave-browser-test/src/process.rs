@@ -152,6 +152,21 @@ pub(crate) fn new_profile() -> PathBuf {
     profile
 }
 
+#[cfg(test)]
+impl Process {
+    /// A process that does nothing, for a driver without a browser.
+    pub(crate) fn nothing() -> Self {
+        let mut command = Command::new("sleep");
+        #[cfg(unix)]
+        std::os::unix::process::CommandExt::process_group(&mut command, 0);
+        let process = command.arg("60").spawn().expect("the program `sleep`");
+        Self {
+            process,
+            profile: new_profile(),
+        }
+    }
+}
+
 impl Drop for Process {
     fn drop(&mut self) {
         // Stopping only the first process leaves renderers of Google Chrome

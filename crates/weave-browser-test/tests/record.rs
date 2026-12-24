@@ -1064,6 +1064,47 @@ async fn the_console_has_what_the_expression_caused() {
     }
 }
 
+/// The value of a promise leaves the page before the next listener of the same
+/// event runs. That one works for a while and then fails.
+#[tokio::test]
+#[ignore = "needs Chromium or Firefox"]
+async fn the_console_has_what_a_busy_page_does_after_the_value() {
+    const PAGE: &str = "<!doctype html><meta charset='utf-8'><link rel='icon' href='data:,'>\
+        <script>window.work = (time, last) => new Promise(done => {\
+        const { port1, port2 } = new MessageChannel();\
+        port1.addEventListener('message', () => done(0));\
+        port1.addEventListener('message', () => { const end = performance.now() + time;\
+        while (performance.now() < end); last(); });\
+        port1.start(); port2.postMessage(0); })</script>";
+    let policy = [(header::CONTENT_SECURITY_POLICY, "img-src data:")];
+    let router = Router::new().route("/", get(async move || (policy, Html(PAGE))));
+    let server = TestServer::start(router).await;
+    let page = Page::open().await;
+    page.goto(&server.url("/")).await;
+    let mut missed = Vec::new();
+    // The last one works for longer than the driver waited before.
+    for time in [50, 50, 50, 100, 100, 100, 200, 1300] {
+        let before = (page.console().len(), page.violations().len());
+        page.eval(&format!(
+            "work({time}, () => {{ throw new Error('mine') }})"
+        ))
+        .await;
+        if page.console().len() == before.0 {
+            missed.push(format!("exception after {time} ms"));
+        }
+        page.eval(&format!(
+            "work({time}, () => {{ new Image().src = '/{time}.png' }})"
+        ))
+        .await;
+        if page.violations().len() == before.1 {
+            missed.push(format!("violation after {time} ms"));
+        }
+        // What came late does not count for the next one.
+        tokio::time::sleep(Duration::from_millis(1500).min(Duration::from_millis(time * 2))).await;
+    }
+    assert!(missed.is_empty(), "{missed:?}");
+}
+
 /// A part of the page renders, works, and then fails.
 #[tokio::test]
 #[ignore = "needs Chromium or Firefox"]

@@ -2,6 +2,9 @@
 //!
 //! Every wait is for a condition. A failure says what the page showed.
 
+#[cfg(test)]
+mod waits;
+
 use std::time::Duration;
 
 use serde_json::Value;

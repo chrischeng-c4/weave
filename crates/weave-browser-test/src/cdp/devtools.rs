@@ -85,6 +85,35 @@ impl DevTools {
     }
 }
 
+#[cfg(test)]
+impl DevTools {
+    /// A browser without a socket. `script` gives its messages for a command,
+    /// each one after a time: events, and the answer. Without an answer the
+    /// command waits.
+    pub(crate) fn scripted(
+        mut script: impl FnMut(&str) -> Vec<(Duration, Value)> + Send + 'static,
+    ) -> Self {
+        let (commands, mut receiver) = mpsc::unbounded_channel::<Command>();
+        let record = Arc::<Mutex<Record>>::default();
+        let seen = Arc::clone(&record);
+        tokio::spawn(async move {
+            let mut waiting = Vec::new();
+            while let Some(mut command) = receiver.recv().await {
+                for (after, message) in script(command.method) {
+                    tokio::time::sleep(after).await;
+                    if message["method"].is_string() {
+                        event(&message, &mut seen.lock().expect("not poisoned"));
+                    } else if let Some(answer) = command.answer.take() {
+                        let _ = answer.send(message);
+                    }
+                }
+                waiting.push(command);
+            }
+        });
+        Self { commands, record }
+    }
+}
+
 async fn run(
     mut socket: Stream,
     mut commands: mpsc::UnboundedReceiver<Command>,
