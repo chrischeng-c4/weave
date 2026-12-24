@@ -479,57 +479,22 @@ impl Bidi {
         Ok(drawn["value"] == true)
     }
 
-    /// The frame with the focus, for an input. It is the page itself, or a frame
-    /// of another site: that one has a process of its own, and an event for the
-    /// page does not reach it.
+    /// The page or the frame with the focus. A frame of another site has a process
+    /// of its own, and a key for the page does not reach it. Only the window knows
+    /// each one, for example a frame in a closed shadow root.
     async fn focused(&self) -> Result<String, String> {
-        let next = "(() => { \
-             let at = document.activeElement; \
-             while (at?.contentDocument) at = at.contentDocument.activeElement; \
-             return at?.contentWindow ?? null; \
+        let frame = "(() => { \
+             const at = Services.focus.focusedContentBrowsingContext; \
+             const page = gBrowser.selectedBrowser.browsingContext; \
+             return at && at !== page && at.top === page ? String(at.id) : null; \
          })()";
-        let mut context = self.context.clone();
-        while let Some(frame) = self
-            .evaluate_in(world_of(&context), next)
-            .await
-            .map(|found| found["value"]["context"].as_str().map(str::to_owned))?
-        {
-            context = frame;
-        }
-        Ok(context)
-    }
-
-    /// The same for the frame at a point of the page, and the point in it.
-    async fn at_point(&self, point: &Value) -> Result<(String, Value), String> {
-        let (mut context, mut point) = (self.context.clone(), point.clone());
-        loop {
-            let next = format!(
-                "(() => {{ \
-                     let [x, y] = {point}; \
-                     let at = document.elementFromPoint(x, y); \
-                     while (at?.contentWindow) {{ \
-                         const box = at.getBoundingClientRect(); \
-                         const style = at.ownerDocument.defaultView.getComputedStyle(at); \
-                         x -= box.x + at.clientLeft + parseFloat(style.paddingLeft); \
-                         y -= box.y + at.clientTop + parseFloat(style.paddingTop); \
-                         if (!at.contentDocument) return [at.contentWindow, x, y]; \
-                         at = at.contentDocument.elementFromPoint(x, y); \
-                     }} \
-                     return null; \
-                 }})()"
-            );
-            let found = self.evaluate_in(world_of(&context), &next).await?;
-            let Some(frame) = found["value"][0]["value"]["context"].as_str() else {
-                return Ok((context, point));
-            };
-            context = frame.to_owned();
-            point = json!([found["value"][1]["value"], found["value"][2]["value"]]);
-        }
+        let found = self.evaluate(&self.window, frame).await?;
+        let frame = found["value"].as_str().map(str::to_owned);
+        Ok(frame.unwrap_or_else(|| self.context.clone()))
     }
 
     pub(crate) async fn click(&self, point: &Value) -> Result<(), String> {
         self.end_old_composition().await?;
-        let (context, point) = self.at_point(point).await?;
         let actions = json!([{
             "type": "pointer",
             "id": "mouse",
@@ -540,7 +505,7 @@ impl Bidi {
                 { "type": "pointerUp", "button": 0 },
             ],
         }]);
-        self.perform(&context, actions).await
+        self.perform(&self.context, actions).await
     }
 
     pub(crate) async fn press(&self, key: &str) -> Result<(), String> {
@@ -576,17 +541,13 @@ impl Bidi {
     /// page gets the event. The window has a way of its own to the page, so a
     /// later command could come before the text.
     async fn write(&self, event: &str, text: &str, script: &str) -> Result<(), String> {
-        // The event comes to the window before each handler of the page. The
-        // field can be in a frame, which has a window of its own.
+        // The event comes to the window before each handler of the page. A frame
+        // has a window of its own.
         let world = world_of(&self.focused().await?);
         let wait = format!(
-            "globalThis.came = new Promise(done => {{ \
-                 let at = window; \
-                 while (at.document.activeElement?.contentDocument) \
-                     at = at.document.activeElement.contentWindow; \
-                 at.addEventListener('{event}', () => done(), \
-                     {{ capture: true, once: true }}); \
-             }}); 0"
+            "globalThis.came = new Promise(done => \
+                 window.addEventListener('{event}', () => done(), \
+                     {{ capture: true, once: true }})); 0"
         );
         self.evaluate_in(world.clone(), &wait).await?;
         let script = format!(

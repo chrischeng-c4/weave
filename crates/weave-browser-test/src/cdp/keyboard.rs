@@ -70,6 +70,36 @@ fn key_spec(key: &str) -> KeySpec {
             vk: 34,
             text: None,
         },
+        "Insert" => KeySpec {
+            code: "Insert".into(),
+            vk: 45,
+            text: None,
+        },
+        "Delete" => KeySpec {
+            code: "Delete".into(),
+            vk: 46,
+            text: None,
+        },
+        "Shift" => KeySpec {
+            code: "ShiftLeft".into(),
+            vk: 16,
+            text: None,
+        },
+        "Control" => KeySpec {
+            code: "ControlLeft".into(),
+            vk: 17,
+            text: None,
+        },
+        "Alt" => KeySpec {
+            code: "AltLeft".into(),
+            vk: 18,
+            text: None,
+        },
+        "Meta" => KeySpec {
+            code: "MetaLeft".into(),
+            vk: 91,
+            text: None,
+        },
         " " | "Space" => KeySpec {
             code: "Space".into(),
             vk: 32,
