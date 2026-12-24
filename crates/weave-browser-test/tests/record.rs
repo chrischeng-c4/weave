@@ -1117,6 +1117,28 @@ async fn the_console_has_what_a_busy_page_does_after_the_value() {
     assert!(missed.is_empty(), "{missed:?}");
 }
 
+/// Without the rule the next page takes the place of this one, and the browser
+/// does not send the exception. See ADR 0029.
+#[tokio::test]
+#[ignore = "needs Chromium or Firefox"]
+async fn a_held_next_page_shows_what_the_handler_does_after_its_start() {
+    let (_server, page, _) = open().await;
+    page.eval(
+        "out.onclick = () => { location.href = '/there'; \
+             const end = performance.now() + 50; while (performance.now() < end); \
+             throw new Error('mine') }; 0",
+    )
+    .await;
+    page.on_path("/there", PostRule::Hold);
+    page.click("#out").await;
+    let console = page.console();
+    assert_eq!(console.len(), 1, "{console:?}");
+    assert!(console[0].contains("mine"), "{console:?}");
+    page.release_requests();
+    page.wait_for("the next page", "document.title === 'There'")
+        .await;
+}
+
 /// A part of the page renders, works, and then fails.
 #[tokio::test]
 #[ignore = "needs Chromium or Firefox"]
