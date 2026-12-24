@@ -796,7 +796,7 @@ async fn report(month: String, cancel: Cancel) -> Result<Report, HttpError> {
 }
 ```
 
-- `File::new(file_name, content_type, bytes)` makes a file from bytes. In the browser, `File::from(file)` takes the `web_sys::File` of an `<input type="file">`, and does not read it into the memory of the island. `file_name()`, `content_type()` and `size()` work for both.
+- `File::new(file_name, content_type, bytes)` makes a file from bytes. In the browser, `File::from(file)` takes the `web_sys::File` of an `<input type="file">`, and does not read it into the memory of the island. Put that call behind `#[cfg(target_arch = "wasm32")]`: the server build of the island does not have it. `file_name()`, `content_type()` and `size()` work for both.
 - The browser writes the `content-type` of a multipart request, with the boundary. One that you set with `header` is not sent.
 - `bytes()`, `into_bytes()`, `text()` and `json()` read the answer, and `header(name)` gives a header of it, for example `content-disposition`. From another origin, the server must list that one in `Access-Control-Expose-Headers`.
 - The whole answer is in memory. For a large file that needs no header of yours, use a link with `download`.

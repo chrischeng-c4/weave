@@ -1,6 +1,6 @@
 # ADR 0030: files over HTTP in islands
 
-Status: accepted (2026-12-24, [issue 171](https://github.com/chrischeng-c4/weave/issues/171), epic [168](https://github.com/chrischeng-c4/weave/issues/168)). The [progress of an upload](#progress-of-an-upload-planned) is planned and not built.
+Status: proposed (2026-12-24, [issue 171](https://github.com/chrischeng-c4/weave/issues/171), epic [168](https://github.com/chrischeng-c4/weave/issues/168)). Decisions 1 to 10 are built. Decisions 11 to 13, the [progress of an upload](#progress-of-an-upload-proposed), are not. The issue has the questions for the maintainer.
 
 ## Context
 
@@ -46,13 +46,15 @@ async fn send_photo(photo: File, cancel: Cancel) -> Result<Saved, HttpError> {
 6. **`Request::put(url)`** is as `patch`.
 7. **`Request::multipart(form)`** sends `multipart/form-data`. `json` and `multipart` both set the body, and the last call counts.
    - `Multipart::new()`, `.text(name, value)` and `.file(name, file)`. The parts keep their order, and a name can come more than once. The browser sends the end of a line in a text as CRLF, as for each form.
+   - Only an app that calls `multipart` has the code for it in its `.wasm` file: `multipart` makes the `FormData`, and `send` does not know the parts.
+   - A browser sends no body with a GET: `send` then gives `HttpError::Network`, as with `json`.
    - The browser makes the body from a `FormData`. Weave writes no multipart text itself: the browser already does it, and it can read a file from the disk while it sends.
 8. **With a multipart body, a header `content-type` of the app is not sent.** Only the browser knows the boundary, and the server cannot read the body without it. With `json`, the header of the app still wins. An error would be the other choice, but a helper of the app that sets the headers of all its requests would then break the upload.
 9. **`http::File` is a file on both targets.** `File::new(file_name, content_type, bytes)` makes one from bytes. In the browser, `File::from(web_sys::File)` takes one that the user chose, and its bytes never enter the memory of the island.
-   - `file_name()`, `content_type()` and `size()` read it. The names are those of `UploadedFile` ([ADR 0016](0016-file-uploads.md)). An app names the file in a message of `on_done`, and refuses a file that is too large before it sends it. There is no `bytes()`: in the browser, that needs a wait.
-   - It is `Clone + PartialEq`, so it can be the input of a `write`, and a native test can send one with `Calls`. Without this type, the input would be a `web_sys::File`, which a native build does not have.
+   - `file_name()`, `content_type()` and `size()` read it. The first two have the names of `UploadedFile` ([ADR 0016](0016-file-uploads.md)). `content_type()` is an empty text when there is none. An app names the file in a message of `on_done`, and refuses a file that is too large before it sends it. There is no `bytes()`: in the browser, that needs a wait.
+   - It is `Clone + PartialEq`, so it can be the input of a `write`, and a native test can send one with `Calls`. A clone shares the bytes: a `write` clones its input two times. Two files that the user chose are equal only when they are the same object of the browser, so the same file chosen again is another one. Without this type, the input would be a `web_sys::File`, which a native build does not have.
    - `Debug` shows the name, the type and the size, and not the content.
-   - The browser writes the content type in lower case. When it is empty or not valid, the part has `application/octet-stream`. In a name it writes `"`, a carriage return and a line feed as `%22`, `%0D` and `%0A`.
+   - The browser writes the content type in lower case. When it is empty, or has a character that is not visible ASCII or a space, the part has `application/octet-stream`. Any other text is sent, also when it is no content type. In the name of a file it writes `"`, a carriage return and a line feed as `%22`, `%0D` and `%0A`. In the name of a field, each end of a line is `%0D%0A`.
 10. **Outside the browser, `send` is an error as before.** The parts can be made there, and `Calls` answers in place of the function.
 
 | Option for the body | Why not, or why |
@@ -67,7 +69,7 @@ async fn send_photo(photo: File, cancel: Cancel) -> Result<Saved, HttpError> {
 | `text()` gives a `Result` or a `Cow` | It breaks each app that calls it. |
 | **One `Response` with bytes** | Nothing breaks, and text is made when it is asked for. |
 
-## Progress of an upload (planned)
+## Progress of an upload (proposed)
 
 ADR 0028 left this out, and epic 168 asks for it. It is larger than the rest of this ADR, so it is a step of its own.
 
@@ -104,4 +106,7 @@ Until then an app shows that an upload runs, with `running()`, and stops it with
 - `Debug` of a `Response` shows the text, or only the size when the body is not UTF-8.
 - An upload can take longer than the 60 seconds of a write. Set `time_limit`, and `App::timeout` and `App::body_limit` when the route belongs to `App`.
 - A call of a `#[server]` function still reads text and gets none of this code.
-- Without a new test: what `file_name` and `size` give for a file that is changed on the disk after the user chose it. The browser then ends the request, which is `HttpError::Network`.
+- **A file can change on the disk after the user chose it.** Chrome looks at the file when something asks for its `size()`. A change after that ends the request, which is `HttpError::Network`. Without that call, Chrome sends the new content. This was checked by hand in Chrome, not in Firefox or Safari, and has no test.
+- A file from bytes is one time in the memory of the island, and one time in the browser after `multipart`.
+- An app that uses `Request` with JSON only also gets the code for the bytes and the headers of the answer.
+- Without a test: what the browser hides from another origin.
