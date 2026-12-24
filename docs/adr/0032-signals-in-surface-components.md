@@ -81,6 +81,6 @@ let save = button(ButtonOptions::new("save", "Save", action).live_disabled(live(
 ## Consequences
 
 - An island with `text_field` gets the code of that component in its WebAssembly, with or without a live option. For `/console` of `surface-showcase` this is about 55 KB after `wasm-opt`, and the page is over its Lighthouse limit of 375,808 bytes. About 31 KB of it is the grapheme segmentation of the counter and the over-limit error, which the compiler cannot leave out when the field has no counter. This is code of Surface. The binding code of `weave-surface` is about 10 KB, and only an app that calls `live` or `live_tabs` has it.
-- `surface-elements.min.js` of this Surface revision is larger, because it follows a host. [The Lighthouse check](../operations/lighthouse.md) has a limit for `/console`.
+- The script of Surface is longer, because it follows a host. Its small copy, `surface-elements.min.js`, has short local names in this Surface revision and is smaller than before. [The Lighthouse check](../operations/lighthouse.md) has a limit for `/console`.
 - A page that writes `open` on a dialog or a modal sheet after the start now gets the dark, locked page. No page and no island of this repository did that.
-- Checked in a headless Chromium. Firefox, Safari and a screen reader are not checked for the live options.
+- Checked in a headless Chromium. In Firefox, only the live text field and button of `/console` were checked by hand. Safari and a screen reader are not checked for the live options.
