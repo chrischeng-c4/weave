@@ -865,7 +865,7 @@ async fn the_link_to_the_page_that_is_shown_loads_it_again_without_an_entry() {
 }
 
 /// The built-in 404 page.
-async fn not_found(page: &Page) {
+pub async fn not_found(page: &Page) {
     page.wait_for(
         "the 404 page",
         "document.querySelector('h1')?.textContent === '404 Not found'",
