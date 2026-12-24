@@ -42,8 +42,9 @@ fn from_fn<T: Clone + Send + Sync + 'static>(read: impl Fn() -> T + 'static) -> 
 ///
 /// Make each live value with this function. It also brings the code that
 /// follows a value into the WebAssembly of the app, so an app that does not
-/// call it does not pay for that code. A value of `Live::new` alone is not
-/// followed.
+/// call it does not pay for that code. A value of `Live::new` is followed only
+/// when something on the page called `live` or [`crate::live_tabs`] before, so
+/// do not rely on it.
 ///
 /// ```
 /// use weave_reactive::signal;

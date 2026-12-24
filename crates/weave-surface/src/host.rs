@@ -40,7 +40,11 @@ impl Host for WeaveHost {
 
     #[cfg(target_arch = "wasm32")]
     fn bind_text(text: Live<String>) -> Node<Self> {
-        Node::Slot(View::Dynamic(Box::new(move || text.get())))
+        match crate::bind::installed() {
+            Some(_) => Node::Slot(View::Dynamic(Box::new(move || text.get()))),
+            // As for an element: a text does not follow alone.
+            None => Node::Text(text.get().into()),
+        }
     }
 }
 
