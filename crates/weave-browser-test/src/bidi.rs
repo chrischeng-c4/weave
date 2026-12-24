@@ -70,12 +70,15 @@ const PAGE: &str = "gBrowser.selectedBrowser.browsingContext.currentWindowGlobal
 /// for a script, for example one that gives an image another address. So the
 /// script waits a moment and looks if the page went away. A request of a worker
 /// has no end in Chromium, also when the worker stops it, so it has none here.
+/// A load can also start and keep the page, for example with the answer 204.
+/// Firefox has ended the requests of the page by then, and no script did.
 const WATCH: &str = "send => { \
     const open = new Map(); \
     const said = new Set(); \
     const waiting = new Set(); \
     const answered = new WeakSet(); \
     const there = new WeakSet(); \
+    let load = null; \
     const byScript = ['', 'FetchDriver::RunAbortAlgorithm', \
                       'XMLHttpRequestMainThread::CloseRequest']; \
     const page = () => \
@@ -83,8 +86,9 @@ const WATCH: &str = "send => { \
     const id = channel => String(ChannelWrapper.get(channel).id); \
     const isPage = channel => \
         channel.loadInfo.externalContentPolicyType === Ci.nsIContentPolicy.TYPE_DOCUMENT; \
-    const isNextPage = channel => isPage(channel) && !answered.has(channel) \
+    const isPageHere = channel => isPage(channel) \
         && ChannelWrapper.get(channel).browserElement === gBrowser.selectedBrowser; \
+    const isNextPage = channel => isPageHere(channel) && !answered.has(channel); \
     const isOfWorker = ({ loadInfo }) => !loadInfo.innerWindowID \
         && [Ci.nsIContentPolicy.TYPE_FETCH, Ci.nsIContentPolicy.TYPE_XMLHTTPREQUEST] \
             .includes(loadInfo.externalContentPolicyType); \
@@ -101,17 +105,21 @@ const WATCH: &str = "send => { \
         if (isPage(channel) && !answered.has(channel)) send([number, '']); \
         else if (reason === 'navigation' || isOfWorker(channel)) send([number, 'navigation']); \
         else if (byScript.includes(reason)) send([number, '']); \
-        else waiting.add({ number, from, until: Date.now() + 200 }); \
+        else waiting.add({ number, from, at: Date.now() }); \
     }; \
     const decide = stop => { \
-        const left = page() !== stop.from || [...open.keys()].some(isNextPage); \
-        if (!left && Date.now() < stop.until) return; \
+        const began = load && load.from === page() && load.at > stop.at - 200; \
+        const left = began || page() !== stop.from || [...open.keys()].some(isNextPage); \
+        if (!left && Date.now() < stop.at + 200) return; \
         waiting.delete(stop); \
         send([stop.number, left ? 'navigation' : '']); \
     }; \
     window.weaveWatch = { observe(channel, topic) { \
         channel.QueryInterface(Ci.nsIHttpChannel); \
-        if (topic === 'http-on-opening-request') open.set(channel, page()); \
+        if (topic === 'http-on-opening-request') { \
+            open.set(channel, page()); \
+            if (isPageHere(channel)) load = { from: page(), at: Date.now() }; \
+        } \
         else if (topic === 'http-on-stop-request') { look(channel); open.delete(channel); } \
         else if (isPage(channel)) { \
             if (![301, 302, 303, 307, 308].includes(channel.responseStatus)) \

@@ -77,7 +77,7 @@ pub(crate) enum End {
     /// The page stopped it.
     Cancelled,
     /// The browser stopped it because the page is gone. Only Firefox says so.
-    /// Chromium reports no end for it.
+    /// Chromium reports no end for it, except for the load of a frame.
     Left,
 }
 
