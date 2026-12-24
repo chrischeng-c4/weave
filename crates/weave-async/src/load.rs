@@ -157,22 +157,22 @@ where
             return false;
         }
         let some = key.is_some();
-        let old = self.key.replace(key);
-        drop(old);
+        let old_key = self.key.replace(key);
         self.tries.set(0);
         let ends_a_call = matches!(*self.phase.borrow(), Phase::Running { .. });
         if !self.stop() {
             return false;
         }
-        batch(|| {
-            self.state.set_value(None);
-            self.state.set_error(None);
-            // Also without a driver: the server shows a load that will run.
-            self.state.set_running(some);
-        });
         if some {
             self.schedule(Duration::ZERO, Phase::Due);
         }
+        batch(|| {
+            let old = (self.state.set_value(None), self.state.set_error(None));
+            // Also without a driver: the server shows a load that will run.
+            self.state.set_running(some);
+            // Code of the app, which can end the scope: it runs last.
+            drop((old_key, old));
+        });
         ends_a_call
     }
 
@@ -267,15 +267,16 @@ where
             self.schedule(due.saturating_sub(driver.now()), Phase::Due);
         }
         batch(|| {
-            match outcome {
-                Ok(value) => {
-                    self.state.set_value(Some(value));
-                    self.state.set_error(None);
-                }
-                Err(failure) => self.state.set_error(Some(failure)),
-            }
+            let old = match outcome {
+                Ok(value) => (
+                    self.state.set_value(Some(value)),
+                    self.state.set_error(None),
+                ),
+                Err(failure) => (None, self.state.set_error(Some(failure))),
+            };
             let due = matches!(*self.phase.borrow(), Phase::Due(_));
             self.state.set_running(due);
+            drop(old);
         });
     }
 
