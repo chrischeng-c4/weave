@@ -208,6 +208,25 @@ async fn check_console(app: App) {
     )
     .await;
 
+    // A note that is typed while the last one is saved stays.
+    page.eval(
+        "document.getElementById('rpc-add-note').click(); \
+         noteInput.value = 'next note'; \
+         noteInput.dispatchEvent(new Event('input', { bubbles: true }))",
+    )
+    .await;
+    page.wait_for(
+        "the save is over",
+        "document.querySelectorAll('#notes-list .island-note-item').length === 3 \
+         && document.getElementById('rpc-status')?.textContent.trim() === 'Saved via #[server]'",
+    )
+    .await;
+    page.expect(
+        "the next note is in the field",
+        "noteInput.value === 'next note'",
+    )
+    .await;
+
     // 6. Zero console errors and zero CSP violations across all 40 families & 25 custom elements.
     page.ensure(
         page.violations().is_empty(),

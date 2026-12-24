@@ -24,28 +24,34 @@ const FIRST: &str = "
     window.same = (...ids) => ids.every((id) => window.first[id] && window.first[id] === at(id));
 ";
 
-fn document() -> View {
+fn document(asking: bool, odd: bool) -> View {
     view! {
         <html lang="en"><head><meta charset="utf-8"/><title>"Live"</title>
             <SurfaceStyles base_path=""/>
             <SurfaceScripts base_path=""/>
-        </head><body><main><Live/></main></body></html>
+        </head><body><main><Live asking=asking odd_values=odd/></main></body></html>
     }
 }
 
 /// Opens the page. `early` runs before the scripts of the page.
 async fn start(early: &str) -> (TestServer, Page) {
+    open("/live", early).await
+}
+
+async fn open(path: &str, early: &str) -> (TestServer, Page) {
     let app = events::app()
         .package_dir(pkg_dir())
         .security(Security::new().csp(Csp::new().strict_style_attributes()))
-        .route("/live", |_| async { document() })
+        .route("/live", |_| async { document(false, false) })
+        .route("/live-asking", |_| async { document(true, false) })
+        .route("/live-odd", |_| async { document(false, true) })
         .merge(assets_router());
     let icon = get(|| async { StatusCode::NO_CONTENT });
     let server = TestServer::start(app.into_router().route("/favicon.ico", icon)).await;
     let page = Page::open().await;
     page.run_before_load(&format!("{FIRST} window.early = () => {{ {early} }};"))
         .await;
-    page.goto(&server.url("/live")).await;
+    page.goto(&server.url(path)).await;
     island_ready(&page, "live").await;
     page.wait_for(
         "the script of Surface",
@@ -397,6 +403,136 @@ async fn a_component_that_the_browser_builds_follows_too() {
     page.wait_for("the field that stays", "at('name').value === 'eleven char'")
         .await;
     page.expect("the old field is dead", "window.late.value === 'both'")
+        .await;
+    clean(&page, &[]).await;
+}
+
+#[tokio::test]
+#[ignore = "needs Chromium"]
+async fn a_value_that_the_browser_changes_is_not_the_work_of_the_user() {
+    let (_server, page) = open("/live-odd", "").await;
+    run(&page, "late-area").await;
+    page.wait_for(
+        "the textarea of the browser",
+        "at('late-bio')?.value === 'a\\nb'",
+    )
+    .await;
+    page.expect(
+        "no event, and the signals keep their values",
+        "at('heard').textContent === '' && at('amount-signal').textContent === '1,5' \
+         && at('mail-signal').textContent === ' a@b.com '",
+    )
+    .await;
+    // Chrome says that it cannot read the number that the server wrote.
+    clean(&page, &["cannot be parsed"]).await;
+}
+
+#[tokio::test]
+#[ignore = "needs Chromium"]
+async fn a_textarea_keeps_what_was_typed_before_the_start() {
+    let (_server, page) = start("at('bio').value = 'early';").await;
+    heard(&page, "bio early;bio change;").await;
+    page.expect(
+        "the typed text",
+        "at('bio').value === 'early' && same('bio')",
+    )
+    .await;
+    clean(&page, &[]).await;
+}
+
+#[tokio::test]
+#[ignore = "needs Chromium"]
+async fn a_box_that_was_clicked_before_the_start_sends_input_too() {
+    let (_server, page) = start(
+        "window.inputs = 0; at('agree').addEventListener('input', () => window.inputs++); \
+         at('agree').checked = true;",
+    )
+    .await;
+    heard(&page, "agree true;").await;
+    page.expect("one input event", "window.inputs === 1").await;
+    clean(&page, &[]).await;
+}
+
+#[tokio::test]
+#[ignore = "needs Chromium"]
+async fn a_tab_of_inner_tabs_is_not_a_tab_of_the_outer_tabs() {
+    let (_server, page) = start("").await;
+    page.click("#inner-tab-b").await;
+    page.wait_for("the inner tab", "!at('inner-panel-b').hidden")
+        .await;
+    page.expect(
+        "the outer tabs stay",
+        "at('heard').textContent === '' && !at('outer-panel-x').hidden \
+         && at('outer-tab-x').getAttribute('aria-selected') === 'true'",
+    )
+    .await;
+    page.click("#outer-tab-y").await;
+    heard(&page, "outer 1;").await;
+    clean(&page, &[]).await;
+}
+
+/// The signal wins over a tab or a close from before the start (ADR 0032).
+#[tokio::test]
+#[ignore = "needs Chromium"]
+async fn a_tab_and_a_close_from_before_the_start_get_the_state_of_the_signal() {
+    let (_server, page) = open(
+        "/live-asking",
+        "at('views-tab-one').setAttribute('aria-selected', 'false'); \
+         at('views-tab-two').setAttribute('aria-selected', 'true'); \
+         at('question').removeAttribute('open');",
+    )
+    .await;
+    page.wait_for(
+        "the state of the signals",
+        "at('views-tab-one').getAttribute('aria-selected') === 'true' \
+         && !at('views-panel-one').hidden && at('question').open",
+    )
+    .await;
+    page.expect("no event", "at('heard').textContent === ''")
+        .await;
+    clean(&page, &[]).await;
+}
+
+#[tokio::test]
+#[ignore = "needs Chromium"]
+async fn a_switch_a_select_and_a_supporting_text_follow() {
+    let (_server, page) = start("").await;
+    run(&page, "check").await;
+    page.wait_for("the switch", "at('wifi').checked").await;
+    run(&page, "break").await;
+    page.wait_for(
+        "the error of the select",
+        "at('choice').getAttribute('aria-invalid') === 'true' \
+         && at('choice-support').textContent === 'Choose one' && !at('choice-support').hidden",
+    )
+    .await;
+    run(&page, "fail").await;
+    page.wait_for(
+        "the supporting text",
+        "at('bio-support').textContent === '<b>&\"\\'' && !at('bio-support').hidden",
+    )
+    .await;
+    page.expect("the same elements", "same('wifi', 'choice', 'bio')")
+        .await;
+    clean(&page, &[]).await;
+}
+
+#[tokio::test]
+#[ignore = "needs Chromium"]
+async fn sheets_and_a_drawer_open_and_close() {
+    let (_server, page) = start("").await;
+    let shown = "at('below').open && at('aside').open \
+                 && at('drawer').classList.contains('sm-drawer--open')";
+    run(&page, "panels").await;
+    page.wait_for("all open", shown).await;
+    run(&page, "no-panels").await;
+    page.wait_for(
+        "all closed",
+        "!at('below').open && !at('aside').open \
+         && !at('drawer').classList.contains('sm-drawer--open')",
+    )
+    .await;
+    page.expect("the same elements", "same('below', 'aside', 'drawer')")
         .await;
     clean(&page, &[]).await;
 }

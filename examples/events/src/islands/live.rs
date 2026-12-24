@@ -5,10 +5,12 @@
 
 use weave::{View, WriteSignal, island, show, signal, view};
 use weave_surface::{
-    ButtonAction, ButtonOptions, CheckboxOptions, ChipAction, ChipKind, ChipOptions, DialogOptions,
-    Href, ProgressIndicatorOptions, RadioOptions, TabItem, TabsOptions, TextFieldKind,
-    TextFieldOptions, button, checkbox, chip, dialog, live, live_tabs, on_event,
-    progress_indicator, radio, selected_tab, text_field,
+    BottomSheetOptions, ButtonAction, ButtonOptions, CheckboxOptions, ChipAction, ChipKind,
+    ChipOptions, DialogOptions, Href, MaterialSymbol, NavDestination, NavDrawerOptions,
+    NavDrawerSection, ProgressIndicatorOptions, RadioOptions, SelectOptions, SideSheetOptions,
+    SwitchOptions, TabItem, TabsOptions, TextFieldKind, TextFieldLines, TextFieldOptions,
+    bottom_sheet, button, checkbox, chip, dialog, live, live_tabs, nav_drawer, on_event,
+    progress_indicator, radio, select, selected_tab, side_sheet, switch, tabs, text_field,
 };
 
 /// The first value of the password field. It must not be in the HTML.
@@ -26,7 +28,7 @@ fn say(set_heard: WriteSignal<String>, line: &str) {
 }
 
 #[island]
-pub fn Live() -> View {
+pub fn Live(asking: bool, odd_values: bool) -> View {
     let (heard, set_heard) = signal(String::new());
     let (name, set_name) = signal("first".to_owned());
     let (secret, set_secret) = signal(FIRST_SECRET.to_owned());
@@ -34,7 +36,7 @@ pub fn Live() -> View {
     let (off, set_off) = signal(false);
     let (agree, set_agree) = signal(false);
     let (size, set_size) = signal("s");
-    let (open, set_open) = signal(false);
+    let (open, set_open) = signal(asking);
     let (tab, set_tab) = signal(0_usize);
     let (on, set_on) = signal(false);
     let (done, set_done) = signal(0.25_f32);
@@ -133,6 +135,91 @@ pub fn Live() -> View {
         ProgressIndicatorOptions::linear("progress", "Progress").live_value(live(done)),
     );
 
+    // Values that the browser changes when it takes them. No user did that.
+    let odd_field = move |id: &'static str, kind, first: &str| {
+        let (value, set_value) = signal(first.to_owned());
+        let field = text_field(
+            TextFieldOptions::new(id, id, id)
+                .kind(kind)
+                .autocomplete("off")
+                .live_value(live(value))
+                .on_input(on_event(move |event| {
+                    let text = event.target_value().unwrap_or_default();
+                    say(set_heard, &format!("{id} {text}"));
+                    set_value.set(text);
+                })),
+        );
+        view! { <div>{field}<p id=format!("{id}-signal")>{value}</p></div> }
+    };
+    let odd = odd_values.then(|| {
+        view! {
+            <div>
+                {odd_field("amount", TextFieldKind::Number, "1,5")}
+                {odd_field("mail", TextFieldKind::Email, " a@b.com ")}
+            </div>
+        }
+    });
+    let area = move |id: &'static str, first: &str| {
+        let (value, set_value) = signal(first.to_owned());
+        text_field(
+            TextFieldOptions::new(id, id, id)
+                .lines(TextFieldLines::Grow)
+                .live_value(live(value))
+                .live_supporting_text(live(error))
+                .on_input(on_event(move |event| {
+                    let text = event.target_value().unwrap_or_default();
+                    say(set_heard, &format!("{id} {}", text.escape_debug()));
+                    set_value.set(text);
+                }))
+                .on_change(on_event(move |_| say(set_heard, &format!("{id} change")))),
+        )
+    };
+    let bio = area("bio", "line\r\nbreak");
+    let (crlf, set_crlf) = signal(false);
+    let late_area = show(crlf, move || area("late-bio", "a\r\nb"), || ());
+
+    let wifi = switch(SwitchOptions::new("wifi", "wifi", "Wi-Fi").live_checked(live(agree)));
+    let (broken, set_broken) = signal(None::<String>);
+    let choice = select(
+        SelectOptions::new("choice", "choice", "Choice")
+            .option("1", "One")
+            .live_error(live(broken)),
+    );
+    let (panels, set_panels) = signal(false);
+    let below = bottom_sheet(BottomSheetOptions::new("below", "Below").live_open(live(panels)));
+    let aside = side_sheet(SideSheetOptions::new("aside", "Aside").live_open(live(panels)));
+    let drawer = nav_drawer(
+        NavDrawerOptions::new("drawer", "Drawer")
+            .section(NavDrawerSection::new([NavDestination::new(
+                "home",
+                "Home",
+                Href::new("/").expect("a valid link"),
+                MaterialSymbol::List,
+            )]))
+            .live_open(live(panels)),
+    );
+
+    // Tabs in the panel of other tabs.
+    let inner = tabs(
+        TabsOptions::new("inner", "Inner")
+            .tab(TabItem::new("a", "A", view! { <p>"A"</p> }))
+            .tab(TabItem::new("b", "B", view! { <p>"B"</p> })),
+    )
+    .expect("valid tabs");
+    let (outer, set_outer) = signal(0_usize);
+    let nested = live_tabs(
+        TabsOptions::new("outer", "Outer")
+            .tab(TabItem::new("x", "X", inner))
+            .tab(TabItem::new("y", "Y", view! { <p>"Y"</p> }))
+            .on_change(on_event(move |event| {
+                if let Some(index) = selected_tab(&event) {
+                    say(set_heard, &format!("outer {index}"));
+                    set_outer.set(index);
+                }
+            })),
+        live(outer),
+    );
+
     // Built in the browser only, after a click.
     let late = show(more, move || name_field("late"), || ());
 
@@ -172,6 +259,19 @@ pub fn Live() -> View {
             {progress}
             {question}
             {late}
+            {set("late-area", move || set_crlf.set(true))}
+            {set("break", move || set_broken.set(Some("Choose one".to_owned())))}
+            {set("panels", move || set_panels.set(true))}
+            {set("no-panels", move || set_panels.set(false))}
+            {odd}
+            {bio}
+            {late_area}
+            {wifi}
+            {choice}
+            {nested}
+            {below}
+            {aside}
+            {drawer}
         </div>
     }
 }
