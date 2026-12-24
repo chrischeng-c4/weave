@@ -8,6 +8,10 @@ pub(crate) type Pair<T> = (ReadSignal<T>, WriteSignal<T>);
 
 /// Three facts that do not depend on each other. Each has its own signal, and
 /// one batch writes them.
+///
+/// A function that takes a value or an error out gives it to its caller. The
+/// drop is code of the app, which can end the scope of the signals: the caller
+/// drops it after its last write.
 pub(crate) struct State<T, E> {
     pub(crate) value: Pair<Option<T>>,
     pub(crate) error: Pair<Option<Failure<E>>>,
@@ -30,25 +34,26 @@ impl<T: 'static, E: 'static> State<T, E> {
         }
     }
 
-    /// Writes nothing when the value is equal.
-    pub(crate) fn set_value(self, value: Option<T>)
+    /// Writes nothing when the value is equal, and gives it back.
+    #[must_use = "drop it after the last write"]
+    pub(crate) fn set_value(self, value: Option<T>) -> Option<T>
     where
         T: PartialEq,
     {
-        if self.value.0.with_untracked(|old| *old != value) {
-            self.value.1.set(value);
+        if self.value.0.with_untracked(|old| *old == value) {
+            return value;
         }
+        replace(self.value, value)
     }
 
-    pub(crate) fn clear_value(self) {
-        clear(self.value);
+    #[must_use = "drop it after the last write"]
+    pub(crate) fn clear_value(self) -> Option<T> {
+        replace(self.value, None)
     }
 
-    pub(crate) fn set_error(self, error: Option<Failure<E>>) {
-        clear(self.error);
-        if error.is_some() {
-            self.error.1.set(error);
-        }
+    #[must_use = "drop it after the last write"]
+    pub(crate) fn set_error(self, error: Option<Failure<E>>) -> Option<Failure<E>> {
+        replace(self.error, error)
     }
 
     pub(crate) fn set_running(self, running: bool) {
@@ -58,12 +63,12 @@ impl<T: 'static, E: 'static> State<T, E> {
     }
 }
 
-/// Writes nothing when there is no value. The drop of the value is code of the
-/// app, so it runs after the borrow of the signal.
-fn clear<T: 'static>((read, write): Pair<Option<T>>) {
-    if read.with_untracked(Option::is_some) {
-        let mut old = None;
-        write.update(|value| old = value.take());
-        drop(old);
+/// Gives the old value. Writes nothing when there is none before and after.
+fn replace<T: 'static>((read, write): Pair<Option<T>>, value: Option<T>) -> Option<T> {
+    if value.is_none() && read.with_untracked(Option::is_none) {
+        return None;
     }
+    let mut old = value;
+    write.update(|place| std::mem::swap(place, &mut old));
+    old
 }

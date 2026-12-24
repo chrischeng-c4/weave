@@ -145,6 +145,7 @@ All eight cases happen, so a type that has exactly these eight is the right one.
     - Another key, or the end of the scope, cancels the request. Its answer is never used.
     - So after a trigger, the screen can first show an answer that is older than the trigger, and then the new one, with `running` still `true`. That answer is newer than the value it replaces, so nothing goes back in time. When the app has changed the value itself, that is an `edit`, and decision 18 keeps the older answer out.
     - Code of the app can run at the end of a call: a function of `on_cancel`, or the drop of the future. It can call `reload` and `edit`, change the key, or end the scope. The load still has one request, and an error of the old key is not written to the new one.
+    - The drop of an old value, error or key is code of the app too, in a load and in a write. It runs after the last write to the state, so it can do the same. A load whose key changed looks at its key once more after such a drop.
 
 | Option for the order | Why not, or why |
 |---|---|

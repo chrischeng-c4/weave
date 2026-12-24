@@ -5,7 +5,7 @@ use std::rc::Rc;
 
 use weave_async::testing::{TestClock, kept};
 use weave_async::{Debounce, debounce, timeout};
-use weave_reactive::{effect, scope, signal};
+use weave_reactive::{ScopeSlot, effect, scope, scope_slot, signal};
 
 use crate::{log, millis, secs};
 
@@ -161,4 +161,26 @@ fn a_debounce_can_be_cloned() {
     cloned(&debounce(secs(1), note)).call(1);
     clock.advance(secs(1));
     assert_eq!(*seen.borrow(), [1]);
+}
+
+#[test]
+fn the_drop_of_an_old_value_can_end_the_scope_and_leaves_no_timer() {
+    struct Closes(ScopeSlot);
+    impl Drop for Closes {
+        fn drop(&mut self) {
+            self.0.clear();
+        }
+    }
+    let clock = TestClock::install();
+    let ((), owner) = scope(|| {
+        let (dialog, before) = (scope_slot(), kept());
+        let save = dialog
+            .enter(|| debounce(secs(2), |_: Closes| panic!("the scope is gone")))
+            .unwrap();
+        save.call(Closes(dialog));
+        save.call(Closes(dialog));
+        assert_eq!(kept(), before);
+        clock.advance(secs(2));
+    });
+    owner.dispose();
 }
