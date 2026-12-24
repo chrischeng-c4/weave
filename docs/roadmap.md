@@ -152,6 +152,10 @@ Built: timers, a test clock, `load`, `write` and `write_each`, with a host for t
 
 Not planned with it: a store or a cache for the page, a reload on focus or on reconnect, a retry by default, a retry of a write, and a load during server rendering.
 
+## Soft navigation
+
+Accepted, not built: a click on a link that replaces only `<main>`, so the shell of a console with its event stream and its islands goes on. [ADR 0031](adr/0031-soft-navigation.md) gives the design and the steps.
+
 ## SEO
 
 SEO support is in the crate `weave`. It was done ahead of the versions above.

@@ -1068,6 +1068,7 @@ The reasons are in [ADR 0003](docs/adr/0003-firebase-crate.md).
 - [ADR 0026: a signal for a new version of the app](docs/adr/0026-new-version-signal.md)
 - [ADR 0028: data loading and timers in islands](docs/adr/0028-loading-and-timers.md)
 - [ADR 0030: files over HTTP in islands](docs/adr/0030-files-over-http.md)
+- [ADR 0031: soft navigation for links (accepted, not built)](docs/adr/0031-soft-navigation.md)
 - [Contributing](CONTRIBUTING.md)
 
 ## License
