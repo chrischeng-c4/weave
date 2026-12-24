@@ -84,7 +84,8 @@ async fn open() -> (TestServer, Page, Arc<Mutex<Vec<String>>>) {
         .route("/gone", get(async || (StatusCode::NOT_FOUND, Html("gone"))))
         .route("/never", get(async || std::future::pending::<()>().await))
         .route("/stream", get(async || stream()))
-        .route("/open", get(async || open_page()));
+        .route("/open", get(async || open_page()))
+        .route("/empty", get(async || StatusCode::NO_CONTENT));
     let server = TestServer::start(router).await;
     let page = Page::open().await;
     page.goto(&server.url("/")).await;
@@ -558,6 +559,58 @@ async fn another_tab_that_loads_does_not_hide_a_stop() {
     tokio::time::sleep(Duration::from_millis(500)).await;
     page.eval("image.src = 'data:,'; 0").await;
     page.wait_for_cancelled(1).await;
+}
+
+/// The answer 204 keeps the page. Firefox ends the open requests at the start of
+/// the load all the same, and no script did.
+#[tokio::test]
+#[ignore = "needs Chromium or Firefox"]
+async fn a_load_that_keeps_the_page_stops_nothing() {
+    let (_server, page, _) = open().await;
+    for round in 0..8 {
+        page.eval(&format!(
+            "window.image = new Image(); image.src = '/never?image={round}'; 0"
+        ))
+        .await;
+        page.wait_for_requests("/never", round + 1).await;
+        page.eval("location.href = '/empty'; 0").await;
+        page.wait_for_requests("/empty", round + 1).await;
+        tokio::time::sleep(Duration::from_millis(400)).await;
+        let cancelled = page.cancelled();
+        let images = cancelled.iter().filter(|one| one.url.contains("image"));
+        assert_eq!(images.count(), 0, "{round} {cancelled:?}");
+        // The browser opens only a few connections to one server.
+        if round % 4 == 3 {
+            page.reload().await;
+        }
+    }
+}
+
+/// A person must confirm that a form goes to the server again. A test did.
+#[tokio::test]
+#[ignore = "needs Chromium or Firefox"]
+async fn a_reload_sends_the_form_again() {
+    let router = Router::new().route(
+        "/",
+        get(async || Html(HTML)).post(async || (StatusCode::UNPROCESSABLE_ENTITY, Html(HTML))),
+    );
+    let server = TestServer::start(router).await;
+    let page = Page::open().await;
+    page.goto(&server.url("/")).await;
+    page.eval("document.querySelector('form').action = '/'; 0")
+        .await;
+    page.click("#send").await;
+    page.wait_for_posts(1).await;
+    page.wait_for(
+        "the answer",
+        "document.querySelector('form').action.endsWith('/save')",
+    )
+    .await;
+    page.reload().await;
+    page.wait_for_posts(2).await;
+    assert_eq!(page.status(), Some(422));
+    page.eval("location.reload(); 0").await;
+    page.wait_for_posts(3).await;
 }
 
 /// A key of an input method is a key too. Firefox drops it, so the test must not
