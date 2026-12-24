@@ -146,7 +146,7 @@ async fn a_marked_page_without_a_frame_has_the_script_too() {
 async fn the_script_for_links_sets_attributes_and_not_properties() {
     for forms in [true, false] {
         let (html, _) = load(app(true, forms)).await;
-        let script = text_of(links_script(&html));
+        let script = links_script(&html).expect("the script");
         assert!(!script.contains(".aria"), "a property of ARIA");
     }
 }
