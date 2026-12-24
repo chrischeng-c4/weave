@@ -1,6 +1,6 @@
 # ADR 0031: soft navigation for links
 
-Status: accepted (2026-12-24, [issue 170](https://github.com/chrischeng-c4/weave/issues/170), epic [168](https://github.com/chrischeng-c4/weave/issues/168)). [Step 1](#1-a-link-inside-the-page-does-not-load-it-again) and [step 2](#2-the-frame) are built, the others are not. **No link is swapped yet:** the server writes the frame, and nothing reads it. The maintainer accepted the recommendation in each of the [four choices](#choices-of-the-maintainer).
+Status: accepted (2026-12-24, [issue 170](https://github.com/chrischeng-c4/weave/issues/170), epic [168](https://github.com/chrischeng-c4/weave/issues/168)). [Step 1](#1-a-link-inside-the-page-does-not-load-it-again), [step 2](#2-the-frame) and [step 3](#3-the-links) are built, the others are not. Until [step 4](#4-late-parts), a click waits for the complete answer. The maintainer accepted the recommendation in each of the [four choices](#choices-of-the-maintainer).
 
 ## Context
 
@@ -76,6 +76,7 @@ main[aria-busy="true"] { opacity: .6; transition: opacity .2s .15s }
 
 2. **`data-weave-reload` on a link, or on an element around it, leaves the click to the browser.** On a form it still counts only on the form itself.
 3. **The script takes a click when all of this is true.** Otherwise the browser does what it does today.
+   - A `<base target>` counts as the `target` of a link that has none.
    - It is the main button without Ctrl, Meta, Shift or Alt, and no handler called `preventDefault`. A handler of an island runs first.
    - The element is an `<a href>`, with no `download` and with no `target`, or `_self`.
    - The address has the same origin and is inside the base path ([ADR 0010](0010-base-path.md)), which the script reads from `<meta name="weave-base-path">`.
@@ -98,7 +99,7 @@ main[aria-busy="true"] { opacity: .6; transition: opacity .2s .15s }
    - the value of the session, when the app has `App::sessions` and the request carries a valid one. It goes in as an HMAC with the signing key of `Sessions::new`, so that the hashes in the page cannot test a guess of the value. The expiry does not count, and neither does the key that signed the cookie, so a session that is renewed with the same value keeps the frame. "The same value" means the same bytes of its JSON: a value with a `HashMap` or a `HashSet` can be written in another order each time;
    - the text of the Weave script, the address of the browser package with its hash ([ADR 0017](0017-hashed-browser-package.md)), and the value of `App::version`, when there is one. In `weave dev`, which has no hash and no version, the build counts.
 
-   The order of the attributes of an element does not count. The order of the stylesheets, styles and scripts does. Until step 3, the text of the Weave script is the one of the form script, when `App::enhance_forms` is on.
+   The order of the attributes of an element does not count. The order of the stylesheets, styles and scripts does. The text of the Weave script is the one of the marked page: links with forms, or links alone with `enhance_forms(false)`.
 
    **All else in the shell can differ under one frame,** for example the text of the menu or the props of an island. The shell then stays as it is (decision 12).
 
@@ -143,6 +144,8 @@ main[aria-busy="true"] { opacity: .6; transition: opacity .2s .15s }
 ### The swap
 
 10. **The order.** The address changes, then `<title>` and the head, then the component styles, then `weave:before-swap`, the new `<main>`, `weave:after-swap`, the focus and the scroll position. So the islands see the new address when they start, as after a form.
+    - **Only an answer of this origin is read.** `fetch` follows a redirect to another origin when that origin allows it with `access-control-allow-origin`. The script compares the origin of the address where the answer came from, and loads that address when it differs.
+    - **Nothing runs that a whole page would not run.** Before the region goes into the page, the script takes out each script that runs and each `<noscript>`. A page with a frame has no such script, but an answer to a form can have one, and so can a late part. The parser of the answer reads a `<noscript>` as elements, so its images and styles would load although JavaScript is on. A script with data, such as `application/ld+json`, stays. An attribute such as `onclick` or `onerror` is not taken out: the policy of the page blocks it, and without a policy a whole page runs it too. The policy of the first page stays for the whole document.
 11. **The head.** `<title>`, each `<meta>` with a `name` or a `property`, and `<link rel="canonical">` become those of the answer. An element that is equal stays, and so do the ones of Weave, whose names start with `weave-`. So the address that a phone shares and the `theme-color` are right. All other elements of the head stay, and a stylesheet or a script cannot differ (decision 5). The styles of components are added and never removed: their class names do not collide. The names of `@keyframes` and custom properties can: see [Consequences](#consequences).
 12. **The shell stays as it is, with one exception: `aria-current` of its links.** For each link of the shell with the same `href` in the answer, the script takes the `aria-current` that the server wrote there. A link inside an island is left alone. Otherwise the menu would name the wrong page to a screen reader. All else that differs from page to page belongs into the region or into an island.
 13. **While the answer is on its way,** the region has `aria-busy="true"`, and the app styles it. The browser shows no progress of its own for a `fetch`. Weave shows nothing.
@@ -158,8 +161,9 @@ main[aria-busy="true"] { opacity: .6; transition: opacity .2s .15s }
 ### Back, Forward and the scroll position
 
 15. **Back and Forward load the region again, with GET,** by the same rules as a click. An entry that a form made is the same.
-    - **When an answer does not fit, the page loads as a whole, with a document of its own.** The script first gives the entry the address of the region that is shown, and its mark, with `replaceState`, and then calls `location.replace` with the target. When the two addresses differ only in the fragment, that call would load nothing. The entry then first gets the address with another query, for example `/orders?weave`, which is gone when the page is there. A plain `location.reload()` is not enough. The entries of one document stay together, and when the new page has no script, for example the built-in 404 page, Forward would change the address and nothing else. Both were seen in Chrome 159.
-    - Step 1 found a gap in this for the form script: when the user goes Back or Forward again before the page is there, the target is gone from the history. The form script gives the entry the target with another query in each case ([ADR 0011](0011-server-functions-and-progressive-forms.md), decision 16). Step 3 needs a test for the same sequence.
+    - **When an answer does not fit, the page loads as a whole, with a document of its own.** The script first gives the entry the target with a `?` or a `&` at the end of its query, with `replaceState`, and then calls `location.replace` with the target, as the form script does ([ADR 0011](0011-server-functions-and-progressive-forms.md), decision 16). With the address of the target alone, that call would act as a reload, or load nothing when the address has a fragment. The mark stays on the entry. A plain `location.reload()` is not enough. The entries of one document stay together, and when the new page has no script, for example the built-in 404 page, Forward would change the address and nothing else. Both were seen in Chrome 159.
+    - The first draft gave the entry the address of the region that is shown. Step 1 found that the target is then gone from the history when the user goes Back or Forward again before the page is there. So the entry keeps the path and the query of the target, and a test holds that sequence. When the user stops the load, the entry keeps the `?` or the `&`.
+    - A page that is loaded so starts at its top: `location.replace` makes an entry without a mark, so the saved position is not found.
     - Nothing is kept in memory. A copy of the old region would show old data, and its islands are gone.
     - **Each entry has a mark in its `history.state`:** an ID for its scroll position, and the ID of the region that it belongs to. The script marks the entry of the page when it starts, and each entry that it makes.
     - **When the target belongs to the region that is shown, nothing is loaded.** That is an entry for a fragment, or one of an island. For any other mark the region is loaded.
