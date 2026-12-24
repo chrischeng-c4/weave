@@ -55,8 +55,10 @@ const PAGE: &str = "gBrowser.selectedBrowser.browsingContext.currentWindowGlobal
 /// BiDi has no event for a paused request that the page stops, and it says that
 /// a closed `EventSource` completed. The status of the channel shows both. No
 /// event tells that it changed, so a timer looks. A request that the test
-/// failed has the same status, but also the reason of BiDi. The page itself
-/// stops only when another one replaces it, so it has no reason here.
+/// failed has the same status, but also the reason of BiDi. A page that has no
+/// answer yet stops only when another one replaces it, so it has no reason here.
+/// A page with an answer can be there while its end still comes. Then it is
+/// left as each other request of the page.
 ///
 /// `refuse` fails a request as a server that cannot be reached.
 ///
@@ -72,6 +74,8 @@ const WATCH: &str = "send => { \
     const open = new Map(); \
     const said = new Set(); \
     const waiting = new Set(); \
+    const answered = new WeakSet(); \
+    const there = new WeakSet(); \
     const byScript = ['', 'FetchDriver::RunAbortAlgorithm', \
                       'XMLHttpRequestMainThread::CloseRequest']; \
     const page = () => \
@@ -79,6 +83,8 @@ const WATCH: &str = "send => { \
     const id = channel => String(ChannelWrapper.get(channel).id); \
     const isPage = channel => \
         channel.loadInfo.externalContentPolicyType === Ci.nsIContentPolicy.TYPE_DOCUMENT; \
+    const isNextPage = channel => isPage(channel) && !answered.has(channel) \
+        && ChannelWrapper.get(channel).browserElement === gBrowser.selectedBrowser; \
     const isOfWorker = ({ loadInfo }) => !loadInfo.innerWindowID \
         && [Ci.nsIContentPolicy.TYPE_FETCH, Ci.nsIContentPolicy.TYPE_XMLHTTPREQUEST] \
             .includes(loadInfo.externalContentPolicyType); \
@@ -92,13 +98,13 @@ const WATCH: &str = "send => { \
         if (channel.loadInfo.requestBlockingReason \
             === Ci.nsILoadInfo.BLOCKING_REASON_WEBDRIVER_BIDI) return; \
         const reason = channel.canceledReason; \
-        if (isPage(channel)) send([number, '']); \
+        if (isPage(channel) && !answered.has(channel)) send([number, '']); \
         else if (reason === 'navigation' || isOfWorker(channel)) send([number, 'navigation']); \
         else if (byScript.includes(reason)) send([number, '']); \
         else waiting.add({ number, from, until: Date.now() + 200 }); \
     }; \
     const decide = stop => { \
-        const left = page() !== stop.from || [...open.keys()].some(isPage); \
+        const left = page() !== stop.from || [...open.keys()].some(isNextPage); \
         if (!left && Date.now() < stop.until) return; \
         waiting.delete(stop); \
         send([stop.number, left ? 'navigation' : '']); \
@@ -106,18 +112,31 @@ const WATCH: &str = "send => { \
     window.weaveWatch = { observe(channel, topic) { \
         channel.QueryInterface(Ci.nsIHttpChannel); \
         if (topic === 'http-on-opening-request') open.set(channel, page()); \
-        else if (topic === 'http-on-examine-merged-response') { \
-            if (isPage(channel)) send([id(channel), 'copy', channel.responseStatus]); \
+        else if (topic === 'http-on-stop-request') { look(channel); open.delete(channel); } \
+        else if (isPage(channel)) { \
+            if (![301, 302, 303, 307, 308].includes(channel.responseStatus)) \
+                answered.add(channel); \
+            if (topic === 'http-on-examine-merged-response') \
+                send([id(channel), 'copy', channel.responseStatus]); \
         } \
-        else { look(channel); open.delete(channel); } \
     }, refuse(number) { \
         for (const channel of open.keys()) \
             if (id(channel) === number) channel.cancel(Cr.NS_ERROR_CONNECTION_REFUSED); \
     } }; \
-    for (const topic of ['http-on-opening-request', 'http-on-examine-merged-response', \
-                         'http-on-stop-request']) \
+    for (const topic of ['http-on-opening-request', 'http-on-examine-response', \
+                         'http-on-examine-cached-response', \
+                         'http-on-examine-merged-response', 'http-on-stop-request']) \
         Services.obs.addObserver(window.weaveWatch, topic); \
-    setInterval(() => { [...open.keys()].forEach(look); waiting.forEach(decide); }, 10); \
+    const arrive = (from, channel) => { \
+        if (!answered.has(channel) || there.has(channel) || page() === from) return; \
+        there.add(channel); \
+        open.set(channel, page()); \
+    }; \
+    setInterval(() => { \
+        [...open.keys()].forEach(look); \
+        open.forEach(arrive); \
+        waiting.forEach(decide); \
+    }, 10); \
 }";
 
 /// The world of `eval` when the scripts of the page are off. A callback runs

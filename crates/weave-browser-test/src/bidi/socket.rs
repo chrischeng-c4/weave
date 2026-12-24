@@ -221,14 +221,23 @@ fn first_order(text: &str, waiting: &mut HashMap<u64, Then>, record: &mut Record
             ))
         }
         Err(problem) => {
-            // It can be the answer to any of them.
+            let problem = format!("Firefox sent a message that cannot be read: {problem}");
+            // The one that it answers, or else it can be any of them.
+            let known = answered_id(text).and_then(|id| waiting.remove(&id));
+            if let Some(then) = known {
+                return match then {
+                    Then::Tell(answer) => {
+                        let _ = answer.send(Err(problem));
+                        None
+                    }
+                    then => without_answer(then, record),
+                };
+            }
             let mut paused = None;
             for (id, then) in std::mem::take(waiting) {
                 match then {
                     Then::Tell(answer) => {
-                        let _ = answer.send(Err(format!(
-                            "Firefox sent a message that cannot be read: {problem}"
-                        )));
+                        let _ = answer.send(Err(problem.clone()));
                     }
                     then if paused.is_none() => paused = Some(then),
                     then => {
@@ -236,13 +245,24 @@ fn first_order(text: &str, waiting: &mut HashMap<u64, Then>, record: &mut Record
                     }
                 }
             }
-            match paused {
-                Some(Then::GoOn(request)) => events::body_was_read(&request, &Value::Null, record),
-                Some(Then::Fail(params)) => Some(Order::Send("network.failRequest", params)),
-                _ => None,
-            }
+            paused.and_then(|then| without_answer(then, record))
         }
     }
+}
+
+/// Goes on with a request, when the answer about it cannot be read.
+fn without_answer(then: Then, record: &mut Record) -> Option<Order> {
+    match then {
+        Then::GoOn(request) => events::body_was_read(&request, &Value::Null, record),
+        Then::Fail(params) => Some(Order::Send("network.failRequest", params)),
+        Then::Tell(_) | Then::Nothing => None,
+    }
+}
+
+/// The id of the command, from the text of an answer that is no JSON.
+fn answered_id(text: &str) -> Option<u64> {
+    let rest = text.strip_prefix(r#"{"type":"success","id":"#)?;
+    rest.split(',').next()?.parse().ok()
 }
 
 #[cfg(test)]
