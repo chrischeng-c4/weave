@@ -392,6 +392,26 @@ async fn a_request_after_the_cancel_is_not_sent() {
 
 #[tokio::test]
 #[ignore = "needs Chromium"]
+async fn a_cancel_does_not_reach_a_request_of_the_call_that_is_over() {
+    // Only `XMLHttpRequest` has an `abort` for each request.
+    let (_server, page) = open("", "/api/echo", true).await;
+    page.eval(
+        "window.__aborts = 0; const abort = XMLHttpRequest.prototype.abort; \
+         XMLHttpRequest.prototype.abort = function () { \
+             window.__aborts += 1; return abort.call(this); }; 0",
+    )
+    .await;
+    page.on_path("/api/echo", PostRule::Hold);
+    page.click("#twice").await;
+    page.wait_for_requests("/api/echo", 1).await;
+    page.click("#cancel").await;
+    page.wait_for_cancelled(1).await;
+    page.expect("one abort", "window.__aborts === 1").await;
+    clean(&page, &[]).await;
+}
+
+#[tokio::test]
+#[ignore = "needs Chromium"]
 async fn an_answer_that_the_browser_cannot_hold_is_a_network_error() {
     let (_server, page) = open("", "/api/echo", true).await;
     // What `XMLHttpRequest` gives when there is no memory for the body.

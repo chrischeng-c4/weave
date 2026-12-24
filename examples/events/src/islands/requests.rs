@@ -70,6 +70,10 @@ pub fn Requests(path: String, progress: bool) -> View {
             {
                 own.cancel();
             }
+            // Two requests of one call: the first one ends.
+            if button == "twice" {
+                ask("get", "/api/empty".to_owned(), progress, cancel.clone()).await?;
+            }
             ask(button, to, progress, cancel).await
         }
     });
@@ -87,7 +91,7 @@ pub fn Requests(path: String, progress: bool) -> View {
         }
     };
     let buttons: Vec<View> = [
-        "get", "post", "put", "patch", "delete", "decode", "typed", "invalid", "body", "late",
+        "get", "post", "put", "patch", "delete", "decode", "typed", "invalid", "body", "late", "twice",
     ]
     .into_iter()
     .map(button)
