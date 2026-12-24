@@ -70,23 +70,30 @@ pub(super) fn broken() -> Body {
     Body::from_stream(parts)
 }
 
-/// The page with an island that asks `path`, in an app below `base`.
-async fn open(base: &str, path: &'static str) -> (TestServer, Page) {
-    open_with(base, path, |router| router).await
+/// `send`, and `send_with_progress`: both have the same rules (ADR 0030,
+/// decision 13).
+pub(super) const BOTH_WAYS: [bool; 2] = [false, true];
+
+/// The page with an island that asks `path`, in an app below `base`. The
+/// failure of a test names the way.
+async fn open(base: &str, path: &'static str, progress: bool) -> (TestServer, Page) {
+    open_with(base, path, progress, |router| router).await
 }
 
 /// `change` gets the whole router.
 async fn open_with(
     base: &str,
     path: &'static str,
+    progress: bool,
     change: impl FnOnce(Router) -> Router,
 ) -> (TestServer, Page) {
+    println!("send_with_progress: {progress}");
     let router = events::app()
         .base_path_nested(base)
         .package_dir(pkg_dir())
         .security(Security::new().csp(Csp::new()))
         .route("/requests", move |_| async move {
-            document(view! { <Requests path=path.to_owned()/> })
+            document(view! { <Requests path=path.to_owned() progress=progress/> })
         })
         .into_router();
     let router = if base.is_empty() {
@@ -132,129 +139,154 @@ pub(super) const FAILED: &str = "Failed to load resource";
 #[tokio::test]
 #[ignore = "needs Chromium"]
 async fn the_five_methods_send_the_headers_and_the_json_of_the_app() {
-    let (_server, page) = open("", "/api/echo").await;
-    let json = r#"type=application/json body={"name":"茶","count":2}"#;
-    for (button, answer) in [
-        ("get", "200 GET /echo app=yes type=- body=".to_owned()),
-        ("post", format!("200 POST /echo app=yes {json}")),
-        ("put", format!("200 PUT /echo app=yes {json}")),
-        ("patch", format!("200 PATCH /echo app=yes {json}")),
-        ("delete", "200 DELETE /echo app=yes type=- body=".to_owned()),
-        (
-            "typed",
-            "200 POST /echo app=yes type=application/vnd.app+json \
+    for progress in BOTH_WAYS {
+        let (_server, page) = open("", "/api/echo", progress).await;
+        let json = r#"type=application/json body={"name":"茶","count":2}"#;
+        for (button, answer) in [
+            ("get", "200 GET /echo app=yes type=- body=".to_owned()),
+            ("post", format!("200 POST /echo app=yes {json}")),
+            ("put", format!("200 PUT /echo app=yes {json}")),
+            ("patch", format!("200 PATCH /echo app=yes {json}")),
+            ("delete", "200 DELETE /echo app=yes type=- body=".to_owned()),
+            (
+                "typed",
+                "200 POST /echo app=yes type=application/vnd.app+json \
              body={\"name\":\"茶\",\"count\":2}"
-                .to_owned(),
-        ),
-    ] {
-        page.click(&format!("#{button}")).await;
-        text_is(&page, "value", &answer).await;
+                    .to_owned(),
+            ),
+        ] {
+            page.click(&format!("#{button}")).await;
+            text_is(&page, "value", &answer).await;
+        }
+        let used = page
+            .eval(
+                "[...new Set(performance.getEntriesByType('resource')\
+               .filter(entry => entry.name.endsWith('/api/echo'))\
+               .map(entry => entry.initiatorType))].join()",
+            )
+            .await;
+        assert_eq!(used, if progress { "xmlhttprequest" } else { "fetch" });
+        clean(&page, &[]).await;
     }
-    clean(&page, &[]).await;
 }
 
 #[tokio::test]
 #[ignore = "needs Chromium"]
 async fn a_request_goes_below_the_base_path() {
-    let (server, page) = open("/base", "/api/echo").await;
-    page.click("#get").await;
-    text_is(&page, "value", "200 GET /echo app=yes type=- body=").await;
-    let asked = page.requests().last().unwrap().url.clone();
-    assert_eq!(asked, server.url("/base/api/echo"));
-    clean(&page, &[]).await;
+    for progress in BOTH_WAYS {
+        let (server, page) = open("/base", "/api/echo", progress).await;
+        page.click("#get").await;
+        text_is(&page, "value", "200 GET /echo app=yes type=- body=").await;
+        let asked = page.requests().last().unwrap().url.clone();
+        assert_eq!(asked, server.url("/base/api/echo"));
+        clean(&page, &[]).await;
+    }
 }
 
 #[tokio::test]
 #[ignore = "needs Chromium"]
 async fn an_answer_can_be_empty_or_json_and_a_redirect_is_followed() {
-    let (_server, page) = open("", "/api/empty").await;
-    page.click("#delete").await;
-    text_is(&page, "value", "204 ").await;
-    let error = error_after(&page, "decode").await;
-    assert!(error.starts_with("Some(Failed(Decode("), "{error}");
-    clean(&page, &[]).await;
+    for progress in BOTH_WAYS {
+        let (_server, page) = open("", "/api/empty", progress).await;
+        page.click("#delete").await;
+        text_is(&page, "value", "204 ").await;
+        let error = error_after(&page, "decode").await;
+        assert!(error.starts_with("Some(Failed(Decode("), "{error}");
+        clean(&page, &[]).await;
 
-    let (_server, page) = open("", "/api/order").await;
-    page.click("#decode").await;
-    text_is(&page, "value", "2 茶").await;
+        let (_server, page) = open("", "/api/order", progress).await;
+        page.click("#decode").await;
+        text_is(&page, "value", "2 茶").await;
 
-    let (_server, page) = open("", "/api/moved").await;
-    page.click("#get").await;
-    text_is(&page, "value", "200 GET /echo app=yes type=- body=").await;
-    clean(&page, &[]).await;
+        let (_server, page) = open("", "/api/moved", progress).await;
+        page.click("#get").await;
+        text_is(&page, "value", "200 GET /echo app=yes type=- body=").await;
+        clean(&page, &[]).await;
+    }
 }
 
 #[tokio::test]
 #[ignore = "needs Chromium"]
 async fn an_error_keeps_the_status_the_body_and_retry_after() {
-    let body = r#"body: "{\"message\":\"full\"}""#;
-    let (_server, page) = open("", "/api/busy").await;
-    assert_eq!(
-        error_after(&page, "post").await,
-        format!("Some(Failed(Status {{ status: 429, {body}, retry_after: Some(7s) }}))")
-    );
-    assert_eq!(page.posts().len(), 1, "never sent twice");
-    clean(&page, &[FAILED]).await;
+    for progress in BOTH_WAYS {
+        let body = r#"body: "{\"message\":\"full\"}""#;
+        let (_server, page) = open("", "/api/busy", progress).await;
+        assert_eq!(
+            error_after(&page, "post").await,
+            format!("Some(Failed(Status {{ status: 429, {body}, retry_after: Some(7s) }}))")
+        );
+        assert_eq!(page.posts().len(), 1, "never sent twice");
+        clean(&page, &[FAILED]).await;
 
-    let (_server, page) = open("", "/api/over").await;
-    assert_eq!(
-        error_after(&page, "get").await,
-        format!("Some(Failed(Status {{ status: 429, {body}, retry_after: Some(0ns) }}))")
-    );
+        let (_server, page) = open("", "/api/over", progress).await;
+        assert_eq!(
+            error_after(&page, "get").await,
+            format!("Some(Failed(Status {{ status: 429, {body}, retry_after: Some(0ns) }}))")
+        );
 
-    let (_server, page) = open("", "/api/plain").await;
-    assert_eq!(
-        error_after(&page, "get").await,
-        "Some(Failed(Status { status: 502, body: \"down\", retry_after: None }))"
-    );
+        let (_server, page) = open("", "/api/plain", progress).await;
+        assert_eq!(
+            error_after(&page, "get").await,
+            "Some(Failed(Status { status: 502, body: \"down\", retry_after: None }))"
+        );
+    }
 }
 
 #[tokio::test]
 #[ignore = "needs Chromium"]
 async fn retry_after_as_a_date_counts_from_the_clock_of_the_browser() {
-    let (_server, page) = open("", "/api/later").await;
-    let error = error_after(&page, "get").await;
-    let left = error
-        .split("retry_after: Some(")
-        .nth(1)
-        .and_then(|rest| rest.split(['.', 's']).next())
-        .and_then(|seconds| seconds.parse::<f64>().ok())
-        .unwrap_or_else(|| panic!("{error}"));
-    let wanted = page
-        .eval("(Date.UTC(2099, 11, 31, 23, 59, 59) - Date.now()) / 1000")
-        .await;
-    let wanted = wanted.as_f64().unwrap();
-    assert!((wanted - left).abs() <= 1.0, "{left} and not {wanted}");
+    for progress in BOTH_WAYS {
+        let (_server, page) = open("", "/api/later", progress).await;
+        let error = error_after(&page, "get").await;
+        let left = error
+            .split("retry_after: Some(")
+            .nth(1)
+            .and_then(|rest| rest.split(['.', 's']).next())
+            .and_then(|seconds| seconds.parse::<f64>().ok())
+            .unwrap_or_else(|| panic!("{error}"));
+        let wanted = page
+            .eval("(Date.UTC(2099, 11, 31, 23, 59, 59) - Date.now()) / 1000")
+            .await;
+        let wanted = wanted.as_f64().unwrap();
+        assert!((wanted - left).abs() <= 1.0, "{left} and not {wanted}");
+    }
 }
 
 #[tokio::test]
 #[ignore = "needs Chromium"]
 async fn a_lost_connection_and_a_request_that_is_not_valid_are_network_errors() {
-    let (_server, page) = open("", "/api/echo").await;
-    page.on_post(PostRule::Fail);
-    let error = error_after(&page, "post").await;
-    assert_eq!(error, "Some(Failed(Network(\"Failed to fetch\")))");
-    let sent = page.requests().len();
-    page.click("#cancel").await;
-    page.on_post(PostRule::Send);
-    page.click("#get").await;
-    text_is(&page, "error", "None").await;
-    for (button, problem) in [("invalid", "Invalid name"), ("body", "GET/HEAD")] {
-        let error = error_after(&page, button).await;
-        assert!(error.starts_with("Some(Failed(Network("), "{error}");
-        assert!(error.contains(problem), "{error}");
+    for progress in BOTH_WAYS {
+        let (_server, page) = open("", "/api/echo", progress).await;
+        page.on_post(PostRule::Fail);
+        let error = error_after(&page, "post").await;
+        let (lost, no_body) = if progress {
+            ("the browser gives no reason", "a GET has no body")
+        } else {
+            ("Failed to fetch", "GET/HEAD")
+        };
+        assert_eq!(error, format!("Some(Failed(Network(\"{lost}\")))"));
+        let sent = page.requests().len();
+        page.click("#cancel").await;
+        page.on_post(PostRule::Send);
         page.click("#get").await;
         text_is(&page, "error", "None").await;
-        text_is(&page, "running", "false").await;
+        for (button, problem) in [("invalid", "Invalid name"), ("body", no_body)] {
+            let error = error_after(&page, button).await;
+            assert!(error.starts_with("Some(Failed(Network("), "{error}");
+            assert!(error.contains(problem), "{error}");
+            page.click("#get").await;
+            text_is(&page, "error", "None").await;
+            text_is(&page, "running", "false").await;
+        }
+        assert_eq!(page.requests().len(), sent + 3, "only the gets were sent");
+        clean(&page, &[FAILED]).await;
     }
-    assert_eq!(page.requests().len(), sent + 3, "only the gets were sent");
-    clean(&page, &[FAILED]).await;
 }
 
 #[tokio::test]
 #[ignore = "needs Chromium"]
 async fn a_server_function_says_why_there_is_no_answer() {
-    let (_server, page) = open("", "/api/echo").await;
+    let (_server, page) = open("", "/api/echo", false).await;
     let path = "/_weave/fn/double";
     page.on_path(path, PostRule::Fail);
     page.click("#double").await;
@@ -279,7 +311,7 @@ async fn a_server_function_says_why_there_is_no_answer() {
 #[tokio::test]
 #[ignore = "needs Chromium"]
 async fn a_server_function_whose_answer_breaks_in_its_body_is_an_error() {
-    let (_server, page) = open_with("", "/api/echo", |router| {
+    let (_server, page) = open_with("", "/api/echo", false, |router| {
         router.layer(axum::middleware::from_fn(
             async |request: Request, next: axum::middleware::Next| {
                 if request.uri().path() == "/_weave/fn/double" {
@@ -302,63 +334,69 @@ async fn a_server_function_whose_answer_breaks_in_its_body_is_an_error() {
 #[tokio::test]
 #[ignore = "needs Chromium"]
 async fn a_cancel_after_a_redirect_is_one_cancelled_request() {
-    let (server, page) = open("", "/api/moved").await;
-    page.on_path("/api/echo", PostRule::Hold);
-    page.click("#get").await;
-    page.wait_for_requests("/api/echo", 1).await;
-    page.click("#cancel").await;
-    page.wait_for_cancelled(1).await;
-    let cancelled = page.cancelled();
-    assert_eq!(cancelled.len(), 1);
-    assert_eq!(cancelled[0].url, server.url("/api/echo"));
+    for progress in BOTH_WAYS {
+        let (server, page) = open("", "/api/moved", progress).await;
+        page.on_path("/api/echo", PostRule::Hold);
+        page.click("#get").await;
+        page.wait_for_requests("/api/echo", 1).await;
+        page.click("#cancel").await;
+        page.wait_for_cancelled(1).await;
+        let cancelled = page.cancelled();
+        assert_eq!(cancelled.len(), 1);
+        assert_eq!(cancelled[0].url, server.url("/api/echo"));
+    }
 }
 
 #[tokio::test]
 #[ignore = "needs Chromium"]
 async fn a_cancel_aborts_the_request_of_each_method() {
-    let (server, page) = open("", "/api/echo").await;
-    page.on_path("/api/echo", PostRule::Hold);
-    for (at, button) in ["get", "post", "put", "patch", "delete"]
-        .into_iter()
-        .enumerate()
-    {
-        page.click(&format!("#{button}")).await;
-        text_is(&page, "running", "true").await;
-        page.wait_for_requests("/api/echo", at + 1).await;
-        assert_eq!(page.cancelled().len(), at, "{button}");
-        page.click("#cancel").await;
-        page.wait_for_cancelled(at + 1).await;
-        let cancelled = page.cancelled().pop().unwrap();
-        assert_eq!(cancelled.method, button.to_uppercase());
-        assert_eq!(cancelled.url, server.url("/api/echo"));
-        text_is(&page, "running", "false").await;
-        text_is(&page, "error", "None").await;
+    for progress in BOTH_WAYS {
+        let (server, page) = open("", "/api/echo", progress).await;
+        page.on_path("/api/echo", PostRule::Hold);
+        for (at, button) in ["get", "post", "put", "patch", "delete"]
+            .into_iter()
+            .enumerate()
+        {
+            page.click(&format!("#{button}")).await;
+            text_is(&page, "running", "true").await;
+            page.wait_for_requests("/api/echo", at + 1).await;
+            assert_eq!(page.cancelled().len(), at, "{button}");
+            page.click("#cancel").await;
+            page.wait_for_cancelled(at + 1).await;
+            let cancelled = page.cancelled().pop().unwrap();
+            assert_eq!(cancelled.method, button.to_uppercase());
+            assert_eq!(cancelled.url, server.url("/api/echo"));
+            text_is(&page, "running", "false").await;
+            text_is(&page, "error", "None").await;
+        }
+        clean(&page, &[]).await;
     }
-    clean(&page, &[]).await;
 }
 
 #[tokio::test]
 #[ignore = "needs Chromium"]
 async fn another_key_and_a_time_limit_abort_the_request() {
-    let (server, page) = open("", "/api/echo").await;
-    page.on_path("/api/echo", PostRule::Hold);
-    page.click("#next").await;
-    page.wait_for_requests("/api/echo", 1).await;
-    page.click("#next").await;
-    page.wait_for_cancelled(1).await;
-    assert_eq!(page.cancelled()[0].url, server.url("/api/echo?item=1"));
-    page.wait_for_requests("/api/echo", 2).await;
-    page.eval("__clock.advance(30000)").await;
-    page.wait_for_cancelled(2).await;
-    assert_eq!(page.cancelled()[1].url, server.url("/api/echo?item=2"));
-    text_is(&page, "item", "None Some(TimedOut)").await;
-    clean(&page, &[]).await;
+    for progress in BOTH_WAYS {
+        let (server, page) = open("", "/api/echo", progress).await;
+        page.on_path("/api/echo", PostRule::Hold);
+        page.click("#next").await;
+        page.wait_for_requests("/api/echo", 1).await;
+        page.click("#next").await;
+        page.wait_for_cancelled(1).await;
+        assert_eq!(page.cancelled()[0].url, server.url("/api/echo?item=1"));
+        page.wait_for_requests("/api/echo", 2).await;
+        page.eval("__clock.advance(30000)").await;
+        page.wait_for_cancelled(2).await;
+        assert_eq!(page.cancelled()[1].url, server.url("/api/echo?item=2"));
+        text_is(&page, "item", "None Some(TimedOut)").await;
+        clean(&page, &[]).await;
+    }
 }
 
 #[tokio::test]
 #[ignore = "needs Chromium"]
 async fn a_server_function_whose_future_is_dropped_is_aborted() {
-    let (_server, page) = open("/base", "/api/echo").await;
+    let (_server, page) = open("/base", "/api/echo", false).await;
     let path = "/base/_weave/fn/double";
     page.on_path(path, PostRule::Hold);
     page.click("#double").await;

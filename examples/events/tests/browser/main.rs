@@ -15,6 +15,7 @@ mod slot;
 mod styles;
 mod tasks;
 mod timers;
+mod uploads;
 mod version;
 mod write;
 
