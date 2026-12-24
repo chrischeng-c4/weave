@@ -92,7 +92,7 @@ The facts about Safari and WebKit come from documents and source code, not from 
 6. **Firefox starts with the privileged scope on.** It is a throwaway profile that loads only the server under test. Only five things use it: the focus, a typed text, JavaScript off, the composition, and the requests that were stopped. BiDi types a text only as keys, one input for each character. The window can insert it as one input, with the same events as in Chromium. A small script in the window looks at the status of each open request every 10 ms, and tells the driver which one was stopped, and whether the page stopped it or was left. It also tells the status of a page that Firefox took from its copy, because BiDi has only the 304 of the server. And it fails a request in the way of a server that cannot be reached: after the command of BiDi for it, the page before stays. Without it, a test that holds a request cannot see that the page aborted it. When BiDi gets a command or an event for one of them, use that. Firefox also gets a home folder of its own: it writes to the home folder even with a new profile, and it does not start when it cannot.
 7. The text of a violation differs between browsers. `violations()` of Firefox gives the same form as today, `<directive> blocked <what>`, made from the log text. A test with a fixed text guards this form for each directive, also for `form-action`, `base-uri`, `require-trusted-types-for` and `trusted-types`. When a policy entry cannot be read, it is reported in full and not dropped. Firefox does not ask for `/favicon.ico` in the tests. Under a strict policy it reports that request as a violation, and Chromium does not.
    - **The record of Firefox follows Chromium.** `requests` is in the order of the events: a request waits until the driver has read the body of the one before it. A frame that the policy blocked, a file from the memory of the browser and a WebSocket are not in it, and no rule is for them. A URL has no fragment.
-   - A page load that another page load replaces is `cancelled`. Any other request that ends because the page is left is not, also not for a moment. Firefox names a reason for each stop, but only some of them tell a script from a page that is left. For the others the script in the window waits up to 200 ms and looks if the page went away.
+   - A page load that another page load replaces is `cancelled`. Any other request that ends because the page is left is not, also not for a moment. Firefox names a reason for each stop, but only some of them tell a script from a page that is left. For the others the script in the window waits up to 200 ms and looks if the page went away, or if the next page is on its way. A page that is there and whose end still comes, for example with a part that loads, counts as a request of itself: it is not `cancelled` when it is left.
    - `status()` is the one of the page itself, in both browsers: not the one of a frame, and not the 304 for a copy.
    - Firefox writes no line for a load that failed. The driver adds the one of Chromium, `error: Failed to load resource: …`. If not, a test that wants an empty console does not see a missing file. For a page or a frame that cannot be reached, the browser shows a page about it, and there is no line in both browsers.
    - `exception` is only for what a script threw. The other errors of the browser have the level `error`.
@@ -108,7 +108,7 @@ The facts about Safari and WebKit come from documents and source code, not from 
    | A script cancels only the reader of a body (`reader.cancel()`) | cancelled | The request stays open until the page is left. Use an `AbortController`. |
    | `console.groupEnd()` and `console.clear()` | a line | no event, so no line |
    | `console.log('%s', 'a')` | `log: %s a` | `log: a`. Firefox gives only the finished text. |
-   | An error in the console | with the place in the script | only the message. An object beside it is `Object(0)`. |
+   | An error in the console | with the place in the script | only the message. An object beside it has the number of its fields, as in `Object(1)`. |
    | The name of a problem in the network | `net::ERR_CONNECTION_REFUSED` | `NS_ERROR_CONNECTION_REFUSED` |
    | A script or a stylesheet with the status 404 | cancelled | done |
    | A request to another origin that needs a question first (`OPTIONS`) | Only the question, until the answer allows the request | The request, then the question |
@@ -117,7 +117,10 @@ The facts about Safari and WebKit come from documents and source code, not from 
    | A frame that goes to another page while its request is open | cancelled | not finished. Firefox gives the same reason as for a page that is left. |
    | A download | cancelled | done |
    | A `fetch` that followed a redirect and is aborted then | cancelled | not finished. Firefox keeps the request open: the server sees no end either. |
-   | An image or a frame that a script stops less than 200 ms before the page is left | cancelled | not finished, as if the page had been left |
+   | An image or a frame that a script stops while the next page is on its way, or less than 200 ms before | cancelled | not finished, as if the page had been left |
+   | The open requests of a page when the load of the next page starts, for example one that the test holds | go on until the next page is there | end at once. The old page is still there: its `fetch` rejects, and what it stops later is not `cancelled`. |
+   | A `fetch` without a `catch` that is open when the page is left | nothing | a line `exception: TypeError: NetworkError …` |
+   | A page that streams less than about 1 KB | the part is there | the part can come only with more bytes |
    | `press` while a composition is open | the page gets the key, also `Enter` for the form | panics. Firefox drops the key and says nothing. |
    | A click into the field of an open composition | the composition stays | it ends |
    | A text file in a form (`FormData`) in `body` | without the content of the file | with it |
@@ -128,7 +131,7 @@ The facts about Safari and WebKit come from documents and source code, not from 
    | A request of a worker that is stopped | not finished | not finished. This is alike, but it hides that the worker stopped it. |
    | The console of a worker | `info: …` and `error: …` with the URL | `log: …` and `exception: …` |
    | `compose` and `insert_text` when no field has the focus | does nothing | panics after 5 seconds |
-   | A function, a symbol, an object of a class or a typed array in the console | its content, for example `Symbol(a)` or the name of the class | only the type, for example `symbol` or `Object`. BiDi does not give the content. A date has the ISO form. |
+   | A function, a symbol, an object of a class, a `Proxy`, an `ArrayBuffer` or a typed array in the console | its content, for example `Symbol(a)` or the name of the class | only the type, for example `symbol` or `Object`. BiDi does not give the content. A date has the ISO form. |
    | An answer that the browser refuses to a script of another origin (CORS) | failed, with a second line `Failed to load resource` | done, because the request did end. The line about the refusal is there in both. |
    | A manifest that the policy blocks | a violation | nothing: BiDi gives no message about it |
    | A `fetch` that is aborted in the same task | no request | a request that is cancelled: Firefox had already begun it |
