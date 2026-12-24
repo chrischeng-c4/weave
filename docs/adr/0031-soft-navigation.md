@@ -324,7 +324,7 @@ A bug of today, also without this ADR.
 - [ ] An island in the shell keeps its state, and its `event_source` keeps its connection: the server sees one. The islands in `<main>` run `on_cleanup`, and the new ones hydrate.
 - [ ] Back and Forward show the right page, address and scroll position, also in an inner scroll element and after a reload.
 - [ ] Back to an entry of a fragment that belongs to another region loads that region. Back inside one region loads nothing, also for an entry of an island that keeps the mark. An entry of an island with another query and no mark loads the region.
-- [ ] Back to a page that was deleted shows the 404 page, and Forward then shows the right page. The same holds when the two addresses differ only in the fragment. One more Back shows the page before, in both cases.
+- [ ] Back to a page that was deleted shows the 404 page, and Forward then shows the right page. The same holds when the two addresses differ only in the fragment. From the 404 page, one more Back shows the page before it, in both cases.
 - [ ] JavaScript off, `data-weave-reload`, `download`, `target`, a modifier key and another origin: the browser navigates.
 - [ ] Another frame, an answer that is not HTML, a lost connection and the time limit end in a whole page load.
 - [ ] Each row of decision 21 without late parts, and a login through a form as in decision 22, from a login page with a name of its own, also when that page has no frame.
