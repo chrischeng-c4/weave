@@ -96,7 +96,9 @@ macro_rules! links {
             // As a `<noscript>` the parser of the answer would read its content,
             // and an image there ends the head. In a `<template>` it does nothing.
             "parse=h=>new DOMParser().parseFromString(",
-            "h.replace(/<(\\/?)noscript\\b/gi,\"<$1template\"),\"text/html\"),",
+            "h.replace(/(\\x3cscript[\\s\\S]*?\\x3c\\/script>)|<(\\/?)noscript\\b/gi,",
+            // The text of a script stays.
+            "(m,s,e)=>s||\"<\"+e+\"template\"),\"text/html\"),",
             // Component styles, and the late parts of an answer that is taken.
             "fill=doc=>{",
             "for(const s of all(doc,\"style[data-weave-css]\"))",
@@ -189,7 +191,8 @@ macro_rules! links {
             "region().removeAttribute(B);",
             "const doc=html==null?null:parse(html),",
             "next=doc?.querySelector(S);",
-            "if(!next||at(next,\"data-weave-frame\")!==F)return whole(to,back);",
+            // The request of an answer that is not taken goes no further.
+            "if(!next||at(next,\"data-weave-frame\")!==F)return c.abort(),whole(to,back);",
             "const a=D.activeElement,",
             "move=idle(a)||a===link||region().contains(a);",
             "if(back){cur=H.state?.weave||fresh();mark(to);}",
@@ -282,11 +285,14 @@ macro_rules! forms {
             "if(busy===nav||f.hasAttribute(B))return;",
             "stop();",
             // A later navigation to another region drops the answer.
-            "const mine=busy=nav;",
+            "const mine=busy=nav,",
+            // The browser leaves, unless a handler of the app objects.
+            "gone=e=>{if(e.isTrusted&&!e.defaultPrevented&&!e.returnValue)nav++};",
             "const fail=s=>{",
             "f.setAttribute(\"data-weave-error\",s||\"network\");",
             "f.dispatchEvent(new CustomEvent(\"weave:error\",{bubbles:true,detail:{status:s}}));",
             "};",
+            "on(\"beforeunload\",gone);",
             "try{",
             "const fd=new FormData(f,b),",
             "body=new URLSearchParams();",
@@ -349,6 +355,7 @@ macro_rules! forms {
             "boot();",
             "}finally{",
             "if(busy===mine)busy=-1;",
+            "removeEventListener(\"beforeunload\",gone);",
             "f.removeAttribute(B);",
             "b?.removeAttribute(\"aria-disabled\");",
             "}",

@@ -272,7 +272,7 @@ The sizes are from a throwaway script with all decisions above for the browser, 
 | Links alone, with `enhance_forms(false)` | 6,766 | 2,865 |
 
 - The form script has 4,052 bytes since step 1, and each page without the attribute has it. The other two texts were measured before that step.
-- The real script of step 3 has 9,208 bytes with forms and 6,923 without. The limit for the text with links was 9,216 bytes. What the reviews of step 3 found did not fit into it, so it is 9,728 bytes now, and a test holds it. [Step 4](#4-late-parts) has about 500 bytes, and may have to ask for more. The limit of 4,096 for the form script stays.
+- The real script of step 3 has 9,400 bytes with forms and 6,982 without. The limit for the text with links was 9,216 bytes. What the reviews of step 3 found did not fit into it, so it is 9,728 bytes now, and a test holds it. [Step 4](#4-late-parts) has about 300 bytes, and may have to ask for more. The limit of 4,096 for the form script stays.
 - The answer to a click is the whole page, with its head, shell and script. Only the region is used.
 - The server hashes some short texts for each marked page, and checks the session cookie one more time.
 - How much time a soft navigation saves was not measured. It depends on the size of the WebAssembly and on the shell.
