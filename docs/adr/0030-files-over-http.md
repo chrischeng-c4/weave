@@ -108,5 +108,5 @@ Until then an app shows that an upload runs, with `running()`, and stops it with
 - A call of a `#[server]` function still reads text and gets none of this code.
 - **A file can change on the disk after the user chose it.** Chrome looks at the file when something asks for its `size()`. A change after that ends the request, which is `HttpError::Network`. Without that call, Chrome sends the new content. This was checked by hand in Chrome, not in Firefox or Safari, and has no test.
 - A file from bytes is one time in the memory of the island, and one time in the browser after `multipart`.
-- An app that uses `Request` with JSON only also gets the code for the bytes and the headers of the answer.
+- An app that uses `Request` with JSON only also gets the code for the bytes and the headers of the answer. `examples/approvals` in a release build without `wasm-opt` grew from 805,148 to 819,278 bytes, and with gzip from 205,157 to 208,953.
 - Without a test: what the browser hides from another origin.
