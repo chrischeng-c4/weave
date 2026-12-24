@@ -1188,6 +1188,30 @@ async fn the_key_of_a_changed_session_is_the_key_of_no_other_page() {
     assert_eq!(sign_in, marks_at(Change::SignIn("bob"), "/", None).await);
 }
 
+#[tokio::test]
+async fn the_key_has_the_new_value_of_the_session() {
+    let ada = marks_at(Change::SignIn("ada"), "/", None).await;
+    let bob = marks_at(Change::SignIn("bob"), "/", None).await;
+    assert_ne!(ada.key, bob.key);
+}
+
+/// The browser gets the cookie of the page after the one of the 404 page.
+#[tokio::test]
+async fn the_key_has_the_session_of_the_page_before_the_one_of_the_404_page() {
+    let ada = signed_in(Sessions::new(key(KEY)), "ada").await;
+    let app = App::new()
+        .sessions(Sessions::new(key(KEY)))
+        .route("/", |request: PageRequest| async move {
+            Change::SignIn("bob").apply(&request, PageResult::NotFound)
+        })
+        .not_found(|request: PageRequest| async move {
+            Change::SignOut.apply(&request, plain().build().into())
+        });
+    let both = marks_with_cookie(app, &ada).await;
+    let bob = marks_at(Change::SignIn("bob"), "/", Some(&ada)).await;
+    assert_eq!(both, bob);
+}
+
 /// A header that the app writes itself.
 #[tokio::test]
 async fn a_max_age_of_zero_in_any_case_ends_the_session() {

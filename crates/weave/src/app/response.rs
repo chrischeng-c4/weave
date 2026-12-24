@@ -86,7 +86,8 @@ impl<'a> Asked<'a> {
         } else {
             changed.map(|_| "its response changes the session")
         };
-        // The first call has the cookies that the browser gets last.
+        // A change that the first call found wins: the browser gets the cookies
+        // of that call last. A change by a later call counts too (ADR 0031).
         Self {
             refused: self.refused.or(refused),
             changed: self.changed.or(changed),
