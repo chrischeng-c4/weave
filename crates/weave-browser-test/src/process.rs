@@ -77,7 +77,8 @@ impl Program {
 /// A line on the input says the same as its end: a child that another thread
 /// started at the same moment can hold the pipe open on macOS.
 ///
-/// Without `ps` it stops its whole group, itself last.
+/// Without `ps` or `awk` it stops its whole group, itself last. dash takes a
+/// group for `kill` only after `-s`.
 #[cfg(unix)]
 const GUARD: &str = r#"
 trap '' HUP INT QUIT TERM
@@ -91,14 +92,15 @@ remove() {
 }
 passes=0
 while [ "$passes" -lt 50 ]; do
-    if ! all=$(ps -A -o pid=,pgid=,stat=); then
-        kill -TERM -- "-$$"
+    if ! all=$(ps -A -o pid=,pgid=,stat=) ||
+        ! others=$(echo "$all" | awk -v group="$$" '$2 == group && $1 != group && $3 !~ /^Z/ {print $1}'); then
+        kill -s TERM -- "-$$"
         sleep 1
         remove
-        kill -KILL -- "-$$"
+        kill -s KILL -- "-$$"
     fi
     again=
-    for pid in $(echo "$all" | awk -v group="$$" '$2 == group && $1 != group && $3 !~ /^Z/ {print $1}'); do
+    for pid in $others; do
         kill -KILL "$pid" && again=1
     done
     [ -n "$again" ] || break
@@ -108,7 +110,7 @@ done
 remove
 "#;
 
-/// One process starts at a time: on macOS the pipe of a child can be inherited
+/// One browser starts at a time: on macOS the pipe of a child can be inherited
 /// by a child that another thread starts in the same moment.
 static STARTING: Mutex<()> = Mutex::new(());
 

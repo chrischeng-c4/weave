@@ -73,28 +73,34 @@ fn prepare(folder: &Path) {
 /// another user works too.
 fn open(path: &Path) -> std::io::Result<File> {
     File::open(path).or_else(|_| {
-        File::options()
+        let file = File::options()
             .write(true)
             .create(true)
             .truncate(false)
-            .open(path)
+            .open(path)?;
+        #[cfg(unix)]
+        {
+            // Whatever the `umask` of this user is.
+            use std::os::unix::fs::PermissionsExt as _;
+            let _ = file.set_permissions(std::fs::Permissions::from_mode(0o644));
+        }
+        Ok(file)
     })
+}
+
+/// Locks a file when no other holder has it.
+fn lock(path: &Path) -> Option<File> {
+    let file = open(path).unwrap_or_else(|error| panic!("cannot open {}: {error}", path.display()));
+    match file.try_lock() {
+        Ok(()) => Some(file),
+        Err(TryLockError::WouldBlock) => None,
+        Err(TryLockError::Error(error)) => panic!("cannot lock {}: {error}", path.display()),
+    }
 }
 
 /// The first free place, locked.
 fn free(folder: &Path, limit: usize) -> Option<File> {
-    (0..limit).find_map(|number| {
-        let path = folder.join(format!("slot-{number}"));
-        let file =
-            open(&path).unwrap_or_else(|error| panic!("cannot open {}: {error}", path.display()));
-        match file.try_lock() {
-            Ok(()) => Some(file),
-            Err(TryLockError::WouldBlock) => None,
-            Err(TryLockError::Error(error)) => {
-                panic!("cannot lock {}: {error}", path.display())
-            }
-        }
-    })
+    (0..limit).find_map(|number| lock(&folder.join(format!("slot-{number}"))))
 }
 
 /// A place for one browser. Dropping it gives it back, when no other holder of
@@ -108,13 +114,21 @@ impl Slot {
         prepare(folder);
         let test = (std::thread::current().id(), folder.to_owned());
         let mut waited = Duration::ZERO;
+        // Only the holder of the turn takes a place, so a test that waits is
+        // before each test that comes after it. Each limit has a turn of its
+        // own: a low limit must not hold back a program with a high one.
+        let queue = folder.join(format!("queue-{limit}"));
+        let mut turn = None;
         loop {
             {
                 let mut held = HELD.lock().unwrap_or_else(PoisonError::into_inner);
                 if let Some(file) = held.get(&test).and_then(Weak::upgrade) {
                     return Self(file);
                 }
-                if let Some(file) = free(folder, limit) {
+                turn = turn.or_else(|| lock(&queue));
+                if turn.is_some()
+                    && let Some(file) = free(folder, limit)
+                {
                     let file = Arc::new(file);
                     held.insert(test, Arc::downgrade(&file));
                     return Self(file);
