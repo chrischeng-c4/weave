@@ -13,6 +13,7 @@ mod links_cases;
 mod links_external;
 mod links_forms;
 mod links_leave;
+mod live;
 mod load;
 #[path = "../common/pkg.rs"]
 mod pkg;

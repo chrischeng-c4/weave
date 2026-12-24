@@ -8,7 +8,8 @@ use serde_json::{Map, Value, json};
 /// complete yet.
 type Seen = HashMap<String, Option<Value>>;
 
-/// The JSON of a remote value, as Chromium gives it.
+/// The JSON of a remote value, as Chromium gives it. ADR 0029 has the few values
+/// that differ.
 ///
 /// `undefined` and numbers such as `NaN` are `null`, and an object of the
 /// browser is `{}`. A value that cannot be JSON is an error and not an empty

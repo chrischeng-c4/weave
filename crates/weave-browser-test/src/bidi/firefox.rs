@@ -11,6 +11,23 @@ const PROGRAM: Program = Program {
     missing: "no Firefox found. Install Firefox",
 };
 
+/// The settings of the profile.
+///
+/// - Under a strict policy the request for `/favicon.ico` is a violation.
+/// - A test needs only the server under test. Firefox loads settings, lists and
+///   a part of itself from Mozilla in the first seconds. The first address is
+///   the one that Firefox knows as "no server". After about 20 seconds it loads
+///   the plugins for videos, also from other companies.
+/// - A link to a new tab must not take the focus from the tab of the test.
+/// - A reload of the answer to a form asks a person first. Nobody is there.
+const SETTINGS: &str = r#"user_pref("browser.chrome.site_icons", false);
+user_pref("services.settings.server", "data:,#remote-settings-dummy/v1");
+user_pref("browser.newtabpage.trainhopAddon.xpiBaseURL", "data:,");
+user_pref("media.gmp-manager.updateEnabled", false);
+user_pref("browser.tabs.loadDivertedInBackground", true);
+user_pref("dom.confirm_repost.testing.always_accept", true);
+"#;
+
 /// Starts a headless Firefox with a new, empty profile. It returns the address
 /// of its BiDi socket.
 pub(super) async fn launch() -> (Process, String) {
@@ -29,6 +46,7 @@ pub(super) async fn launch() -> (Process, String) {
     for new in [&downloads, &support, &profile] {
         std::fs::create_dir_all(new).expect("a new folder in the profile");
     }
+    std::fs::write(profile.join("user.js"), SETTINGS).expect("the settings of the profile");
     let mut command = Command::new(&program);
     command
         .args(["--headless", "--no-remote", "--remote-debugging-port", "0"])
@@ -41,6 +59,8 @@ pub(super) async fn launch() -> (Process, String) {
         .env_remove("XDG_CACHE_HOME")
         .env_remove("XDG_DATA_HOME")
         .env("MOZ_CRASHREPORTER_DISABLE", "1")
+        // Without it Firefox does not take another server for its settings.
+        .env("MOZ_REMOTE_SETTINGS_DEVTOOLS", "1")
         // The window around the page can give the page the focus. BiDi has no
         // command for it.
         .env("MOZ_REMOTE_ALLOW_SYSTEM_ACCESS", "1");

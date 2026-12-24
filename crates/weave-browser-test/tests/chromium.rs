@@ -37,7 +37,7 @@ async fn form() -> (TestServer, Page) {
 }
 
 #[tokio::test]
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 async fn click_uses_the_settled_position_after_reflow() {
     let (_server, page) = form().await;
     page.eval(
@@ -65,7 +65,7 @@ async fn click_uses_the_settled_position_after_reflow() {
 }
 
 #[tokio::test]
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 async fn a_held_post_waits_for_the_release() {
     let (_server, page) = form().await;
     page.on_post(PostRule::Hold);
@@ -93,7 +93,7 @@ async fn a_held_post_waits_for_the_release() {
 }
 
 #[tokio::test]
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 async fn a_post_can_fail_or_get_another_answer() {
     let (_server, page) = form().await;
     page.on_post(PostRule::Fail);
@@ -111,7 +111,7 @@ async fn a_post_can_fail_or_get_another_answer() {
 }
 
 #[tokio::test]
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 async fn a_form_post_has_the_typed_text_and_the_button() {
     let (_server, page) = form().await;
     page.type_into("input", "old").await;
@@ -137,7 +137,7 @@ async fn a_form_post_has_the_typed_text_and_the_button() {
 }
 
 #[tokio::test]
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 async fn the_console_and_the_scripts_are_seen() {
     let (_server, page) = form().await;
     page.expect("the script", &format!("{OUT} === 'script ran'"))
@@ -150,7 +150,7 @@ async fn the_console_and_the_scripts_are_seen() {
 }
 
 #[tokio::test]
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 async fn javascript_can_be_turned_off() {
     let (server, page) = form().await;
     page.disable_javascript().await;
@@ -159,7 +159,7 @@ async fn javascript_can_be_turned_off() {
 }
 
 #[tokio::test]
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 async fn a_violation_of_the_policy_is_reported() {
     let router = Router::new().route(
         "/",
@@ -202,7 +202,7 @@ async fn a_failed_wait_shows_the_page() {
 }
 
 #[tokio::test]
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 async fn the_description_says_which_requests_are_done() {
     let router = Router::new()
         .route("/", get(async || Html(FORM)).post(async || Html("posted")))
@@ -237,7 +237,7 @@ async fn the_description_says_which_requests_are_done() {
 
 /// A browser test sees an `init()` of an island package that fails.
 #[tokio::test]
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 async fn a_rejection_that_nothing_handles_is_in_the_console() {
     let (_server, page) = form().await;
     page.eval("void Promise.reject(new Error('lost promise'))")
@@ -256,7 +256,7 @@ async fn a_rejection_that_nothing_handles_is_in_the_console() {
 // What the docs of `Csp::strict_style_attributes` say about scripts that
 // change a style.
 #[tokio::test]
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 async fn style_src_attr_blocks_set_attribute_and_not_the_cssom() {
     let router = Router::new().route(
         "/",

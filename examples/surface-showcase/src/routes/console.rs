@@ -85,14 +85,6 @@ const CONSOLE_CSS: &str = r#"
     align-items: center;
     gap: 0.5rem;
   }
-  .island-input {
-    min-block-size: 2.5rem;
-    padding: 0.375rem 0.75rem;
-    border-radius: 0.25rem;
-    border: 1px solid var(--md-sys-color-outline, CanvasText);
-    background-color: var(--md-sys-color-surface, Canvas);
-    color: var(--md-sys-color-on-surface, CanvasText);
-  }
   .island-notes {
     margin: 0;
     padding-inline-start: 1.25rem;

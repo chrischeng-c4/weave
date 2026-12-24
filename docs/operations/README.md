@@ -88,7 +88,7 @@ To run the tests that also support Firefox in Firefox:
 CARGO_TARGET_DIR=/tmp/cargo-target/weave python3 scripts/check-browser.py --browser firefox
 ```
 
-The test program looks for `firefox` in `PATH`, then for the application on macOS. Set `WEAVE_FIREFOX` to use another program. Firefox gets a new home folder too, because it writes to the home folder even with a profile of its own. To run one test in Firefox, set `WEAVE_BROWSER=firefox` for `cargo test`.
+The test program looks for `firefox` in `PATH`, then for the application on macOS. Set `WEAVE_FIREFOX` to use another program. Firefox gets a new home folder too, because it writes to the home folder even with a profile of its own. Its profile turns off what Firefox loads from Mozilla and others by itself. To run one test in Firefox, set `WEAVE_BROWSER=firefox` for `cargo test`.
 
 | Marker | Chromium | Firefox | Safari, later |
 |---|---|---|---|
@@ -141,6 +141,57 @@ openssl rand -base64 32
 With one server, or when a short sign-out of some users is no problem, step 1 is not needed.
 
 **When the key leaked,** use `Sessions::new(new)` at once, without `also_accept`. All users are signed out.
+
+## Upgrading to v0.21.0
+
+No code change is needed in most apps. Check these points first: they can need a change in your code, in your deployment or in your tests. For an app with `weave-surface`, and for a desktop app, read [Surface v0.21.0](#surface-v0210) too.
+
+- **The script of enhanced forms changed, so its hash changed.** Weave writes the hash into the policy that it sets. A page that sets `content-security-policy` itself gets no policy of Weave, so its own rules must allow this script. The hash is the SHA-256 of the text of the script on the page: do not copy a value from an older release. The scripts of `<Suspense>` did not change.
+- **The form script is also on a page with a `<Suspense>` that waits,** when enhanced forms are on, also without a form. The next three points apply to such a page too.
+- **Back and Forward on a page with the form script** load a page only when the path or the query changes. Before, the script loaded the page at each `popstate`, so also at a click on a link such as `#notes`. That click now loads nothing, and typed text stays. See [ADR 0011](../adr/0011-server-functions-and-progressive-forms.md), decision 16.
+- **An island that adds a history entry outside of a click must handle `popstate` itself,** for example after a `fetch`, at a key or from a timer. Until the next click, Back from such an entry to the address that the page had at the last click, swap or load changes the address and loads nothing, so the content stays. Before, the script loaded the page.
+- **After Back or Forward to another page, the entry has no `history.state`.** Keep what an island needs in the address. While the page is on its way, the address ends with `?` or `&`. When the user goes on or stops the load, the entry keeps that character.
+- **The key function of a `load` can run twice for one change of the key.** It did so before when the change ended a running call. Now it also does so when the load had a key before and the key, the value or the error needs a drop, for example a `String`. The load looks at the key once more, because a drop can write it. So the key function must have no side effects.
+- **New names can collide.** `weave::*` now has `Progress`, `weave::http::*` has `File` and `Multipart`, and `weave_surface::*` has `live`, `IntoLive`, `live_tabs` and `selected_tab`. Your own item, or one that a `use` names, wins over `*`, so such code does not change. When a second `*` import has one of these names, the compiler stops with an ambiguity error: import the item that you mean by its name.
+- **Two `Response` values are equal only when their headers are equal too.** Compare `text()` when you mean the body. This matters for a `load` that keeps a `Response`: a header such as `date` changes, so its effects run again. `Debug` of a `Response` now shows the headers.
+- **The browser package can be larger.** Measured with `examples/approvals`, a release build without `wasm-opt`: an app that uses `Request` with JSON only grew by about 14 KB (4 KB with gzip), for the bytes and headers of an answer. An app with `write` or `write_each` grew by about 11 KB more (3 KB with gzip), for the progress. The code for forms and for `send_with_progress` is only in an app that calls them.
+- **Leave `data-weave-shell` alone for now.** No link is swapped yet. With this attribute, the first `<main>` outside of an island and a `<Suspense>` gets `data-weave-shell-key` and, when the page fits, `data-weave-frame`. On a later `<main>` it does nothing. With `Sessions`, these values differ between sessions. The server writes a line in its log when such a page gets no frame. With `Csp::strict_style_attributes`, such a page of an app with islands has the style rule of the islands. A page without the attribute gets neither attribute. See [ADR 0031](../adr/0031-soft-navigation.md).
+- **Tests with `weave-browser-test` can see more.** `eval`, `click`, `press`, `insert_text`, `type_into`, `compose` and `set_files` ask the page again before they return, so the console and the violations are more complete. In Firefox, `wait_for` does this too. So one of these methods can now fail a test: it panics when the page gives no answer to that question for 20 seconds. `click` has a new way to see that the page is drawn, so it also works on a page without text.
+- **Some results of a test in Chromium changed.** The console shows `null` and `undefined` (before, that text was empty) and the value of a thrown text. A request with a body that is no text is recorded. `status()` is that of the page, not of a frame. `press("Delete")` removes text, `press` of `Shift`, `Control`, `Alt`, `Meta`, `Insert` and `Delete` sends real key codes, and `set_files` without a file empties the field.
+- **More browser tests can run in Firefox.** Requests, the console, violations, `status`, `disable_javascript` and `compose` now work there. `app_manifest` and `installability_errors` need Chromium. See [ADR 0029](../adr/0029-browser-qualification.md).
+
+New in v0.21.0:
+
+- **Files over HTTP in islands.** `Request::put` and `Request::multipart`, and `Response::bytes`, `into_bytes` and `header`. `Request::send_with_progress` reports how much of an upload was sent, and `Write::progress` and `WriteEach::progress` show it. `send_with_progress` uses `XMLHttpRequest`, so a request with it to another origin always needs a CORS preflight (an `OPTIONS` request). See [the section of the README](../../README.md#files-over-http) and [ADR 0030](../adr/0030-files-over-http.md).
+- **Surface components that follow a signal.** `weave_surface::live` and `live_tabs` change a component in an island in place, so it keeps its focus. `Event::target_checked` gives the state of a checkbox, a switch or a radio. See [ADR 0032](../adr/0032-signals-in-surface-components.md).
+- **A `write` and a `load` no longer panic** when the drop of an old value, error or key ends their scope.
+
+### Surface v0.21.0
+
+Surface moves from v0.20.0 to v0.21.0. An app that names Surface crates in its `Cargo.toml` must give each of them the same revision as Weave. `wasm-bindgen` stays `=0.2.130`. An app that names no Surface crate and uses neither `weave-surface` nor `weave-desktop` has nothing to do here.
+
+Check these points when you use `weave-surface`:
+
+- **Take the style sheet and the script from the same release,** if you serve your own copies. Remove code of your own that did work for the script, such as a call of your close handler after your own write: it can now run twice.
+- **A dialog or a modal sheet that gets `open` after the start is now modal.** The page behind it gets dark and is locked. Before, the page stayed bright and usable. To keep the old look, open it with `show()` of the `<dialog>`, and do not write `open`.
+- **More of your own writes fire `close`,** so an `on_close` handler now runs in three new cases, after your own write. (a) Your code opens a dialog or a modal sheet by writing `open`, and later closes it by removing `open`. (b) Your code closes a standard sheet. (c) Your code hides the place around an open modal, for example a tab: a dialog, a modal sheet or a modal drawer then closes. A modal drawer is new only in case (c): it was modal when your code wrote it open, and it fired `close` when your code closed it, before this release too. The same is true for a dialog or a modal sheet that a trigger or the server opened.
+- **The script follows the other changes of a host too.** A dialog in a hidden place, such as a closed tab, waits until the place is shown, also when the server wrote it open. A dialog inside another one closes with it, and its `on_close` runs, also when the user closes the outer one. When you replace a part inside an element, the element now works with the new part.
+- **A table with selectable rows** takes ArrowUp, ArrowDown, Home and End on the checkbox of a row. Before, these keys scrolled the page. Cell focus with `TableOptions::grid` is off by default.
+- **The small script has short local names and very long lines.** Its exports and all names that a page can use are the same. It has 112,769 bytes in place of 139,216. To debug, format it in the browser tools. If your build removes the `export` words and runs it as a classic script, its short names at the top level become global and can clash with yours.
+- **A constant that contains a `TextFieldCounterOptions` cannot be a pattern** of `match` or `if let` any more, for example a constant of the type or a `Some` of it. A `None` constant still can. Compare with `==`.
+- **On `wasm32`, the option structs that can hold a live value are not `Send` or `Sync` any more,** also when you set no live option: those of the button, baseline button, text field, checkbox, switch, radio, select, chip, dialog, navigation drawer, bottom sheet, side sheet and progress indicator. With `WeaveHost`, only `ProgressIndicatorOptions` changes: the others held handlers or views that were not `Send` before. On native they are all still both.
+- **A subclass of the exported `SurfaceElement` must avoid the new names** `static parts`, `contentChanged()`, `_replaced()`, `_start()` and `_watchParts()`. `mount` also has a second argument, `again`.
+- **`surface_material_html::small::small_js` is gone,** also as `weave_surface::html::small::small_js`. `ELEMENTS_MIN_JS` has the small script.
+
+Check these points in a desktop app:
+
+- **`View::on_composition` is new.** It gives your app the text that an input method composes in a text input.
+- **`disclosure_expanded` now works on a menu item.** It gives the item the state "open" or "closed" for assistive technology. Before, it cleared the state.
+- **On macOS, with the feature `macos-accessibility` of `surface-platform`,** assistive technology gets `AXExpandedChanged` when an expanded state changes, also for disclosure buttons, menu triggers, submenu rows and selects. The feature is off by default.
+
+An app that runs `surface-platform` in a browser itself: composed text now reaches Surface only with the `input` event.
+
+The full list is in [the release of Surface v0.21.0](https://github.com/chrischeng-c4/surface/releases/tag/v0.21.0). The upgrade page in the files of that tag is not exact about `close`, about `_start()` and `_watchParts()`, and about `macos-accessibility`: the points above are correct.
 
 ## Upgrading to v0.20.0
 

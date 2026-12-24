@@ -8,6 +8,7 @@ mod desktop_controls_cov;
 mod desktop_coverage;
 #[cfg(feature = "desktop")]
 mod desktop_menu;
+mod live;
 mod md3_families;
 #[cfg(feature = "desktop")]
 mod menu_geometry;

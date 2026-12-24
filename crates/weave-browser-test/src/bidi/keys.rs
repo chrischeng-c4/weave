@@ -1,7 +1,7 @@
 //! The keys of WebDriver: a character is its own key, and a key without a
 //! character has a code of the private use area of Unicode.
 
-const NAMED: [(&str, char); 13] = [
+const NAMED: [(&str, char); 31] = [
     ("Backspace", '\u{e003}'),
     ("Tab", '\u{e004}'),
     ("Enter", '\u{e006}'),
@@ -14,6 +14,24 @@ const NAMED: [(&str, char); 13] = [
     ("ArrowUp", '\u{e013}'),
     ("ArrowRight", '\u{e014}'),
     ("ArrowDown", '\u{e015}'),
+    ("Insert", '\u{e016}'),
+    ("Delete", '\u{e017}'),
+    ("Shift", '\u{e008}'),
+    ("Control", '\u{e009}'),
+    ("Alt", '\u{e00a}'),
+    ("Meta", '\u{e03d}'),
+    ("F1", '\u{e031}'),
+    ("F2", '\u{e032}'),
+    ("F3", '\u{e033}'),
+    ("F4", '\u{e034}'),
+    ("F5", '\u{e035}'),
+    ("F6", '\u{e036}'),
+    ("F7", '\u{e037}'),
+    ("F8", '\u{e038}'),
+    ("F9", '\u{e039}'),
+    ("F10", '\u{e03a}'),
+    ("F11", '\u{e03b}'),
+    ("F12", '\u{e03c}'),
     ("Space", ' '),
 ];
 
@@ -43,6 +61,9 @@ mod tests {
         // `\u{e007}` is the Enter of the number block.
         assert_eq!(of_key("Enter"), Ok('\u{e006}'));
         assert_eq!(of_key("ArrowDown"), Ok('\u{e015}'));
+        assert_eq!(of_key("Delete"), Ok('\u{e017}'));
+        assert_eq!(of_key("F1"), Ok('\u{e031}'));
+        assert_eq!(of_key("F12"), Ok('\u{e03c}'));
         assert_eq!(of_key("Space"), Ok(' '));
         assert_eq!(of_key(" "), Ok(' '));
         assert_eq!(of_key("a"), Ok('a'));

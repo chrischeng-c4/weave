@@ -18,6 +18,7 @@ mod page;
 mod process;
 mod record;
 mod server;
+mod web_socket;
 
 pub use clock::CLOCK;
 pub use page::Page;

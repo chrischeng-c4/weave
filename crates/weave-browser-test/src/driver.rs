@@ -104,7 +104,7 @@ impl Driver {
     }
 
     pub(crate) async fn disable_javascript(&self) -> Result<(), String> {
-        on!(self, "disable_javascript", only cdp => cdp.disable_javascript().await)
+        on!(self, "disable_javascript", each => each.disable_javascript().await)
     }
 
     pub(crate) async fn run_before_load(&self, script: &str) -> Result<(), String> {
@@ -126,6 +126,38 @@ impl Driver {
         on!(self, "reload", each => each.reload().await)
     }
 
+    /// Whether the browser drew the page after the first call. Ask again after
+    /// `false`. The next call after `true` is a first one again.
+    pub(crate) async fn is_drawn(&self) -> Result<bool, String> {
+        on!(self, "is_drawn", each => each.is_drawn().await)
+    }
+
+    /// Waits until the record has what the page did before, for example the
+    /// exception of a handler. An `Err` means that the page gave no answer.
+    pub(crate) async fn wait_for_events(&self) -> Result<(), String> {
+        let answered = match self {
+            Self::Cdp(cdp) => cdp.wait_for_events().await,
+            Self::Bidi(bidi) => bidi.wait_for_events().await,
+            #[cfg(test)]
+            Self::Nothing => Ok(()),
+        };
+        answered.map_err(|problem| {
+            format!(
+                "{problem}. The page did not finish what it does, so the console and the \
+                 violations can be incomplete"
+            )
+        })
+    }
+
+    /// The same after a condition. Chromium needs no question then: a condition
+    /// is no promise, so its value comes after what the page did.
+    pub(crate) async fn wait_for_condition(&self) -> Result<(), String> {
+        match self {
+            Self::Bidi(_) => self.wait_for_events().await,
+            _ => Ok(()),
+        }
+    }
+
     /// Presses and releases the mouse at a point `[x, y]` in CSS pixels.
     pub(crate) async fn click(&self, point: &Value) -> Result<(), String> {
         on!(self, "click", each => each.click(point).await)
@@ -136,7 +168,7 @@ impl Driver {
     }
 
     pub(crate) async fn compose(&self, text: &str) -> Result<(), String> {
-        on!(self, "compose", only cdp => cdp.compose(text).await)
+        on!(self, "compose", each => each.compose(text).await)
     }
 
     pub(crate) async fn insert_text(&self, text: &str) -> Result<(), String> {
@@ -151,31 +183,24 @@ impl Driver {
 
     /// Sends the held requests to the server, and removes the rules.
     pub(crate) fn release_requests(&self) {
-        on!(self, "release_requests", only cdp => cdp.release_requests());
+        on!(self, "release_requests", each => each.release_requests());
     }
 
     /// What the browser reported, and the rules for the requests. `method` is
     /// the method of `Page` that needs it.
-    pub(crate) fn record(&self, method: &str) -> MutexGuard<'_, Record> {
+    pub(crate) fn record(
+        &self,
+        #[cfg_attr(
+            not(test),
+            expect(unused_variables, reason = "each browser has a record")
+        )]
+        method: &str,
+    ) -> MutexGuard<'_, Record> {
         match self {
             Self::Cdp(cdp) => cdp.record(),
-            Self::Bidi(_) => missing("firefox", method),
+            Self::Bidi(bidi) => bidi.record(),
             #[cfg(test)]
             Self::Nothing => missing("nothing", method),
-        }
-    }
-
-    /// What the browser reported, as text for a failure.
-    pub(crate) fn report(&self) -> String {
-        match self {
-            Self::Cdp(cdp) => cdp.record().report(),
-            Self::Bidi(_) => {
-                "requests, console and violations: not known, the browser `firefox` does not \
-                 report them yet"
-                    .to_owned()
-            }
-            #[cfg(test)]
-            Self::Nothing => missing("nothing", "describe"),
         }
     }
 }

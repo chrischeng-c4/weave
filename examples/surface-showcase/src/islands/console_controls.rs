@@ -1,12 +1,17 @@
 //! Interactive console island demonstrating True Hydration, `<Show>`, `<For>`,
-//! cross-island `shared_signal`, Surface `WeaveHandler` events, and `#[server]` RPC.
+//! cross-island `shared_signal`, Surface components that follow signals, and
+//! `#[server]` RPC.
 
 use weave::{
     For, ForProps, ReadSignal, Show, ShowProps, View, island, shared_signal, signal, view,
 };
 use weave_surface::{
-    ButtonAction, ButtonAppearance, ButtonOptions, ButtonSize, MaterialSymbol, button, on_event,
+    ButtonAction, ButtonAppearance, ButtonOptions, ButtonSize, MaterialSymbol, TextFieldOptions,
+    button, live, on_event, text_field,
 };
+
+/// The longest note, in characters.
+const LONGEST_NOTE: usize = 60;
 
 #[island]
 pub fn ConsoleControls(initial_notes: Vec<String>) -> View {
@@ -15,6 +20,7 @@ pub fn ConsoleControls(initial_notes: Vec<String>) -> View {
     let (notes, set_notes) = signal(initial_notes);
     let (rpc_status, set_rpc_status) = signal(String::from("Idle"));
     let (draft, set_draft) = signal(String::new());
+    let too_long = move || draft.with(|draft| draft.chars().count() > LONGEST_NOTE);
 
     let set_all = button(
         ButtonOptions::new(
@@ -55,7 +61,7 @@ pub fn ConsoleControls(initial_notes: Vec<String>) -> View {
                 let note = if text.trim().is_empty() {
                     String::from("critical: Live server ping")
                 } else {
-                    text
+                    text.clone()
                 };
                 set_rpc_status.set(String::from("Saving..."));
                 #[cfg(target_arch = "wasm32")]
@@ -64,7 +70,10 @@ pub fn ConsoleControls(initial_notes: Vec<String>) -> View {
                         match crate::api::add_note(note).await {
                             Ok(updated) => {
                                 set_notes.set(updated);
-                                set_draft.set(String::new());
+                                // What was typed during the save stays.
+                                if draft.with(|draft| *draft == text) {
+                                    set_draft.set(String::new());
+                                }
                                 set_rpc_status.set(String::from("Saved via #[server]"));
                             }
                             Err(err) => {
@@ -75,13 +84,27 @@ pub fn ConsoleControls(initial_notes: Vec<String>) -> View {
                 }
                 #[cfg(not(target_arch = "wasm32"))]
                 {
-                    let _ = (note, set_draft, set_notes, set_rpc_status);
+                    let _ = (note, text, set_draft, set_notes, set_rpc_status);
                 }
             })),
         )
         .appearance(ButtonAppearance::Filled)
         .size(ButtonSize::Small)
-        .leading_icon(MaterialSymbol::Add),
+        .leading_icon(MaterialSymbol::Add)
+        .live_disabled(live(too_long)),
+    );
+    let note_field = text_field(
+        TextFieldOptions::new("rpc-note-input", "note", "New server note")
+            .placeholder("critical: Deploy complete")
+            .live_value(live(draft))
+            .live_error(live(move || {
+                too_long().then(|| format!("Use at most {LONGEST_NOTE} characters."))
+            }))
+            .on_input(on_event(move |ev| {
+                if let Some(val) = ev.target_value() {
+                    set_draft.set(val);
+                }
+            })),
     );
 
     view! {
@@ -111,18 +134,7 @@ pub fn ConsoleControls(initial_notes: Vec<String>) -> View {
                 </p>
             </Show>
             <div class="island-rpc-row">
-                <label class="island-label" for="rpc-note-input">"New server note"</label>
-                <input
-                    id="rpc-note-input"
-                    class="island-input"
-                    type="text"
-                    placeholder="critical: Deploy complete"
-                    on:input=move |ev| {
-                        if let Some(val) = ev.target_value() {
-                            set_draft.set(val);
-                        }
-                    }
-                />
+                {note_field}
                 {save_note}
                 <span id="rpc-status" role="status">{rpc_status}</span>
             </div>
