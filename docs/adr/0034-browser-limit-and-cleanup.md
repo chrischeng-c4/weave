@@ -1,4 +1,4 @@
-# ADR 0032: a limit on the browsers of the tests, and their end
+# ADR 0034: a limit on the browsers of the tests, and their end
 
 Status: accepted ([issue 210](https://github.com/chrischeng-c4/weave/issues/210)).
 

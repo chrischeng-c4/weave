@@ -82,7 +82,7 @@ CARGO_TARGET_DIR=/tmp/cargo-target/weave python3 scripts/check-browser.py
 
 The test program looks for `chromium` or `google-chrome` in `PATH`, then for the application on macOS. Set `WEAVE_CHROMIUM` to use another program. Each test starts its own browser with a new, empty profile. It does not use your profile. No browser is downloaded.
 
-At most `WEAVE_BROWSER_LIMIT` tests on the computer have a browser at the same time, over all test programs. Without the variable it is a quarter of the cores, and at least 2. The others wait, and the wait is not part of their time limits. A browser ends with its test program, also after Ctrl-C, `timeout` or `kill -9`, and its profile is removed ([ADR 0032](../adr/0032-browser-limit-and-cleanup.md)).
+At most `WEAVE_BROWSER_LIMIT` tests on the computer have a browser at the same time, over all test programs. Without the variable it is a quarter of the cores, and at least 2. The others wait, and the wait is not part of their time limits. A browser ends with its test program, also after Ctrl-C, `timeout` or `kill -9`, and its profile is removed ([ADR 0034](../adr/0034-browser-limit-and-cleanup.md)).
 
 To run the tests that also support Firefox in Firefox:
 

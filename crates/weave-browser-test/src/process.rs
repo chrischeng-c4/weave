@@ -132,7 +132,7 @@ fn guard(profile: &Path, slot: &Slot) -> std::io::Result<Child> {
 }
 
 /// A running browser with a new, empty profile. Dropping it stops the process
-/// and removes the profile. So does the end of the test program (ADR 0032).
+/// and removes the profile. So does the end of the test program (ADR 0034).
 pub(crate) struct Process {
     process: Child,
     guard: Option<Child>,

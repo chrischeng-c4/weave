@@ -37,7 +37,7 @@ fn literal(text: &str) -> String {
 
 impl Page {
     /// Starts a browser with an empty tab. It waits for a place first (ADR
-    /// 0032). Open the pages of one test on one thread: a page on another
+    /// 0034). Open the pages of one test on one thread: a page on another
     /// thread needs a place of its own.
     ///
     /// # Panics

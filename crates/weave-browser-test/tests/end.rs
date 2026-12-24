@@ -1,5 +1,5 @@
 //! A browser ends with its test program, also when the program is ended from
-//! outside (ADR 0032).
+//! outside (ADR 0034).
 
 #![cfg(unix)]
 

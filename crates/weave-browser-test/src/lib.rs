@@ -5,7 +5,7 @@
 //! `WEAVE_BROWSER` chooses it: `chromium`, the default, or `firefox`.
 //!
 //! At most `WEAVE_BROWSER_LIMIT` tests on the computer have a browser at the
-//! same time, and a browser ends when its test program ends (ADR 0032).
+//! same time, and a browser ends when its test program ends (ADR 0034).
 //!
 //! A marker says which browsers a test needs: `#[ignore = "needs Chromium"]`,
 //! `#[ignore = "needs Chromium or Firefox"]` or
