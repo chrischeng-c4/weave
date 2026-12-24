@@ -102,9 +102,7 @@ fn answer(params: &Value, id: String, record: &mut Record) {
     if status >= 400 {
         let mut reason = text(&params["response"]["statusText"]);
         if reason.is_empty() {
-            let known = StatusCode::from_u16(status).ok();
-            let known = known.and_then(|status| status.canonical_reason());
-            known.unwrap_or_default().clone_into(&mut reason);
+            name_of(status).clone_into(&mut reason);
         }
         let problem = format!("the server responded with a status of {status} ({reason})");
         load_failed(params, &problem, record);
@@ -152,6 +150,23 @@ fn is_stopped(id: &str, record: &Record) -> bool {
 fn end(id: String, end: End, record: &mut Record) {
     if !is_stopped(&id, record) {
         record.ended.insert(id, end);
+    }
+}
+
+/// The name that Chromium gives a status without a text. Some are older or newer
+/// than those of the crate `http`.
+fn name_of(status: u16) -> &'static str {
+    match status {
+        413 => "Request Entity Too Large",
+        414 => "Request-URI Too Long",
+        416 => "Requested Range Not Satisfiable",
+        418 => "Invalid XPrivet Token",
+        422 => "Unprocessable Content",
+        510 => "Not Extended (Obsoleted)",
+        _ => StatusCode::from_u16(status)
+            .ok()
+            .and_then(|status| status.canonical_reason())
+            .unwrap_or_default(),
     }
 }
 

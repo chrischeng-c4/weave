@@ -287,14 +287,17 @@ fn decide(params: &Value, session: &str, record: &mut Record) -> Option<Command>
     let method = text(&request["method"]);
     let url = text(&request["url"]);
     let rule = record.rule_for(&method, &url);
-    record.requests.push(Request {
+    let network_id = text(&params["networkId"]);
+    let place = record.place_of(&network_id);
+    let request = Request {
         method,
         url,
         body: request["postData"].as_str().map(str::to_owned),
         kind: text(&params["resourceType"]),
         headers: request["headers"].clone(),
-        network_id: text(&params["networkId"]),
-    });
+        network_id,
+    };
+    record.requests.insert(place, request);
     let (method, params) = match rule {
         PostRule::Send => ("Fetch.continueRequest", json!({ "requestId": id })),
         PostRule::Hold => {

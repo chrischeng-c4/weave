@@ -171,7 +171,7 @@ const WATCH: &str = "send => { \
 const WORLD: &str = "weave-eval";
 
 /// Gives [`WORLD`] the names that the page has: the values on `window`, and the
-/// elements that have an `id`. It stands before each expression. A declaration
+/// elements and frames that have an `id` or a `name`. It stands before each expression. A declaration
 /// has no value, so it does not change the one of the expression.
 ///
 /// The world sees each object of the page through a wrapper, and `===` compares
@@ -193,6 +193,12 @@ const NAMES: &str = "var weaveNames = (() => { \
     for (const { id } of document.querySelectorAll('[id]')) \
         if (id && !(id in window)) Object.defineProperty(window, id, \
             { configurable: true, get: () => own(page[id]) }); \
+    const named = ['iframe', 'frame', 'embed', 'form', 'img', 'object']; \
+    for (const one of document.querySelectorAll(named.map(tag => tag + '[name]').join())) { \
+        const name = one.getAttribute('name'); \
+        if (name && !(name in window)) Object.defineProperty(window, name, \
+            { configurable: true, get: () => own(page[name]) }); \
+    } \
 })(); ";
 
 /// One tab of a Firefox of its own. Dropping it stops the browser.

@@ -17,7 +17,8 @@ use crate::record::Record;
 /// The variable that chooses the browser.
 const VARIABLE: &str = "WEAVE_BROWSER";
 
-/// How long the page can take to be done with an input.
+/// How long the page can take to be done with an input. Chromium gives no
+/// answer while the test holds the load of the next page.
 const INPUT: Duration = Duration::from_secs(1);
 
 /// The browsers that [`VARIABLE`] can name. The first one is the default.
@@ -139,6 +140,13 @@ impl Driver {
         }
     }
 
+    /// The same after a click or a key. Firefox waits for the page itself then.
+    async fn wait_for_click(&self) {
+        if let Self::Cdp(_) = self {
+            self.wait_for_input().await;
+        }
+    }
+
     /// Waits for what an input caused, as [`Self::wait_for_events`]. Chromium
     /// can answer an input before the page is done with it.
     pub(crate) async fn wait_for_input(&self) {
@@ -163,11 +171,15 @@ impl Driver {
 
     /// Presses and releases the mouse at a point `[x, y]` in CSS pixels.
     pub(crate) async fn click(&self, point: &Value) -> Result<(), String> {
-        on!(self, "click", each => each.click(point).await)
+        on!(self, "click", each => each.click(point).await)?;
+        self.wait_for_click().await;
+        Ok(())
     }
 
     pub(crate) async fn press(&self, key: &str) -> Result<(), String> {
-        on!(self, "press", each => each.press(key).await)
+        on!(self, "press", each => each.press(key).await)?;
+        self.wait_for_click().await;
+        Ok(())
     }
 
     pub(crate) async fn compose(&self, text: &str) -> Result<(), String> {

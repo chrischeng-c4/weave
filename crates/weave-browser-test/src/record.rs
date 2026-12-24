@@ -127,6 +127,29 @@ pub(crate) struct Record {
 }
 
 impl Record {
+    /// Where a new request of Chromium goes in `requests`. Its events of a
+    /// request with a body can come after those of the request that follows. The
+    /// id has the number of the page and the one of the request, as `7.12`. The
+    /// next request of a redirect has the id of the one before, and its place is
+    /// the last one.
+    pub(crate) fn place_of(&self, id: &str) -> usize {
+        fn numbers(id: &str) -> Option<(u64, u64)> {
+            let (page, request) = id.split_once('.')?;
+            Some((page.parse().ok()?, request.parse().ok()?))
+        }
+        let end = self.requests.len();
+        let Some((page, number)) = numbers(id) else {
+            return end;
+        };
+        if self.requests.iter().any(|sent| sent.network_id == id) {
+            return end;
+        }
+        let is_later = |sent: &&Request| {
+            numbers(&sent.network_id).is_some_and(|(of, at)| of == page && at > number)
+        };
+        end - self.requests.iter().rev().take_while(is_later).count()
+    }
+
     /// What happens to a request. A rule for the path comes first.
     pub(crate) fn rule_for(&self, method: &str, url: &str) -> PostRule {
         match self.paths.get(path_of(url)) {
