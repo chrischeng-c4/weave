@@ -230,15 +230,17 @@ impl Setup {
         self.hooks.cancel_transient = Some(Box::new(cancel));
     }
 
-    /// Holds each `wake` until the next frame is drawn, so a frequent wake
-    /// does not run and rebuild the view more often than the window draws.
+    /// Holds each `wake` until the next redraw, so a frequent wake does not
+    /// run and rebuild the view more often than the window redraws.
     ///
     /// Use it when the state changes many times a second, for example from a
     /// stream of text or a terminal screen. The wakes that arrive before a
-    /// frame run once, just before that frame. Input that comes before the
-    /// frame uses the layout on screen, unless the host puts the frame off: then
-    /// it lays out the current state first. Without this call, each wake runs at
-    /// once.
+    /// redraw run once, just before its layout. Input that comes before that
+    /// redraw meets the state from before the wake. A redraw can run without a
+    /// drawn frame, for example while the GPU is late, so that state can be
+    /// newer than the picture on screen. While the host puts a redraw off,
+    /// input lays out the current state first, without the held wake. Without
+    /// this call, each wake runs at once.
     ///
     /// While the window cannot draw, for example when it is hidden or
     /// minimized, the host runs these held wakes at most about 60 times a

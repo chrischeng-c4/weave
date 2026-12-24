@@ -142,6 +142,25 @@ With one server, or when a short sign-out of some users is no problem, step 1 is
 
 **When the key leaked,** use `Sessions::new(new)` at once, without `also_accept`. All users are signed out.
 
+## Upgrading to v0.20.0
+
+Weave v0.20.0 changes no public API and no behavior of its crates. An app without Surface has nothing to do. Since v0.19.0 only the browser tests of this repo changed: a part of them also runs in Firefox ([ADR 0029](../adr/0029-browser-qualification.md)). This is not yet a statement that an app works in Firefox. For a desktop app, and for an app with `weave-surface`, read [Surface v0.20.0](#surface-v0200).
+
+### Surface v0.20.0
+
+Surface moves from v0.19.0 to v0.20.0. An app that names Surface crates in its `Cargo.toml` must give each of them the same revision as Weave. Rust code needs no change, and `wasm-bindgen` stays `=0.2.130`. The HTML components did not change: in the style sheets only the version line differs, and the script is the same.
+
+Check these points in a desktop app:
+
+- **New glyphs create fewer GPU buffers,** for example with Chinese input. The picture is the same. The renderer keeps a buffer as large as the largest frame needed: a frame with 1000 new glyphs of 56 by 56 pixels leaves about 16 MiB. `Renderer::gpu_buffers_created` now counts this buffer too.
+- **A surface that is lost or outdated is configured in the redraw that finds it.** That redraw draws when it gets a drawable. If not, a later redraw draws. While a frame is still in flight, the redraw is put off, but on Windows it waits for the GPU.
+
+An app that runs `surface-platform` in a browser itself: after startup, the host sets the size of the canvas only inside a redraw, together with the frame. When the page sets `width` or `height`, the next redraw puts the size back. `weave-surface` has no canvas in a page, so this does not apply to it.
+
+Surface did not check these changes in a real window, during a live resize, with a real lost or outdated surface, on a real high density display in a browser, in Safari or Firefox, with Vulkan, on Windows, or in a real host app.
+
+The full list is in ["Upgrading to v0.20.0" of Surface](https://github.com/chrischeng-c4/surface/blob/v0.20.0/docs/consuming.md#upgrading-to-v0200).
+
 ## Upgrading to v0.19.0
 
 Weave v0.19.0 changes no public API of its crates. A web app without Surface runs as before. For a desktop app, and for an app with `weave-surface`, read [Surface v0.19.0](#surface-v0190). This release adds an example and a guide:
