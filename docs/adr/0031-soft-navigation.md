@@ -1,6 +1,6 @@
 # ADR 0031: soft navigation for links
 
-Status: accepted (2026-12-24, [issue 170](https://github.com/chrischeng-c4/weave/issues/170), epic [168](https://github.com/chrischeng-c4/weave/issues/168)). Nothing is built. The maintainer accepted the recommendation in each of the [four choices](#choices-of-the-maintainer).
+Status: accepted (2026-12-24, [issue 170](https://github.com/chrischeng-c4/weave/issues/170), epic [168](https://github.com/chrischeng-c4/weave/issues/168)). [Step 1](#1-a-link-inside-the-page-does-not-load-it-again) is built, the others are not. The maintainer accepted the recommendation in each of the [four choices](#choices-of-the-maintainer).
 
 ## Context
 
@@ -11,6 +11,8 @@ An enhanced form does not have this problem. Its script replaces only `<main>`, 
 In this text, the **region** is the `<main>` that is replaced, and the **shell** is all that is around it.
 
 ### What exists today
+
+The column "Today" is the state of 2026-12-24, before [step 1](#1-a-link-inside-the-page-does-not-load-it-again).
 
 | Part | Today | With links |
 |---|---|---|
@@ -25,7 +27,7 @@ In this text, the **region** is the `<main>` that is replaced, and the **shell**
 | The scroll position | The script does nothing | New: decision 17 |
 | The size of the script | 4,022 of its limit of 4,096 bytes | A second, larger text: decision 4 |
 
-`popstate` also has a bug today. A click on a link to a place in the same page, such as `#notes`, fires `popstate` too. So a page with an enhanced form loads again on such a click. This was seen in Chrome 159 with the script of today. It needs a fix in any case: see [step 1](#1-a-link-inside-the-page-does-not-load-it-again).
+`popstate` also had a bug. A click on a link to a place in the same page, such as `#notes`, fires `popstate` too. So a page with an enhanced form loaded again on such a click. This was seen in Chrome 159. [Step 1](#1-a-link-inside-the-page-does-not-load-it-again) corrected it: [ADR 0011](0011-server-functions-and-progressive-forms.md), decision 16.
 
 ## What an app writes
 
@@ -147,6 +149,7 @@ main[aria-busy="true"] { opacity: .6; transition: opacity .2s .15s }
 
 15. **Back and Forward load the region again, with GET,** by the same rules as a click. An entry that a form made is the same.
     - **When an answer does not fit, the page loads as a whole, with a document of its own.** The script first gives the entry the address of the region that is shown, and its mark, with `replaceState`, and then calls `location.replace` with the target. When the two addresses differ only in the fragment, that call would load nothing. The entry then first gets the address with another query, for example `/orders?weave`, which is gone when the page is there. A plain `location.reload()` is not enough. The entries of one document stay together, and when the new page has no script, for example the built-in 404 page, Forward would change the address and nothing else. Both were seen in Chrome 159.
+    - Step 1 found a gap in this for the form script: when the user goes Back or Forward again before the page is there, the target is gone from the history. The form script gives the entry the target with another query in each case ([ADR 0011](0011-server-functions-and-progressive-forms.md), decision 16). Step 3 needs a test for the same sequence.
     - Nothing is kept in memory. A copy of the old region would show old data, and its islands are gone.
     - **Each entry has a mark in its `history.state`:** an ID for its scroll position, and the ID of the region that it belongs to. The script marks the entry of the page when it starts, and each entry that it makes.
     - **When the target belongs to the region that is shown, nothing is loaded.** That is an entry for a fragment, or one of an island. For any other mark the region is loaded.
@@ -248,10 +251,11 @@ The sizes are from a throwaway script with all decisions above for the browser, 
 
 | Text of the script | Raw | gzip |
 |---|---|---|
-| Forms, today and on each page without the attribute | 4,022 | 1,795 |
+| Forms, before step 1 | 4,022 | 1,795 |
 | Forms and links | 8,002 | 3,328 |
 | Links alone, with `enhance_forms(false)` | 6,766 | 2,865 |
 
+- The form script has 4,052 bytes since step 1, and each page without the attribute has it. The other two texts were measured before that step.
 - The limit for the text with links is 9,216 bytes, and a test holds it. The rest of the way to the real script needs some room. The limit of 4,096 for the form script stays.
 - The answer to a click is the whole page, with its head, shell and script. Only the region is used.
 - The server hashes some short texts for each marked page, and checks the session cookie one more time.

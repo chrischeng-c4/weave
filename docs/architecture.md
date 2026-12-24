@@ -281,7 +281,9 @@ A page without an island did not load the browser package. When the answer has a
 
 Islands that an app mounts with `mount_islands_with_handles` belong to the app. A swap does not unmount or mount them.
 
-Today only a form swaps `<main>`. A click on a link loads a whole page. [ADR 0031](adr/0031-soft-navigation.md) has the design of the same swap for links, for an app that turns it on. It is accepted and not built.
+Back and Forward to another path or query load a whole page. A click on a link inside the page, and Back from it, load nothing ([ADR 0011](adr/0011-server-functions-and-progressive-forms.md), decision 16).
+
+Today only a form swaps `<main>`. A click on a link loads a whole page. [ADR 0031](adr/0031-soft-navigation.md) has the design of the same swap for links, for an app that turns it on. It is accepted, and the swap for links is not built.
 
 ## Parts of a streamed page
 
