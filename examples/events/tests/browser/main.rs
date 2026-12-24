@@ -8,6 +8,9 @@ mod dev;
 mod files;
 mod http;
 mod hub;
+mod links;
+mod links_forms;
+mod links_leave;
 mod load;
 #[path = "../common/pkg.rs"]
 mod pkg;

@@ -8,6 +8,7 @@
 mod assets;
 mod events;
 mod frame;
+mod links;
 mod package;
 mod response_edges;
 mod seo;
