@@ -10,7 +10,7 @@ use std::time::Duration;
 
 use weave_async::testing::{Calls, TestClock, kept};
 use weave_async::{Cancel, Failure, Load, load, timeout};
-use weave_reactive::{ScopeSlot, effect, scope, scope_slot, signal};
+use weave_reactive::{ReadSignal, ScopeSlot, effect, scope, scope_slot, signal};
 
 use crate::{Answer, log, millis, next, secs, with_clock};
 
@@ -566,6 +566,167 @@ fn the_drop_of_an_old_error_can_end_the_scope_at_an_answer() {
 #[test]
 fn the_drop_of_an_old_error_can_end_the_scope_at_another_error() {
     an_old_part_that_closes_the_dialog(Err("offline"), Then::Answer(Err("offline")));
+}
+
+/// What the next drop of an [`Acts`] does.
+type Act = Rc<Cell<Option<Box<dyn Fn()>>>>;
+
+/// Runs its function when it is dropped. Two with the same number are equal.
+#[derive(Clone)]
+struct Acts(u32, Act);
+
+impl PartialEq for Acts {
+    fn eq(&self, other: &Self) -> bool {
+        self.0 == other.0
+    }
+}
+
+impl Drop for Acts {
+    fn drop(&mut self) {
+        if let Some(act) = self.1.take() {
+            act();
+        }
+    }
+}
+
+type Numbers = Calls<u32, Answer>;
+
+/// A load of `key` whose values run `act` when they are dropped.
+fn acting(api: &Numbers, key: ReadSignal<u32>, act: &Act) -> Load<u32, Acts, &'static str> {
+    let (function, act) = (api.function(), Rc::clone(act));
+    load(
+        move || Some(key.get()),
+        move |key, cancel| {
+            let (answer, act) = (function(key, cancel), Rc::clone(&act));
+            async move { answer.await.map(|number| Acts(number, act)) }
+        },
+    )
+}
+
+fn answer_number(clock: &TestClock, api: &Numbers) {
+    clock.run_due();
+    next(api).answer(Ok(1));
+    clock.run_due();
+}
+
+#[test]
+fn the_drop_of_an_old_value_can_end_the_scope_of_the_key_while_a_request_runs() {
+    with_clock(|clock, api: &Numbers| {
+        let (dialog, act) = (scope_slot(), Act::default());
+        let (messages, select) = dialog
+            .enter(|| {
+                let (selected, select) = signal(1);
+                (acting(api, selected, &act), select)
+            })
+            .unwrap();
+        answer_number(clock, api);
+        messages.reload();
+        clock.run_due();
+        let running = next(api);
+        act.set(Some(Box::new(move || dialog.clear())));
+        select.set(2);
+        assert!(running.cancel.is_cancelled());
+        clock.run_due();
+        assert!(api.next().is_none(), "the scope is gone");
+    });
+}
+
+#[test]
+fn the_drop_of_an_old_value_can_change_the_key_and_end_the_scope() {
+    with_clock(|clock, api: &Numbers| {
+        for runs in [true, false] {
+            let (dialog, act) = (scope_slot(), Act::default());
+            let (selected, select) = signal(1);
+            let messages = dialog.enter(|| acting(api, selected, &act)).unwrap();
+            answer_number(clock, api);
+            if runs {
+                messages.reload();
+                clock.run_due();
+                next(api);
+            }
+            act.set(Some(Box::new(move || {
+                select.set(3);
+                dialog.clear();
+            })));
+            select.set(2);
+            clock.run_due();
+            assert!(api.next().is_none(), "the scope is gone");
+        }
+    });
+}
+
+#[test]
+fn a_key_that_the_drop_of_an_old_value_changes_is_not_lost() {
+    with_clock(|clock, api: &Numbers| {
+        let act = Act::default();
+        let (selected, select) = signal(1);
+        acting(api, selected, &act);
+        answer_number(clock, api);
+        act.set(Some(Box::new(move || select.set(3))));
+        select.set(2);
+        clock.run_due();
+        assert_eq!(next(api).input, 3);
+        assert!(api.next().is_none());
+    });
+}
+
+#[test]
+fn a_key_that_the_drop_of_an_old_key_changes_is_not_lost() {
+    with_clock(|clock, api: &Numbers| {
+        let act = Act::default();
+        let (selected, select) = signal(1);
+        let (own, function) = (Rc::clone(&act), api.function());
+        load(
+            move || Some(Acts(selected.get(), Rc::clone(&own))),
+            move |key, cancel| function(key.0, cancel),
+        );
+        answer_number(clock, api);
+        act.set(Some(Box::new(move || select.set(3))));
+        select.set(2);
+        clock.run_due();
+        assert_eq!(next(api).input, 3);
+        assert!(api.next().is_none());
+    });
+}
+
+/// A key that closes its dialog when it is compared with number 2.
+#[derive(Clone)]
+struct ClosesAtTwo(u32, ScopeSlot);
+
+impl PartialEq for ClosesAtTwo {
+    fn eq(&self, other: &Self) -> bool {
+        if other.0 == 2 {
+            self.1.clear();
+        }
+        self.0 == other.0
+    }
+}
+
+#[test]
+fn the_function_of_the_key_and_the_comparison_of_two_keys_can_end_the_scope() {
+    with_clock(|clock, api: &Numbers| {
+        for by_function in [true, false] {
+            let dialog = scope_slot();
+            let (selected, select) = signal(1);
+            let function = api.function();
+            dialog.enter(|| {
+                load(
+                    move || {
+                        let key = selected.get();
+                        if by_function && key == 2 {
+                            dialog.clear();
+                        }
+                        Some(ClosesAtTwo(key, dialog))
+                    },
+                    move |key, cancel| function(key.0, cancel),
+                )
+            });
+            answer_number(clock, api);
+            select.set(2);
+            clock.run_due();
+            assert!(api.next().is_none(), "the scope is gone");
+        }
+    });
 }
 
 #[test]
