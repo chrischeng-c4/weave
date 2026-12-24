@@ -55,6 +55,8 @@ pub(super) struct Asked<'a> {
     route: &'a str,
     /// Why the headers of the response take the frame away.
     refused: Option<&'static str>,
+    /// See [`crate::Sessions::changed`].
+    changed: Option<Option<[u8; 32]>>,
 }
 
 impl<'a> Asked<'a> {
@@ -64,6 +66,7 @@ impl<'a> Asked<'a> {
             post: false,
             route,
             refused: None,
+            changed: None,
         }
     }
 
@@ -76,17 +79,17 @@ impl<'a> Asked<'a> {
 
     /// The same, for a page whose headers the response gets.
     fn with_headers(self, headers: &HeaderMap, request: &HeaderMap, shared: &Shared) -> Self {
-        let changed = || {
-            let sessions = shared.sessions.as_ref();
-            sessions.is_some_and(|sessions| sessions.changes(request, headers))
-        };
+        let sessions = shared.sessions.as_ref();
+        let changed = sessions.and_then(|sessions| sessions.changed(request, headers));
         let refused = if has_policy(headers) {
             Some("it sets its own content security policy")
         } else {
-            changed().then_some("its response changes the session")
+            changed.map(|_| "its response changes the session")
         };
+        // The first call has the cookies that the browser gets last.
         Self {
             refused: self.refused.or(refused),
+            changed: self.changed.or(changed),
             ..self
         }
     }
@@ -175,7 +178,7 @@ async fn html(
     broken.extend(stream::parts_that_failed(streamed.messages));
     let (mut rendered, shell) = (streamed.rendered, streamed.shell);
     stream::report_misplaced(shell.misplaced, path);
-    let framed = frame::mark(&mut rendered, &shell, asked.refused, || {
+    let framed = frame::mark(&mut rendered, &shell, asked.refused, asked.changed, || {
         let (package, folder) = (shared.package.as_deref(), &shared.package_folder);
         frame::Server {
             session: shared

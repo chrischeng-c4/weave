@@ -39,13 +39,19 @@ pub(crate) fn mark<'a>(
     rendered: &mut Rendered,
     shell: &Shell,
     refused: Option<&str>,
+    changed: Option<Option<[u8; 32]>>,
     server: impl FnOnce() -> Server<'a>,
 ) -> Result<(), String> {
     let Some(region) = &shell.region else {
         return Ok(());
     };
     let server = server();
-    let key = hash((&region.name, &server.session, parts(&shell.document)));
+    let of = (&region.name, &server.session, parts(&shell.document));
+    // A response that changes the session has a key that no other page has.
+    let key = match changed {
+        None => hash(of),
+        Some(after) => hash((of, after)),
+    };
     let mut text = format!(" data-weave-shell-key=\"{key}\"");
     let result = match (refused, region.unfit) {
         (Some(reason), _) => Err(reason.to_owned()),

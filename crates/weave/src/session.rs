@@ -282,15 +282,22 @@ impl Sessions {
     /// an HMAC with the current key, so that the hashes in a page cannot test a
     /// guess of the value.
     pub(crate) fn frame_value(&self, headers: &HeaderMap) -> Option<[u8; 32]> {
-        let value = self.value(headers)?;
-        let name = self.session_name();
-        Some(signature(&self.key, FRAME, &name, "", &value))
+        Some(self.for_frame(&self.value(headers)?))
     }
 
-    /// Whether the browser has another session value after a response with
-    /// these headers than the request has. It keeps the last cookie of the
-    /// name.
-    pub(crate) fn changes(&self, request: &HeaderMap, response: &HeaderMap) -> bool {
+    fn for_frame(&self, value: &[u8]) -> [u8; 32] {
+        signature(&self.key, FRAME, &self.session_name(), "", value)
+    }
+
+    /// When the browser has another session value after a response with these
+    /// headers than the request has: the new one as [`Sessions::frame_value`]
+    /// has it, or that there is none then. The browser keeps the last cookie of
+    /// the name.
+    pub(crate) fn changed(
+        &self,
+        request: &HeaderMap,
+        response: &HeaderMap,
+    ) -> Option<Option<[u8; 32]>> {
         let name = self.session_name();
         let last = response
             .get_all(SET_COOKIE)
@@ -301,15 +308,13 @@ impl Sessions {
                 let (set, token) = cookie::split(parts.next()?)?;
                 (set == name.as_bytes()).then_some((token, parts))
             });
-        let Some((token, mut attributes)) = last else {
-            return false;
-        };
+        let (token, mut attributes) = last?;
         let removed = attributes.any(|attribute| is_removal(attribute.trim_ascii()));
         let after = (!removed)
             .then(|| seconds(SystemTime::now()))
             .flatten()
             .and_then(|now| self.current(SESSION, &name, token, now));
-        after != self.value(request)
+        (after != self.value(request)).then(|| after.map(|value| self.for_frame(&value)))
     }
 
     /// The cookie that starts a session with this value. Send it with
