@@ -84,12 +84,13 @@ impl<V: 'static> Debounce<V> {
             return;
         };
         let before = core.value.replace(Some(value));
-        drop(before);
         core.unschedule();
         let due = core.driver.now().saturating_add(core.after);
         let timer = Rc::clone(&core);
         let key = core.driver.at(due, move || timer.deliver());
         core.timer.set(Some(key));
+        // Its drop is code of the app, which can end the scope: it runs last.
+        drop(before);
     }
 
     /// Runs the function now, when a value waits. From inside the function it

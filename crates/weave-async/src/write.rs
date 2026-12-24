@@ -32,9 +32,9 @@ impl<T, E> Copy for Facts<T, E> {}
 
 impl<I: 'static, T: 'static, E: 'static> Shown<(), I, T, E> for Facts<T, E> {
     fn started(&self, (): (), _: I) {
-        self.state.clear_value();
-        self.state.set_error(None);
+        let old = (self.state.clear_value(), self.state.set_error(None));
         self.state.set_running(true);
+        drop(old);
     }
 
     fn progressed(&self, _: u64, progress: Progress) {
@@ -48,16 +48,16 @@ impl<I: 'static, T: 'static, E: 'static> Shown<(), I, T, E> for Facts<T, E> {
 
     fn cancelled(&self, (): &(), _: u64) {
         // A function can cancel its own run, which cleared nothing yet.
-        self.state.clear_value();
-        self.state.set_error(None);
+        let old = (self.state.clear_value(), self.state.set_error(None));
         self.state.set_running(false);
         set_progress(self.progress, None);
+        drop(old);
     }
 
     fn finished(&self, result: Result<T, Failure<E>>) {
         match result {
             Ok(value) => self.state.value.1.set(Some(value)),
-            Err(failure) => self.state.set_error(Some(failure)),
+            Err(failure) => drop(self.state.set_error(Some(failure))),
         }
     }
 }
