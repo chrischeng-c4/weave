@@ -154,7 +154,7 @@ Not planned with it: a store or a cache for the page, a reload on focus or on re
 
 ## Soft navigation
 
-Proposed, not built: a click on a link that replaces only `<main>`, so the shell of a console with its event stream and its islands goes on. [ADR 0031](adr/0031-soft-navigation.md) gives the design, the steps and the choices that the maintainer has to make first.
+Accepted, not built: a click on a link that replaces only `<main>`, so the shell of a console with its event stream and its islands goes on. [ADR 0031](adr/0031-soft-navigation.md) gives the design and the steps.
 
 ## SEO
 

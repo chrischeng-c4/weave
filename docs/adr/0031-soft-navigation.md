@@ -1,6 +1,6 @@
 # ADR 0031: soft navigation for links
 
-Status: proposed (2026-12-24, [issue 170](https://github.com/chrischeng-c4/weave/issues/170), epic [168](https://github.com/chrischeng-c4/weave/issues/168)). Nothing is built. The maintainer accepts it first: see [Choices for the maintainer](#choices-for-the-maintainer).
+Status: accepted (2026-12-24, [issue 170](https://github.com/chrischeng-c4/weave/issues/170), epic [168](https://github.com/chrischeng-c4/weave/issues/168)). Nothing is built. The maintainer accepted the recommendation in each of the [four choices](#choices-of-the-maintainer).
 
 ## Context
 
@@ -350,11 +350,11 @@ A bug of today, also without this ADR.
 - [ ] The README says what belongs into the shell, and lists the consequences above for an app.
 - [ ] The checks run in Firefox, and by hand in Safari and with one screen reader. The results are in `docs/operations/`.
 
-## Choices for the maintainer
+## Choices of the maintainer
 
-Only the choices that an app sees. This text follows the recommendation in each case.
+Only the choices that an app sees. The maintainer took the first way in each case on 2026-12-24.
 
-| Choice | Recommendation | The other way |
+| Choice | Accepted | The other way |
 |---|---|---|
 | **A. How an app turns it on** (decision 1) | `data-weave-shell="name"` on `<main>` | `App::enhance_links(true)`, as the issue suggests. It looks like `enhance_forms`, but a login page needs a mark of its own, and a forgotten one shows it inside the old shell. |
 | **B. A page with `<Suspense>`** (decision 14) | Fallbacks at once, then the parts | Wait for all of it. Step 4 goes away, and a page with slow data feels slower than today. |
