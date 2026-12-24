@@ -435,6 +435,93 @@ async fn a_request_that_ends_with_its_page_is_never_cancelled() {
     }
 }
 
+/// The same for each other kind of request, and for each way to another page.
+/// Firefox names another reason for them, and uses the same names when the page
+/// itself stops one.
+#[tokio::test]
+#[ignore = "needs Chromium or Firefox"]
+async fn no_kind_of_request_is_cancelled_by_leaving_its_page() {
+    const WORKER: &str = "new Worker(URL.createObjectURL(new Blob([\
+        `fetch('${location.origin}/never?worker')`])))";
+    for leave in [
+        "location.href = '/there'; 0",
+        "location.reload(); 0",
+        "history.back(); 0",
+    ] {
+        let (server, page, _) = open().await;
+        page.goto(&server.url("/there")).await;
+        page.goto(&server.url("/")).await;
+        page.eval(&format!(
+            "window.old = [new Image(), new EventSource('/never?stream'), {WORKER}]; \
+             old[0].src = '/never?image'; void fetch('/never?fetch'); 0"
+        ))
+        .await;
+        page.wait_for_requests("/never", 4).await;
+        page.eval(leave).await;
+        page.wait_for("the other page", "!window.old").await;
+        let end = tokio::time::Instant::now() + Duration::from_millis(600);
+        while tokio::time::Instant::now() < end {
+            assert!(
+                page.cancelled().is_empty(),
+                "{leave} {:?}",
+                page.cancelled()
+            );
+            tokio::time::sleep(Duration::from_millis(1)).await;
+        }
+    }
+}
+
+/// These are the reasons of the test before, but the page stays.
+#[tokio::test]
+#[ignore = "needs Chromium or Firefox"]
+async fn what_the_page_itself_stops_is_cancelled() {
+    let (_server, page, _) = open().await;
+    page.eval(
+        "window.image = new Image(); image.src = '/never?image'; \
+         window.frame = document.createElement('iframe'); frame.src = '/never?frame'; \
+         document.body.append(frame); 0",
+    )
+    .await;
+    page.wait_for_requests("/never", 2).await;
+    page.eval("image.src = 'data:,'; 0").await;
+    page.wait_for_cancelled(1).await;
+    page.eval("frame.remove(); 0").await;
+    page.wait_for_cancelled(2).await;
+    page.eval("void fetch('/never?stop').catch(() => {}); 0")
+        .await;
+    page.wait_for_requests("/never", 3).await;
+    page.eval("window.stop(); 0").await;
+    page.wait_for_cancelled(3).await;
+}
+
+/// A key of an input method is a key too. Firefox drops it, so the test must not
+/// go on as if the page got it.
+#[tokio::test]
+#[ignore = "needs Chromium or Firefox"]
+async fn a_key_in_a_composition_is_not_lost_without_a_word() {
+    let (_server, page, _) = open().await;
+    page.eval("window.keys = []; line.onkeydown = event => keys.push(event.isComposing); 0")
+        .await;
+    page.click("#line").await;
+    page.compose("ㄋ").await;
+    let page = Arc::new(page);
+    let same = Arc::clone(&page);
+    let pressed = tokio::spawn(async move { same.press("Escape").await }).await;
+    match pressed {
+        Ok(()) => assert_eq!(page.eval("keys").await, json!([true])),
+        Err(problem) => {
+            let problem = problem.into_panic();
+            let problem = problem.downcast_ref::<String>().unwrap();
+            assert!(problem.contains("while a composition is open"), "{problem}");
+        }
+    }
+    // After the composition a key works again.
+    page.compose("").await;
+    page.eval("line.value = ''; 0").await;
+    page.press("a").await;
+    assert_eq!(page.eval("line.value").await, "a");
+}
+
 /// Chromium does not send a request that the page aborts at once. Firefox can
 /// have begun it, and then it is cancelled.
 #[tokio::test]
@@ -1063,6 +1150,29 @@ async fn a_text_goes_to_the_field_in_a_frame() {
     page.compose("ㄋ").await;
     page.insert_text("你").await;
     assert_eq!(page.eval(&format!("{field}.value")).await, "a你");
+}
+
+/// A link can open another tab. The driver stays with its own.
+#[tokio::test]
+#[ignore = "needs Chromium or Firefox"]
+async fn another_tab_does_not_take_the_input() {
+    let (server, page, _) = open().await;
+    page.eval(
+        "const link = document.createElement('a'); link.href = '/there'; link.target = '_blank'; \
+         link.id = 'link'; link.textContent = 'Open'; document.body.append(link); 0",
+    )
+    .await;
+    page.click("#link").await;
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    page.click("#line").await;
+    page.insert_text("a").await;
+    assert_eq!(
+        page.eval("document.querySelector('#line').value").await,
+        "a"
+    );
+    page.disable_javascript().await;
+    page.goto(&server.url("/")).await;
+    assert_eq!(page.eval("out.textContent").await, "none");
 }
 
 /// Firefox has no command for the manifest. It must not say "no errors".
