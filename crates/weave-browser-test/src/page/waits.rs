@@ -293,7 +293,7 @@ async fn click_in_firefox(early: usize) -> (Vec<String>, Option<String>) {
             };
             let expression = command["params"]["expression"].as_str().unwrap_or_default();
             let mut value = json!({ "type": "boolean", "value": true });
-            if expression.contains("requestAnimationFrame") {
+            if expression.contains("globalThis.drawn") {
                 commands.lock().unwrap().push("drawn".to_owned());
                 if early > 0 {
                     early -= 1;
