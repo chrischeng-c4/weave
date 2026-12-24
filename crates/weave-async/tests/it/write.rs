@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use weave_async::testing::{Calls, TestClock, kept};
 use weave_async::{Cancel, Failure, Write, load, timeout, write};
-use weave_reactive::{effect, on_cleanup, scope, scope_slot, signal};
+use weave_reactive::{ScopeSlot, effect, on_cleanup, scope, scope_slot, signal};
 
 use crate::{Answer, log, next, secs, with_clock};
 
@@ -766,6 +766,85 @@ fn the_drop_of_a_value_or_an_error_can_read_the_write() {
         }
         assert_eq!(*seen.borrow(), [0, 0]);
         own.set(None);
+    });
+}
+
+type Closing = Write<&'static str, OnDrop, OnDrop>;
+
+/// A write in a dialog that has an answer, which is `good` or an error. The
+/// drop of this answer runs `then`. The input "cancel" cancels its own run.
+fn answered(clock: &TestClock, good: bool, then: impl Fn(Closing, ScopeSlot) + 'static) -> Closing {
+    let dialog = scope_slot();
+    let own = Rc::new(Cell::new(None::<Closing>));
+    let (inner, dropped) = (Rc::clone(&own), Rc::clone(&own));
+    let then: Rc<dyn Fn()> = Rc::new(move || then(dropped.get().unwrap(), dialog));
+    let nothing: Rc<dyn Fn()> = Rc::new(|| ());
+    let save = dialog
+        .enter(|| {
+            write(move |input, _| {
+                if input == "cancel" {
+                    inner.get().unwrap().cancel();
+                }
+                let first = input == "first";
+                let answer = OnDrop(Rc::clone(if first { &then } else { &nothing }));
+                async move { if good { Ok(answer) } else { Err(answer) } }
+            })
+        })
+        .unwrap();
+    own.set(Some(save));
+    save.run("first");
+    clock.run_due();
+    assert_eq!(save.value().with_untracked(Option::is_some), good);
+    assert_eq!(save.error().with_untracked(Option::is_some), !good);
+    save
+}
+
+/// The drop of the old answer closes the dialog, while `input` runs.
+fn an_old_answer_that_closes_the_dialog(good: bool, input: &'static str) {
+    with_clock(|clock, _: &Api| {
+        let save = answered(clock, good, |_, dialog| dialog.clear());
+        assert!(save.run(input), "it was sent");
+        assert!(!save.run("again"), "the scope is gone");
+        clock.run_due();
+        assert!(!save.run("again"), "the scope is gone");
+        save.cancel();
+    });
+}
+
+#[test]
+fn the_drop_of_an_old_value_can_end_the_scope_in_a_run() {
+    an_old_answer_that_closes_the_dialog(true, "second");
+}
+
+#[test]
+fn the_drop_of_an_old_error_can_end_the_scope_in_a_run() {
+    an_old_answer_that_closes_the_dialog(false, "second");
+}
+
+// Only a run that its own function cancels still has an old answer.
+
+#[test]
+fn the_drop_of_an_old_value_can_end_the_scope_in_a_cancel() {
+    an_old_answer_that_closes_the_dialog(true, "cancel");
+}
+
+#[test]
+fn the_drop_of_an_old_error_can_end_the_scope_in_a_cancel() {
+    an_old_answer_that_closes_the_dialog(false, "cancel");
+}
+
+#[test]
+fn the_drop_of_an_old_answer_can_cancel_the_new_run() {
+    with_clock(|clock, _: &Api| {
+        for good in [true, false] {
+            let save = answered(clock, good, |save, _| save.cancel());
+            assert!(save.run("second"));
+            assert!(!save.running().get_untracked(), "nothing runs");
+            clock.run_due();
+            assert!(save.value().with_untracked(Option::is_none));
+            assert!(save.error().with_untracked(Option::is_none));
+            assert!(save.run("third"));
+        }
     });
 }
 

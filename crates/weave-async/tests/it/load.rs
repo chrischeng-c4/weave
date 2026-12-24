@@ -10,7 +10,7 @@ use std::time::Duration;
 
 use weave_async::testing::{Calls, TestClock, kept};
 use weave_async::{Cancel, Failure, Load, load, timeout};
-use weave_reactive::{effect, scope, scope_slot, signal};
+use weave_reactive::{ScopeSlot, effect, scope, scope_slot, signal};
 
 use crate::{Answer, log, millis, next, secs, with_clock};
 
@@ -446,6 +446,126 @@ fn an_on_cancel_function_can_end_the_scope() {
             assert!(api.next().is_none(), "way {way}");
         }
     });
+}
+
+/// Closes its dialog when it is dropped, after `armed` is set. Two with the
+/// same number are equal.
+#[derive(Clone)]
+struct Closes {
+    number: u32,
+    armed: Rc<Cell<bool>>,
+    dialog: ScopeSlot,
+}
+
+impl PartialEq for Closes {
+    fn eq(&self, other: &Self) -> bool {
+        self.number == other.number
+    }
+}
+
+impl Drop for Closes {
+    fn drop(&mut self) {
+        if self.armed.get() {
+            self.dialog.clear();
+        }
+    }
+}
+
+/// What comes after the first answer of a load.
+enum Then {
+    /// The drop of the old answer, or of an equal new one, closes the dialog.
+    Answer(Answer),
+    /// The drop of the old answer closes the dialog.
+    Key,
+    /// The drop of the old key closes the dialog.
+    KeyThatCloses,
+}
+
+/// A load in a dialog gets `before` and then `then`, which closes the dialog.
+fn an_old_part_that_closes_the_dialog(before: Answer, then: Then) {
+    with_clock(|clock, api: &Api| {
+        let (selected, select) = signal(1);
+        let dialog = scope_slot();
+        let make = |armed: &Rc<Cell<bool>>| {
+            let armed = Rc::clone(armed);
+            move |number| Closes {
+                number,
+                armed: Rc::clone(&armed),
+                dialog,
+            }
+        };
+        let (key_armed, armed) = (Rc::default(), Rc::default());
+        let (key, make, function) = (make(&key_armed), make(&armed), api.function());
+        let messages: Load<Closes, Closes, Closes> = dialog
+            .enter(|| {
+                load(
+                    move || Some(key(selected.get())),
+                    move |_, cancel| {
+                        let (make, answer) = (make.clone(), function("key", cancel));
+                        async move { answer.await.map(&make).map_err(|_| make(0)) }
+                    },
+                )
+            })
+            .unwrap();
+        answer(clock, api, before);
+        assert_eq!(messages.value().with(Option::is_some), before.is_ok());
+        assert_eq!(messages.error().with(Option::is_some), before.is_err());
+        match then {
+            Then::Answer(after) => {
+                messages.reload();
+                clock.run_due();
+                next(api).answer(after);
+                armed.set(true);
+                clock.run_due();
+            }
+            Then::Key => {
+                armed.set(true);
+                select.set(2);
+            }
+            Then::KeyThatCloses => {
+                key_armed.set(true);
+                select.set(2);
+            }
+        }
+        messages.reload();
+        clock.run_due();
+        assert!(api.next().is_none(), "the scope is gone");
+    });
+}
+
+#[test]
+fn the_drop_of_an_old_value_can_end_the_scope_at_another_key() {
+    an_old_part_that_closes_the_dialog(Ok(1), Then::Key);
+}
+
+#[test]
+fn the_drop_of_an_old_error_can_end_the_scope_at_another_key() {
+    an_old_part_that_closes_the_dialog(Err("offline"), Then::Key);
+}
+
+#[test]
+fn the_drop_of_an_old_key_can_end_the_scope() {
+    an_old_part_that_closes_the_dialog(Ok(1), Then::KeyThatCloses);
+}
+
+#[test]
+fn the_drop_of_an_old_value_can_end_the_scope_at_an_answer() {
+    an_old_part_that_closes_the_dialog(Ok(1), Then::Answer(Ok(2)));
+}
+
+#[test]
+fn the_drop_of_an_equal_answer_can_end_the_scope() {
+    an_old_part_that_closes_the_dialog(Ok(1), Then::Answer(Ok(1)));
+}
+
+#[test]
+fn the_drop_of_an_old_error_can_end_the_scope_at_an_answer() {
+    an_old_part_that_closes_the_dialog(Err("offline"), Then::Answer(Ok(1)));
+}
+
+#[test]
+fn the_drop_of_an_old_error_can_end_the_scope_at_another_error() {
+    an_old_part_that_closes_the_dialog(Err("offline"), Then::Answer(Err("offline")));
 }
 
 #[test]
