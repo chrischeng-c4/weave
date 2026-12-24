@@ -43,6 +43,7 @@ pub fn Live() -> View {
     let name_field = move |id: &str| {
         text_field(
             TextFieldOptions::new(id, "name", "Name")
+                .autocomplete("username")
                 .counter(10)
                 .live_value(live(name))
                 .live_error(live(error))
@@ -58,6 +59,7 @@ pub fn Live() -> View {
     let secret_field = text_field(
         TextFieldOptions::new("secret", "secret", "Password")
             .kind(TextFieldKind::Password)
+            .autocomplete("current-password")
             .live_value(live(secret))
             .on_input(on_event(move |event| {
                 set_secret.set(event.target_value().unwrap_or_default());
@@ -154,8 +156,11 @@ pub fn Live() -> View {
             {set("more", move || set_more.update(|more| *more = !*more))}
             <p id="heard">{heard}</p>
             <p id="secret-length">{move || secret.with(String::len)}</p>
-            {name_field("name")}
-            {secret_field}
+            // Chrome writes a hint to the console for a password outside a form.
+            <form>
+                {name_field("name")}
+                {secret_field}
+            </form>
             {save}
             {next}
             {agree_box}

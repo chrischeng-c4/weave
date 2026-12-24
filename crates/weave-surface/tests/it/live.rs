@@ -21,7 +21,7 @@ fn html(view: Option<View>) -> String {
 
 /// The start tag of the element with this ID.
 fn tag<'a>(html: &'a str, id: &str) -> &'a str {
-    let at = html.find(&format!("id=\"{id}\"")).expect("the element");
+    let at = html.find(&format!(" id=\"{id}\"")).expect("the element");
     let start = html[..at].rfind('<').expect("its start");
     let end = html[at..].find('>').expect("its end");
     &html[start..=at + end]
