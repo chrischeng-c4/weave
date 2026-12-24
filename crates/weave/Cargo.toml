@@ -91,12 +91,21 @@ brotli = { workspace = true }
 flate2 = { workspace = true }
 guide = { path = "../../examples/guide" }
 hello = { path = "../../examples/hello" }
+# Only for `benches/render_cost.rs`: the CPU time of the process.
+libc = { workspace = true }
 http-body-util = { workspace = true }
 tokio = { workspace = true, features = ["io-util", "sync", "test-util"] }
 todos = { path = "../../examples/todos" }
 tower = { workspace = true }
 trybuild = { workspace = true }
 weave = { path = ".", features = ["ssr"] }
+# The benchmark has a page with components of Surface.
+weave-surface = { workspace = true, features = ["html"] }
+
+[[bench]]
+name = "render_cost"
+harness = false
+required-features = ["ssr"]
 
 [lints]
 workspace = true

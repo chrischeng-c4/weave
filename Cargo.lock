@@ -4647,6 +4647,7 @@ dependencies = [
  "hmac",
  "http-body-util",
  "js-sys",
+ "libc",
  "matchit",
  "memchr",
  "multer",
@@ -4665,6 +4666,7 @@ dependencies = [
  "weave-async",
  "weave-macros",
  "weave-reactive",
+ "weave-surface",
  "weave-view",
  "web-sys",
 ]

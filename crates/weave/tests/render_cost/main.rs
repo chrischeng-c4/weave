@@ -1,0 +1,78 @@
+//! The pages of the benchmark: their bytes stay the same, and their
+//! allocations stay below a limit. See `docs/operations/render-cost.md`.
+
+mod pages;
+
+use sha2::{Digest, Sha256};
+
+/// Each page: its name, the length of its answer and the SHA-256 of it.
+const ANSWERS: [(&str, usize, &str); 5] = [
+    (
+        "small",
+        724,
+        "3969fce525c36a5f795c6d3ef0da1782fa96dac57e165ea336a21d40ec6d8dea",
+    ),
+    (
+        "table",
+        233009,
+        "5b6487471ac31fcf961143a2853ab1082bf10d82ef4c780ed02e6c6436baecf7",
+    ),
+    (
+        "islands",
+        19988,
+        "268ea34d4ec49ca415950947432389bd1020c9496e9257795397adb153878e2c",
+    ),
+    (
+        "suspense",
+        18215,
+        "c15487ba1691eac718fa7aa6a16627dbfaa9eb47f839e1d594deb8dad5e2ee48",
+    ),
+    (
+        "surface",
+        41325,
+        "022bb0ab345311992781f912a5a89c5115a6b204ac2dcad536acd9ea0272f6f6",
+    ),
+];
+
+/// Replaces the part of each `<Suspense>` ID that is different in each answer.
+fn without_ids(html: &str) -> String {
+    const ID: &str = "data-weave-id=\"";
+    let mut pieces = html.split(ID);
+    let mut out = pieces.next().unwrap_or_default().to_owned();
+    for piece in pieces {
+        out.push_str(ID);
+        // `<answer>-<number>`: the script of the parts has no `-` before `"`.
+        match piece.split_once('-') {
+            Some((answer, rest)) if answer.bytes().all(|byte| byte.is_ascii_hexdigit()) => {
+                out.push_str("X-");
+                out.push_str(rest);
+            }
+            _ => out.push_str(piece),
+        }
+    }
+    out
+}
+
+#[tokio::test]
+async fn the_answers_are_byte_for_byte_the_same() {
+    let router = pages::router();
+    let mut actual = Vec::new();
+    for (name, path, _) in pages::PAGES {
+        let body = pages::get(router.clone(), path).await;
+        let html = without_ids(std::str::from_utf8(&body).expect("UTF-8"));
+        if let Some(folder) = std::env::var_os("WRITE_PAGES") {
+            let file = std::path::Path::new(&folder).join(format!("{name}.html"));
+            std::fs::write(file, &html).expect("the page can be written");
+        }
+        let hash: String = Sha256::digest(html.as_bytes())
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect();
+        actual.push((name, html.len(), hash));
+    }
+    let expected: Vec<_> = ANSWERS
+        .iter()
+        .map(|(name, length, hash)| (*name, *length, (*hash).to_owned()))
+        .collect();
+    assert_eq!(actual, expected);
+}

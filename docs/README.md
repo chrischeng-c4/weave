@@ -33,3 +33,4 @@
   - [ADR 0033](adr/0033-locales.md): One locale for the server and the islands (accepted, not built)
 - [domain/](domain/): the rules of each part of the framework.
 - [operations/](operations/): how to build and run an app.
+  [The cost of a page on the server](operations/render-cost.md) has the benchmark.
