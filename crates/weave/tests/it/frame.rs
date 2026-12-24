@@ -507,6 +507,28 @@ async fn a_script_of_the_shell_that_runs_counts() {
     only_the_frame_differs(app(file), app(other_file)).await;
 }
 
+/// A script in an SVG loads its code from `href`.
+#[tokio::test]
+async fn a_script_of_an_svg_in_the_shell_counts() {
+    let one = || Doc {
+        foot: view! { <svg><script href="/a.js"></script></svg> },
+        ..plain()
+    };
+    let other = || Doc {
+        foot: view! { <svg><script href="/b.js"></script></svg> },
+        ..plain()
+    };
+    let old = || Doc {
+        foot: el("svg")
+            .child(el("script").attr("xlink:href", "/a.js"))
+            .into(),
+        ..plain()
+    };
+    only_the_frame_differs(app(plain), app(one)).await;
+    only_the_frame_differs(app(one), app(other)).await;
+    only_the_frame_differs(app(plain), app(old)).await;
+}
+
 #[tokio::test]
 async fn the_text_of_the_form_script_counts() {
     only_the_frame_differs(app(plain), app(plain).enhance_forms(false)).await;
@@ -633,6 +655,25 @@ async fn a_session_that_is_not_valid_does_not_count() {
     );
 }
 
+/// The hashes are in the page. Without the signing key, nobody can test a guess
+/// of the session value against them.
+#[tokio::test]
+async fn the_marks_of_a_session_need_the_signing_key() {
+    let make = |sessions: Sessions| app(plain).sessions(sessions);
+    let ada = signed_in(Sessions::new(key(KEY)), "ada").await;
+    let one = marks_with_cookie(make(Sessions::new(key(KEY))), &ada).await;
+    // The same cookie and the same value, and another current key.
+    let changed = Sessions::new(key(OLD_KEY)).also_accept(key(KEY));
+    let two = marks_with_cookie(make(changed), &ada).await;
+    assert_ne!(one.key, two.key);
+    assert_ne!(one.frame, two.frame);
+    // Without a session, the key does not count.
+    assert_eq!(
+        framed(make(Sessions::new(key(KEY)))).await,
+        framed(make(Sessions::new(key(OLD_KEY)))).await
+    );
+}
+
 // Decision 5: what does not change the frame.
 
 #[tokio::test]
@@ -749,6 +790,48 @@ async fn a_boundary_does_not_count_whether_it_waits_or_not() {
     assert!(page.ends_with("</body></html>"), "{page}");
     let whole = app(waits).streaming(false);
     assert_eq!(framed(app(waits)).await, framed(whole).await);
+}
+
+#[tokio::test]
+async fn a_streamed_page_and_a_whole_one_agree_under_strict_style_attributes() {
+    let waits = || Doc {
+        nav: suspense(badge(1), true),
+        region: suspense(badge(2), true),
+        ..plain()
+    };
+    let make = || with_islands(app(waits)).security(strict());
+    let page = html(make()).await;
+    assert!(page.contains("<weave-part"), "it streams: {page}");
+    assert_eq!(framed(make()).await, framed(make().streaming(false)).await);
+}
+
+/// A fallback is in the first part only when its boundary waits.
+#[tokio::test]
+async fn a_style_in_a_fallback_counts_only_when_the_boundary_waits() {
+    fn boundary(wait: bool) -> View {
+        let content = async move {
+            if wait {
+                tokio::task::yield_now().await;
+            }
+            view! { <p>"content"</p> }
+        };
+        Suspense(SuspenseProps {
+            fallback: view! { <style>"p{margin:0}"</style> }.into(),
+            content: content.into(),
+            error: "error".into(),
+        })
+    }
+    let waits = || Doc {
+        region: boundary(true),
+        ..plain()
+    };
+    let ready = || Doc {
+        region: boundary(false),
+        ..plain()
+    };
+    no_frame(app(waits)).await;
+    framed(app(waits).streaming(false)).await;
+    framed(app(ready)).await;
 }
 
 /// The frame is sent before the late part.
@@ -890,6 +973,22 @@ async fn a_script_in_the_region_that_runs_takes_the_frame_away() {
 }
 
 #[tokio::test]
+async fn a_script_of_an_svg_in_the_region_takes_the_frame_away() {
+    no_frame(app(|| Doc {
+        region: view! { <svg><script href="/a.js"></script></svg> },
+        ..plain()
+    }))
+    .await;
+    no_frame(app(|| Doc {
+        region: el("svg")
+            .child(el("script").attr("XLINK:HREF", "/a.js"))
+            .into(),
+        ..plain()
+    }))
+    .await;
+}
+
+#[tokio::test]
 async fn a_style_in_an_island_or_a_ready_boundary_of_the_region_takes_the_frame_away() {
     fn styled(_: ()) -> View {
         view! { <style>"p{margin:0}"</style> }
@@ -950,6 +1049,117 @@ async fn a_policy_of_the_page_takes_the_frame_away() {
     assert_eq!(framed(other).await, framed(app(plain)).await);
     let policy = app(plain).security(Security::new().csp(Csp::new()));
     framed(policy).await;
+}
+
+// Decision 6: a response that changes the session.
+
+/// What the page does to the session.
+#[derive(Clone, Copy, Debug)]
+enum Change {
+    Nothing,
+    SignOut,
+    SignIn(&'static str),
+    /// A cookie with a right value, which the browser deletes at once.
+    Expire,
+    /// Both cookies, and the browser keeps the last one.
+    SignOutAndIn(&'static str),
+}
+
+impl Change {
+    fn apply(self, request: &PageRequest, mut result: PageResult) -> PageResult {
+        let start = |user: &str| {
+            let user = user.to_owned();
+            request.start_session(&Login { user }).expect("a cookie")
+        };
+        match self {
+            Change::Nothing => {}
+            Change::SignOut => result = result.cookie(request.end_session()),
+            Change::SignIn(user) => result = result.cookie(start(user)),
+            Change::Expire => {
+                result = result.cookie(start("ada").max_age(std::time::Duration::ZERO));
+            }
+            Change::SignOutAndIn(user) => {
+                result = result.cookie(request.end_session()).cookie(start(user));
+            }
+        }
+        result
+    }
+}
+
+/// `/` changes the session in this way. So does `/gone`, which is not found,
+/// and the 404 page changes it for `/special`.
+fn changing(change: Change) -> App {
+    App::new()
+        .sessions(Sessions::new(key(KEY)))
+        .route("/", move |request: PageRequest| async move {
+            change.apply(&request, plain().build().into())
+        })
+        .route("/gone", move |request: PageRequest| async move {
+            change.apply(&request, PageResult::NotFound)
+        })
+        .route("/special", |_: PageRequest| async { PageResult::NotFound })
+        .not_found(move |request: PageRequest| async move {
+            let result = PageResult::from(plain().build());
+            if request.path() == "/special" {
+                change.apply(&request, result)
+            } else {
+                result
+            }
+        })
+}
+
+async fn marks_at(change: Change, path: &str, cookie: Option<&str>) -> Marks {
+    let headers: Vec<_> = cookie
+        .map(|cookie| ("cookie", cookie))
+        .into_iter()
+        .collect();
+    let (_, _, body) = fetch(changing(change), path, &headers).await;
+    marks_of(std::str::from_utf8(&body).expect("UTF-8"))
+}
+
+#[tokio::test]
+async fn a_response_that_changes_the_session_has_no_frame() {
+    let ada = signed_in(Sessions::new(key(KEY)), "ada").await;
+    let ada = Some(ada.as_str());
+    for path in ["/", "/gone", "/special"] {
+        for (change, cookie) in [
+            (Change::SignOut, ada),
+            (Change::Expire, ada),
+            (Change::SignIn("ada"), None),
+            (Change::SignIn("bob"), ada),
+            (Change::SignOutAndIn("bob"), ada),
+        ] {
+            let marks = marks_at(change, path, cookie).await;
+            let before = marks_at(Change::Nothing, path, cookie).await;
+            assert_eq!(marks.frame, None, "{change:?} {path}");
+            // The key is the one of the request.
+            assert_eq!(marks.key, before.key, "{change:?} {path}");
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_response_that_keeps_the_session_value_keeps_the_frame() {
+    let ada = signed_in(Sessions::new(key(KEY)), "ada").await;
+    let ada = Some(ada.as_str());
+    for path in ["/", "/gone", "/special"] {
+        for (change, cookie) in [
+            // A renewal.
+            (Change::SignIn("ada"), ada),
+            (Change::SignOutAndIn("ada"), ada),
+            // There is no session to end.
+            (Change::SignOut, None),
+            (Change::Expire, None),
+        ] {
+            let marks = marks_at(change, path, cookie).await;
+            assert!(marks.frame.is_some(), "{change:?} {path}");
+            assert_eq!(
+                marks,
+                marks_at(Change::Nothing, path, cookie).await,
+                "{change:?} {path}"
+            );
+        }
+    }
 }
 
 // Where the attribute does nothing.
