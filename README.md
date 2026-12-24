@@ -776,8 +776,34 @@ pub fn Tasks() -> View {
 - **On the server nothing loads.** The HTML shows the loading state, and the island starts the load in the browser. For data in the first HTML, load it in the page function and give it to the island.
 - `reload()` loads again, and `edit(f)` changes the value in place, for example with the answer of a write. `gather(time)` joins many calls of `reload` into one request. A load tries again only when you give it `retry`.
 - `run(input)` gives `false` and sends nothing while the same write runs, so a double click sends one time. `on_done` gets the input and the result: name the thing in the message, because its item can be gone from the list. Make a `write_each` in the island and not in the item.
-- `weave::http::Request` sends GET, POST, PATCH and DELETE with JSON, puts the base path before a path of the app, and stops when the `Cancel` says so. A `#[server]` function works in a `load` or a `write` too. `Request` does no authentication: add the header yourself.
+- `weave::http::Request` sends GET, POST, PUT, PATCH and DELETE with JSON or [files](#files-over-http), puts the base path before a path of the app, and stops when the `Cancel` says so. A `#[server]` function works in a `load` or a `write` too. `Request` does no authentication: add the header yourself.
 - **After `TimedOut` or a lost connection, the server may have done the write.** Load again to see.
+
+### Files over HTTP
+
+```rust
+use weave::http::{File, HttpError, Multipart, Request};
+
+async fn send_photo(photo: File, cancel: Cancel) -> Result<Saved, HttpError> {
+    let form = Multipart::new().text("album", "tea").file("photo", photo);
+    Request::post("/api/photos").multipart(form).send(&cancel).await?.json()
+}
+
+async fn report(month: String, cancel: Cancel) -> Result<Report, HttpError> {
+    let answer = Request::get(format!("/api/reports/{month}")).send(&cancel).await?;
+    let kind = answer.header("content-type").unwrap_or_default().to_owned();
+    Ok(Report { kind, bytes: answer.into_bytes() })
+}
+```
+
+- `File::new(file_name, content_type, bytes)` makes a file from bytes. In the browser, `File::from(file)` takes the `web_sys::File` of an `<input type="file">`, and does not read it into the memory of the island. `file_name()`, `content_type()` and `size()` work for both.
+- The browser writes the `content-type` of a multipart request, with the boundary. One that you set with `header` is not sent.
+- `bytes()`, `into_bytes()`, `text()` and `json()` read the answer, and `header(name)` gives a header of it, for example `content-disposition`. From another origin, the server must list that one in `Access-Control-Expose-Headers`.
+- The whole answer is in memory. For a large file that needs no header of yours, use a link with `download`.
+- `cancel()` and the time limit also stop an upload or a download that is on its way. A write has 60 seconds: set `time_limit` for a large file.
+- In a native test, `Response::new(200, bytes).with_header("content-type", "application/pdf")` makes an answer.
+
+The rules are in [ADR 0030](docs/adr/0030-files-over-http.md).
 
 ### The scope that ends a load
 
@@ -1002,6 +1028,7 @@ The reasons are in [ADR 0003](docs/adr/0003-firebase-crate.md).
 - ISR: making a static page again after a time. Also: making only the pages that changed, redirects as files, configuration files for one host, and a preview server ([ADR 0021](docs/adr/0021-static-site-generation.md))
 - A CSS pipeline: a preprocessor, Tailwind or minifying. [Component styles](#component-styles) get only scoped class names ([ADR 0023](docs/adr/0023-component-styles.md))
 - A store of sessions on the server, encrypted cookies, sliding expiry and CSRF tokens ([ADR 0020](docs/adr/0020-sessions-and-signed-cookies.md))
+- For [requests over HTTP](#files-over-http): the progress of an upload, a stream as the body or the answer, a body of plain bytes, and saving an answer as a file ([ADR 0030](docs/adr/0030-files-over-http.md))
 - JSON bodies for form actions. For uploads: streaming to the disk or to a store, and a progress bar
 - Rewriting `url()` and `@import` inside CSS files to the hashed names, `cache-control` for the plain names, `last-modified`, subresource integrity and minifying ([ADR 0022](docs/adr/0022-hashed-static-files.md))
 - Preload hints, and more than one WebAssembly file
@@ -1038,6 +1065,7 @@ The reasons are in [ADR 0003](docs/adr/0003-firebase-crate.md).
 - [ADR 0025: web manifest, icons and head elements](docs/adr/0025-web-app-manifest.md)
 - [ADR 0026: a signal for a new version of the app](docs/adr/0026-new-version-signal.md)
 - [ADR 0028: data loading and timers in islands](docs/adr/0028-loading-and-timers.md)
+- [ADR 0030: files over HTTP in islands](docs/adr/0030-files-over-http.md)
 - [Contributing](CONTRIBUTING.md)
 
 ## License

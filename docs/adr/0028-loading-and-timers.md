@@ -323,6 +323,7 @@ let task: Task = Request::post("/api/v1/tasks/7/decide")
     .json()?;
 ```
 
+   - [ADR 0030](0030-files-over-http.md) adds `put`, `multipart/form-data`, and the bytes and headers of the answer. The rules here stay.
    - `get`, `post`, `patch` and `delete`. A path with one leading `/` gets the base path. It sends JSON and gives the text of the answer, also an empty one. An empty answer is not JSON: do not call `json` for a 204.
    - The answer is a `Response` with `status`, `text` and `json`. Only a status from 200 to 299 gives one. A redirect is followed.
    - `json` of a request sets `content-type`, unless the app sets it. A header that is set two times has the last value.
@@ -399,7 +400,7 @@ effect(move || {
 
 - **The value of an old key while the new one loads,** for example for a list with a filter. It is a setting that can come later without a break.
 - **A first value from the props of the island,** so that a page with data in its HTML does not load again. It comes later (decision of the maintainer).
-- **Progress of an upload,** paging, and a stream as the answer.
+- **Progress of an upload,** paging, and a stream as the answer. [ADR 0030](0030-files-over-http.md) has the design for the progress of an upload, which is planned.
 - **A request that goes on when the page closes** (`keepalive`).
 - **A public `spawn` or `sleep`.** A `write` runs an async function from an event.
 

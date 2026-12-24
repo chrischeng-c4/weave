@@ -148,7 +148,7 @@ Not done: WebSocket, sending data to the server over the connection, a broadcast
 
 ## Data loading and timers in islands
 
-Built: timers, a test clock, `load`, `write` and `write_each`, with a host for the browser and one for the desktop, and `http::Request` for the browser. The example is `examples/approvals`, and the guide is in the README. [ADR 0028](adr/0028-loading-and-timers.md) gives the design, which the maintainer accepted, and the issues in their order.
+Built: timers, a test clock, `load`, `write` and `write_each`, with a host for the browser and one for the desktop, and `http::Request` for the browser, with `multipart/form-data` and binary answers ([ADR 0030](adr/0030-files-over-http.md)). Not built: the progress of an upload. The example is `examples/approvals`, and the guide is in the README. [ADR 0028](adr/0028-loading-and-timers.md) gives the design, which the maintainer accepted, and the issues in their order.
 
 Not planned with it: a store or a cache for the page, a reload on focus or on reconnect, a retry by default, a retry of a write, and a load during server rendering.
 
