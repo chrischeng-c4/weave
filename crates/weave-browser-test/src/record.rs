@@ -121,6 +121,9 @@ pub(crate) struct Record {
     /// The requests that Firefox stopped before their event came, by the first
     /// part of their network id.
     pub(crate) early: HashMap<String, End>,
+    /// The requests that a rule of the test failed, by their network id. Firefox
+    /// can start one again.
+    pub(crate) refused: HashSet<String>,
     /// The window around the page of Firefox.
     pub(crate) window: Option<String>,
     pub(crate) rule: PostRule,

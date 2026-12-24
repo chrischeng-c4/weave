@@ -17,6 +17,14 @@ use devtools::DevTools;
 /// How long the page can take to answer while the next page is on its way.
 const LEAVING: Duration = Duration::from_secs(1);
 
+/// Removes the files of a field, with the events of a choice.
+const EMPTY: &str = "function () { \
+     if (!this.files.length) return; \
+     this.value = ''; \
+     this.dispatchEvent(new Event('input', { bubbles: true, composed: true })); \
+     this.dispatchEvent(new Event('change', { bubbles: true })); \
+ }";
+
 /// One tab of a Chromium of its own. Dropping it stops the browser.
 pub(crate) struct Cdp {
     devtools: DevTools,
@@ -234,6 +242,17 @@ impl Cdp {
         Ok(())
     }
 
+    /// The browser can answer a screenshot only with a drawn page. A callback of
+    /// the page is no such sign: it runs before the page is drawn, and after
+    /// `disable_javascript` none runs. The picture is the one of the whole page:
+    /// with a `clip`, a click after it can miss a frame of another site. ADR 0029
+    /// has the measurements.
+    pub(crate) async fn is_drawn(&self) -> Result<bool, String> {
+        let picture = json!({ "format": "jpeg", "quality": 1 });
+        self.command("Page.captureScreenshot", picture).await?;
+        Ok(true)
+    }
+
     pub(crate) async fn set_files(&self, element: &str, paths: &[PathBuf]) -> Result<bool, String> {
         let found = self
             .command("Runtime.evaluate", json!({ "expression": element }))
@@ -246,6 +265,14 @@ impl Cdp {
             json!({ "objectId": object, "files": paths }),
         )
         .await?;
+        // The command does nothing without a file.
+        if paths.is_empty() {
+            self.command(
+                "Runtime.callFunctionOn",
+                json!({ "objectId": object, "functionDeclaration": EMPTY }),
+            )
+            .await?;
+        }
         Ok(true)
     }
 

@@ -126,13 +126,10 @@ impl Driver {
         on!(self, "reload", each => each.reload().await)
     }
 
-    /// Lets the page draw once, so that a callback of `requestAnimationFrame` is
-    /// done. A busy Firefox can need longer for it than the time between two
-    /// looks at the layout. With Chromium the looks were always enough.
-    pub(crate) async fn wait_for_frame(&self) {
-        if let Self::Bidi(bidi) = self {
-            bidi.wait_for_frame().await;
-        }
+    /// Whether the browser drew the page after the first call. Ask again after
+    /// `false`. The next call after `true` is a first one again.
+    pub(crate) async fn is_drawn(&self) -> Result<bool, String> {
+        on!(self, "is_drawn", each => each.is_drawn().await)
     }
 
     /// Waits until the record has what the page did before, for example the

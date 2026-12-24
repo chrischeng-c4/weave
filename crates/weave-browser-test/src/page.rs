@@ -156,13 +156,8 @@ impl Page {
     /// Clicks the middle of an element with the mouse, when the page is loaded
     /// and drawn. An element can be a frame, also one of another site.
     pub async fn click(&self, selector: &str) {
-        // A new page has its elements before the browser draws it, and a
-        // mouse event in that time can be lost.
-        self.wait_for(
-            "a drawn page",
-            "document.readyState === 'complete' && performance.getEntriesByType('paint').length > 0",
-        )
-        .await;
+        self.wait_for("a loaded page", "document.readyState === 'complete'")
+            .await;
         // Scroll once. Layout can move again when a density change reflows
         // the page. Poll from the host because requestAnimationFrame callbacks
         // do not run after disable_javascript. Never retry a form submission.
@@ -170,7 +165,7 @@ impl Page {
         self.eval(&format!(
             "document.querySelector({selector_js})?.scrollIntoView({{block:'center',behavior:'instant'}})"
         )).await;
-        self.driver.wait_for_frame().await;
+        self.wait_until_drawn().await;
         let centre = format!(
             r#"(() => {{
                 const e = document.querySelector({selector_js});
@@ -198,6 +193,24 @@ impl Page {
         }
         self.done(self.driver.click(&point).await).await;
         self.settle().await;
+    }
+
+    /// A new page has its elements before the browser draws it, and a mouse
+    /// event in that time can be lost.
+    async fn wait_until_drawn(&self) {
+        let end = Instant::now() + self.timeout;
+        loop {
+            // An error is normal while one page replaces another.
+            let last = match self.driver.is_drawn().await {
+                Ok(true) => return,
+                Ok(false) => String::new(),
+                Err(problem) => problem,
+            };
+            if Instant::now() > end {
+                panic!("waited for a drawn page {last}\n{}", self.describe().await);
+            }
+            tokio::time::sleep(AGAIN).await;
+        }
     }
 
     /// Presses and releases a key, for example `Enter`, `ArrowDown` or `a`. The

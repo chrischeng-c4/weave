@@ -37,8 +37,18 @@ const FOCUS: &str = "Services.focus.activeWindow = window; gBrowser.selectedBrow
 /// that Firefox takes.
 const BODIES: u32 = 200_000_000;
 
-/// How long the page can take to draw.
-const FRAME: Duration = Duration::from_secs(1);
+/// Whether the page is drawn, for the world of the driver. The second callback
+/// shows that the frame of the first one is over. The page keeps the value and
+/// not a promise: when the page is left, Firefox gives no answer for a promise.
+const DRAWN: &str = "(() => { \
+     if (globalThis.drawn) { globalThis.drawn = undefined; return true; } \
+     if (globalThis.drawn === undefined) { \
+         globalThis.drawn = false; \
+         requestAnimationFrame(() => \
+             requestAnimationFrame(() => { globalThis.drawn = true; })); \
+     } \
+     return false; \
+ })()";
 
 /// How often the driver asks the page, one question after the other, until the
 /// record has what the page did.
@@ -252,6 +262,20 @@ fn value_of(mut done: Value) -> Result<Value, String> {
     Ok(done["result"].take())
 }
 
+/// The world of the driver in a page or a frame. The page does not see it, and it
+/// works also when the scripts of the page are off.
+fn world_of(context: &str) -> Value {
+    json!({ "context": context, "sandbox": "weave" })
+}
+
+/// Adds the frames below a context, for `browsingContext.getTree`.
+fn frames_of(tree: &Value, contexts: &mut Vec<String>) {
+    for frame in tree["children"].as_array().into_iter().flatten() {
+        contexts.extend(frame["context"].as_str().map(str::to_owned));
+        frames_of(frame, contexts);
+    }
+}
+
 #[cfg(test)]
 impl Bidi {
     /// A driver for a server that speaks as Firefox does.
@@ -369,15 +393,20 @@ impl Bidi {
     /// An error is an answer too: the page is gone. An `Err` means that there is
     /// no answer.
     pub(crate) async fn wait_for_events(&self) -> Result<(), String> {
+        // A frame of another site has a queue of its own.
+        let tree = json!({ "root": self.context });
+        let tree = self.socket.answer("browsingContext.getTree", tree).await?;
+        let mut contexts = vec![self.context.clone()];
+        frames_of(&tree["result"]["contexts"][0], &mut contexts);
         for _ in 0..QUESTIONS {
-            // A world of its own works also when the scripts of the page are
-            // off.
-            let question = json!({
-                "expression": "0",
-                "target": { "context": self.context, "sandbox": "weave" },
-                "awaitPromise": false,
-            });
-            self.socket.answer("script.evaluate", question).await?;
+            for context in &contexts {
+                let question = json!({
+                    "expression": "0",
+                    "target": world_of(context),
+                    "awaitPromise": false,
+                });
+                self.socket.answer("script.evaluate", question).await?;
+            }
         }
         Ok(())
     }
@@ -435,26 +464,73 @@ impl Bidi {
         Ok(())
     }
 
-    async fn perform(&self, actions: Value) -> Result<(), String> {
+    async fn perform(&self, context: &str, actions: Value) -> Result<(), String> {
         self.socket
             .call(
                 "input.performActions",
-                json!({ "context": self.context, "actions": actions }),
+                json!({ "context": context, "actions": actions }),
             )
             .await?;
         Ok(())
     }
 
-    /// It does not fail: the page can leave, and a page that draws nothing has
-    /// no callback to wait for.
-    pub(crate) async fn wait_for_frame(&self) {
-        let frame = self.eval("new Promise(done => requestAnimationFrame(() => done(true)))");
-        let _ = tokio::time::timeout(FRAME, frame).await;
+    pub(crate) async fn is_drawn(&self) -> Result<bool, String> {
+        let drawn = self.evaluate_in(world_of(&self.context), DRAWN).await?;
+        Ok(drawn["value"] == true)
+    }
+
+    /// The frame with the focus, for an input. It is the page itself, or a frame
+    /// of another site: that one has a process of its own, and an event for the
+    /// page does not reach it.
+    async fn focused(&self) -> Result<String, String> {
+        let next = "(() => { \
+             let at = document.activeElement; \
+             while (at?.contentDocument) at = at.contentDocument.activeElement; \
+             return at?.contentWindow ?? null; \
+         })()";
+        let mut context = self.context.clone();
+        while let Some(frame) = self
+            .evaluate_in(world_of(&context), next)
+            .await
+            .map(|found| found["value"]["context"].as_str().map(str::to_owned))?
+        {
+            context = frame;
+        }
+        Ok(context)
+    }
+
+    /// The same for the frame at a point of the page, and the point in it.
+    async fn at_point(&self, point: &Value) -> Result<(String, Value), String> {
+        let (mut context, mut point) = (self.context.clone(), point.clone());
+        loop {
+            let next = format!(
+                "(() => {{ \
+                     let [x, y] = {point}; \
+                     let at = document.elementFromPoint(x, y); \
+                     while (at?.contentWindow) {{ \
+                         const box = at.getBoundingClientRect(); \
+                         const style = at.ownerDocument.defaultView.getComputedStyle(at); \
+                         x -= box.x + at.clientLeft + parseFloat(style.paddingLeft); \
+                         y -= box.y + at.clientTop + parseFloat(style.paddingTop); \
+                         if (!at.contentDocument) return [at.contentWindow, x, y]; \
+                         at = at.contentDocument.elementFromPoint(x, y); \
+                     }} \
+                     return null; \
+                 }})()"
+            );
+            let found = self.evaluate_in(world_of(&context), &next).await?;
+            let Some(frame) = found["value"][0]["value"]["context"].as_str() else {
+                return Ok((context, point));
+            };
+            context = frame.to_owned();
+            point = json!([found["value"][1]["value"], found["value"][2]["value"]]);
+        }
     }
 
     pub(crate) async fn click(&self, point: &Value) -> Result<(), String> {
         self.end_old_composition().await?;
-        self.perform(json!([{
+        let (context, point) = self.at_point(point).await?;
+        let actions = json!([{
             "type": "pointer",
             "id": "mouse",
             "parameters": { "pointerType": "mouse" },
@@ -463,8 +539,8 @@ impl Bidi {
                 { "type": "pointerDown", "button": 0 },
                 { "type": "pointerUp", "button": 0 },
             ],
-        }]))
-        .await
+        }]);
+        self.perform(&context, actions).await
     }
 
     pub(crate) async fn press(&self, key: &str) -> Result<(), String> {
@@ -474,15 +550,15 @@ impl Bidi {
         if self.is_composing().await? {
             return Err("Firefox takes no key while a composition is open".to_owned());
         }
-        self.perform(json!([{
+        let actions = json!([{
             "type": "key",
             "id": "keyboard",
             "actions": [
                 { "type": "keyDown", "value": key },
                 { "type": "keyUp", "value": key },
             ],
-        }]))
-        .await
+        }]);
+        self.perform(&self.focused().await?, actions).await
     }
 
     /// Ends a composition that a page before this one left open. Firefox can
@@ -500,11 +576,9 @@ impl Bidi {
     /// page gets the event. The window has a way of its own to the page, so a
     /// later command could come before the text.
     async fn write(&self, event: &str, text: &str, script: &str) -> Result<(), String> {
-        // A world of its own in the page: the page does not see it, and it
-        // works also when the scripts of the page are off. The event comes to
-        // the window before each handler of the page. The field can be in a
-        // frame, which has a window of its own.
-        let world = json!({ "context": self.context, "sandbox": "weave" });
+        // The event comes to the window before each handler of the page. The
+        // field can be in a frame, which has a window of its own.
+        let world = world_of(&self.focused().await?);
         let wait = format!(
             "globalThis.came = new Promise(done => {{ \
                  let at = window; \

@@ -59,8 +59,30 @@ pub(super) fn event(message: &Value, record: &mut Record) -> Option<Order> {
     None
 }
 
+/// A service worker saw the request, and then the server could not be reached.
+/// Firefox starts it again with the same id, and its first end can come later. The
+/// page sent it once. No redirect follows a failure, so this is no next hop.
+fn started_again(request: &Value, id: &str, record: &Record) -> Option<Order> {
+    let mut sent = record.requests.iter().rev();
+    let before = sent.find(|sent| sent.network_id == id)?;
+    if request["method"] != before.method.as_str() || url_of(request) != before.url {
+        return None;
+    }
+    let next = json!({ "request": id });
+    if record.refused.contains(id) {
+        return Some(Order::Fail(next));
+    }
+    let failed = matches!(record.ended.get(id), Some(End::Failed));
+    failed.then_some(Order::Send("network.continueRequest", next))
+}
+
 /// Takes a request that is on its way.
 fn paused(params: &Value, id: &str, record: &mut Record) -> Option<Order> {
+    if params["isBlocked"] == true
+        && let Some(order) = started_again(&params["request"], id, record)
+    {
+        return Some(order);
+    }
     // The hops of a redirect have one id, and the hop before ended.
     record.ended.remove(id);
     record.answered.remove(id);
@@ -120,6 +142,10 @@ fn failed(params: &Value, id: String, record: &mut Record) {
         } else {
             record.paused.remove(at);
         }
+        return;
+    }
+    // It started again, and the first failure has its line.
+    if matches!(record.ended.get(&id), Some(End::Failed)) {
         return;
     }
     let problem = text(&params["errorText"]);
@@ -300,7 +326,10 @@ fn decide(params: &Value, body: Option<String>, record: &mut Record) -> Option<O
             record.held.push(id);
             return None;
         }
-        PostRule::Fail => return Some(Order::Fail(next)),
+        PostRule::Fail => {
+            record.refused.insert(id);
+            return Some(Order::Fail(next));
+        }
         PostRule::Answer { status, body } => {
             next["statusCode"] = status.into();
             next["reasonPhrase"] = "".into();
@@ -969,25 +998,32 @@ mod tests {
         }
     }
 
-    /// Firefox starts it again by itself, with the same id. It is one request.
+    /// Firefox starts it again by itself, with the same id. It is one request. The
+    /// second start can come before the end of the first one, and after it.
     #[test]
     fn a_failed_request_that_starts_again_is_one_request() {
-        let mut record = Record::default();
-        record.rule = PostRule::Fail;
-        let refused = || {
-            let mut message = ended("network.fetchError", "1", "NS_ERROR_CONNECTION_REFUSED");
-            message["params"]["request"]["url"] = json!("http://a/x");
-            message
-        };
-        let fail = Some(Order::Fail(json!({ "request": "1" })));
-        assert_eq!(event(&sent("1", "POST", "/x", 0, 0), &mut record), fail);
-        event(&refused(), &mut record);
-        // The rule of the test can be another one by now.
-        record.rule = PostRule::Send;
-        assert_eq!(event(&sent("1", "POST", "/x", 0, 0), &mut record), fail);
-        event(&refused(), &mut record);
-        assert_eq!(record.requests.len(), 1);
-        assert_eq!(record.console.len(), 1, "{:?}", record.console);
+        let start = sent("1", "POST", "/x", 0, 0);
+        let mut refused = ended("network.fetchError", "1", "NS_ERROR_CONNECTION_REFUSED");
+        refused["params"]["request"]["url"] = json!("http://a/x");
+        for (order, messages) in [
+            ("before", [&start, &refused, &refused]),
+            ("after", [&refused, &start, &refused]),
+        ] {
+            let mut record = Record {
+                rule: PostRule::Fail,
+                ..Record::default()
+            };
+            let fail = || Some(Order::Fail(json!({ "request": "1" })));
+            assert_eq!(event(&start, &mut record), fail());
+            // The rule of the test can be another one by now.
+            record.rule = PostRule::Send;
+            for message in messages {
+                let next = event(message, &mut record);
+                assert_eq!(next, (*message == start).then(fail).flatten());
+            }
+            assert_eq!(record.requests.len(), 1, "{order}");
+            assert_eq!(record.console.len(), 1, "{order}: {:?}", record.console);
+        }
     }
 
     /// The server itself cannot be reached. The second start can reach it.
