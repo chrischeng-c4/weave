@@ -6,19 +6,23 @@
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Mutex, PoisonError};
 use std::time::Duration;
 
 use axum::Router;
 use axum::extract::{Request, State};
 use axum::http::{StatusCode, header};
 use axum::middleware::{Next, from_fn_with_state};
-use axum::response::{IntoResponse, Response};
+use axum::response::{IntoResponse, Redirect, Response};
 use axum::routing::get;
 use events::islands::lab::{Lab, LabProps};
 use events::islands::status::{Status, StatusProps};
 use serde::{Deserialize, Serialize};
 use tokio::sync::Notify;
-use weave::{App, Csp, PageRequest, PageResult, Security, Sessions, SigningKey, View, el, view};
+use weave::{
+    App, Csp, PageRequest, PageResult, Security, Sessions, SigningKey, Suspense, SuspenseProps,
+    View, el, view,
+};
 use weave_browser_test::{Page, TestServer};
 
 use super::hub::Hub;
@@ -63,6 +67,14 @@ pub struct Switches {
     pub posts: Arc<AtomicUsize>,
     /// The answer to a post waits for this, when the post asks for it.
     pub send: Arc<Notify>,
+    /// A header of the answer to a request of the script for `/doc`.
+    pub header: Arc<Mutex<Option<(&'static str, &'static str)>>>,
+    /// `/doc` redirects to this address, and a post of `abroad` too.
+    pub abroad: Arc<Mutex<Option<String>>>,
+}
+
+fn read<T: Clone>(value: &Mutex<Option<T>>) -> Option<T> {
+    value.lock().unwrap_or_else(PoisonError::into_inner).clone()
 }
 
 /// The links of the menu: the id, the path and the text.
@@ -79,6 +91,12 @@ pub struct Site {
     /// The app has no content security policy, so only the script stops what
     /// a test checks.
     pub open_policy: bool,
+    /// A late part of the layout has a `<main>` before the marked one.
+    pub aside: bool,
+    /// The shell has no island.
+    pub quiet: bool,
+    /// `App::enhance_forms(false)`.
+    pub plain_forms: bool,
 }
 
 impl Site {
@@ -124,6 +142,13 @@ impl Site {
         let canonical = self.url(path);
         // `event_source` puts the base path in front itself.
         let (feed, outside) = ("/shell-feed".to_owned(), "/outside".to_owned());
+        let aside = self.aside.then(|| {
+            let content = async {
+                view! { <main><h1>"Aside"</h1></main> }
+            };
+            view! { <Suspense fallback="…" content={content}/> }
+        });
+        let lab = (!self.quiet).then(|| view! { <Lab url=feed outside=outside/> });
         view! {
             <html lang="en">
                 <head>
@@ -131,11 +156,13 @@ impl Site {
                     <title>{title.clone()}</title>
                     <meta name="description" content=title/>
                     <link rel="canonical" href=canonical/>
+                    <noscript><meta name="robots" content="noindex"/></noscript>
                     {deployed}
                 </head>
                 <body>
                     <nav>{menu}<input id="search"/></nav>
-                    <div id="shell"><Lab url=feed outside=outside/></div>
+                    <div id="shell">{lab}</div>
+                    <div id="aside">{aside}</div>
                     <div id="scroller" class=layout::scroller>{main}</div>
                     <div class=layout::tall></div>
                 </body>
@@ -191,6 +218,8 @@ impl Site {
                 {button("plain")}
                 {button("other")}
                 {button("script")}
+                {button("abroad")}
+                {button("reports")}
             </form>
             {self.link("away", "/reports")}
             <a id="hash" href="#end">"end"</a>
@@ -210,6 +239,10 @@ impl Site {
             Some("home") => PageResult::Redirect("/?saved".to_owned()),
             Some("login") => PageResult::Redirect("/login".to_owned()),
             Some("plain") => PageResult::Redirect("/plain".to_owned()),
+            Some("reports") => PageResult::Redirect("/reports".to_owned()),
+            Some("abroad") => {
+                PageResult::ExternalRedirect(read(&self.switches.abroad).unwrap_or_default())
+            }
             // A view of another shell, without a redirect.
             Some("other") => self
                 .page(
@@ -343,6 +376,12 @@ impl Site {
                 view = view! { {link}{view} };
                 view
             }));
+        let old = self.clone();
+        let app = app.route("/old", move |_: PageRequest| {
+            let target = old.url("/doc");
+            async move { PageResult::Redirect(target) }
+        });
+        let app = app.enhance_forms(!self.plain_forms);
         match self.base {
             Base::Root => app,
             Base::Stripped => app.base_path("/team"),
@@ -365,20 +404,29 @@ impl Run {
     }
 }
 
-/// Answers a page load of `/reports` or `/doc` with 204, when the test asks for
-/// it.
-async fn stay(State(stays): State<Arc<AtomicBool>>, request: Request, next: Next) -> Response {
+/// What the test changes in the answers: a page load of `/reports` or `/doc`
+/// that gets 204, a redirect of `/doc` and a header for the script.
+async fn alter(State(switches): State<Switches>, request: Request, next: Next) -> Response {
     let path = request.uri().path();
-    let asked = stays.load(Ordering::SeqCst)
-        && (path.ends_with("/reports") || path.ends_with("/doc"))
-        && request
-            .headers()
-            .get("sec-fetch-dest")
-            .is_some_and(|value| value == "document");
-    if asked {
+    let doc = path.ends_with("/doc");
+    let document = request
+        .headers()
+        .get("sec-fetch-dest")
+        .is_some_and(|value| value == "document");
+    if document && (doc || path.ends_with("/reports")) && switches.stay.load(Ordering::SeqCst) {
         return StatusCode::NO_CONTENT.into_response();
     }
-    next.run(request).await
+    if let Some(target) = read(&switches.abroad).filter(|_| doc) {
+        return Redirect::temporary(&target).into_response();
+    }
+    let mut response = next.run(request).await;
+    if let Some((name, value)) = read(&switches.header).filter(|_| doc && !document) {
+        response.headers_mut().insert(
+            header::HeaderName::from_static(name),
+            header::HeaderValue::from_static(value),
+        );
+    }
+    response
 }
 
 /// The routes that are not pages of weave.
@@ -415,7 +463,7 @@ pub async fn serve(site: Site, sessions: bool) -> (TestServer, Hub, Hub) {
             .nest("/team", app.merge(feeds).into_router())
             .route("/favicon.ico", get(|| async { StatusCode::NO_CONTENT })),
     };
-    let router = router.layer(from_fn_with_state(site.switches.stay.clone(), stay));
+    let router = router.layer(from_fn_with_state(site.switches.clone(), alter));
     (TestServer::start(router).await, hub, page_hub)
 }
 
@@ -425,6 +473,9 @@ pub fn site(base: Base) -> Site {
         base,
         switches: Switches::default(),
         open_policy: false,
+        aside: false,
+        quiet: false,
+        plain_forms: false,
     }
 }
 

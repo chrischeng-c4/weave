@@ -140,3 +140,13 @@ async fn a_marked_page_without_a_frame_has_the_script_too() {
     assert!(!html.contains("data-weave-frame=\""), "{html}");
     assert!(links_script(&html).is_some(), "{html}");
 }
+
+/// Firefox has `ariaBusy` and `ariaCurrent` only from version 119.
+#[tokio::test]
+async fn the_script_for_links_sets_attributes_and_not_properties() {
+    for forms in [true, false] {
+        let (html, _) = load(app(true, forms)).await;
+        let script = text_of(links_script(&html));
+        assert!(!script.contains(".aria"), "a property of ARIA");
+    }
+}

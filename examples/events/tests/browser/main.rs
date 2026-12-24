@@ -9,6 +9,7 @@ mod files;
 mod http;
 mod hub;
 mod links;
+mod links_cases;
 mod links_forms;
 mod links_leave;
 mod load;

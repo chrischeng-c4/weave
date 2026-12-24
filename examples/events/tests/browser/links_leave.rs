@@ -271,8 +271,9 @@ const WAYS: [&str; 3] = [
     "window.onbeforeunload = e => { if (e.isTrusted) window.asked++; else return 'unsaved' }",
 ];
 
-async fn a_handler_that_objects(way: &str) {
-    let run = open("/doc").await;
+async fn a_handler_that_objects(base: Base, way: &str) {
+    let run = open_at(base, "/doc").await;
+    let doc = run.site.url("/doc");
     let page = &run.page;
     page.mark_window().await;
     page.click("#to-reports").await;
@@ -286,7 +287,7 @@ async fn a_handler_that_objects(way: &str) {
     page.eval("history.back()").await;
     page.wait_for("the browser asks", "window.asked === 1")
         .await;
-    page.wait_for_requests("/doc", 2).await;
+    page.wait_for_requests(&doc, 2).await;
     address(page, &run, "/reports").await;
     heading(page, "Reports").await;
 
@@ -294,7 +295,7 @@ async fn a_handler_that_objects(way: &str) {
     page.click("#to-doc").await;
     page.wait_for("the browser asks", "window.asked === 2")
         .await;
-    page.wait_for_requests("/doc", 3).await;
+    page.wait_for_requests(&doc, 3).await;
     settle(page).await;
     address(page, &run, "/reports").await;
     heading(page, "Reports").await;
@@ -322,19 +323,31 @@ async fn a_handler_that_objects(way: &str) {
 #[tokio::test]
 #[ignore = "needs Chromium"]
 async fn a_handler_that_prevents_the_default_stops_a_click_and_back() {
-    a_handler_that_objects(WAYS[0]).await;
+    a_handler_that_objects(Base::Root, WAYS[0]).await;
 }
 
 #[tokio::test]
 #[ignore = "needs Chromium"]
 async fn a_handler_that_sets_a_return_value_stops_a_click_and_back() {
-    a_handler_that_objects(WAYS[1]).await;
+    a_handler_that_objects(Base::Root, WAYS[1]).await;
 }
 
 #[tokio::test]
 #[ignore = "needs Chromium"]
 async fn a_handler_that_returns_a_text_stops_a_click_and_back() {
-    a_handler_that_objects(WAYS[2]).await;
+    a_handler_that_objects(Base::Root, WAYS[2]).await;
+}
+
+#[tokio::test]
+#[ignore = "needs Chromium"]
+async fn a_handler_stops_a_click_and_back_under_a_base_path() {
+    a_handler_that_objects(Base::Stripped, WAYS[0]).await;
+}
+
+#[tokio::test]
+#[ignore = "needs Chromium"]
+async fn a_handler_stops_a_click_and_back_under_a_nested_base_path() {
+    a_handler_that_objects(Base::Nested, WAYS[0]).await;
 }
 
 /// The element has the focus.
