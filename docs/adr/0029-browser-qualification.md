@@ -89,16 +89,19 @@ The facts about Safari and WebKit come from documents and source code, not from 
 3. **`WEAVE_BROWSER` chooses the browser:** `chromium` (the default), `firefox` or `safari`. `WEAVE_FIREFOX` names the program, as `WEAVE_CHROMIUM` does. An unknown value is a panic.
 4. **`safari` starts only when the variable `CI` is set.** It opens a window, and a developer machine must not get one from a test run.
 5. **A method that the driver does not have panics** and names the browser and the method. It never returns an empty list: a test would pass without a check.
-6. **Firefox starts with the privileged scope on.** It is a throwaway profile that loads only the server under test. Only five things use it: the focus, a typed text, JavaScript off, the composition, and the requests that were stopped. BiDi types a text only as keys, one input for each character. The window can insert it as one input, with the same events as in Chromium. A small script in the window looks at the status of each open request every 10 ms, and tells the driver which one was stopped, and whether the page stopped it or was left. Without it, a test that holds a request cannot see that the page aborted it. When BiDi gets a command or an event for one of them, use that. Firefox also gets a home folder of its own: it writes to the home folder even with a new profile, and it does not start when it cannot.
+6. **Firefox starts with the privileged scope on.** It is a throwaway profile that loads only the server under test. Only five things use it: the focus, a typed text, JavaScript off, the composition, and the requests that were stopped. BiDi types a text only as keys, one input for each character. The window can insert it as one input, with the same events as in Chromium. A small script in the window looks at the status of each open request every 10 ms, and tells the driver which one was stopped, and whether the page stopped it or was left. It also tells the status of a page that Firefox took from its copy, because BiDi has only the 304 of the server. Without it, a test that holds a request cannot see that the page aborted it. When BiDi gets a command or an event for one of them, use that. Firefox also gets a home folder of its own: it writes to the home folder even with a new profile, and it does not start when it cannot.
 7. The text of a violation differs between browsers. `violations()` of Firefox gives the same form as today, `<directive> blocked <what>`, made from the log text. A test with a fixed text guards this form for each directive, also for `form-action`, `base-uri`, `require-trusted-types-for` and `trusted-types`. When a policy entry cannot be read, it is reported in full and not dropped. Firefox does not ask for `/favicon.ico` in the tests. Under a strict policy it reports that request as a violation, and Chromium does not.
-   - **The record of Firefox follows Chromium.** `requests` is in the order of the events: a request waits until the driver has read the body of the one before it. A frame that the policy blocked and a file from the memory of the browser are not in it. A URL has no fragment.
+   - **The record of Firefox follows Chromium.** `requests` is in the order of the events: a request waits until the driver has read the body of the one before it. A frame that the policy blocked, a file from the memory of the browser and a WebSocket are not in it, and no rule is for them. A URL has no fragment.
+   - A page load that another page load replaces is `cancelled`. Any other request that ends because the page is left is not.
+   - `status()` is the one of the page itself, in both browsers: not the one of a frame, and not the 304 for a copy.
    - Firefox writes no line for a load that failed. The driver adds the one of Chromium, `error: Failed to load resource: …`. If not, a test that wants an empty console does not see a missing file.
    - `exception` is only for what a script threw. The other errors of the browser have the level `error`.
-   - A message of the browser that cannot be read has a line in the console, in both browsers. A paused request in it goes on.
+   - A message of the browser that cannot be read has a line in the console, in both browsers. A request must not wait for ever because of it: Firefox goes on with it. Chromium writes a body that is no text in a form that is no JSON. The driver repairs this form, so the request is recorded and has its rule.
+   - A composition does not outlive its page. Firefox can keep it, and the driver ends it before the next input.
    - **Firefox does not use the network of Mozilla in a test.** It loads settings, lists and a part of itself from there in the first seconds. Two settings of the profile and the variable `MOZ_REMOTE_SETTINGS_DEVTOOLS` turn this off. Before, Firefox 161 sent about 40 requests in the first seconds. Now it sends none.
-   - **After `disable_javascript`, `eval` runs in a world of its own.** In the page no callback runs, so a promise with a `then` would never end. That world has the names of the page: its values on `window` and the elements with an `id`.
+   - **After `disable_javascript`, `eval` runs in a world of its own.** In the page no callback runs, so a promise with a `then` would never end. That world has the names of the page: its values on `window` and the elements with an `id`. An element is the same one by each of its names.
 
-   These differences stay, because Firefox gives no sign, or because the text is that of the browser:
+   These differences are known, and they stay. Firefox gives no sign, or the text or the behavior is that of the browser. The list can grow: when a test finds another one, it goes here or gets fixed.
 
    | What | Chromium | Firefox |
    |---|---|---|
@@ -110,6 +113,11 @@ The facts about Safari and WebKit come from documents and source code, not from 
    | A script or a stylesheet with the status 404 | cancelled | done |
    | A request to another origin that needs a question first (`OPTIONS`) | Only the question, until the answer allows the request | The request, then the question |
    | `setTimeout` in `eval` after `disable_javascript` | does not run | runs |
+   | A function, a symbol, an object of a class or a typed array in the console | its content, for example `Symbol(a)` or the name of the class | only the type, for example `symbol` or `Object`. BiDi does not give the content. A date has the ISO form. |
+   | An answer that the browser refuses to a script of another origin (CORS) | failed, with a second line `Failed to load resource` | done, because the request did end. The line about the refusal is there in both. |
+   | A manifest that the policy blocks | a violation | nothing: BiDi gives no message about it |
+   | A `fetch` that is aborted in the same task | no request | a request that is cancelled: Firefox had already begun it |
+   | A field after `reload` | empty | keeps its text, as for a person |
 
 ### Which tests run where
 
