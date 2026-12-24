@@ -45,7 +45,7 @@ async fn send_photo(photo: File, cancel: Cancel) -> Result<Saved, HttpError> {
 
 6. **`Request::put(url)`** is as `patch`.
 7. **`Request::multipart(form)`** sends `multipart/form-data`. `json` and `multipart` both set the body, and the last call counts.
-   - `Multipart::new()`, `.text(name, value)` and `.file(name, file)`. The parts keep their order, and a name can come more than once.
+   - `Multipart::new()`, `.text(name, value)` and `.file(name, file)`. The parts keep their order, and a name can come more than once. The browser sends the end of a line in a text as CRLF, as for each form.
    - The browser makes the body from a `FormData`. Weave writes no multipart text itself: the browser already does it, and it can read a file from the disk while it sends.
 8. **With a multipart body, a header `content-type` of the app is not sent.** Only the browser knows the boundary, and the server cannot read the body without it. With `json`, the header of the app still wins. An error would be the other choice, but a helper of the app that sets the headers of all its requests would then break the upload.
 9. **`http::File` is a file on both targets.** `File::new(file_name, content_type, bytes)` makes one from bytes. In the browser, `File::from(web_sys::File)` takes one that the user chose, and its bytes never enter the memory of the island.
