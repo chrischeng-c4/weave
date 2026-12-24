@@ -98,9 +98,12 @@ fn lock(path: &Path) -> Option<File> {
     }
 }
 
-/// The first free place, locked.
+/// A free place, locked. The highest one comes first: the low places are the
+/// only ones of a program with a low limit.
 fn free(folder: &Path, limit: usize) -> Option<File> {
-    (0..limit).find_map(|number| lock(&folder.join(format!("slot-{number}"))))
+    (0..limit)
+        .rev()
+        .find_map(|number| lock(&folder.join(format!("slot-{number}"))))
 }
 
 /// A place for one browser. Dropping it gives it back, when no other holder of
