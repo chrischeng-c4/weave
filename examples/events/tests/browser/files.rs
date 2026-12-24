@@ -1,5 +1,6 @@
 //! Files over HTTP in a headless Chromium (ADR 0030).
 
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -7,8 +8,8 @@ use axum::Router;
 use axum::body::{Body, Bytes};
 use axum::extract::Request;
 use axum::http::{HeaderMap, Method, StatusCode, header};
-use axum::routing::{any, get, post};
-use events::islands::files::{Files, FilesProps, LARGE};
+use axum::routing::{any, get, put};
+use events::islands::files::{Files, FilesProps};
 use futures_util::StreamExt;
 use tokio::sync::{Notify, mpsc};
 use weave::{Csp, Security, view};
@@ -41,6 +42,26 @@ async fn open(base: &str, api: axum::routing::MethodRouter) -> (TestServer, Page
     page.goto(&server.url(&format!("{base}/files"))).await;
     island_ready(&page, "files").await;
     (server, page)
+}
+
+/// A file on the disk, until the drop.
+struct OnDisk(PathBuf);
+
+impl OnDisk {
+    /// `folder` is a name that no other test uses.
+    fn new(folder: &str, name: &str) -> (Self, PathBuf) {
+        let id = std::process::id();
+        let folder = std::env::temp_dir().join(format!("weave-{folder}-{id}"));
+        std::fs::create_dir_all(&folder).unwrap();
+        let path = folder.join(name);
+        (Self(folder), path)
+    }
+}
+
+impl Drop for OnDisk {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
 }
 
 type Sent = (Method, HeaderMap, Bytes);
@@ -122,17 +143,14 @@ async fn a_form_with_text_and_bytes_reaches_the_server_unchanged() {
 async fn a_file_that_the_user_chose_is_sent_with_put() {
     let (route, mut sent) = keep();
     let (_server, page) = open("", route).await;
-    let folder = std::env::temp_dir().join(format!("weave-files-{}", std::process::id()));
-    std::fs::create_dir_all(&folder).unwrap();
-    let path = folder.join("report.csv");
+    let (_folder, path) = OnDisk::new("chosen", "report.csv");
     let bytes = b"a,b\n\xff\x00,2\n";
     std::fs::write(&path, bytes).unwrap();
     page.set_files("#choose", &[path]).await;
     page.click("#chosen").await;
     let (method, headers, body) = next(&mut sent).await;
-    std::fs::remove_dir_all(&folder).unwrap();
     assert_eq!(method, Method::PUT);
-    assert_eq!(headers["x-about"], "report.csv text/csv 10");
+    assert_eq!(headers["x-about"], "report.csv text/csv 9");
     let wanted = form(
         &boundary(&headers),
         &[(
@@ -175,7 +193,7 @@ async fn a_cancel_stops_an_upload_that_is_on_its_way() {
     let go = Arc::new(Notify::new());
     let wait = Arc::clone(&go);
     // Reads the first bytes, waits for the test, and then reads the rest.
-    let route = post(async move |request: Request| {
+    let route = put(async move |request: Request| {
         let mut body = request.into_body().into_data_stream();
         let mut size = body.next().await.unwrap().unwrap().len();
         sender.send(Ok(size)).unwrap();
@@ -190,16 +208,22 @@ async fn a_cancel_stops_an_upload_that_is_on_its_way() {
         sender.send(Ok(size)).unwrap();
     });
     let (_server, page) = open("", route).await;
-    page.click("#large").await;
+    // More than the buffers of a connection hold.
+    let large = 64 * 1024 * 1024;
+    let (_folder, path) = OnDisk::new("large", "large.bin");
+    let file = std::fs::File::create(&path).unwrap();
+    file.set_len(large).unwrap();
+    page.set_files("#choose", &[path]).await;
+    page.click("#chosen").await;
     next(&mut said).await.expect("the upload starts");
     assert_eq!(page.cancelled().len(), 0);
     page.click("#cancel").await;
     page.wait_for_cancelled(1).await;
-    assert_eq!(page.cancelled()[0].method, "POST");
+    assert_eq!(page.cancelled()[0].method, "PUT");
     go.notify_one();
     let end = next(&mut said).await;
     let size = end.expect_err("the connection ends before the body does");
-    assert!(size < LARGE, "{size}");
+    assert!((size as u64) < large, "{size}");
     text_is(&page, "running", "false").await;
     text_is(&page, "error", "None").await;
     text_is(&page, "value", "").await;

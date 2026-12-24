@@ -6,9 +6,6 @@ use weave::{Cancel, View, island, view, write};
 
 use crate::mark_ready;
 
-/// More than the buffers of a connection hold.
-pub const LARGE: usize = 16 * 1024 * 1024;
-
 /// The file that the user chose.
 #[cfg(target_arch = "wasm32")]
 fn chosen() -> Option<File> {
@@ -26,7 +23,7 @@ fn chosen() -> Option<File> {
 
 /// `button` is the id of the button that was clicked.
 async fn ask(button: &'static str, path: String, cancel: Cancel) -> Result<String, HttpError> {
-    let photo = |bytes: Vec<u8>| File::new("tea.png", "image/PNG", bytes);
+    let all: Vec<u8> = (0..=255).collect();
     let request = match button {
         "form" => Request::post(path)
             // The browser knows the boundary: this one is not sent.
@@ -35,7 +32,7 @@ async fn ask(button: &'static str, path: String, cancel: Cancel) -> Result<Strin
             .multipart(
                 Multipart::new()
                     .text("note", "茶\nだ")
-                    .file("photo", photo((0..=255).collect()))
+                    .file("photo", File::new("tea.png", "image/PNG", all))
                     .text("note", "")
                     .file("photo", File::new("a\"b.txt", "", *b"x")),
             ),
@@ -53,8 +50,6 @@ async fn ask(button: &'static str, path: String, cancel: Cancel) -> Result<Strin
                 .header("x-about", &about)
                 .multipart(Multipart::new().file("photo", file))
         }
-        "large" => Request::post(path)
-            .multipart(Multipart::new().file("photo", photo(vec![7; LARGE]))),
         _ => Request::get(path),
     };
     let answer = request.send(&cancel).await?;
@@ -73,7 +68,7 @@ async fn ask(button: &'static str, path: String, cancel: Cancel) -> Result<Strin
 #[island]
 pub fn Files(path: String) -> View {
     let send = write(move |button, cancel| ask(button, path.clone(), cancel));
-    let buttons: Vec<View> = ["form", "chosen", "large", "download"]
+    let buttons: Vec<View> = ["form", "chosen", "download"]
         .into_iter()
         .map(|id| {
             view! {
