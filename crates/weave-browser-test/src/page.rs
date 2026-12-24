@@ -59,7 +59,9 @@ impl Page {
 
     /// The value of a JavaScript expression.
     pub async fn eval(&self, expression: &str) -> Value {
-        match self.driver.eval(expression).await {
+        let value = self.driver.eval(expression).await;
+        self.driver.wait_for_events().await;
+        match value {
             Ok(value) => value,
             Err(problem) => panic!("`{expression}`: {problem}\n{}", self.describe().await),
         }

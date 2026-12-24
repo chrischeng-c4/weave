@@ -135,6 +135,14 @@ impl Driver {
         }
     }
 
+    /// Waits for what an expression caused in the console and the violations.
+    /// Chromium sends that before the value.
+    pub(crate) async fn wait_for_events(&self) {
+        if let Self::Bidi(bidi) = self {
+            bidi.wait_for_events().await;
+        }
+    }
+
     /// Presses and releases the mouse at a point `[x, y]` in CSS pixels.
     pub(crate) async fn click(&self, point: &Value) -> Result<(), String> {
         on!(self, "click", each => each.click(point).await)

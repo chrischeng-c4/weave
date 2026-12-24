@@ -37,7 +37,7 @@ const FOCUS: &str = "Services.focus.activeWindow = window; gBrowser.selectedBrow
 /// that Firefox takes.
 const BODIES: u32 = 200_000_000;
 
-/// How long the page can take to draw.
+/// How long the page can take to draw, or to answer once more.
 const FRAME: Duration = Duration::from_secs(1);
 
 /// How long a text can take to the field.
@@ -59,6 +59,9 @@ const PAGE: &str = "gBrowser.selectedBrowser.browsingContext.currentWindowGlobal
 /// answer yet stops only when another one replaces it, so it has no reason here.
 /// A page with an answer can be there while its end still comes. Then it is
 /// left as each other request of the page.
+///
+/// A request after a redirect has a channel of its own. Firefox does not say
+/// that this one opens, only that it is on its way.
 ///
 /// `refuse` fails a request as a server that cannot be reached.
 ///
@@ -116,12 +119,14 @@ const WATCH: &str = "send => { \
     }; \
     window.weaveWatch = { observe(channel, topic) { \
         channel.QueryInterface(Ci.nsIHttpChannel); \
-        if (topic === 'http-on-opening-request') { \
+        const isNew = topic === 'http-on-opening-request' \
+            || topic === 'http-on-modify-request'; \
+        if (isNew && !open.has(channel)) { \
             open.set(channel, page()); \
             if (isPageHere(channel)) load = { from: page(), at: Date.now() }; \
         } \
         else if (topic === 'http-on-stop-request') { look(channel); open.delete(channel); } \
-        else if (isPage(channel)) { \
+        else if (!isNew && isPage(channel)) { \
             if (![301, 302, 303, 307, 308].includes(channel.responseStatus)) \
                 answered.add(channel); \
             if (topic === 'http-on-examine-merged-response') \
@@ -131,7 +136,8 @@ const WATCH: &str = "send => { \
         for (const channel of open.keys()) \
             if (id(channel) === number) channel.cancel(Cr.NS_ERROR_CONNECTION_REFUSED); \
     } }; \
-    for (const topic of ['http-on-opening-request', 'http-on-examine-response', \
+    for (const topic of ['http-on-opening-request', 'http-on-modify-request', \
+                         'http-on-examine-response', \
                          'http-on-examine-cached-response', \
                          'http-on-examine-merged-response', 'http-on-stop-request']) \
         Services.obs.addObserver(window.weaveWatch, topic); \
@@ -309,6 +315,13 @@ impl Bidi {
             self.evaluate(&self.context, expression).await?
         };
         value::json_of(&result)
+    }
+
+    /// Firefox can send an event of an expression after its value. The answer to
+    /// a second expression comes after both. It does not fail: the page can
+    /// leave.
+    pub(crate) async fn wait_for_events(&self) {
+        let _ = tokio::time::timeout(FRAME, self.eval("0")).await;
     }
 
     pub(crate) async fn run_before_load(&self, script: &str) -> Result<(), String> {

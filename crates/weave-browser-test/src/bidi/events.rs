@@ -345,7 +345,15 @@ fn kind(request: &Value) -> &'static str {
 
 fn log(entry: &Value, record: &mut Record) {
     if entry["type"] == "console" {
-        record.console.push(console_line(entry));
+        // Chromium writes nothing for a call without a value.
+        let is_plain = matches!(
+            entry["method"].as_str(),
+            Some("log" | "debug" | "info" | "warn" | "error")
+        );
+        let is_empty = entry["args"].as_array().is_some_and(Vec::is_empty);
+        if !(is_plain && is_empty) {
+            record.console.push(console_line(entry));
+        }
         return;
     }
     let said = text(&entry["text"]);
