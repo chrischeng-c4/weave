@@ -32,9 +32,9 @@ pub(crate) fn attr(value: &str, out: &mut String) {
 /// normal use. The check stops a name built at run time from breaking out of the tag.
 pub(crate) fn is_name(name: &str) -> bool {
     !name.is_empty()
-        && name
-            .chars()
-            .all(|character| character.is_ascii_alphanumeric() || "-_:.@".contains(character))
+        && name.bytes().all(|byte| {
+            byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b':' | b'.' | b'@')
+        })
 }
 
 /// Appends `key` escaped so it cannot close or corrupt an HTML comment marker.
