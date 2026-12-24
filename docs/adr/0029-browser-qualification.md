@@ -1,6 +1,6 @@
 # ADR 0029: browser tests in Firefox and Safari, and the check on phones
 
-Status: accepted (2026-12-23, proposed 2026-12-22, [issue 174](https://github.com/chrischeng-c4/weave/issues/174), epic [168](https://github.com/chrischeng-c4/weave/issues/168)). Built so far: the driver below `Page` and `WEAVE_BROWSER` ([issue 179](https://github.com/chrischeng-c4/weave/issues/179)), and Firefox for the basic functions ([issue 180](https://github.com/chrischeng-c4/weave/issues/180)). The maintainer answered the [questions](#decisions-of-the-maintainer).
+Status: accepted (2026-12-23, proposed 2026-12-22, [issue 174](https://github.com/chrischeng-c4/weave/issues/174), epic [168](https://github.com/chrischeng-c4/weave/issues/168)). Built so far: the driver below `Page` and `WEAVE_BROWSER` ([issue 179](https://github.com/chrischeng-c4/weave/issues/179)), and Firefox ([issue 180](https://github.com/chrischeng-c4/weave/issues/180) and [issue 181](https://github.com/chrischeng-c4/weave/issues/181)). The maintainer answered the [questions](#decisions-of-the-maintainer).
 
 ## Context
 
@@ -33,7 +33,7 @@ On 2026-12-22, on macOS, with a throwaway script and Firefox 162.0.2, headless, 
 | Connect with a plain WebSocket, without `geckodriver` | Works: `--remote-debugging-port 0`. The address is on standard error, as with Chromium. |
 | Trusted click, choose a file, viewport, script before the page under a strict policy | Works |
 | Hold, fail and answer a request; read the body of a post | Works (`network.addIntercept`, `network.addDataCollector`) |
-| A request that the page aborts | `network.fetchError` with `NS_BINDING_ABORTED`. A request that the test fails has `NS_ERROR_ABORT`. |
+| A request that the page aborts | `network.fetchError` with `NS_BINDING_ABORTED`. A request that the test fails has `NS_ERROR_ABORT`. There is no event while the test holds the request, and a closed `EventSource` counts as completed (measured on 2026-12-24, Firefox 161). The status of the channel in the privileged scope shows both at once. |
 | Violations of the policy | They are entries of `log.entryAdded` with a text. There is no structured event. Also with JavaScript off. |
 | JavaScript off | `emulation.setScriptingEnabled` does not exist in Firefox 162. `browsingContext.allowJavascript = false` from the privileged scope works, and the test can still read the page. The profile setting `javascript.enabled` works too. |
 | A composition of an input method | BiDi has no command. `nsITextInputProcessor` from the privileged scope works: the page gets trusted `compositionstart`, `compositionupdate` and `compositionend`, and the field has the text. |
@@ -89,8 +89,109 @@ The facts about Safari and WebKit come from documents and source code, not from 
 3. **`WEAVE_BROWSER` chooses the browser:** `chromium` (the default), `firefox` or `safari`. `WEAVE_FIREFOX` names the program, as `WEAVE_CHROMIUM` does. An unknown value is a panic.
 4. **`safari` starts only when the variable `CI` is set.** It opens a window, and a developer machine must not get one from a test run.
 5. **A method that the driver does not have panics** and names the browser and the method. It never returns an empty list: a test would pass without a check.
-6. **Firefox starts with the privileged scope on.** It is a throwaway profile that loads only the server under test. Only four things use it: the focus, a typed text, JavaScript off, and the composition. BiDi types a text only as keys, one input for each character. The window can insert it as one input, with the same events as in Chromium. When BiDi gets a command for one of them, use the command. Firefox also gets a home folder of its own: it writes to the home folder even with a new profile, and it does not start when it cannot.
-7. The text of a violation differs between browsers. `violations()` of Firefox gives the same form as today, `<directive> blocked <what>`, made from the log text. A test with a fixed text guards this form. When a policy entry cannot be read, it is reported in full and not dropped.
+6. **Firefox starts with the privileged scope on.** It is a throwaway profile that loads only the server under test. Only five things use it: the focus, a typed text, JavaScript off, the composition, and the requests that were stopped. BiDi types a text only as keys, one input for each character. The window can insert it as one input, with the same events as in Chromium. A small script in the window looks at the status of each open request every 10 ms, and tells the driver which one was stopped, and whether the page stopped it or was left. It also tells the status of a page that Firefox took from its copy, because BiDi has only the 304 of the server. And it fails a request in the way of a server that cannot be reached: after the command of BiDi for it, the page before stays. All this is also for the request that follows a redirect. Without it, a test that holds a request cannot see that the page aborted it. When BiDi gets a command or an event for one of them, use that. Firefox also gets a home folder of its own: it writes to the home folder even with a new profile, and it does not start when it cannot.
+7. The text of a violation differs between browsers. `violations()` of Firefox gives the same form as today, `<directive> blocked <what>`, made from the log text. A test with a fixed text guards this form for each directive, also for `form-action`, `base-uri`, `require-trusted-types-for` and `trusted-types`. When a policy entry cannot be read, it is reported in full and not dropped. Firefox loads no icon of a page in the tests, also not one of a `<link>`. Under a strict policy it reports the request for `/favicon.ico` as a violation, and Chromium does not.
+   - **The record of Firefox follows Chromium.** `requests` is in the order of the events: a request waits until the driver has read the body of the one before it. Chromium can tell of a request with a body after the one that follows it. The driver puts it in its place by its number. A frame that the policy blocked, a stylesheet or an image from the memory of the browser and a WebSocket are not in it, and no rule is for them. A URL has no fragment.
+   - A page load that another page load replaces is `cancelled`. Any other request that ends because the page is left is not, also not for a moment, and also when the answer of the load keeps the page (204). Only the load of a frame differs, see the table. Firefox names a reason for each stop, but only some of them tell a script from a page that is left. For the others the script in the window waits up to 200 ms and looks if the page went away, or if the next page is on its way. A page that is there and whose end still comes, for example with a part that loads, counts as a request of itself: it is not `cancelled` when it is left.
+   - A request that the server ended, cut or confirmed (304) is not `cancelled`. Firefox stops some of these itself when they are over, for example the stream of an `EventSource`, and says their end a second time. Only the first end counts.
+   - `status()` is the one of the page itself, in both browsers: not the one of a frame, and not the 304 for a copy.
+   - Firefox writes no line for a load that failed. The driver adds the one of Chromium, `error: Failed to load resource: …`. If not, a test that wants an empty console does not see a missing file. For a page or a frame that cannot be reached, the browser shows a page about it, and there is no line in both browsers.
+   - **What the page did before a method returns is in the record,** as long as the page is there. The exceptions are in the points below. A browser can answer while the page still works: the value of a promise and the event of an input leave the page before the next listener of the same event runs. So the driver asks the page again before `eval`, `wait_for`, `click`, `press`, `insert_text`, `type_into`, `compose` and `set_files` return.
+     - Firefox needs four questions, one after the other. It does not send an exception at once: it puts a task for it in the queue of the page. The first question can be in that queue already while a handler still works, and then its answer comes before the exception. Some lines need more tasks, each one put there by the one before. Measured on 2026-12-24 in Firefox 161, with a chain of tasks in the page, 25 times for each kind and with the same result each time: an exception comes after one task, a violation after two, and a promise that fails without a `catch` after three. A line of `console` comes at once. So the answer to the fourth question comes after all of them. The driver does not wait for a timer in the page: when the page is left, Firefox never answers such a wait.
+     - Chromium sends an exception at once, so one question is enough. `wait_for` needs none there. A promise that fails without a `catch` can still come a moment later.
+     - An error as the answer means that the page is gone, and the method returns.
+     - **What a handler does after it started a page load can be lost for ever, in both browsers.** Example: a handler sets `location.href`, works for 5 ms or more, and then throws. When the answer of the server comes in that time, the next page takes the place of the old one, and the browser never sends the exception (measured on 2026-12-24 with a fast server: with 20 ms or more it was lost in most tries or in all, and without work between the two in none). In Chromium a promise that fails without a `catch` right after `location.href` can be lost too. An empty console after such a click does not show that the handler was right. To test the handler, hold the load of the next page with `on_path`: then the old page stays until the release. The driver cannot do this by itself, because Chromium gives no answer while the next page is on its way.
+     - The violation of a frame that the policy blocks can come later in both browsers, because another process takes part. Use `wait_for_violation` for it.
+     - **No answer is a failure.** After 20 seconds, the limit of each command, the method panics and says that the console and the violations can be incomplete. Before, the driver went on after 1 second without a word.
+     - There is one exception, in Chromium: it gives no answer while the next page is on its way, for example when the test holds its load. After 1 second the method returns then. What the old page does after that comes later.
+     - Firefox runs a frame of another site in a process of its own, with a queue of its own. So the driver asks each frame of the page the same questions. With questions to the page alone, an exception of such a frame came too late in 13 of 20 tries, and a promise that fails in 17 of 20. With questions to the frame too, none did (measured on 2026-12-24 in Firefox 161).
+     - A page that still streams answers as each other page. In Firefox 161 no exception and no failed promise came late in 40 tries each.
+   - **A click waits until the page is drawn.** Before that, a mouse event can be lost. The driver asks the browser for a clear sign, after it scrolled to the element:
+     - Chromium: an answer after two callbacks of `requestAnimationFrame`, one after the other. The driver asks in a world of its own, so a page that replaces `requestAnimationFrame` changes nothing. After them no click was lost, also not one into a new frame of another site right after its `load` (0 of 56; 14 of 15 without a wait, and 10 of 116 with a wait of 20 ms). With an open `<select>` the callbacks come too. Behind another tab they come only because the driver turns on `Emulation.setFocusEmulationEnabled` for each page: the page then counts as visible. Without it the page was `hidden`, and no callback came in 5 seconds (measured on 2026-12-24 and 2026-12-25 in Chrome 159).
+     - Chromium after `disable_javascript`: a screenshot of the page, and only then. No callback runs there, and the browser can answer a screenshot only with a drawn page. The page sees nothing of it: no event, and no other size. It must be the one of the whole page: after a screenshot of a part (`clip`) 10 of 177 clicks into a new frame of another site were lost.
+     - A screenshot for each click is no good: it costs about 50 ms and work for the whole computer. On an overloaded one the browser gave no answer to it for 20 seconds in 1 of 9 runs of a test.
+     - Firefox: two callbacks of `requestAnimationFrame`, one after the other, in the world of the driver. The second one shows that the frame of the first is over. That world runs them also after `disable_javascript`. The page must not wait for a promise here, because Firefox never answers it when the page is left. So the callback sets a value, and the driver looks at it again and again. Behind another tab a callback comes about once per second.
+     - Without the sign, the click panics after the time limit of the page, and says which sign did not come. It does not go on.
+     - Before, the driver waited for an entry of the type `paint`. Firefox has none for a page without a text and without an image, for example with only one `<input>`, so `click` and `type_into` panicked there. No other part of the driver uses these entries.
+     - After that, the click still waits until the element stays in its place.
+   - **An input goes to the frame that it is for.** BiDi gives a mouse event or a key to the process of the page, and it does not reach a frame of another site. For the mouse, the setting `remote.events.async.mouse.enabled` changes this: Firefox gives the event to its window and looks for the target itself, as for a real mouse. So a frame with a border or with padding, a scaled one and one in a shadow root work too. The driver does not compute a point in a frame. It turns the setting on only while the page has a frame in another process. If not, the event goes to the page itself, because in the window an open menu takes each click: after a click on a `<select>`, every later click was lost without a word. For a page with such a frame, the driver closes the open menus before a click. For a key and a text, the driver asks the window which frame has the focus, and gives the input to that one.
+   - **A request that Firefox starts again is one request.** When a service worker saw a request and gave no answer, and then the server cannot be reached, Firefox starts the same request a second time, with the same id. That start can come before the end of the first one. The page sent it once. The driver keeps one entry in `requests` and one line in the console, and `PostRule::Fail` is for both starts.
+   - `set_files` without a file empties the field, with the events `input` and `change`. The command of Chromium does nothing then, so the driver does it with a script. Its events are not `isTrusted`, see the table.
+   - `exception` is only for what a script threw. The other errors of the browser have the level `error`.
+   - A message of the browser that cannot be read has a line in the console, in both browsers. A request must not wait for ever because of it: Firefox goes on with it. Chromium writes a body that is no text in a form that is no JSON. The driver repairs this form, so the request is recorded and has its rule.
+   - A composition does not outlive its page. Firefox can keep it, and the driver ends it before the next input.
+   - **Firefox does not use the network of Mozilla in a test.** It loads settings, lists and a part of itself from there in the first seconds, and after about 20 seconds plugins for videos, also from other companies. Three settings of the profile and the variable `MOZ_REMOTE_SETTINGS_DEVTOOLS` turn this off. Before, Firefox 161 sent about 40 requests in the first seconds. Now an idle one looked for no host but `localhost` in 150 seconds.
+   - **After `disable_javascript`, `eval` runs in a world of its own.** In the page no callback runs, so a promise with a `then` would never end. That world has the names of the page: its values on `window`, the elements with an `id`, and the frames, forms and images with a `name`. An element is the same one by each of its names.
+
+   These differences are known, and they stay. Firefox gives no sign, or the text or the behavior is that of the browser. The list can grow: when a test finds another one, it goes here or gets fixed.
+
+   | What | Chromium | Firefox |
+   |---|---|---|
+   | A script cancels only the reader of a body (`reader.cancel()`) | cancelled | The request stays open until the page is left. Use an `AbortController`. |
+   | `console.groupEnd()` and `console.clear()` | a line | no event, so no line |
+   | `console.log('%s', 'a')` | `log: %s a` | `log: a`. Firefox gives only the finished text. |
+   | An error in the console | with the place in the script | only the message. An object beside it has the number of its fields, as in `Object(1)`. |
+   | The name of a problem in the network | `net::ERR_CONNECTION_REFUSED` | `NS_ERROR_CONNECTION_REFUSED` |
+   | A script or a stylesheet with the status 404 | cancelled | done |
+   | A request to another origin that needs a question first (`OPTIONS`) | Only the question, until the answer allows the request | The request, then the question |
+   | `setTimeout` and an event listener in `eval` after `disable_javascript` | do not run | run |
+   | What the scripts of the page made, in `eval` after `disable_javascript` and before the next page: a value on an element (`line.own = 5`), a method or a getter of an object | there | not there. The world of `eval` does not see it. |
+   | A frame that goes to another page while its request is open | cancelled | not finished. Firefox gives the same reason as for a page that is left. |
+   | A frame that still loads when the page around it is left | cancelled | not finished, as the other requests of the page |
+   | A `fetch` with `keepalive` that a script stops | cancelled | not finished. Firefox gives it no window, and each other value is the same as for a request of a `blob:` worker. A guess would make such a request `cancelled` when the page is left. |
+   | A script that the browser still has from a page before, for example the second load of a page with islands | not in `requests`, and no rule is for it | a request each time, and a rule works. The server gets none in both. Firefox does not say before the answer that it has the file. |
+   | The icon of a page (`<link rel="icon">`) | a request, or a violation | nothing |
+   | What a handler does after an `alert` | the method that caused it gets no answer and panics after 20 seconds | the handler goes on, and what it does then can come to the record after the method returned |
+   | What a handler does after a request with `XMLHttpRequest` that is not `async` | in the record when the method returns | can come later. Firefox answers while the handler waits for the request. |
+   | `eval` and `goto` while the test holds the load of a page, for example a form | no answer: the test panics after 20 seconds | work |
+   | A `fetch` to a port that browsers block | a line in the console | no line |
+   | A prefetch that the policy blocks | a cancelled request | a violation |
+   | An answer of the test with a status that no standard has, for example 419 | the request gets no answer | the request gets it |
+   | A preload of a font that the policy blocks | a violation and a line in the console | nothing |
+   | `type_into` for a field that takes no text, for example a date | does nothing | panics after 5 seconds |
+   | The load of a frame from another site, in the text of a failed check | not finished | done |
+   | `globalThis === window` in `eval` after `disable_javascript` | true | false |
+   | A download | cancelled, or not finished for a link with `download` | done |
+   | A `fetch` with `redirect: 'manual'` | cancelled | not cancelled |
+   | A request that a service worker answers | not in `requests` | done. No rule has an effect in either one. |
+   | What a frame of another site does: its requests, its console and its violations | not in the record, and no rule is for it. Such a frame is a target of its own, and the driver uses only the one of the page. | in the record |
+   | The first click into an `<object>` of another site | reaches it | can reach the page around it, in about half of the tries, also after a second. Firefox 161 finds the object only when the page is drawn again after its load (then 46 of 46). An `<iframe>` has no such problem: none of 161 clicks was lost after the wait (2026-12-24). |
+   | A click on an element whose middle is outside of the viewport after scrolling, for example with `left: -500px` | does nothing | panics: the point is out of bounds |
+   | A key after a click on the border or the padding of a frame of another site | goes to the page | goes to the frame. The click gives it the focus. |
+   | `isTrusted` of the events when `set_files` empties a field | false | true |
+   | `set_files` without a file, for a field that is empty already | nothing | an event `cancel` |
+   | `eval` of `location`, `document` or the `options` of a `<select>` | an object with the fields | `{}`. BiDi gives no fields for an object of the browser. Ask for the field itself. |
+   | `eval` of a `BigInt`, a `Proxy`, a typed array or an `ArrayBuffer` | `null` or an object | panics: the value has no JSON |
+   | `eval` of `-0` | `null` | `0` |
+   | Back to the answer of a form post | sends the post again | takes the page from its memory: no request. This is the behavior of each browser, not of the driver (Chrome and Firefox 161, 2026-12-24). |
+   | The same violation from the same line, more than once | one entry | one for each |
+   | `reportError` with a text | `exception: …` | `error: …` |
+   | More lines in the console | for a `fetch` with `redirect: 'error'` | for a module with the status 404, and for a font that the policy blocks |
+   | A stylesheet that is refused for its type (`nosniff`) | cancelled | failed |
+   | An `<object>` with an image, in the text of a failed check | done | not finished |
+   | A page load with the answer 204 | cancelled | not finished |
+   | Back to a page with a status of 400 or more | loads it again, with its status | takes it from its memory: no request, and `status()` stays |
+   | A cookie with `SameSite=None` and without `Secure`, or a page without an encoding | no line | a line in the console |
+   | A `fetch` that followed a redirect and is aborted then | cancelled | not finished. Firefox keeps the request open: the server sees no end either. |
+   | An image or a frame that a script stops while the next page is on its way, or less than 200 ms before or after the start of a page load | cancelled | not finished, as if the page had been left |
+   | The open requests of a page when the load of the next page starts, for example one that the test holds | go on until the next page is there | end at once. The old page is still there: its `fetch` rejects, and what it stops later is not `cancelled`. |
+   | A `fetch` without a `catch` that is open when the page is left | nothing | a line `exception: TypeError: NetworkError …` |
+   | A page that streams less than about 1 KB | the part is there | the part can come only with more bytes |
+   | `press` while a composition is open | the page gets the key, also `Enter` for the form | panics. Firefox drops the key and says nothing. |
+   | A click into the field of an open composition | the composition stays | it ends |
+   | A text file in a form (`FormData`) in `body` | without the content of the file | with it |
+   | A page that cannot be reached, in the text of a failed check | done, because the page about the error is there | failed |
+   | The headers that the network part adds, for example `Host`, `Accept-Language`, `Content-Length` and `Sec-Fetch-Site` | not there | there |
+   | The body of a request that is no text | its bytes have different signs in the two browsers | each wrong byte is U+FFFD |
+   | An `EventSource` that the server refuses or ends with 204 | the line for the status, and nothing for 204 | also a line of Firefox: `can’t establish a connection to the server` |
+   | A request of a worker that is stopped | not finished | not finished. This is alike, but it hides that the worker stopped it. |
+   | The console of a worker | `info: …` and `error: …` with the URL | `log: …` and `exception: …` |
+   | `compose` and `insert_text` when no field has the focus | does nothing | panics after 5 seconds |
+   | A function, a symbol, an object of a class, a `Proxy`, an `ArrayBuffer` or a typed array in the console | its content, for example `Symbol(a)` or the name of the class | only the type, for example `symbol` or `Object`. BiDi does not give the content. A date has the ISO form. |
+   | An answer that the browser refuses to a script of another origin (CORS) | failed, with a second line `Failed to load resource` | done, because the request did end. The line about the refusal is there in both. |
+   | A manifest that the policy blocks | a violation | nothing: BiDi gives no message about it |
+   | A `fetch` that is aborted in the same task | no request | a request that is cancelled: Firefox had already begun it |
+   | A field after `reload` | empty | keeps its text, as for a person |
 
 ### Which tests run where
 
@@ -197,7 +298,7 @@ The Safari client cannot be tried in Safari on a developer machine under rule 4.
 On 2026-12-23 the maintainer accepted the proposals.
 
 1. **Firefox gets an own BiDi client in Rust.** It adds no dependency and no Node or Python.
-2. **The Firefox tests may use the privileged scope of Firefox,** for the three things of decision 6: the focus, JavaScript off and the composition. The typed text came later, with [issue 180](https://github.com/chrischeng-c4/weave/issues/180). Without it, JavaScript off needs a new browser start, and the composition and the focus are not tested.
+2. **The Firefox tests may use the privileged scope of Firefox,** for the three things of decision 6: the focus, JavaScript off and the composition. The typed text came later, with [issue 180](https://github.com/chrischeng-c4/weave/issues/180), and the requests that were stopped with [issue 181](https://github.com/chrischeng-c4/weave/issues/181). Without it, JavaScript off needs a new browser start, and the composition and the focus are not tested.
 3. **CI uses a macOS runner for Safari,** only on `main` and by hand, and not as a required check.
 4. **The Firefox job blocks a merge after two weeks of stable runs.** It adds up to about 4 minutes of waiting to a pull request.
 5. **The maintainer has an iPhone and an Android phone for the manual steps.** The app needs a host with HTTPS for the time of the check. Which one is open, and the automatic part does not wait for it.
@@ -232,8 +333,8 @@ Each one follows the order of `AGENTS.md`: tests first. 1 to 5 are in order. 6 n
 
 - [ ] `on_post`, `on_path` and `release_requests` hold, fail and answer a request. A held request reaches the server only after the release.
 - [ ] `requests` has the method, the URL, the headers, the body and the kind. A page load has the kind `Document`, a `fetch` of a script does not.
-- [ ] `cancelled` has a request that the page aborted, and not one that the test failed.
-- [ ] `violations` has the form of decision 7 for a blocked script, style attribute and image. An entry that cannot be read is there in full.
+- [ ] `cancelled` has a request that the page aborted, also while the test holds it, and a closed `EventSource`. It does not have one that the test failed, or one that ended because the page was left.
+- [ ] `violations` has the form of decision 7 for a blocked script, style attribute and image, and for the directives without `-src`. An entry that cannot be read is there in full.
 - [ ] `console` has the messages of the console, the uncaught errors and the errors of the browser, in the form of today: `<level>: <text>`. A page without a problem has none.
 - [ ] `status` is the status of the last page, also for 404 and after a redirect.
 - [ ] After `disable_javascript` no script of the page runs, and `eval` still works.

@@ -219,6 +219,40 @@ async fn a_click_is_trusted_and_comes_once() {
         .await;
 }
 
+/// A form with one field and no other word, for example for a code.
+#[tokio::test]
+#[ignore = "needs Chromium or Firefox"]
+async fn a_page_without_a_text_can_be_used() {
+    const FIELD: &str = "<!doctype html><meta charset='utf-8'><link rel='icon' href='data:,'>\
+        <input id='line'>";
+    const BOX: &str = "<!doctype html><meta charset='utf-8'><link rel='icon' href='data:,'>\
+        <input id='box' type='checkbox'>";
+    let router = Router::new()
+        .route("/", get(async || Html(FIELD)))
+        .route("/box", get(async || Html(BOX)));
+    let server = TestServer::start(router).await;
+    let page = Page::open().await;
+    for scripts in ["on", "off"] {
+        if scripts == "off" {
+            page.disable_javascript().await;
+        }
+        page.goto(&server.url("/box")).await;
+        page.click("#box").await;
+        page.expect("the click", "document.querySelector('#box').checked")
+            .await;
+        page.goto(&server.url("/")).await;
+        page.click("#line").await;
+        page.expect("the focus", "document.activeElement.id === 'line'")
+            .await;
+        page.type_into("#line", "123456").await;
+        page.expect(
+            "the text",
+            "document.querySelector('#line').value === '123456'",
+        )
+        .await;
+    }
+}
+
 #[tokio::test]
 #[ignore = "needs Chromium or Firefox"]
 async fn typed_text_replaces_the_old_one() {
@@ -337,6 +371,13 @@ async fn a_key_has_its_name_and_its_code() {
         ("PageUp", "PageUp", "PageUp"),
         ("PageDown", "PageDown", "PageDown"),
         ("Escape", "Escape", "Escape"),
+        ("Insert", "Insert", "Insert"),
+        ("Delete", "Delete", "Delete"),
+        ("F2", "F2", "F2"),
+        ("Shift", "Shift", "ShiftLeft"),
+        ("Control", "Control", "ControlLeft"),
+        ("Alt", "Alt", "AltLeft"),
+        ("Meta", "Meta", "MetaLeft"),
         ("Tab", "Tab", "Tab"),
     ] {
         page.eval("keys.length = 0").await;
@@ -359,6 +400,20 @@ async fn a_key_has_its_name_and_its_code() {
 
 #[tokio::test]
 #[ignore = "needs Chromium or Firefox"]
+async fn delete_removes_the_character_after_the_caret() {
+    let (server, page) = open().await;
+    page.goto(&server.url("/")).await;
+    page.type_into("#line", "abc").await;
+    // On macOS, `Home` does not move the caret in Firefox.
+    page.eval("document.querySelector('#line').setSelectionRange(0, 0)")
+        .await;
+    page.press("Delete").await;
+    page.expect("the text", "document.querySelector('#line').value === 'bc'")
+        .await;
+}
+
+#[tokio::test]
+#[ignore = "needs Chromium or Firefox"]
 async fn files_are_chosen() {
     let (server, page) = open().await;
     page.goto(&server.url("/")).await;
@@ -374,6 +429,36 @@ async fn files_are_chosen() {
         .await;
     std::fs::remove_dir_all(folder).unwrap();
     assert_eq!(names, json!(["a.txt4", "b.txt4"]));
+}
+
+/// A person removes the file again.
+#[tokio::test]
+#[ignore = "needs Chromium or Firefox"]
+async fn no_files_empty_the_field() {
+    let (server, page) = open().await;
+    page.goto(&server.url("/")).await;
+    page.eval(
+        "window.seen = []; for (const kind of ['input', 'change']) \
+             document.querySelector('#files').addEventListener(kind, \
+                 event => seen.push(kind + event.target.files.length)); 0",
+    )
+    .await;
+    let file = std::path::PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/Cargo.toml"));
+    page.set_files("#files", &[file]).await;
+    assert_eq!(
+        page.eval("seen.splice(0)").await,
+        json!(["input1", "change1"])
+    );
+    page.set_files("#files", &[]).await;
+    assert_eq!(
+        page.eval("seen.splice(0)").await,
+        json!(["input0", "change0"])
+    );
+    assert_eq!(
+        page.eval("document.querySelector('#files').files.length")
+            .await,
+        0
+    );
 }
 
 #[tokio::test]

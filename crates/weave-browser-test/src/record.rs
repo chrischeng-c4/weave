@@ -1,6 +1,6 @@
 //! What the browser reported, and the rules for the requests of the page.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet, VecDeque};
 
 use serde_json::Value;
 
@@ -9,13 +9,13 @@ use serde_json::Value;
 pub struct Request {
     /// `GET`, `POST` and so on.
     pub method: String,
-    /// The full URL.
+    /// The full URL, without a fragment.
     pub url: String,
     /// The body of a post.
     pub body: Option<String>,
     /// What asked for it: `Document` for a page load, `XHR` or `Fetch` for a
-    /// script (Chromium reports `XHR` also for `fetch`), `Stylesheet` and so
-    /// on.
+    /// script (Chromium reports `XHR` also for `fetch`), `Stylesheet`, `Ping`
+    /// for a beacon and so on.
     pub kind: String,
     pub(crate) headers: Value,
     /// The id of the request in the events of the browser.
@@ -23,7 +23,7 @@ pub struct Request {
 }
 
 /// The path of a URL such as `http://host/path?query#fragment`.
-pub(crate) fn path_of(url: &str) -> &str {
+fn path_of(url: &str) -> &str {
     let rest = url.split_once("://").map_or(url, |(_, rest)| rest);
     let path = rest.find('/').map_or("/", |at| &rest[at..]);
     path.split(['?', '#']).next().unwrap_or(path)
@@ -36,6 +36,9 @@ impl Request {
     }
 
     /// The value of a header. The case of the name does not matter.
+    ///
+    /// Chromium does not give the headers that its network part adds later, for
+    /// example `Host`, `Accept-Language` and `Sec-Fetch-Site`. Firefox does.
     pub fn header(&self, name: &str) -> Option<&str> {
         self.headers
             .as_object()?
@@ -73,6 +76,24 @@ pub(crate) enum End {
     Failed,
     /// The page stopped it.
     Cancelled,
+    /// The browser stopped it because the page is gone. Only Firefox says so.
+    /// Chromium reports no end for it, except for the load of a frame.
+    Left,
+}
+
+/// A request that Firefox paused, and that is not in the record yet.
+pub(crate) struct Paused {
+    pub(crate) event: Value,
+    pub(crate) body: Body,
+}
+
+pub(crate) enum Body {
+    /// The driver asked for it.
+    Asked,
+    /// Its text, when there is one.
+    Is(Option<String>),
+    /// The policy blocked the request while the driver asked.
+    Blocked,
 }
 
 /// What the browser reported.
@@ -81,9 +102,30 @@ pub(crate) struct Record {
     pub(crate) requests: Vec<Request>,
     /// The requests that ended, by their network id.
     pub(crate) ended: HashMap<String, End>,
+    /// The requests with an answer that started, by their network id.
+    pub(crate) answered: HashSet<String>,
+    /// The paused requests of Firefox, in the order of their events. Each one
+    /// waits for the ones before it, so that `requests` is in order.
+    pub(crate) paused: VecDeque<Paused>,
     pub(crate) console: Vec<String>,
     pub(crate) violations: Vec<String>,
     pub(crate) document_status: Option<u16>,
+    /// The frame of the page itself. Only Chromium needs it.
+    pub(crate) main_frame: Option<String>,
+    /// The load of the next page, by its network id, until its answer comes.
+    /// Only Chromium needs it.
+    pub(crate) next_page: Option<String>,
+    /// The pages that Firefox took from its copy, by their network id. The
+    /// server only said that the copy is right.
+    pub(crate) copies: HashSet<String>,
+    /// The requests that Firefox stopped before their event came, by the first
+    /// part of their network id.
+    pub(crate) early: HashMap<String, End>,
+    /// The requests that a rule of the test failed, by their network id. Firefox
+    /// can start one again.
+    pub(crate) refused: HashSet<String>,
+    /// The window around the page of Firefox.
+    pub(crate) window: Option<String>,
     pub(crate) rule: PostRule,
     /// The rules for the paths, for each method.
     pub(crate) paths: HashMap<String, PostRule>,
@@ -91,6 +133,45 @@ pub(crate) struct Record {
 }
 
 impl Record {
+    /// Where a new request of Chromium goes in `requests`. Its events of a
+    /// request with a body can come after those of the request that follows. The
+    /// id has the number of the page and the one of the request, as `7.12`. The
+    /// next request of a redirect has the id of the one before, and its place is
+    /// the last one.
+    pub(crate) fn place_of(&self, id: &str) -> usize {
+        fn numbers(id: &str) -> Option<(u64, u64)> {
+            let (page, request) = id.split_once('.')?;
+            Some((page.parse().ok()?, request.parse().ok()?))
+        }
+        let end = self.requests.len();
+        let Some((page, number)) = numbers(id) else {
+            return end;
+        };
+        if self.requests.iter().any(|sent| sent.network_id == id) {
+            return end;
+        }
+        let is_later = |sent: &&Request| {
+            numbers(&sent.network_id).is_some_and(|(of, at)| of == page && at > number)
+        };
+        end - self.requests.iter().rev().take_while(is_later).count()
+    }
+
+    /// What happens to a request. A rule for the path comes first.
+    pub(crate) fn rule_for(&self, method: &str, url: &str) -> PostRule {
+        match self.paths.get(path_of(url)) {
+            Some(rule) => rule.clone(),
+            None if method == "POST" => self.rule.clone(),
+            None => PostRule::Send,
+        }
+    }
+
+    /// Removes the rules, and gives the ids of the held requests.
+    pub(crate) fn release(&mut self) -> Vec<String> {
+        self.rule = PostRule::Send;
+        self.paths.clear();
+        std::mem::take(&mut self.held)
+    }
+
     /// The requests that the page stopped, in the order in which it sent them.
     pub(crate) fn cancelled(&self) -> Vec<Request> {
         let sent = self.requests.iter().enumerate();
@@ -121,7 +202,7 @@ impl Record {
                     Some(End::Done) => "done",
                     Some(End::Failed) => "failed",
                     Some(End::Cancelled) => "cancelled",
-                    None => "not finished",
+                    Some(End::Left) | None => "not finished",
                 };
                 format!("{} {} ({state})", request.method, request.url)
             })

@@ -11,14 +11,12 @@ use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
 use futures_util::{SinkExt as _, StreamExt as _};
 use serde_json::{Value, json};
-use tokio::net::TcpStream;
 use tokio::sync::{mpsc, oneshot};
 use tokio_tungstenite::tungstenite::{Error, Message};
-use tokio_tungstenite::{MaybeTlsStream, WebSocketStream};
 
-use crate::record::{End, PostRule, Record, Request, path_of};
+use crate::record::{End, PostRule, Record, Request};
+use crate::web_socket::{Stream, connect};
 
-type Socket = WebSocketStream<MaybeTlsStream<TcpStream>>;
 type Waiting = Arc<Mutex<HashMap<u64, oneshot::Sender<Value>>>>;
 
 struct Command {
@@ -36,7 +34,7 @@ pub(crate) struct DevTools {
 
 impl DevTools {
     pub(crate) async fn connect(address: &str) -> Self {
-        let (socket, _) = tokio_tungstenite::connect_async(address)
+        let socket = connect(address)
             .await
             .expect("the DevTools socket of Chromium");
         let (commands, receiver) = mpsc::unbounded_channel();
@@ -49,8 +47,9 @@ impl DevTools {
         self.record.lock().expect("the record is not poisoned")
     }
 
-    /// Sends a command and waits for its result.
-    pub(crate) async fn call(
+    /// Sends a command and waits for its answer, which can be an error of the
+    /// command. An `Err` means that there is no answer.
+    pub(crate) async fn answer(
         &self,
         session: Option<&str>,
         method: &'static str,
@@ -58,10 +57,20 @@ impl DevTools {
     ) -> Result<Value, String> {
         let (answer, result) = oneshot::channel();
         self.send(session, method, params, Some(answer));
-        let mut reply = tokio::time::timeout(Duration::from_secs(20), result)
+        tokio::time::timeout(Duration::from_secs(20), result)
             .await
             .map_err(|_| format!("{method}: no answer from Chromium"))?
-            .map_err(|_| format!("{method}: the DevTools socket closed"))?;
+            .map_err(|_| format!("{method}: the DevTools socket closed"))
+    }
+
+    /// Sends a command and waits for its result.
+    pub(crate) async fn call(
+        &self,
+        session: Option<&str>,
+        method: &'static str,
+        params: Value,
+    ) -> Result<Value, String> {
+        let mut reply = self.answer(session, method, params).await?;
         match reply.get("error") {
             Some(error) => Err(format!("{method}: {error}")),
             None => Ok(reply["result"].take()),
@@ -87,8 +96,37 @@ impl DevTools {
     }
 }
 
+#[cfg(test)]
+impl DevTools {
+    /// A browser without a socket. `script` gives its messages for a command,
+    /// each one after a time: events, and the answer. Without an answer the
+    /// command waits.
+    pub(crate) fn scripted(
+        mut script: impl FnMut(&str) -> Vec<(Duration, Value)> + Send + 'static,
+    ) -> Self {
+        let (commands, mut receiver) = mpsc::unbounded_channel::<Command>();
+        let record = Arc::<Mutex<Record>>::default();
+        let seen = Arc::clone(&record);
+        tokio::spawn(async move {
+            let mut waiting = Vec::new();
+            while let Some(mut command) = receiver.recv().await {
+                for (after, message) in script(command.method) {
+                    tokio::time::sleep(after).await;
+                    if message["method"].is_string() {
+                        event(&message, &mut seen.lock().expect("not poisoned"));
+                    } else if let Some(answer) = command.answer.take() {
+                        let _ = answer.send(message);
+                    }
+                }
+                waiting.push(command);
+            }
+        });
+        Self { commands, record }
+    }
+}
+
 async fn run(
-    mut socket: Socket,
+    mut socket: Stream,
     mut commands: mpsc::UnboundedReceiver<Command>,
     record: Arc<Mutex<Record>>,
 ) {
@@ -121,7 +159,25 @@ fn receive(message: &Message, waiting: &Waiting, record: &Mutex<Record>) -> Opti
     let Message::Text(text) = message else {
         return None;
     };
-    let value: Value = serde_json::from_str(text).ok()?;
+    let value: Value = match serde_json::from_str(text) {
+        Ok(value) => value,
+        // For example a text of the console that is no Unicode.
+        Err(problem) => {
+            let problem = format!("Chromium sent a message that cannot be read: {problem}");
+            let repaired = serde_json::from_str(&without_halves(text)).unwrap_or(Value::Null);
+            // The body of a request can be no text. The request must not wait
+            // for ever, and the rules are for it too.
+            if repaired["method"] == "Fetch.requestPaused" {
+                repaired
+            } else if repaired["id"].is_u64() {
+                json!({ "id": repaired["id"], "error": problem })
+            } else {
+                let mut record = record.lock().expect("the record is not poisoned");
+                record.console.push(format!("error: {problem}"));
+                return None;
+            }
+        }
+    };
     if let Some(answered) = value["id"].as_u64() {
         if let Some(sender) = waiting.lock().expect("not poisoned").remove(&answered) {
             let _ = sender.send(value);
@@ -134,8 +190,37 @@ fn receive(message: &Message, waiting: &Waiting, record: &Mutex<Record>) -> Opti
     )
 }
 
+/// JSON in which each half of a surrogate pair that stands alone is U+FFFD.
+/// Chromium writes such a half for a text that is no Unicode.
+fn without_halves(json: &str) -> String {
+    let unit = |at: usize| {
+        let digits = json.get(at..at + 6)?.strip_prefix("\\u")?;
+        u16::from_str_radix(digits, 16).ok()
+    };
+    let mut whole = String::with_capacity(json.len());
+    let mut at = 0;
+    while let Some(next) = json[at..].find('\\') {
+        whole.push_str(&json[at..at + next]);
+        at += next;
+        let length = match (unit(at), unit(at + 6)) {
+            (Some(0xD800..=0xDBFF), Some(0xDC00..=0xDFFF)) => 12,
+            (Some(0xD800..=0xDFFF), _) => {
+                whole.push('\u{FFFD}');
+                at += 6;
+                continue;
+            }
+            // The character after the backslash can be a backslash too.
+            _ => 2,
+        };
+        let end = json.len().min(at + length);
+        whole.push_str(&json[at..end]);
+        at = end;
+    }
+    whole + &json[at..]
+}
+
 async fn write(
-    socket: &mut Socket,
+    socket: &mut Stream,
     waiting: &Waiting,
     id: u64,
     command: Command,
@@ -154,12 +239,28 @@ fn text(value: &Value) -> String {
     value.as_str().unwrap_or_default().to_owned()
 }
 
+/// Whether an event is about the page itself, and not about a frame in it.
+fn is_of_page(params: &Value, record: &Record) -> bool {
+    params["frameId"].is_null() || params["frameId"].as_str() == record.main_frame.as_deref()
+}
+
 /// Records an event. The result is the command that the event needs.
 fn event(value: &Value, record: &mut Record) -> Option<Command> {
     let params = &value["params"];
+    // The answer to the load of the page, or its end without one.
+    if matches!(
+        value["method"].as_str(),
+        Some("Network.responseReceived" | "Network.loadingFinished" | "Network.loadingFailed")
+    ) && record.next_page.as_deref() == params["requestId"].as_str()
+    {
+        record.next_page = None;
+    }
     match value["method"].as_str()? {
         "Fetch.requestPaused" => return decide(params, value["sessionId"].as_str()?, record),
-        "Network.responseReceived" if params["type"] == "Document" => {
+        // A frame in the page has the same type, and a status of its own.
+        "Network.responseReceived"
+            if params["type"] == "Document" && is_of_page(params, record) =>
+        {
             record.document_status = params["response"]["status"]
                 .as_u64()
                 .and_then(|status| u16::try_from(status).ok());
@@ -181,7 +282,12 @@ fn event(value: &Value, record: &mut Record) -> Option<Command> {
                 .iter()
                 .map(|arg| match &arg["value"] {
                     Value::String(value) => value.clone(),
-                    Value::Null => text(&arg["description"]),
+                    // `null` and `undefined` have no description.
+                    Value::Null => ["description", "subtype", "type"]
+                        .iter()
+                        .find_map(|name| arg[name].as_str())
+                        .unwrap_or_default()
+                        .to_owned(),
                     other => other.to_string(),
                 })
                 .collect();
@@ -191,11 +297,16 @@ fn event(value: &Value, record: &mut Record) -> Option<Command> {
         }
         "Runtime.exceptionThrown" => {
             let details = &params["exceptionDetails"];
-            record.console.push(format!(
-                "exception: {} {}",
-                text(&details["text"]),
-                text(&details["exception"]["description"])
-            ));
+            let thrown = &details["exception"];
+            // Only an object has a description. A text is a value.
+            let what = match (&thrown["description"], &thrown["value"]) {
+                (Value::String(what), _) | (_, Value::String(what)) => what.clone(),
+                (_, Value::Null) => String::new(),
+                (_, value) => value.to_string(),
+            };
+            record
+                .console
+                .push(format!("exception: {} {what}", text(&details["text"])));
         }
         "Log.entryAdded" => {
             let entry = &params["entry"];
@@ -226,19 +337,21 @@ fn decide(params: &Value, session: &str, record: &mut Record) -> Option<Command>
     let id = text(&params["requestId"]);
     let method = text(&request["method"]);
     let url = text(&request["url"]);
-    let rule = match record.paths.get(path_of(&url)) {
-        Some(rule) => rule.clone(),
-        None if method == "POST" => record.rule.clone(),
-        None => PostRule::Send,
-    };
-    record.requests.push(Request {
+    let rule = record.rule_for(&method, &url);
+    let network_id = text(&params["networkId"]);
+    let place = record.place_of(&network_id);
+    if params["resourceType"] == "Document" && is_of_page(params, record) {
+        record.next_page = Some(network_id.clone());
+    }
+    let request = Request {
         method,
         url,
         body: request["postData"].as_str().map(str::to_owned),
         kind: text(&params["resourceType"]),
         headers: request["headers"].clone(),
-        network_id: text(&params["networkId"]),
-    });
+        network_id,
+    };
+    record.requests.insert(place, request);
     let (method, params) = match rule {
         PostRule::Send => ("Fetch.continueRequest", json!({ "requestId": id })),
         PostRule::Hold => {
@@ -272,6 +385,22 @@ fn decide(params: &Value, session: &str, record: &mut Record) -> Option<Command>
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_half_that_stands_alone_is_replaced() {
+        for (json, whole) in [
+            (r#""a\ud800b""#, "\"a\u{FFFD}b\""),
+            (
+                r#""\udc00\ud800\ud800\udc00""#,
+                "\"\u{FFFD}\u{FFFD}\\ud800\\udc00\"",
+            ),
+            (r#""\\ud800 \u00e9 \n""#, r#""\\ud800 \u00e9 \n""#),
+            (r#""\\\udfffé""#, "\"\\\\\u{FFFD}é\""),
+        ] {
+            assert_eq!(without_halves(json), whole);
+            assert!(serde_json::from_str::<String>(whole).is_ok(), "{whole}");
+        }
+    }
 
     #[tokio::test(start_paused = true)]
     async fn an_unanswered_command_times_out_and_discards_its_late_reply() {

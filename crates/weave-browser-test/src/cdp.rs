@@ -6,18 +6,53 @@ mod keyboard;
 
 use std::path::PathBuf;
 use std::sync::MutexGuard;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
 
 use serde_json::{Value, json};
 
 use crate::process::Process;
-use crate::record::{PostRule, Record};
+use crate::record::Record;
 use devtools::DevTools;
+
+/// How long the page can take to answer while the next page is on its way.
+const LEAVING: Duration = Duration::from_secs(1);
+
+/// Is done when the page drew. The second callback shows that the frame of the
+/// first one is over.
+const DRAWN: &str = "new Promise(done => \
+     requestAnimationFrame(() => requestAnimationFrame(() => done(true))))";
+
+/// Removes the files of a field, with the events of a choice.
+const EMPTY: &str = "function () { \
+     if (!this.files.length) return; \
+     this.value = ''; \
+     this.dispatchEvent(new Event('input', { bubbles: true, composed: true })); \
+     this.dispatchEvent(new Event('change', { bubbles: true })); \
+ }";
 
 /// One tab of a Chromium of its own. Dropping it stops the browser.
 pub(crate) struct Cdp {
     devtools: DevTools,
     session: String,
+    /// Whether the scripts of the page are off. Then no callback runs.
+    scripts_off: AtomicBool,
     _browser: Process,
+}
+
+#[cfg(test)]
+impl Cdp {
+    /// A driver without a browser. See [`DevTools::scripted`].
+    pub(crate) fn scripted(
+        script: impl FnMut(&str) -> Vec<(Duration, Value)> + Send + 'static,
+    ) -> Self {
+        Self {
+            devtools: DevTools::scripted(script),
+            session: "tab".to_owned(),
+            scripts_off: AtomicBool::new(false),
+            _browser: Process::nothing(),
+        }
+    }
 }
 
 impl Cdp {
@@ -42,12 +77,15 @@ impl Cdp {
             )
             .await
             .unwrap_or_else(|problem| panic!("{problem}"));
+        // The id of a tab is the id of its main frame.
+        devtools.record().main_frame = target["targetId"].as_str().map(str::to_owned);
         Self {
             devtools,
             session: attached["sessionId"]
                 .as_str()
                 .expect("a session id")
                 .to_owned(),
+            scripts_off: AtomicBool::new(false),
             _browser: browser,
         }
     }
@@ -95,6 +133,31 @@ impl Cdp {
         }
     }
 
+    /// Waits until the record has what the page did before. Chromium sends an
+    /// exception and a violation at once, but it can answer while a handler
+    /// still works. The answer to one question comes after the handler. A
+    /// rejection without a `catch` can come after it.
+    ///
+    /// Chromium gives no answer while the next page is on its way, for example
+    /// when the test holds its load. Then this does not wait for it.
+    ///
+    /// An error is an answer too: the page is gone. An `Err` means that there is
+    /// no answer.
+    pub(crate) async fn wait_for_events(&self) -> Result<(), String> {
+        let question = json!({ "expression": "0" });
+        let answer = self
+            .devtools
+            .answer(Some(&self.session), "Runtime.evaluate", question);
+        tokio::pin!(answer);
+        loop {
+            match tokio::time::timeout(LEAVING, &mut answer).await {
+                Ok(answer) => return answer.map(|_| ()),
+                Err(_) if self.record().next_page.is_some() => return Ok(()),
+                Err(_) => {}
+            }
+        }
+    }
+
     pub(crate) async fn app_manifest(&self) -> Result<Value, String> {
         self.command("Page.getAppManifest", json!({})).await
     }
@@ -112,6 +175,7 @@ impl Cdp {
             json!({ "value": true }),
         )
         .await?;
+        self.scripts_off.store(true, Ordering::Relaxed);
         Ok(())
     }
 
@@ -189,6 +253,42 @@ impl Cdp {
         Ok(())
     }
 
+    /// An `Err` says which sign did not come. ADR 0029 has the measurements.
+    pub(crate) async fn is_drawn(&self) -> Result<bool, String> {
+        if self.scripts_off.load(Ordering::Relaxed) {
+            // The browser can answer only with a drawn page. It takes the whole
+            // page: with a `clip`, a click after it can miss a frame of another
+            // site.
+            let picture = json!({ "format": "jpeg", "quality": 1 });
+            let picture = self.command("Page.captureScreenshot", picture).await;
+            return picture.map(|_| true).map_err(|problem| {
+                format!("(a screenshot, because the scripts of the page are off): {problem}")
+            });
+        }
+        let frames = self.wait_for_frames().await;
+        frames
+            .map(|()| true)
+            .map_err(|problem| format!("(two callbacks of requestAnimationFrame): {problem}"))
+    }
+
+    /// In a world of its own: the page can replace `requestAnimationFrame`.
+    async fn wait_for_frames(&self) -> Result<(), String> {
+        let frame = self.record().main_frame.clone();
+        let world = self
+            .command(
+                "Page.createIsolatedWorld",
+                json!({ "frameId": frame, "worldName": "weave" }),
+            )
+            .await?;
+        let question = json!({
+            "expression": DRAWN,
+            "contextId": world["executionContextId"],
+            "awaitPromise": true,
+        });
+        self.command("Runtime.evaluate", question).await?;
+        Ok(())
+    }
+
     pub(crate) async fn set_files(&self, element: &str, paths: &[PathBuf]) -> Result<bool, String> {
         let found = self
             .command("Runtime.evaluate", json!({ "expression": element }))
@@ -201,16 +301,19 @@ impl Cdp {
             json!({ "objectId": object, "files": paths }),
         )
         .await?;
+        // The command does nothing without a file.
+        if paths.is_empty() {
+            self.command(
+                "Runtime.callFunctionOn",
+                json!({ "objectId": object, "functionDeclaration": EMPTY }),
+            )
+            .await?;
+        }
         Ok(true)
     }
 
     pub(crate) fn release_requests(&self) {
-        let held = {
-            let mut record = self.record();
-            record.rule = PostRule::Send;
-            record.paths.clear();
-            std::mem::take(&mut record.held)
-        };
+        let held = self.record().release();
         for id in held {
             self.devtools.send(
                 Some(&self.session),

@@ -2,6 +2,9 @@
 //!
 //! Every wait is for a condition. A failure says what the page showed.
 
+#[cfg(test)]
+mod waits;
+
 use std::time::Duration;
 
 use serde_json::Value;
@@ -57,10 +60,19 @@ impl Page {
         }
     }
 
+    /// Waits until the console and the violations have what the page did. A test
+    /// must not go on without it: it would see too little and pass.
+    async fn settle(&self) {
+        self.done(self.driver.wait_for_events().await).await;
+    }
+
     /// The value of a JavaScript expression.
     pub async fn eval(&self, expression: &str) -> Value {
         match self.driver.eval(expression).await {
-            Ok(value) => value,
+            Ok(value) => {
+                self.settle().await;
+                value
+            }
             Err(problem) => panic!("`{expression}`: {problem}\n{}", self.describe().await),
         }
     }
@@ -76,7 +88,8 @@ impl Page {
         self.done(self.driver.installability_errors().await).await
     }
 
-    /// Stops the scripts of the page, for the pages that load after this.
+    /// Stops the scripts of the page that is open, for example its timers, and
+    /// of each page that loads after it.
     pub async fn disable_javascript(&self) {
         self.done(self.driver.disable_javascript().await).await;
     }
@@ -141,15 +154,10 @@ impl Page {
     }
 
     /// Clicks the middle of an element with the mouse, when the page is loaded
-    /// and drawn.
+    /// and drawn. An element can be a frame, also one of another site.
     pub async fn click(&self, selector: &str) {
-        // A new page has its elements before the browser draws it, and a
-        // mouse event in that time can be lost.
-        self.wait_for(
-            "a drawn page",
-            "document.readyState === 'complete' && performance.getEntriesByType('paint').length > 0",
-        )
-        .await;
+        self.wait_for("a loaded page", "document.readyState === 'complete'")
+            .await;
         // Scroll once. Layout can move again when a density change reflows
         // the page. Poll from the host because requestAnimationFrame callbacks
         // do not run after disable_javascript. Never retry a form submission.
@@ -157,6 +165,7 @@ impl Page {
         self.eval(&format!(
             "document.querySelector({selector_js})?.scrollIntoView({{block:'center',behavior:'instant'}})"
         )).await;
+        self.wait_until_drawn().await;
         let centre = format!(
             r#"(() => {{
                 const e = document.querySelector({selector_js});
@@ -183,12 +192,32 @@ impl Page {
             point = next;
         }
         self.done(self.driver.click(&point).await).await;
+        self.settle().await;
+    }
+
+    /// A new page has its elements before the browser draws it, and a mouse
+    /// event in that time can be lost.
+    async fn wait_until_drawn(&self) {
+        let end = Instant::now() + self.timeout;
+        loop {
+            // An error is normal while one page replaces another.
+            let last = match self.driver.is_drawn().await {
+                Ok(true) => return,
+                Ok(false) => String::new(),
+                Err(problem) => problem,
+            };
+            if Instant::now() > end {
+                panic!("waited for a drawn page {last}\n{}", self.describe().await);
+            }
+            tokio::time::sleep(AGAIN).await;
+        }
     }
 
     /// Presses and releases a key, for example `Enter`, `ArrowDown` or `a`. The
     /// events are trusted, as those of a real keyboard.
     pub async fn press(&self, key: &str) {
         self.done(self.driver.press(key).await).await;
+        self.settle().await;
     }
 
     /// Clicks a text field and types in it. The text replaces the old one. It
@@ -201,22 +230,26 @@ impl Page {
         ))
         .await;
         self.done(self.driver.insert_text(text).await).await;
+        self.settle().await;
     }
 
     /// Writes the text of an open composition of an input method, for example
     /// of a Chinese one, at the cursor of the focused field.
     pub async fn compose(&self, text: &str) {
         self.done(self.driver.compose(text).await).await;
+        self.settle().await;
     }
 
     /// Inserts text into the focused field, as one input and without key events.
     /// It ends an open composition.
     pub async fn insert_text(&self, text: &str) {
         self.done(self.driver.insert_text(text).await).await;
+        self.settle().await;
     }
 
     /// Chooses files in a file input, as the file dialog does. The paths are
-    /// absolute. It works also after [`Page::disable_javascript`].
+    /// absolute. Without a path, the field is empty after it. It works also after
+    /// [`Page::disable_javascript`].
     pub async fn set_files(&self, selector: &str, paths: &[std::path::PathBuf]) {
         let element = format!("document.querySelector({})", literal(selector));
         if !self
@@ -225,6 +258,7 @@ impl Page {
         {
             panic!("no element `{selector}`\n{}", self.describe().await);
         }
+        self.settle().await;
     }
 
     /// Waits until the condition is true. `what` names it in the failure.
@@ -233,7 +267,10 @@ impl Page {
         loop {
             // An error is normal while one page replaces another.
             let last = match self.driver.eval(&format!("Boolean({condition})")).await {
-                Ok(value) if value == true => return,
+                Ok(value) if value == true => {
+                    self.done(self.driver.wait_for_condition().await).await;
+                    return;
+                }
                 Ok(_) => String::new(),
                 Err(problem) => problem,
             };
@@ -344,12 +381,23 @@ impl Page {
     }
 
     /// The console messages, the errors of scripts and the errors of the
-    /// browser.
+    /// browser. They have what the page did before the last method returned. In
+    /// Chromium, a promise that fails without a `catch` can come a moment later.
+    ///
+    /// What a handler does after it started a page load can be lost, because the
+    /// next page takes the place of this one. To see it, hold the load of the
+    /// next page with [`Page::on_path`].
+    ///
+    /// What a handler does after an `alert`, or after an `XMLHttpRequest` that
+    /// is not `async`, can come later in Firefox.
     pub fn console(&self) -> Vec<String> {
         self.driver.record("console").console.clone()
     }
 
     /// The violations of the content security policy.
+    ///
+    /// The one of a blocked frame can come a moment later. Wait for it with
+    /// [`Page::wait_for_violation`].
     pub fn violations(&self) -> Vec<String> {
         self.driver.record("violations").violations.clone()
     }
@@ -380,7 +428,10 @@ impl Page {
                 |problem| format!("(the page cannot be read: {problem})"),
                 |value| value.as_str().unwrap_or_default().to_owned(),
             );
-        format!("the page: {html}\n{}", self.driver.report())
+        format!(
+            "the page: {html}\n{}",
+            self.driver.record("describe").report()
+        )
     }
 }
 
