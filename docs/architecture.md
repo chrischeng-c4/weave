@@ -289,7 +289,7 @@ On a page with `<main data-weave-shell="name">`, a click on a link replaces only
 
 1. `crates/weave/src/links.rs` holds the script. Its text is the same on each marked page. It has the code for links, and with `App::enhance_forms` the code for forms in the place of the form script. An attribute of the `<script>` element carries the loader of the browser package, so the policy of such a page in an app with islands has the hash of the loader and `'wasm-unsafe-eval'`.
 2. The script reads the frame and the shell key of the page when it starts. It asks for the page of the link with `fetch`, and swaps only an answer of the same origin whose `<main>` has the same frame. All else loads as a whole page.
-3. Before the region goes into the page, the script takes out each script that runs and each `<noscript>`.
+3. Before the region goes into the page, the script takes out each script that runs, and it reads each `<noscript>` as an inert `<template>`.
 4. The two swap events fire as for a form, so the islands follow in the same way.
 5. Each history entry has a mark in `history.state.weave`: an ID for its scroll position and the ID of its region. The positions are in `sessionStorage`.
 6. An answer with late parts is read to its end before the swap. Showing the fallbacks at once is a later step.
