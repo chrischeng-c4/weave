@@ -91,13 +91,15 @@ fn attribute(tag: &str, name: &str) -> Option<String> {
     Some(rest[..rest.find('"')?].to_owned())
 }
 
-/// The page without the script for links, which every marked page has. Its
-/// text names the two attributes.
+/// The page without the script for links, which every marked page has, or
+/// without the form script, which a page without the name has when it
+/// streams. The text of the first names the two attributes.
 fn without_script(html: &str) -> String {
-    let Some(script) = links_script(html) else {
-        return html.to_owned();
-    };
-    html.replace(&script, "")
+    let script = html.split_inclusive("</script>").find_map(|part| {
+        let tag = &part[part.rfind("<script")?..];
+        tag.contains("window.__weaveForms=1").then_some(tag)
+    });
+    html.replace(script.unwrap_or_default(), "")
 }
 
 /// The inline script for links, with its tag.
@@ -267,7 +269,7 @@ async fn the_marks_are_the_only_difference_also_in_a_page_with_late_parts_and_st
                 let without = format!("{}{}", &marked[..start], &marked[end..]);
                 assert_eq!(
                     shortened(&without.replace(" data-weave-shell=\"console\"", "")),
-                    shortened(&html(page(None)).await)
+                    shortened(&without_script(&html(page(None)).await))
                 );
             }
         }

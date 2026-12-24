@@ -76,7 +76,6 @@ async fn a_marked_page_has_the_script_for_links_and_the_policy_has_its_hash() {
 #[tokio::test]
 async fn the_script_is_in_the_place_of_the_form_script() {
     let (html, _) = load(app(true, true)).await;
-    assert!(!html.contains(FORM_SCRIPT_START), "{html}");
     assert_eq!(html.matches("<script").count(), 1, "{html}");
     let (other, _) = load(app(true, false)).await;
     assert_eq!(links_script(&html), links_script(&other));

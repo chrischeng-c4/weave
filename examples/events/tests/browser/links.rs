@@ -6,9 +6,13 @@
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::time::Duration;
 
 use axum::Router;
+use axum::extract::{Request, State};
 use axum::http::{StatusCode, header};
+use axum::middleware::{Next, from_fn_with_state};
+use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use events::islands::lab::{Lab, LabProps};
 use events::islands::status::{Status, StatusProps};
@@ -79,7 +83,16 @@ pub struct Site {
 
 impl Site {
     pub fn url(&self, path: &str) -> String {
-        format!("{}{path}", self.base.prefix())
+        let prefix = self.base.prefix();
+        // The home of an app below a path has no `/` at the end.
+        match path.strip_prefix('/') {
+            Some(rest)
+                if !prefix.is_empty() && (rest.is_empty() || rest.starts_with(['?', '#'])) =>
+            {
+                format!("{prefix}{rest}")
+            }
+            _ => format!("{prefix}{path}"),
+        }
     }
 
     pub fn link(&self, id: &str, path: &str) -> View {
@@ -109,7 +122,8 @@ impl Site {
             .child(body);
         let title = title.to_owned();
         let canonical = self.url(path);
-        let (feed, outside) = (self.url("/shell-feed"), self.url("/outside"));
+        // `event_source` puts the base path in front itself.
+        let (feed, outside) = ("/shell-feed".to_owned(), "/outside".to_owned());
         view! {
             <html lang="en">
                 <head>
@@ -147,7 +161,7 @@ impl Site {
     }
 
     fn reports(&self) -> View {
-        let feed = self.url("/page-feed");
+        let feed = "/page-feed".to_owned();
         let body = view! {
             <h1>"Reports"</h1>
             <p id="styled" class=part::part>"styled"</p>
@@ -185,11 +199,6 @@ impl Site {
         self.console("/form", "Form", body)
     }
 
-    fn stays(&self, request: &PageRequest) -> bool {
-        self.switches.stay.load(Ordering::SeqCst)
-            && request.header("sec-fetch-dest") == Some("document")
-    }
-
     async fn post(self, request: PageRequest) -> PageResult {
         self.switches.posts.fetch_add(1, Ordering::SeqCst);
         match request.form("to") {
@@ -213,6 +222,7 @@ impl Site {
             // What a whole page would not run.
             Some("script") => {
                 let body = view! {
+                    <weave::Head><meta name="extra" http-equiv="refresh" content="600"/></weave::Head>
                     <h1 id="scripted">"Scripted"</h1>
                     <script>"window.ran = 1"</script>
                     <script type="module">"window.ran = 2"</script>
@@ -233,8 +243,8 @@ impl Site {
     }
 
     /// The pages, without the routes that are not pages of weave.
-    pub fn router(&self) -> Router {
-        self.app().into_router()
+    pub fn router(&self, feeds: Router) -> Router {
+        self.app().merge(feeds).into_router()
     }
 
     fn app(&self) -> App {
@@ -258,14 +268,7 @@ impl Site {
             .package_dir(pkg_dir())
             .security(security)
             .route("/", site(Site::home))
-            .route("/reports", {
-                let site = self.clone();
-                move |request: PageRequest| {
-                    let stays = site.stays(&request);
-                    let view = site.reports();
-                    async move { answered(view, stays) }
-                }
-            })
+            .route("/reports", site(Site::reports))
             .route("/form", site(Site::forms))
             .action("/form", move |request| action.clone().post(request))
             .route("/doc", move |request: PageRequest| {
@@ -275,9 +278,6 @@ impl Site {
                         && request.header("sec-fetch-dest") == Some("document")
                     {
                         site.switches.open.notified().await;
-                    }
-                    if site.stays(&request) {
-                        return answered(view! { <p>"stay"</p> }, true);
                     }
                     if site.switches.gone.load(Ordering::SeqCst) {
                         return PageResult::NotFound;
@@ -365,9 +365,20 @@ impl Run {
     }
 }
 
-fn answered(view: View, stays: bool) -> PageResult {
-    let result = PageResult::from(view);
-    if stays { result.status(204) } else { result }
+/// Answers a page load of `/reports` or `/doc` with 204, when the test asks for
+/// it.
+async fn stay(State(stays): State<Arc<AtomicBool>>, request: Request, next: Next) -> Response {
+    let path = request.uri().path();
+    let asked = stays.load(Ordering::SeqCst)
+        && (path.ends_with("/reports") || path.ends_with("/doc"))
+        && request
+            .headers()
+            .get("sec-fetch-dest")
+            .is_some_and(|value| value == "document");
+    if asked {
+        return StatusCode::NO_CONTENT.into_response();
+    }
+    next.run(request).await
 }
 
 /// The routes that are not pages of weave.
@@ -394,10 +405,17 @@ pub async fn serve(site: Site, sessions: bool) -> (TestServer, Hub, Hub) {
     }
     let feeds = feeds(&hub, &page_hub);
     let router: Router = match base {
-        Base::Root => app.into_router().merge(feeds),
-        Base::Nested => app.into_router().merge(Router::new().nest("/team", feeds)),
-        Base::Stripped => Router::new().nest("/team", app.into_router().merge(feeds)),
+        Base::Root => app.merge(feeds).into_router(),
+        // The browser asks for the icon of the site, not of the app.
+        Base::Nested => app
+            .merge(feeds)
+            .into_router()
+            .route("/favicon.ico", get(|| async { StatusCode::NO_CONTENT })),
+        Base::Stripped => Router::new()
+            .nest("/team", app.merge(feeds).into_router())
+            .route("/favicon.ico", get(|| async { StatusCode::NO_CONTENT })),
     };
+    let router = router.layer(from_fn_with_state(site.switches.stay.clone(), stay));
     (TestServer::start(router).await, hub, page_hub)
 }
 
@@ -769,6 +787,15 @@ async fn the_link_to_the_page_that_is_shown_loads_it_again_without_an_entry() {
     same_document(page).await;
 }
 
+/// The built-in 404 page.
+async fn not_found(page: &Page) {
+    page.wait_for(
+        "the 404 page",
+        "document.querySelector('h1')?.textContent === '404 Not found'",
+    )
+    .await;
+}
+
 /// Back to `/doc` after it was deleted. `history` of the test has the entry
 /// before it, then `/doc`, then `/reports`.
 #[tokio::test]
@@ -805,41 +832,36 @@ async fn back_to_a_deleted_page_shows_the_404_page_and_forward_the_right_one() {
 #[tokio::test]
 #[ignore = "needs Chromium"]
 async fn the_same_holds_when_the_two_addresses_differ_only_in_the_fragment() {
-    let run = open("/").await;
+    let run = deleted_behind_a_fragment().await;
     let page = &run.page;
-    page.click("#to-doc").await;
-    heading(page, "Doc").await;
-    // An entry of a fragment, and then the same address without it, with a
-    // region of its own.
-    page.click("#part").await;
-    address(page, &run, "/doc#end").await;
-    follow(page, "self").await;
-    address(page, &run, "/doc").await;
-    settle(page).await;
-    run.site.switches.gone.store(true, Ordering::SeqCst);
-    page.eval("history.back()").await;
-    page.wait_for(
-        "the 404 page",
-        "document.querySelector('h1')?.textContent === '404 Not found'",
-    )
-    .await;
-    address(page, &run, "/doc#end").await;
-    run.site.switches.gone.store(false, Ordering::SeqCst);
+    page.mark_window().await;
     page.eval("history.forward()").await;
-    heading(page, "Doc").await;
+    loaded_again(page).await;
     address(page, &run, "/doc").await;
-    run.site.switches.gone.store(true, Ordering::SeqCst);
+    not_found(page).await;
+
+    // From the 404 page, one more Back shows the page before it.
+    let run = deleted_behind_a_fragment().await;
+    let page = &run.page;
     page.eval("history.back()").await;
-    page.wait_for(
-        "the 404 page",
-        "document.querySelector('h1')?.textContent === '404 Not found'",
-    )
-    .await;
-    run.site.switches.gone.store(false, Ordering::SeqCst);
-    // One more Back shows the entry before it, and one more the page before.
-    page.eval("history.go(-2)").await;
     heading(page, "Home").await;
     address(page, &run, "/").await;
+}
+
+/// Two entries whose addresses differ only in the fragment, each with a region
+/// of its own, and Back to the first one after the page was deleted.
+async fn deleted_behind_a_fragment() -> Run {
+    let run = open("/").await;
+    let page = &run.page;
+    go(page, "/doc#end").await;
+    heading(page, "Doc").await;
+    follow(page, "self").await;
+    address(page, &run, "/doc").await;
+    run.site.switches.gone.store(true, Ordering::SeqCst);
+    page.eval("history.back()").await;
+    not_found(page).await;
+    address(page, &run, "/doc#end").await;
+    run
 }
 
 #[tokio::test]
@@ -854,10 +876,11 @@ async fn back_two_times_before_the_page_is_there_shows_the_first_one() {
     // The answer for `/doc` does not fit now, and its page load hangs.
     run.site.switches.deployed.store(true, Ordering::SeqCst);
     run.site.switches.hang.store(true, Ordering::SeqCst);
-    page.eval("history.back()").await;
-    // The page load, the click, the request of Back and the page load of it.
+    page.eval("history.back(); setTimeout(() => history.back(), 1000)")
+        .await;
+    // The click, the request of Back and the page load of it.
     page.wait_for_requests("/doc", 3).await;
-    page.eval("history.back()").await;
+    tokio::time::sleep(Duration::from_millis(1500)).await;
     heading(page, "Home").await;
     address(page, &run, "/").await;
     run.site.switches.open.notify_one();

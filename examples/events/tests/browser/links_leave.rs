@@ -206,10 +206,11 @@ async fn a_request_over_the_time_limit_ends_in_a_page_load() {
     .await;
     page.goto(&server.url("/")).await;
     ready(&page).await;
+    page.mark_window().await;
     page.on_path("/reports", PostRule::Hold);
     page.click("#to-reports").await;
+    // The request of the click, and then the page load.
     page.wait_for_requests("/reports", 2).await;
-    page.mark_window().await;
     page.release_requests();
     loaded_again(&page).await;
     heading(&page, "Reports").await;
@@ -259,7 +260,7 @@ async fn an_answer_of_another_origin_is_not_swapped_in() {
 }
 
 fn open_policy_router(site: &super::links::Site, hub: &Hub, page_hub: &Hub) -> axum::Router {
-    site.router().merge(feeds(hub, page_hub))
+    site.router(feeds(hub, page_hub))
 }
 
 /// Each way in which a handler can object, for the event of the script only.

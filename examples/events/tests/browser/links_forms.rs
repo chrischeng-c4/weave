@@ -223,8 +223,13 @@ async fn the_answer_to_a_form_is_not_shown_after_a_click_and_the_new_page_sends(
         "two posts",
     )
     .await;
-    page.ensure(page.cancelled().is_empty(), "no post was aborted")
-        .await;
+    page.ensure(
+        page.cancelled()
+            .iter()
+            .all(|request| request.method != "POST"),
+        "no post was aborted",
+    )
+    .await;
     same_document(page).await;
 }
 
@@ -412,7 +417,8 @@ async fn what_a_whole_page_would_not_run_does_not_run_after_a_swap() {
         "window.ran === undefined \
          && !document.querySelector('main script:not([type=\"application/ld+json\"])') \
          && document.querySelector('main script[type=\"application/ld+json\"]') \
-         && !document.querySelector('main noscript')",
+         && !document.querySelector('main noscript') \
+         && !document.head.querySelector('meta[http-equiv=refresh]')",
     )
     .await;
     page.ensure(

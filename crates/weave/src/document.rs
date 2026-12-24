@@ -4,6 +4,7 @@ use weave_view::Rendered;
 
 use crate::dev;
 use crate::forms;
+use crate::links;
 
 pub(crate) const NOT_FOUND: &str = "<!DOCTYPE html><html><head><meta charset=\"utf-8\"><title>Not found</title></head><body><h1>404 Not found</h1></body></html>";
 
@@ -113,6 +114,10 @@ pub(crate) fn loader(package: Option<&str>, folder: &str, base_path: &str) -> Op
 /// of the islands, so it gets the rule for them. The answer to a form does not
 /// change the head, so a page that can get an island from one has it at once.
 /// So does a page that is `marked` with a shell: a link can bring an island.
+///
+/// A marked page has the script for links in the place of the form script,
+/// also without a form. Its attribute has the loader, for a page that a click
+/// brings.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn page(
     rendered: Rendered,
@@ -127,8 +132,8 @@ pub(crate) fn page(
     boundaries: Boundaries,
 ) -> (Document, Option<String>) {
     let streams = boundaries.waiting;
-    let form = enhance_forms && (streams || forms::has_post_form(&rendered.html));
-    let wanted = rendered.islands > 0 || ((form || streams) && islands);
+    let form = !marked && enhance_forms && (streams || forms::has_post_form(&rendered.html));
+    let wanted = rendered.islands > 0 || ((form || streams || marked) && islands);
     let loader = loader(package.filter(|_| wanted), folder, base_path);
     let wasm = loader.is_some();
     let late_loader = loader.clone().filter(|_| streams && rendered.islands == 0);
@@ -139,12 +144,23 @@ pub(crate) fn page(
         .map(|code| format!("<script type=\"module\"{early}>{code}</script>"))
         .collect();
     let mut scripts = rendered.scripts;
+    let attribute = loader.as_deref().filter(|_| marked).map(|code| {
+        let value = code.replace('&', "&amp;").replace('"', "&quot;");
+        format!(" data-weave-loader=\"{value}\"")
+    });
     scripts.extend(loader);
-    if form {
-        tags.push_str("<script>");
-        tags.push_str(forms::SCRIPT);
+    let shell_script = if marked {
+        Some(links::script(enhance_forms))
+    } else {
+        form.then_some(forms::SCRIPT)
+    };
+    if let Some(code) = shell_script {
+        tags.push_str("<script");
+        tags.push_str(attribute.as_deref().unwrap_or_default());
+        tags.push('>');
+        tags.push_str(code);
         tags.push_str("</script>");
-        scripts.push(forms::SCRIPT.to_owned());
+        scripts.push(code.to_owned());
     }
     if let Some(code) = dev.map(|build| dev::script(build, base_path)) {
         tags.push_str(&format!("<script>{code}</script>"));
@@ -163,7 +179,7 @@ pub(crate) fn page(
         let at = rendered.head_end.unwrap_or(0);
         let rules = [
             (boundaries.wrappers, SUSPENSE_STYLE),
-            (wanted || (marked && islands), ISLAND_STYLE),
+            (wanted, ISLAND_STYLE),
         ];
         for (needed, rule) in rules {
             if needed {
