@@ -38,6 +38,10 @@
 | Fallback | The view that a boundary shows while its content loads. |
 | Part | The HTML of one boundary that the server sends after the first part of the page. |
 | Streaming | Sending the page before all its data is ready, and each part when it is. |
+| Shell | All of a page that is around its marked `<main>`. `data-weave-shell` gives it a name. |
+| Region | The marked `<main>` of a page: the part that a soft navigation replaces. |
+| Frame | A hash of all in a page that a swap of the region cannot change. Two pages with the same frame fit together. |
+| Shell key | A hash of the name of the shell, the session and the attributes of `<html>` and `<body>`: a part of the frame. |
 | Event stream | A response of the type `text/event-stream` that stays open. The server sends events on it (server-sent events). |
 | Event source | The value of `event_source`: the connection of an island to an event stream. |
 | Signed cookie | A cookie whose value has a signature of the server and an expiry. The client can read the value, but cannot change it. |

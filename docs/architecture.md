@@ -128,7 +128,7 @@ The examples are `examples/hello` (the smallest app), `examples/guide` (layouts 
 4. After the page and after each layout, the server takes the `Head` nodes out of the tree. Their order is: the root layout, the inner layouts, the page. The elements of `Metadata` come before the ones of the page.
 5. `weave_view::render_with_head` walks the tree and writes HTML. Text and attribute values are escaped. At the `<head>` element it adds the `Head` items. The last item of a kind replaces the earlier ones, so the page wins over the metadata and the layouts. The exceptions are `og:locale:alternate`, which is kept by its language, and `theme-color`: the renderer keeps the items of each `Head` apart, and the last source that has a `theme-color` gives all of them, one for each `media` ([ADR 0025](adr/0025-web-app-manifest.md)). A document without `<head>` cannot hold the metadata, and the server says so on the standard error stream.
 6. At an island node the renderer opens a scope, runs the island function, writes
-   `<weave-island data-name="…" data-props="…">` around its HTML, and disposes the scope. The wrapper has `style="display:contents"`, unless the policy has strict style attributes. Then it has no `style` attribute, and the server adds the rule `weave-island{display:contents}` in a `<style>` to a page that has an island or can get one from an enhanced form.
+   `<weave-island data-name="…" data-props="…">` around its HTML, and disposes the scope. The wrapper has `style="display:contents"`, unless the policy has strict style attributes. Then it has no `style` attribute, and the server adds the rule `weave-island{display:contents}` in a `<style>` to a page that has an island or can get one from an enhanced form or, later, from a link ([The frame of a page](#the-frame-of-a-page)).
 7. If the page has an island, the server adds one `<script type="module">` before `</body>`. When `App::enhance_forms(true)` (the default) and the page contains a standard `<form method="post">` without `data-weave-reload`, the server adds a small inline form-enhancement script and hashes it in the CSP ([ADR 0011](adr/0011-server-functions-and-progressive-forms.md)). A page with no island and no enhanceable form has no script. `App::enhance_forms(false)` leaves out the form script.
    The renderer also collects the component styles of the classes that it writes (`Rendered::sheets`). The server writes one `<style data-weave-css="<id>">` for each at the end of `<head>` ([ADR 0023](adr/0023-component-styles.md)).
 8. With a content security policy, the server adds the header with the hash of each inline script and `<style>` of the document. `Rendered` gives the text of the ones that the view wrote.
@@ -283,7 +283,18 @@ Islands that an app mounts with `mount_islands_with_handles` belong to the app. 
 
 Back and Forward to another path or query load a whole page. A click on a link inside the page, and Back from it, load nothing ([ADR 0011](adr/0011-server-functions-and-progressive-forms.md), decision 16).
 
-Today only a form swaps `<main>`. A click on a link loads a whole page. [ADR 0031](adr/0031-soft-navigation.md) has the design of the same swap for links, for an app that turns it on. It is accepted, and the swap for links is not built.
+Today only a form swaps `<main>`. A click on a link loads a whole page. [ADR 0031](adr/0031-soft-navigation.md) has the design of the same swap for links, for an app that turns it on. It is accepted, and the swap for links is not built. The server already writes what it needs: see [The frame of a page](#the-frame-of-a-page).
+
+## The frame of a page
+
+`<main data-weave-shell="name">` in a layout names the shell, which is all around `<main>` ([ADR 0031](adr/0031-soft-navigation.md), decisions 5 and 6). Two pages with the same frame differ only in what a swap of `<main>` can change. Nothing reads the frame yet: no link is swapped, and the form script does not use it.
+
+1. While `weave-view` writes the HTML, it also notes what belongs to the shell (`crates/weave-view/src/shell.rs`): the attributes of `<html>` and `<body>`, each `<base>` and `<meta http-equiv>`, and the stylesheets, styles and scripts outside of `<main>`. It notes a `<style>` or a script inside of `<main>` too.
+2. `crates/weave/src/frame.rs` adds the session, the text of the form script, the address of the browser package and the version, and hashes all of it. It writes `data-weave-shell-key` and `data-weave-frame` on `<main>`.
+3. A page gets no frame when its `<main>` has a `<style>` or a script that runs, or when the page sets its own policy. The server says so one time for each route. The key is still there.
+4. Under strict style attributes, a marked page of an app with islands has the rule `weave-island{display:contents}`, also without an island.
+
+The attribute does nothing inside an island, inside a `<Suspense>` and on a second `<main>`, and the server reports it. A page without the attribute has the bytes that it had before.
 
 ## Parts of a streamed page
 
