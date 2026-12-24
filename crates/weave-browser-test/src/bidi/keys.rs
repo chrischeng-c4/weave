@@ -43,6 +43,9 @@ mod tests {
         // `\u{e007}` is the Enter of the number block.
         assert_eq!(of_key("Enter"), Ok('\u{e006}'));
         assert_eq!(of_key("ArrowDown"), Ok('\u{e015}'));
+        assert_eq!(of_key("Delete"), Ok('\u{e017}'));
+        assert_eq!(of_key("F1"), Ok('\u{e031}'));
+        assert_eq!(of_key("F12"), Ok('\u{e03c}'));
         assert_eq!(of_key("Space"), Ok(' '));
         assert_eq!(of_key(" "), Ok(' '));
         assert_eq!(of_key("a"), Ok('a'));

@@ -1586,10 +1586,15 @@ async fn a_composition_is_open_until_a_text_ends_it() {
         "{events}"
     );
     // Chromium does not mark the end as trusted.
+    let firefox = std::env::var("WEAVE_BROWSER").is_ok_and(|browser| browser == "firefox");
     page.expect(
-        "a trusted start, and an end with the text",
-        "events.includes('compositionstart true ') \
-         && events.some(event => /^compositionend (true|false) 你好$/.test(event))",
+        "a trusted start and updates, and an end with the text",
+        &format!(
+            "events.includes('compositionstart true ') \
+             && events.includes('compositionupdate true ㄋ') \
+             && events.includes('compositionupdate true ㄋㄧˇ') \
+             && events.includes('compositionend {firefox} 你好')"
+        ),
     )
     .await;
     // The next text is an ordinary one, and a second composition works.
@@ -1734,6 +1739,114 @@ async fn a_text_goes_to_the_field_in_a_frame_of_another_site() {
     page.wait_for("the end of it", "window.got === 'a你'").await;
     page.press("b").await;
     page.wait_for("the key", "window.got === 'a你b'").await;
+}
+
+/// The browser finds the target: the point in the frame is not the one in the
+/// page.
+#[tokio::test]
+#[ignore = "needs Chromium or Firefox"]
+async fn a_click_finds_its_place_in_a_frame_of_another_site() {
+    const FIELD: &str = "<!doctype html><meta charset='utf-8'><link rel='icon' href='data:,'>\
+        <body style='margin: 0'><input id='in' style='position: fixed; inset: 0; \
+        width: 100%; height: 100%'><script>\
+        onmousedown = event => parent.postMessage([event.clientX, event.clientY].join(), '*'); \
+        onkeydown = event => parent.postMessage(event.key, '*')</script>";
+    const PAGE: &str = "<!doctype html><meta charset='utf-8'><link rel='icon' href='data:,'>\
+        <body style='margin: 0'><script>window.got = []; onmessage = event => got.push(event.data); \
+        onmousedown = () => got.push('page')</script><p>Frame</p>";
+    let router = Router::new()
+        .route("/", get(async || Html(PAGE)))
+        .route("/field", get(async || Html(FIELD)));
+    let server = TestServer::start(router).await;
+    let page = Page::open().await;
+    let field = server.url("/field").replace("127.0.0.1", "localhost");
+    // The place of a click in the frame, or `page` when it is not in it.
+    for (name, tag, style, shadow, place) in [
+        (
+            "plain",
+            "iframe",
+            "width: 200px; height: 100px; border: 0",
+            "",
+            "100,50",
+        ),
+        (
+            "a border",
+            "iframe",
+            "width: 200px; height: 100px; border: 20px solid",
+            "",
+            "100,50",
+        ),
+        (
+            "padding",
+            "iframe",
+            "width: 200px; height: 100px; border: 0; padding-top: 60px",
+            "",
+            "100,20",
+        ),
+        (
+            "on the padding",
+            "iframe",
+            "width: 200px; height: 100px; border: 0; padding-top: 200px",
+            "",
+            "page",
+        ),
+        (
+            "larger",
+            "iframe",
+            "width: 200px; height: 100px; border: 0; transform: scale(2); transform-origin: 0 0",
+            "",
+            "100,50",
+        ),
+        (
+            "smaller",
+            "iframe",
+            "width: 400px; height: 200px; border: 0; transform: scale(0.5); transform-origin: 0 0",
+            "",
+            "200,100",
+        ),
+        (
+            "a shadow root",
+            "iframe",
+            "width: 200px; height: 100px; border: 0",
+            "open",
+            "100,50",
+        ),
+        (
+            "a closed one",
+            "iframe",
+            "width: 200px; height: 100px; border: 0",
+            "closed",
+            "100,50",
+        ),
+        (
+            "an object",
+            "object",
+            "width: 200px; height: 100px",
+            "",
+            "100,50",
+        ),
+    ] {
+        page.goto(&server.url("/")).await;
+        let source = if tag == "object" { "data" } else { "src" };
+        page.eval(&format!(
+            "new Promise(done => {{ const box = document.createElement('div'); box.id = 'box'; \
+                 box.style = 'position: fixed; left: 0; top: 0'; document.body.append(box); \
+                 const frame = document.createElement('{tag}'); frame.style = '{style}; display: block'; \
+                 frame.onload = () => done(0); frame.{source} = '{field}'; \
+                 ('{shadow}' ? box.attachShadow({{ mode: '{shadow}' }}) : box).append(frame); \
+                 const size = frame.getBoundingClientRect(); \
+                 box.style.width = size.width + 'px'; box.style.height = size.height + 'px' }})"
+        ))
+        .await;
+        page.click("#box").await;
+        page.wait_for(name, &format!("got.join(' ') === '{place}'"))
+            .await;
+        if place != "page" {
+            page.press("b").await;
+            page.wait_for(name, &format!("got.join(' ') === '{place} b'"))
+                .await;
+        }
+    }
 }
 
 /// The frame can have a process of its own, and with it a queue of its own.

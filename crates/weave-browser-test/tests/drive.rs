@@ -371,6 +371,13 @@ async fn a_key_has_its_name_and_its_code() {
         ("PageUp", "PageUp", "PageUp"),
         ("PageDown", "PageDown", "PageDown"),
         ("Escape", "Escape", "Escape"),
+        ("Insert", "Insert", "Insert"),
+        ("Delete", "Delete", "Delete"),
+        ("F2", "F2", "F2"),
+        ("Shift", "Shift", "ShiftLeft"),
+        ("Control", "Control", "ControlLeft"),
+        ("Alt", "Alt", "AltLeft"),
+        ("Meta", "Meta", "MetaLeft"),
         ("Tab", "Tab", "Tab"),
     ] {
         page.eval("keys.length = 0").await;
@@ -389,6 +396,18 @@ async fn a_key_has_its_name_and_its_code() {
         "document.querySelector('#text').value === 'a7 '",
     )
     .await;
+}
+
+#[tokio::test]
+#[ignore = "needs Chromium or Firefox"]
+async fn delete_removes_the_character_after_the_caret() {
+    let (server, page) = open().await;
+    page.goto(&server.url("/")).await;
+    page.type_into("#line", "abc").await;
+    page.press("Home").await;
+    page.press("Delete").await;
+    page.expect("the text", "document.querySelector('#line').value === 'bc'")
+        .await;
 }
 
 #[tokio::test]
