@@ -85,7 +85,10 @@ async fn open() -> (TestServer, Page, Arc<Mutex<Vec<String>>>) {
         .route("/never", get(async || std::future::pending::<()>().await))
         .route("/stream", get(async || stream()))
         .route("/open", get(async || open_page()))
-        .route("/empty", get(async || StatusCode::NO_CONTENT));
+        .route("/empty", get(async || StatusCode::NO_CONTENT))
+        .route("/form", post(async || Redirect::to("/there")))
+        .route("/to-never", get(async || Redirect::to("/never")))
+        .route("/to-open", get(async || Redirect::to("/open")));
     let server = TestServer::start(router).await;
     let page = Page::open().await;
     page.goto(&server.url("/")).await;
@@ -586,6 +589,54 @@ async fn a_load_that_keeps_the_page_stops_nothing() {
     }
 }
 
+/// The rules and the stops are also for the request that follows a redirect.
+#[tokio::test]
+#[ignore = "needs Chromium or Firefox"]
+async fn a_request_after_a_redirect_is_as_each_other() {
+    let (server, page, _) = open().await;
+    page.on_path("/never", PostRule::Hold);
+    page.eval(
+        "window.image = new Image(); image.src = '/to-never'; \
+         window.call = new XMLHttpRequest(); call.open('GET', '/to-never'); call.send(); \
+         window.source = new EventSource('/to-never'); 0",
+    )
+    .await;
+    page.wait_for_requests("/never", 3).await;
+    page.eval("image.src = 'data:,'; call.abort(); source.close(); 0")
+        .await;
+    page.wait_for_cancelled(3).await;
+    page.eval("location.href = '/to-never'; setTimeout(() => location.href = '/there', 300); 0")
+        .await;
+    page.wait_for_cancelled(4).await;
+    page.release_requests();
+
+    // A form, whose answer sends the browser to a page that cannot be reached.
+    page.goto(&server.url("/")).await;
+    page.on_path("/there", PostRule::Fail);
+    page.eval("document.querySelector('form').action = '/form'; 0")
+        .await;
+    page.click("#send").await;
+    page.wait_for("the next page", "!document.querySelector('#line')")
+        .await;
+}
+
+#[tokio::test]
+#[ignore = "needs Chromium or Firefox"]
+async fn a_page_after_a_redirect_that_still_loads_can_be_left() {
+    let (_server, page, _) = open().await;
+    page.eval("location.href = '/to-open'; 0").await;
+    page.wait_for("the first part", "Boolean(document.querySelector('#part'))")
+        .await;
+    page.eval("history.back(); 0").await;
+    page.wait_for(
+        "the page before",
+        "Boolean(document.querySelector('#line'))",
+    )
+    .await;
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert!(page.cancelled().is_empty(), "{:?}", page.cancelled());
+}
+
 /// A person must confirm that a form goes to the server again. A test did.
 #[tokio::test]
 #[ignore = "needs Chromium or Firefox"]
@@ -875,6 +926,7 @@ async fn a_console_line_shows_what_the_value_is() {
         "console.log(/a b/gi, document.querySelector('#out'), document.body, document, \
              document.querySelectorAll('p'), document.forms, Promise.resolve(), window, \
              new WeakMap()); \
+         console.log(); console.error(); \
          console.group(); console.groupCollapsed(); console.trace(); console.assert(false); \
          console.timeEnd('none'); setTimeout(() => { throw 'a text' }); 0",
     )
@@ -896,6 +948,19 @@ async fn a_console_line_shows_what_the_value_is() {
         console[6].starts_with("exception: ") && console[6].ends_with("a text"),
         "{console:#?}"
     );
+}
+
+/// A test looks at the console right after it did something.
+#[tokio::test]
+#[ignore = "needs Chromium or Firefox"]
+async fn the_console_has_what_the_expression_caused() {
+    let (_server, page, _) = open().await;
+    page.eval("out.onclick = () => { throw new Error('mine') }; 0")
+        .await;
+    for round in 1..=10 {
+        page.eval("out.click(); 0").await;
+        assert_eq!(page.console().len(), round);
+    }
 }
 
 /// `exception` is only for what a script threw.

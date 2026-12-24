@@ -1089,7 +1089,6 @@ mod tests {
             ("assert", "", json!([]), "assert: console.assert"),
             ("group", "", json!([]), "startGroup: console.group"),
             ("trace", "", json!([]), "trace: console.trace"),
-            ("log", "", json!([]), "log: "),
             (
                 "log",
                 "",
@@ -1166,6 +1165,12 @@ mod tests {
     #[test]
     fn a_level_is_the_one_of_chromium() {
         let mut record = Record::default();
+        let mut empty = log("info", "");
+        empty["params"]["type"] = json!("console");
+        empty["params"]["method"] = json!("log");
+        empty["params"]["args"] = json!([]);
+        event(&empty, &mut record);
+        assert!(record.console.is_empty(), "no value, no line");
         let mut timer = log("warn", "Timer \u{201c}a\u{201d} doesn\u{2019}t exist.");
         timer["params"]["type"] = json!("console");
         timer["params"]["method"] = json!("timeEnd");
