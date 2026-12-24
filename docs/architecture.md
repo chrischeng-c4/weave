@@ -291,7 +291,7 @@ Today only a form swaps `<main>`. A click on a link loads a whole page. [ADR 003
 
 1. While `weave-view` writes the HTML, it also notes what belongs to the shell (`crates/weave-view/src/shell.rs`): the attributes of `<html>` and `<body>`, each `<base>` and `<meta http-equiv>`, and the stylesheets, styles and scripts outside of `<main>`. It notes a `<style>` or a script inside of `<main>` too.
 2. `crates/weave/src/frame.rs` adds the HMAC of the session, the text of the form script, the address of the browser package and the version, and hashes all of it. It writes `data-weave-shell-key` and `data-weave-frame` on `<main>`.
-3. A page gets no frame when its `<main>` has a `<style>` or a script that runs, when the page sets its own policy, or when its response changes the session. The server says so one time for each route and reason. The key is still there.
+3. A page gets no frame when its `<main>` has a `<style>` or a script that runs, when the page sets its own policy, or when its response changes the session. The server says so one time for each route and reason. The key is still there. For a changed session it also has the new value, so no other page has it.
 4. Under strict style attributes, a marked page of an app with islands has the rule `weave-island{display:contents}`, also without an island.
 
 The attribute counts on the first `<main>` outside of an island and of a `<Suspense>`. Elsewhere it does nothing, and the server reports it. A page without the attribute has the bytes that it had before.
