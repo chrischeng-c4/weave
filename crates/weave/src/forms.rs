@@ -164,18 +164,10 @@ pub(crate) const SCRIPT: &str = concat!(
 /// Forms with `data-weave-reload` or another `enctype` than urlencoded or
 /// multipart (such as `text/plain`) are not enhanced.
 pub(crate) fn has_post_form(html: &str) -> bool {
-    // Without a lower-case copy of the whole page: each answer runs this.
-    let mut rest = html;
-    while let Some(index) = memchr::memchr(b'<', rest.as_bytes()) {
-        rest = &rest[index + 1..];
-        let is_form = rest
-            .as_bytes()
-            .get(..4)
-            .is_some_and(|name| name.eq_ignore_ascii_case(b"form"));
-        if !is_form {
-            continue;
-        }
-        let after = &rest[4..];
+    let lower = html.to_ascii_lowercase();
+    let mut rest = lower.as_str();
+    while let Some(index) = rest.find("<form") {
+        let after = &rest[index + 5..];
         let boundary = after
             .bytes()
             .next()
@@ -187,7 +179,8 @@ pub(crate) fn has_post_form(html: &str) -> bool {
         let Some(end) = after.find('>') else {
             break;
         };
-        if is_enhanceable_form(&after[..end].to_ascii_lowercase()) {
+        let attrs = &after[..end];
+        if is_enhanceable_form(attrs) {
             return true;
         }
         rest = &after[end + 1..];
