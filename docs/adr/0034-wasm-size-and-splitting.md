@@ -20,28 +20,29 @@ Status: proposed (2026-12-25, [issue 172](https://github.com/chrischeng-c4/weave
 
 ### Method
 
-Measured on 2026-12-25 on an Apple silicon Mac, commit 41c69bd, Rust 1.99.1, wasm-bindgen 0.2.130, binaryen 133.
+Measured on 2026-12-25 on an Apple silicon Mac, commit 41c69bd, Rust 1.99.1, wasm-bindgen 0.2.130, binaryen 133. The scripts are in a comment of [pull request 221](https://github.com/chrischeng-c4/weave/pull/221).
 
-- Each build is the browser half of `weave build --release`: `cargo build --lib --target wasm32-unknown-unknown --no-default-features --features hydrate`, then `wasm-bindgen --target web`, then `wasm-opt -Oz` with the feature flags of `crates/weave-cli/src/optimize.rs`.
-- **Raw** is the size of the file. **Brotli** is `brotli -q 4`, the level of the compression of `tower-http`, which the server of Weave uses. A host that compresses ahead of time with level 11 sends about 15% to 25% less.
-- The groups come from the name section (`wasm-opt -g`). A generic function counts for the most specific crate that its name mentions.
-- The local file of `surface-showcase` has 370,314 bytes, 1,277 bytes less than in CI. A WebAssembly file holds some paths of the machine.
+- Each build is the browser half of `weave build --release`: `cargo build --release --lib --target wasm32-unknown-unknown --no-default-features --features hydrate`, then `wasm-bindgen --target web --no-typescript`, then `wasm-opt -Oz` with the feature flags of `crates/weave-cli/src/optimize.rs`.
+- Another profile is set with environment variables, for example `CARGO_PROFILE_RELEASE_OPT_LEVEL=z`, so no file changes.
+- **Raw** is the size of the file. **gzip** is `gzip -6`, and **Brotli** is `brotli -q 4`. These are the levels of the compression of `tower-http`, which the server of Weave uses. The server uses other encoders, so its bytes can differ a little.
+- The groups of functions come from the name section (`wasm-opt -g`), without the crate hashes. The first group that fits takes a function: the app, Surface, `serde`, `weave`, `wasm-bindgen`, `fmt` and panic, the allocator, then the rest. So a generic function counts for the app when its name has a type of the app.
+- The local file of `surface-showcase` has 370,314 bytes. CI reported 371,591 for the same page ([ADR 0032](0032-signals-in-surface-components.md)). The cause of the difference of 1,277 bytes was not looked for.
 
 ### What is in the file today
 
-`surface-showcase`, three islands, 370,314 bytes (137,797 with Brotli).
+`surface-showcase`, three islands: 370,314 bytes, 145,507 with gzip, 137,797 with Brotli.
 
 | Part | Bytes | Share of the file |
 |---|---|---|
 | Code: `weave`, `weave-view`, `weave-reactive`, `weave-async` | 118,454 | 32% |
 | Data: strings and tables | 81,838 | 22% |
 | Code: the islands and code made for their types | 54,446 | 15% |
-| Code: `std`, `core`, `alloc` | 38,438 | 10% |
 | Code: `serde`, `serde_json` | 25,148 | 7% |
 | Code: Surface components and the bridge | 24,869 | 7% |
+| Code: `fmt` and panic, outside of the groups above | 24,359 | 7% |
+| Code: `std`, `core`, `alloc` | 16,675 | 5% |
 | Code: the allocator | 8,522 | 2% |
 | Code: `wasm-bindgen`, `web-sys`, `js-sys` | 8,275 | 2% |
-| Code: `fmt` and panic, outside of the groups above | 2,596 | 1% |
 | All other sections | 7,728 | 2% |
 
 Two things stand out:
@@ -51,85 +52,92 @@ Two things stand out:
 
 ### How it grows
 
-Throwaway apps with 1, 10 and 50 islands, not in the repository. Each island has its own props type.
+Throwaway apps with 1, 10 and 50 islands, not in the repository, all built in one workspace. Each island has its own props type.
 
 - **Similar:** a `div` with a `span` and a button that counts.
 - **Screen:** a list screen of its own: a row type with 4 to 6 fields, a search field, a `<Show>` with two buttons and a keyed `<For>` table.
 - **Surface:** a `text_field` and a `button` of `weave-surface` with a live value and a live flag. The screens are alike.
 
-The size profile is `opt-level="z"`, `lto="fat"`, `codegen-units=1`, `panic="abort"`.
+The size profile is `opt-level="z"`, `lto="fat"`, `codegen-units=1`. The measured builds also set `panic="abort"`, which changes nothing: this target already aborts.
 
-| App | Islands | Raw, today | Brotli, today | Raw, size profile | Brotli, size profile |
-|---|---|---|---|---|---|
-| Similar | 1 | 222,447 | 92,552 | 160,149 | 72,009 |
-| Similar | 10 | 224,370 | 93,019 | 162,209 | 72,241 |
-| Similar | 50 | 236,943 | 96,118 | 170,515 | 74,169 |
-| Screen | 1 | 249,120 | 101,308 | 178,900 | 78,835 |
-| Screen | 10 | 437,791 | 128,841 | 275,665 | 97,966 |
-| Screen | 50 | 1,242,359 | 223,372 | 671,280 | 161,880 |
-| Surface | 1 | 311,685 | 119,000 | 230,800 | 94,614 |
-| Surface | 10 | 320,436 | 121,451 | 234,254 | 95,751 |
-| Surface | 50 | 334,781 | 125,049 | 249,595 | 98,932 |
+| App | Islands | Today: raw | gzip | Brotli | Size profile: raw | gzip | Brotli |
+|---|---|---|---|---|---|---|---|
+| Similar | 1 | 222,447 | 96,571 | 92,552 | 160,149 | 73,175 | 72,009 |
+| Similar | 10 | 224,370 | 97,110 | 93,019 | 162,209 | 73,549 | 72,241 |
+| Similar | 50 | 236,943 | 101,075 | 96,118 | 170,515 | 75,891 | 74,169 |
+| Screen | 1 | 249,120 | 107,118 | 101,308 | 178,900 | 80,501 | 78,835 |
+| Screen | 10 | 437,791 | 140,967 | 128,841 | 275,665 | 103,002 | 97,966 |
+| Screen | 50 | 1,242,359 | 273,134 | 223,372 | 671,280 | 181,836 | 161,880 |
+| Surface | 1 | 311,685 | 124,891 | 119,000 | 230,800 | 96,654 | 94,614 |
+| Surface | 10 | 320,436 | 128,191 | 121,451 | 234,254 | 97,863 | 95,751 |
+| Surface | 50 | 334,781 | 133,073 | 125,049 | 249,595 | 101,977 | 98,932 |
 
 The cost of one more island, from the rows above:
 
 | | Raw, today | Raw, size profile | Brotli, size profile |
 |---|---|---|---|
-| Like one that is there | 0.3 to 0.5 KB | 0.2 to 0.4 KB | under 0.1 KB |
-| A screen of its own | 20 KB | 10 KB | 1.6 KB |
+| Like one that is there (Similar) | 0.2 to 0.3 KB | about 0.2 KB | about 0.05 KB |
+| The same Surface components again (Surface) | 0.4 to 1.0 KB | about 0.4 KB | about 0.1 KB |
+| A screen of its own (Screen) | 20 KB | 10 KB | 1.6 KB |
 | The first `text_field` and `button` of Surface (one time) | 89 KB | 71 KB | 23 KB |
 
-- **The base is large and an island is small.** One island already costs 160 to 220 KB.
-- **The cost of a screen is code made for its types.** In the screen app with 50 islands and the size profile, 68% of the code is in functions that name a type of the app. The largest is the reader of a `Vec` in the props: about 2.4 KB for each row type, 120 KB in all. Screens that share a row type share this function.
-- **The Brotli number of a screen is too low for real screens.** The 50 screens are made by one generator, so they compress far better than code that people write. The file of `surface-showcase` compresses to 37%, the added screens to 16%.
+- **The base is large and an island is small.** One island already costs 160 to 230 KB.
+- **The cost of a screen is code made for its types.** In the Screen app with 50 islands and the size profile, 68% of the code is in functions that name a type of the app. The largest is the reader of a `Vec` in the props: about 2.4 KB for each row type, 120 KB in all. Screens that share a row type share this function.
+- **The compressed numbers of a screen are too low for real screens.** The 50 screens are made by one generator, so they compress far better than code that people write. With the size profile, the file of `surface-showcase` compresses to 41% with Brotli, the added screens to 17%.
 
 ### A dependency costs more than many screens
 
-One island that uses a crate, size profile, less the size of the app with one similar island.
+Each app here has two islands: the similar one, and one that reads a text and gives it to a crate. The numbers are the size profile, less the app with one similar island. So they also count the second island, which is small.
 
-| Crate | Raw | Brotli |
-|---|---|---|
-| `regex` 1, default features | 791 KB | 249 KB |
-| `toml` 0.8 | 194 KB | 82 KB |
-| `pulldown-cmark` 0.13, `html` | 170 KB | 71 KB |
-| `url` 2 | 169 KB | 73 KB |
-| `chrono` 0.4, `alloc` | 30 KB | 11 KB |
-| `rust_decimal` 1 | 19 KB | 7 KB |
-| `semver` 1 | 9 KB | 3 KB |
+| Crate, features and what the island calls | Raw | gzip | Brotli |
+|---|---|---|---|
+| `regex` 1, default features: compile and search | 791 KB | 279 KB | 249 KB |
+| `toml` 0.8, default features: read a table and write it | 194 KB | 84 KB | 82 KB |
+| `pulldown-cmark` 0.13, `html`: Markdown to HTML | 170 KB | 74 KB | 71 KB |
+| `url` 2, default features: parse and join | 169 KB | 72 KB | 73 KB |
+| `chrono` 0.4, `alloc`: parse and format a date | 30 KB | 11 KB | 11 KB |
+| `rust_decimal` 1, no default features: parse and multiply | 19 KB | 7 KB | 7 KB |
+| `semver` 1, default features: parse and print | 9 KB | 3 KB | 3 KB |
 
 In raw bytes, one `regex` is as much as about 80 screens.
 
 ## Is a split needed?
 
-The numbers for 100 screens are **estimates**: a straight line from the screen app, without Surface and without dependencies.
+**Not for an app of today, and probably not up to about 50 screens. Near 100 screens it can be.**
+
+The numbers for 100 screens are **estimates**: a straight line from the Screen app, without Surface and without dependencies.
 
 | 100 screens | Raw | Brotli |
 |---|---|---|
 | Today | about 2.2 MB | about 340 KB |
-| Size profile | about 1.2 MB | about 240 KB |
-| Size profile, with screens that compress like the showcase | about 1.2 MB | up to 450 KB |
+| Size profile, screens that compress like the generated ones | about 1.2 MB | about 240 KB |
+| Size profile, screens that compress like the showcase (41%) | about 1.2 MB | about 480 KB |
 
-Surface adds 71 KB raw for the first field and button, and more for each further family of components. A real screen can be larger than a generated one: in the showcase, the functions of the console island alone have 34 KB today.
+Surface adds 71 KB raw for the first field and button, and more for each further family of components. A real screen can be larger than a generated one: in the showcase, the functions of the console island alone have about 39 KB today.
 
-So 50 screens are below the number of the decision or near it, and 100 screens can pass it. The file has a hash in its URL, so a browser gets it one time for each deployment ([ADR 0017](0017-hashed-browser-package.md)). **The time to compile and start it was not measured,** on no phone and in no browser. The number of the decision is about the download: 300 KB take 1.5 seconds at 1.6 Mbit/s.
+With the last row, 50 screens are near the number of the decision (about 280 to 300 KB) and 100 screens pass it. The file has a hash in its URL, so a browser gets it one time for each deployment ([ADR 0017](0017-hashed-browser-package.md)). **The time to compile and start it was not measured,** on no phone and in no browser. The number of the decision is about the download: 300 KB take 1.5 seconds at 1.6 Mbit/s.
 
-No app of this repository has more than a few islands, and the first app on Weave has one route and one island.
+No app of this repository has more than a few islands.
 
 ## Savings without a split
 
-| Change | Raw on `/console` | Brotli | State | Risk |
-|---|---|---|---|---|
-| `opt-level="z"` alone | -91,830 (-25%) | -24,987 | measured | Speed |
-| `lto` and `codegen-units=1` alone | -29,953 (-8%) | -7,168 | measured | Build time |
-| Size profile: both, and `panic="abort"` | -103,621 (-28%) | -28,260 | measured | Speed; browser tests not run |
-| Icon table of Surface | about -39,000 | about -9,000 | measured size of the table; the fix is not written | A change in the Surface API |
-| `-Cpanic=immediate-abort`, on top of the size profile | -28,683 | -9,225 | measured with a nightly compiler of 2026-07-24 | Nightly and `-Zbuild-std`; no panic messages |
-| Shared row types in the props | about 2.4 KB for each type that goes | not measured | estimate | None; a rule for apps |
-| `wasm-opt --converge`, on top of the size profile | -242 | -188 | measured | None; not worth it |
+| Change | Raw on `/console` | Brotli | State | Risk | Issue |
+|---|---|---|---|---|---|
+| `opt-level="z"` alone | -91,830 (-25%) | -24,987 | measured | Speed | 1 |
+| `lto` and `codegen-units=1` alone | -29,953 (-8%) | -7,168 | measured | Build time | 1 |
+| Size profile: both | -103,621 (-28%) | -28,260 | measured | Speed; browser tests not run | 1 |
+| The same with `opt-level="s"` | -85,308 (-23%) | -24,092 | measured | Less speed risk than `"z"`, not measured | 1 |
+| Icon table of Surface | about -39,000 | about -9,000 | measured size of the table; the fix is not written | A change in the Surface API | 2 |
+| `-Cpanic=immediate-abort`, on top of the size profile | -28,683 | -9,225 | measured with a nightly compiler of 2026-07-24 | Nightly and `-Zbuild-std`; no panic messages | none: Weave builds with stable Rust |
+| Fewer or smaller dependencies | see the table above | | measured for seven crates | The app loses the crate | 4 (guide) |
+| Work on the server with `#[server]` | the size of the code that moves | | not measured | A request for each use | 4 (guide) |
+| Shared row types in the props | about 2.4 KB for each type that goes | not measured | estimate | None; a rule for apps | 4 (guide) |
+| `wasm-opt --converge`, on top of the size profile | -242 | -188 | measured | None; not worth it | none: too small |
 
 - The repository sets no release profile, and `weave build` passes none. So a Weave app has the defaults of Cargo: `opt-level=3`, no full LTO, 16 code units.
 - The size profile is for the browser build only. `weave build` runs the build for the browser and the build for the server as two commands, so the server can keep its speed.
-- `immediate-abort` stays unstable ([tracking issue](https://github.com/rust-lang/rust/issues/147286)). Weave builds with stable Rust, so it does not use it.
+- `immediate-abort` stays unstable ([tracking issue](https://github.com/rust-lang/rust/issues/147286)). It was built with `-Zbuild-std=std,panic_abort` and `RUSTFLAGS="-Zunstable-options -Cpanic=immediate-abort"`, and the nightly compiler itself can explain a part of the number.
+- **Build time:** a clean build of the 17 generated apps with their dependencies took 31 seconds today and 30 seconds with the size profile. One run each, on a shared machine. The build time of a large real app was not measured.
 - What `opt-level="z"` does to the speed of an island was not measured.
 
 ## The designs
@@ -161,7 +169,7 @@ Each part of the product is its own crate and app, with its own `base_path` ([AD
 | `Csp` | Each page needs a loader for its groups. The server hashes each inline script for each page, so this needs no new rule. | The default policy has `script-src 'self'` and, with WebAssembly, `'wasm-unsafe-eval'`. Chunks of the same origin should pass. Not tested. | Each app sets its own `Security`. |
 | `base_path` | The loader has the base path, as today. | A chunk must be fetched relative to the module. `wasm_split_cli_support` does so ([source](https://github.com/WorldSEnder/wasm-split-prototype/blob/main/crates/wasm_split_cli/src/js.rs)). | This is what separates the apps. |
 | `StaticSite` | The export copies the hash folder of one package. More folders need new code. | The export copies the whole hash folder, so the chunks go with it. | One export for each app. |
-| Soft navigation ([ADR 0031](0031-soft-navigation.md)) | The frame has the address of the package, so a link to a page of another group loads the whole page. To swap, the frame and the scripts must change: the form script adds a loader at most once in a document. | The package is the same for all pages, so a swap works. The islands of the new region start when their chunk is there, so `mount_islands` must wait. | Always a whole page load between apps. |
+| Soft navigation ([ADR 0031](0031-soft-navigation.md): accepted, no link is swapped yet) | The frame has the address of the package, so a link to a page of another group would load the whole page. To swap, the frame and the scripts must change. Already today, an enhanced form adds the loader of an answer at most once in a document, so the islands of a further group would not start. | The package is the same for all pages, so a swap works. The islands of the new region start when their chunk is there, so `mount_islands` must wait. | Always a whole page load between apps. |
 | `wasm-bindgen` | One run for each group. The JavaScript glue (20 KB to 34 KB here, not minified) is there for each group. | No support in `wasm-bindgen` itself ([issue 3939](https://github.com/wasm-bindgen/wasm-bindgen/issues/3939), open). The tool must run before it and depends on its internals. | No change. |
 | Build | One Cargo build and one `wasm-opt` for each group. `weave-build` must pick the islands of a group. | The linker keeps relocations (`--emit-relocs`), then split, `wasm-bindgen`, and `wasm-opt` for each file. `wasm-opt` removes the relocations, so it cannot come before the split. The order of `crates/weave-cli/src/bundle.rs` changes. Time not measured. | One `weave build` for each app. It builds one app each run, so a server that holds two apps needs its own build. Otherwise a proxy sends each path to its own server. |
 | Download and cache | The base again for each group. A user who visits all groups downloads it many times. | The base one time. With one hash for the folder, a deployment makes a browser get the core and its chunks again. | The base again for each app. Each app has its own deployment and cache. |
@@ -174,18 +182,19 @@ For 50 screens with the size profile, C could give a first page of about 190 KB 
 | Tool | State | Source |
 |---|---|---|
 | `wasm-split` of binaryen (133 and newer) | The source calls the splitting experimental. Calls go through placeholder imports, and the loader is the work of the user. | [source](https://github.com/WebAssembly/binaryen/blob/main/src/ir/module-splitting.h) |
-| `wasm_split_cli_support` 0.2.5 (2026-11-06), used by Leptos | Works from the relocations. Version 0.2.3 had to follow a change in `wasm-bindgen`. No statement about 0.2.130. It can run without Node. | [repository](https://github.com/WorldSEnder/wasm-split-prototype) |
+| `wasm_split_cli_support` 0.2.5 (2026-11-06), used by Leptos | Works from the relocations. Version 0.2.3 had to follow a change in `wasm-bindgen`. Its integration tests pin 0.2.129. It can run without Node. | [repository](https://github.com/WorldSEnder/wasm-split-prototype) |
 | Leptos | `#[lazy]`, `#[lazy_route]` and `#[island(lazy)]`, released in 0.8.5 (2025-07-21). | [release](https://github.com/leptos-rs/leptos/releases/tag/v0.8.5) |
-| Dioxus | `--wasm-split` is experimental. Open reports of builds that differ for the same input, and of a load that fails and never ends. | [flag](https://github.com/DioxusLabs/dioxus/blob/main/packages/dx/src/cli/target.rs), [6090](https://github.com/DioxusLabs/dioxus/issues/6090), [5993](https://github.com/DioxusLabs/dioxus/issues/5993) |
+| Dioxus | `--wasm-split` is experimental. Open reports of builds that differ for the same input, and, from reading the source, of a failed load that never ends. | [flag](https://github.com/DioxusLabs/dioxus/blob/main/packages/dx/src/cli/target.rs), [6090](https://github.com/DioxusLabs/dioxus/issues/6090), [5993](https://github.com/DioxusLabs/dioxus/issues/5993) |
 
-A load of a chunk that is fetched late is asynchronous, but `IslandEntry::build` and hydration are not. A synchronous load needs a synchronous compile, which Chromium refuses on the main thread above 8 MB ([source](https://chromium.googlesource.com/chromium/src/+/refs/heads/main/third_party/blink/renderer/bindings/core/v8/v8_initializer.cc)) and a synchronous fetch. So C changes how an island starts.
+A load of a chunk that is fetched late is asynchronous, but `IslandEntry::build` and hydration are not. A synchronous load would need a fetch that blocks the main thread. So C changes how an island starts.
 
 C also has a risk that the one file does not have: **a tab from before a deployment asks for a chunk.** The server keeps one earlier package folder ([ADR 0017](0017-hashed-browser-package.md)), and a new container has none. A chunk that is gone must end in a whole page load.
 
 ### Why not now
 
-- The base is more than half of the file up to about 17 screens, and no split makes the base smaller.
+- No app is near the number of the decision. Up to about 15 screens the base is more than half of the file, and no split makes the base smaller.
 - The tools are young, and the one that fits depends on internals of `wasm-bindgen`.
+- The time to compile and start a large file was not measured, so the gain for a user is not known.
 - The size profile gives 28% today with a small change.
 
 ## An app that is one large island
@@ -205,10 +214,10 @@ Open. The first way in each row is the recommendation.
 
 | Choice | Recommended | The other ways |
 |---|---|---|
-| **A. Split now?** | No. Make the one file smaller, and look again at the number of choice C. | Try lazy chunks now. Or only write down how to use more than one app. |
-| **B. The size profile** | `weave build --release` uses it for the browser, and a setting of the app wins. | Only with a flag. Or only a note for `Cargo.toml`. |
-| **C. When to look again** | A browser file over 300 KB with Brotli. | 200 KB. Or 500 KB. |
-| **D. The design to try then** | One core and lazy chunks. | A package for each group. Or more than one app only. |
+| **1. Split now?** | No. Make the one file smaller, and look again at the number of choice 3. | Try lazy chunks now. Or only write down how to use more than one app. |
+| **2. The size profile** | `weave build --release` uses it for the browser, and a setting of the app wins. | Only with a flag. Or only a note for `Cargo.toml`. |
+| **3. When to look again** | A browser file over 300 KB with Brotli. | 200 KB. Or 500 KB. |
+| **4. The design to try then** | One core and lazy chunks. | A package for each group. Or more than one app only. |
 
 ## Follow-up issues
 
@@ -216,10 +225,13 @@ Not opened. The maintainer decides.
 
 ### 1. `weave build` uses the size profile for the browser
 
-- [ ] `weave build --release` of `surface-showcase` gives a `.wasm` file of at most 280,000 bytes (measured here: 266,693).
+An environment variable wins over `Cargo.toml` in Cargo. So `weave build` cannot only set `CARGO_PROFILE_RELEASE_*`. It reads the `[profile.release]` of the workspace and the settings of Cargo that are there, and sets only the keys that are missing. An app that sets `opt-level` for its server keeps it for the browser too.
+
+- [ ] `weave build --release` of `surface-showcase` gives a `.wasm` file of at most 290,000 bytes (measured here: 266,693 with `"z"`, 285,006 with `"s"`).
 - [ ] The build of the server has no new setting. A test of the two commands shows it.
-- [ ] A setting that the app has for the same key in its `Cargo.toml` wins.
-- [ ] All browser tests pass in Chromium and in Firefox.
+- [ ] For an app that is a member of a workspace, a key that is set in `[profile.release]`, in `.cargo/config.toml` or in the environment wins.
+- [ ] The browser tests of `surface-showcase` run against a package made by `weave build --release`, and pass in Chromium and in Firefox. Today they build a debug file, and only `examples/hello` has a test of a release build.
+- [ ] The pull request has the time to start an island and to update a list of 1,000 rows, today, with `opt-level="s"` and with `"z"`. `"z"` is the default only when it is at most 20% slower than today.
 - [ ] `docs/operations/lighthouse.md` and the table of sizes have the new numbers.
 
 ### 2. Surface: only the icons that an app uses (in `chrischeng-c4/surface`)
@@ -229,7 +241,7 @@ Not opened. The maintainer decides.
 
 ### 3. `weave build` prints the size of the browser file
 
-- [ ] After a release build it prints the raw size and the size with Brotli level 4, and a test compares them with the file.
+- [ ] After a release build it prints the raw size and the size with Brotli level 4 of the `brotli` crate, and a test compares them with the file.
 - [ ] Above 300 KB with Brotli it prints a warning that links to the guide of issue 4.
 
 ### 4. A guide: keep the browser file small
