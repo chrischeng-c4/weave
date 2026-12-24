@@ -88,7 +88,8 @@ impl Page {
         self.done(self.driver.installability_errors().await).await
     }
 
-    /// Stops the scripts of the page, for the pages that load after this.
+    /// Stops the scripts of the page that is open, for example its timers, and
+    /// of each page that loads after it.
     pub async fn disable_javascript(&self) {
         self.done(self.driver.disable_javascript().await).await;
     }
@@ -153,7 +154,7 @@ impl Page {
     }
 
     /// Clicks the middle of an element with the mouse, when the page is loaded
-    /// and drawn.
+    /// and drawn. An element can be a frame, also one of another site.
     pub async fn click(&self, selector: &str) {
         // A new page has its elements before the browser draws it, and a
         // mouse event in that time can be lost.
@@ -234,7 +235,8 @@ impl Page {
     }
 
     /// Chooses files in a file input, as the file dialog does. The paths are
-    /// absolute. It works also after [`Page::disable_javascript`].
+    /// absolute. Without a path, the field is empty after it. It works also after
+    /// [`Page::disable_javascript`].
     pub async fn set_files(&self, selector: &str, paths: &[std::path::PathBuf]) {
         let element = format!("document.querySelector({})", literal(selector));
         if !self
@@ -372,6 +374,9 @@ impl Page {
     /// What a handler does after it started a page load can be lost, because the
     /// next page takes the place of this one. To see it, hold the load of the
     /// next page with [`Page::on_path`].
+    ///
+    /// What a handler does after an `alert`, or after an `XMLHttpRequest` that
+    /// is not `async`, can come later in Firefox.
     pub fn console(&self) -> Vec<String> {
         self.driver.record("console").console.clone()
     }

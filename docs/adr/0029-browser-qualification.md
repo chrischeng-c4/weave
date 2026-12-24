@@ -104,7 +104,17 @@ The facts about Safari and WebKit come from documents and source code, not from 
      - The violation of a frame that the policy blocks can come later in both browsers, because another process takes part. Use `wait_for_violation` for it.
      - **No answer is a failure.** After 20 seconds, the limit of each command, the method panics and says that the console and the violations can be incomplete. Before, the driver went on after 1 second without a word.
      - There is one exception, in Chromium: it gives no answer while the next page is on its way, for example when the test holds its load. After 1 second the method returns then. What the old page does after that comes later.
-     - Before a click, the driver also waits up to 1 second for a frame of Firefox. A page that draws nothing has none, so the click goes on. It clicks only when the element stays in its place.
+     - Firefox runs a frame of another site in a process of its own, with a queue of its own. So the driver asks each frame of the page the same questions. With questions to the page alone, an exception of such a frame came too late in 13 of 20 tries, and a promise that fails in 17 of 20. With questions to the frame too, none did (measured on 2026-12-24 in Firefox 161).
+     - A page that still streams answers as each other page. In Firefox 161 no exception and no failed promise came late in 40 tries each.
+   - **A click waits until the page is drawn.** Before that, a mouse event can be lost. The driver asks the browser for a clear sign, after it scrolled to the element:
+     - Chromium: a screenshot of one pixel. The browser can answer it only with a drawn page, and it works also after `disable_javascript`, when no callback of the page runs. A callback of `requestAnimationFrame` is no such sign: it runs before the page is drawn. After it, the page had an entry for its first `paint` in 11 of 48 tries, and after the screenshot in 48 of 48 (measured on 2026-12-24 in Chrome). The page sees nothing of the screenshot: no event, and no other size.
+     - Firefox: two callbacks of `requestAnimationFrame`, one after the other, in the world of the driver. The second one shows that the frame of the first is over. That world runs them also after `disable_javascript`. The page must not wait for a promise here, because Firefox never answers it when the page is left. So the callback sets a value, and the driver looks at it again and again. Behind another tab a callback comes about once per second.
+     - Without the sign, the click panics after the time limit of the page. It does not go on.
+     - Before, the driver waited for an entry of the type `paint`. Firefox has none for a page without a text and without an image, for example with only one `<input>`, so `click` and `type_into` panicked there. No other part of the driver uses these entries.
+     - After that, the click still waits until the element stays in its place.
+   - **An input goes to the frame that it is for.** BiDi gives a mouse event or a key to the process of the page, and it does not reach a frame of another site. So the driver looks for the frame at the point of the click, or for the one with the focus, and gives the event to that frame.
+   - **A request that Firefox starts again is one request.** When a service worker saw a request and gave no answer, and then the server cannot be reached, Firefox starts the same request a second time. The page sent it once. The driver keeps one entry in `requests` and one line in the console, and `PostRule::Fail` is for both starts.
+   - `set_files` without a file empties the field, with the events `input` and `change`. The command of Chromium does nothing then, so the driver does it with a script. Its events are not `isTrusted`, see the table.
    - `exception` is only for what a script threw. The other errors of the browser have the level `error`.
    - A message of the browser that cannot be read has a line in the console, in both browsers. A request must not wait for ever because of it: Firefox goes on with it. Chromium writes a body that is no text in a form that is no JSON. The driver repairs this form, so the request is recorded and has its rule.
    - A composition does not outlive its page. Firefox can keep it, and the driver ends it before the next input.
@@ -142,6 +152,9 @@ The facts about Safari and WebKit come from documents and source code, not from 
    | A download | cancelled, or not finished for a link with `download` | done |
    | A `fetch` with `redirect: 'manual'` | cancelled | not cancelled |
    | A request that a service worker answers | not in `requests` | done. No rule has an effect in either one. |
+   | What a frame of another site does: its requests, its console and its violations | not in the record, and no rule is for it. Such a frame is a target of its own, and the driver uses only the one of the page. | in the record |
+   | `isTrusted` of the events when `set_files` empties a field | false | true |
+   | Back to the answer of a form post | sends the post again | takes the page from its memory: no request. This is the behavior of each browser, not of the driver (Chrome and Firefox 161, 2026-12-24). |
    | The same violation from the same line, more than once | one entry | one for each |
    | `reportError` with a text | `exception: …` | `error: …` |
    | More lines in the console | for a `fetch` with `redirect: 'error'` | for a module with the status 404, and for a font that the policy blocks |
