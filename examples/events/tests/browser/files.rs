@@ -15,7 +15,7 @@ use tokio::sync::{Notify, mpsc};
 use weave::{Csp, Security, view};
 use weave_browser_test::{Page, TestServer};
 
-use super::http::text_is;
+use super::http::{FAILED, broken, text_is};
 use super::{clean, document, island_ready, pkg_dir};
 
 /// The page with an island that asks `/api/file`, in an app below `base`.
@@ -162,6 +162,7 @@ async fn a_file_that_the_user_chose_is_sent_with_put() {
         )],
     );
     assert!(body == wanted, "{}", String::from_utf8_lossy(&body));
+    text_is(&page, "value", "204 type=- disposition=- other=- []").await;
     clean(&page, &[]).await;
 }
 
@@ -230,6 +231,7 @@ async fn a_cancel_stops_an_upload_that_is_on_its_way() {
     text_is(&page, "running", "false").await;
     text_is(&page, "error", "None").await;
     text_is(&page, "value", "").await;
+    clean(&page, &[]).await;
 }
 
 /// Tells the test when the server drops the answer.
@@ -253,7 +255,15 @@ async fn a_cancel_stops_an_answer_whose_headers_came() {
             let _ = &gone;
             std::task::Poll::Pending
         });
-        Body::from_stream(first.chain(rest))
+        // With a type, the browser does not hold the answer back to guess one
+        // from the first bytes.
+        (
+            [
+                (header::CONTENT_TYPE, "application/pdf"),
+                (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
+            ],
+            Body::from_stream(first.chain(rest)),
+        )
     });
     let (_server, page) = open("", route).await;
     page.expect("no answer before the click", "window.__answers === 0")
@@ -270,4 +280,23 @@ async fn a_cancel_stops_an_answer_whose_headers_came() {
     text_is(&page, "running", "false").await;
     text_is(&page, "error", "None").await;
     text_is(&page, "value", "").await;
+    clean(&page, &[]).await;
+}
+
+#[tokio::test]
+#[ignore = "needs Chromium"]
+async fn an_answer_that_breaks_in_its_body_is_a_network_error() {
+    for status in [StatusCode::OK, StatusCode::BAD_GATEWAY] {
+        let route = get(async move || (status, broken()));
+        let (_server, page) = open("", route).await;
+        page.click("#download").await;
+        text_is(&page, "running", "false").await;
+        page.expect(
+            "a network error and no part of the answer",
+            "document.getElementById('error').textContent.startsWith('Some(Failed(Network(') \
+             && document.getElementById('value').textContent === ''",
+        )
+        .await;
+        clean(&page, &[FAILED]).await;
+    }
 }

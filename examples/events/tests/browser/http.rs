@@ -1,13 +1,16 @@
 //! `weave::http::Request` and the abort of a `#[server]` call in a headless
 //! Chromium (ADR 0028, decisions 53 and 54).
 
+use std::time::Duration;
+
 use axum::Router;
-use axum::body::Bytes;
+use axum::body::{Body, Bytes};
 use axum::extract::Request;
 use axum::http::{HeaderMap, Method, StatusCode, Uri, header};
 use axum::response::IntoResponse;
 use axum::routing::{any, get};
 use events::islands::requests::{Requests, RequestsProps};
+use futures_util::StreamExt;
 use weave::{Csp, Security, view};
 use weave_browser_test::{CLOCK, Page, PostRule, TestServer};
 
@@ -54,8 +57,30 @@ fn api() -> Router {
         )
 }
 
+/// A body whose connection is lost after the first bytes.
+pub(super) fn broken() -> Body {
+    let parts = [Ok("[1"), Err(std::io::Error::other("lost"))];
+    // The first bytes go out before the error.
+    let parts = futures_util::stream::iter(parts).then(async |part| {
+        if part.is_err() {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        part
+    });
+    Body::from_stream(parts)
+}
+
 /// The page with an island that asks `path`, in an app below `base`.
 async fn open(base: &str, path: &'static str) -> (TestServer, Page) {
+    open_with(base, path, |router| router).await
+}
+
+/// `change` gets the whole router.
+async fn open_with(
+    base: &str,
+    path: &'static str,
+    change: impl FnOnce(Router) -> Router,
+) -> (TestServer, Page) {
     let router = events::app()
         .base_path_nested(base)
         .package_dir(pkg_dir())
@@ -71,7 +96,7 @@ async fn open(base: &str, path: &'static str) -> (TestServer, Page) {
         router.nest(&format!("{base}/api"), api())
     };
     let router = router.route("/favicon.ico", get(async || StatusCode::NO_CONTENT));
-    let server = TestServer::start(router).await;
+    let server = TestServer::start(change(router)).await;
     let page = Page::open().await;
     page.run_before_load(CLOCK).await;
     page.goto(&server.url(&format!("{base}/requests"))).await;
@@ -102,7 +127,7 @@ async fn error_after(page: &Page, button: &str) -> String {
 }
 
 /// The browser writes this line for each status of 400 and more.
-const FAILED: &str = "Failed to load resource";
+pub(super) const FAILED: &str = "Failed to load resource";
 
 #[tokio::test]
 #[ignore = "needs Chromium"]
@@ -248,6 +273,29 @@ async fn a_server_function_says_why_there_is_no_answer() {
     );
     page.click("#double").await;
     text_is(&page, "doubled", &error(502, "down")).await;
+    clean(&page, &[FAILED]).await;
+}
+
+#[tokio::test]
+#[ignore = "needs Chromium"]
+async fn a_server_function_whose_answer_breaks_in_its_body_is_an_error() {
+    let (_server, page) = open_with("", "/api/echo", |router| {
+        router.layer(axum::middleware::from_fn(
+            async |request: Request, next: axum::middleware::Next| {
+                if request.uri().path() == "/_weave/fn/double" {
+                    return broken().into_response();
+                }
+                next.run(request).await
+            },
+        ))
+    })
+    .await;
+    page.click("#double").await;
+    page.wait_for(
+        "a network error",
+        "document.getElementById('doubled').textContent.includes('network error: ')",
+    )
+    .await;
     clean(&page, &[FAILED]).await;
 }
 

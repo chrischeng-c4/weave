@@ -3,7 +3,7 @@ use std::time::Duration;
 use serde::{Deserialize, Serialize};
 
 use super::date::retry_after;
-use super::multipart::Part;
+use super::multipart::{Data, Part};
 use super::{Body, File, HttpError, Multipart, Request, Response, is_good, with_type};
 use crate::testing::{Calls, TestClock};
 use crate::{Cancel, load, signal, write};
@@ -257,6 +257,15 @@ fn a_file_says_its_name_type_and_size_and_its_debug_hides_the_content() {
     );
     assert_eq!(file, photo());
     assert_ne!(file, File::new("tea.png", "image/png", vec![0, 255, 8]));
+}
+
+#[test]
+fn a_clone_of_a_file_shares_the_bytes() {
+    let file = photo();
+    let Data::Bytes(bytes) = &file.data;
+    let clone = file.clone();
+    let Data::Bytes(other) = &clone.data;
+    assert!(std::sync::Arc::ptr_eq(bytes, other));
 }
 
 #[test]
