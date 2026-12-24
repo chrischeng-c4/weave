@@ -18,10 +18,12 @@ const PROGRAM: Program = Program {
 ///   a part of itself from Mozilla in the first seconds. The first address is
 ///   the one that Firefox knows as "no server". After about 20 seconds it loads
 ///   the plugins for videos, also from other companies.
+/// - A link to a new tab must not take the focus from the tab of the test.
 const SETTINGS: &str = r#"user_pref("browser.chrome.site_icons", false);
 user_pref("services.settings.server", "data:,#remote-settings-dummy/v1");
 user_pref("browser.newtabpage.trainhopAddon.xpiBaseURL", "data:,");
 user_pref("media.gmp-manager.updateEnabled", false);
+user_pref("browser.tabs.loadDivertedInBackground", true);
 "#;
 
 /// Starts a headless Firefox with a new, empty profile. It returns the address

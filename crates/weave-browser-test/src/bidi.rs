@@ -62,33 +62,62 @@ const PAGE: &str = "gBrowser.selectedBrowser.browsingContext.currentWindowGlobal
 ///
 /// It also says the status of a page that Firefox took from its copy: BiDi has
 /// only the 304 of the server.
+///
+/// Firefox names a reason for each stop. Three of them are only for a script
+/// that stops its request. The others are the same for a page that is left and
+/// for a script, for example one that gives an image another address. So the
+/// script waits a moment and looks if the page went away. A request of a worker
+/// has no end in Chromium, also when the worker stops it, so it has none here.
 const WATCH: &str = "send => { \
-    const open = new Set(); \
+    const open = new Map(); \
+    const said = new Set(); \
+    const waiting = new Set(); \
+    const byScript = ['', 'FetchDriver::RunAbortAlgorithm', \
+                      'XMLHttpRequestMainThread::CloseRequest']; \
+    const page = () => \
+        gBrowser.selectedBrowser.browsingContext.currentWindowGlobal?.innerWindowId; \
     const id = channel => String(ChannelWrapper.get(channel).id); \
     const isPage = channel => \
         channel.loadInfo.externalContentPolicyType === Ci.nsIContentPolicy.TYPE_DOCUMENT; \
+    const isOfWorker = ({ loadInfo }) => !loadInfo.innerWindowID \
+        && [Ci.nsIContentPolicy.TYPE_FETCH, Ci.nsIContentPolicy.TYPE_XMLHTTPREQUEST] \
+            .includes(loadInfo.externalContentPolicyType); \
     const look = channel => { \
         if (![Cr.NS_BINDING_ABORTED, Cr.NS_ERROR_ABORT].includes(channel.status)) return; \
+        const from = open.get(channel) ?? page(); \
         open.delete(channel); \
+        const number = id(channel); \
+        if (said.has(number)) return; \
+        said.add(number); \
         if (channel.loadInfo.requestBlockingReason \
             === Ci.nsILoadInfo.BLOCKING_REASON_WEBDRIVER_BIDI) return; \
-        send([id(channel), isPage(channel) ? '' : channel.canceledReason]); \
+        const reason = channel.canceledReason; \
+        if (isPage(channel)) send([number, '']); \
+        else if (reason === 'navigation' || isOfWorker(channel)) send([number, 'navigation']); \
+        else if (byScript.includes(reason)) send([number, '']); \
+        else waiting.add({ number, from, until: Date.now() + 200 }); \
+    }; \
+    const decide = stop => { \
+        const left = page() !== stop.from || [...open.keys()].some(isPage); \
+        if (!left && Date.now() < stop.until) return; \
+        waiting.delete(stop); \
+        send([stop.number, left ? 'navigation' : '']); \
     }; \
     window.weaveWatch = { observe(channel, topic) { \
         channel.QueryInterface(Ci.nsIHttpChannel); \
-        if (topic === 'http-on-opening-request') open.add(channel); \
+        if (topic === 'http-on-opening-request') open.set(channel, page()); \
         else if (topic === 'http-on-examine-merged-response') { \
             if (isPage(channel)) send([id(channel), 'copy', channel.responseStatus]); \
         } \
         else { look(channel); open.delete(channel); } \
     }, refuse(number) { \
-        for (const channel of open) \
+        for (const channel of open.keys()) \
             if (id(channel) === number) channel.cancel(Cr.NS_ERROR_CONNECTION_REFUSED); \
     } }; \
     for (const topic of ['http-on-opening-request', 'http-on-examine-merged-response', \
                          'http-on-stop-request']) \
         Services.obs.addObserver(window.weaveWatch, topic); \
-    setInterval(() => open.forEach(look), 10); \
+    setInterval(() => { [...open.keys()].forEach(look); waiting.forEach(decide); }, 10); \
 }";
 
 /// The world of `eval` when the scripts of the page are off. A callback runs
@@ -343,6 +372,10 @@ impl Bidi {
     pub(crate) async fn press(&self, key: &str) -> Result<(), String> {
         let key = keys::of_key(key)?.to_string();
         self.end_old_composition().await?;
+        // Firefox drops the key then, and says nothing.
+        if self.is_composing().await? {
+            return Err("Firefox takes no key while a composition is open".to_owned());
+        }
         self.perform(json!([{
             "type": "key",
             "id": "keyboard",
@@ -405,14 +438,18 @@ impl Bidi {
         self.write("beforeinput", text, script).await
     }
 
+    async fn is_composing(&self) -> Result<bool, String> {
+        let composing = self
+            .evaluate(&self.window, "!!window.weaveMethod?.hasComposition")
+            .await?;
+        Ok(composing["value"] == true)
+    }
+
     /// Ends the open composition with this text. The result is `false` when
     /// there is none.
     async fn end_composition(&self, text: &str) -> Result<bool, String> {
         self.end_old_composition().await?;
-        let composing = self
-            .evaluate(&self.window, "!!window.weaveMethod?.hasComposition")
-            .await?;
-        if composing["value"] != true {
+        if !self.is_composing().await? {
             return Ok(false);
         }
         let script = "weaveMethod.commitCompositionWith(text);";
