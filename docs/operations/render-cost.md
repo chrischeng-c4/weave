@@ -31,8 +31,8 @@ Each page has three lines:
 
 - `build`: the page function makes its view.
 - `render`: the layout function puts its view around that view, and the
-  renderer writes both to HTML, without the server. The content of a
-  `<Suspense>` part that waits is not in it.
+  renderer writes both to HTML, without the server. Of a `<Suspense>`
+  part it has only the fallback.
 - `request`: the whole GET request through the router, with all parts.
 
 `allocations` counts each allocation and each reallocation. `bytes` is the sum
