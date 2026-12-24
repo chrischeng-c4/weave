@@ -611,6 +611,33 @@ mod tests {
         );
     }
 
+    /// Its id can be readable, and then the other commands still wait.
+    #[tokio::test]
+    async fn an_answer_that_cannot_be_read_ends_only_its_command() {
+        let socket = mock(
+            async |mut peer| {
+                let first = command(&mut peer).await["id"].clone();
+                let second = command(&mut peer).await["id"].clone();
+                let broken = format!(r#"{{"type":"success","id":{second},"result":"\ud800"}}"#);
+                peer.send(Message::text(broken)).await.unwrap();
+                say(
+                    &mut peer,
+                    json!({ "type": "success", "id": first, "result": 1 }),
+                )
+                .await;
+                std::future::pending().await
+            },
+            LONG,
+        )
+        .await;
+        let (first, second) = tokio::join!(
+            socket.call("a.one", json!({})),
+            socket.call("a.two", json!({}))
+        );
+        assert_eq!(first, Ok(json!(1)));
+        assert!(second.unwrap_err().contains("cannot be read"));
+    }
+
     #[tokio::test]
     async fn a_connection_ends_at_the_time_limit_too() {
         let silent = TcpListener::bind("127.0.0.1:0").await.unwrap();

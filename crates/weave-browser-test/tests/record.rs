@@ -36,6 +36,24 @@ fn stream() -> impl IntoResponse {
     )
 }
 
+/// A page that is there, and whose end never comes. A page with a part that
+/// still loads is like this.
+fn open_page() -> impl IntoResponse {
+    let start = format!(
+        "<!doctype html><meta charset='utf-8'><link rel='icon' href='data:,'>\
+         <p id='part'>part</p><!--{}-->",
+        "x".repeat(4000)
+    );
+    let parts = futures_util::stream::unfold(Some(start), async |start| match start {
+        Some(start) => Some((Ok::<_, std::io::Error>(start), None)),
+        None => std::future::pending().await,
+    });
+    (
+        [(header::CONTENT_TYPE, "text/html; charset=utf-8")],
+        Body::from_stream(parts),
+    )
+}
+
 /// The page, and the bodies that the server got.
 async fn open() -> (TestServer, Page, Arc<Mutex<Vec<String>>>) {
     let bodies = Arc::new(Mutex::new(Vec::new()));
@@ -65,7 +83,8 @@ async fn open() -> (TestServer, Page, Arc<Mutex<Vec<String>>>) {
         .route("/there", get(async || Html("<title>There</title>")))
         .route("/gone", get(async || (StatusCode::NOT_FOUND, Html("gone"))))
         .route("/never", get(async || std::future::pending::<()>().await))
-        .route("/stream", get(async || stream()));
+        .route("/stream", get(async || stream()))
+        .route("/open", get(async || open_page()));
     let server = TestServer::start(router).await;
     let page = Page::open().await;
     page.goto(&server.url("/")).await;
@@ -494,6 +513,53 @@ async fn what_the_page_itself_stops_is_cancelled() {
     page.wait_for_cancelled(3).await;
 }
 
+/// The end of such a page did not come yet, but nobody leaves it.
+#[tokio::test]
+#[ignore = "needs Chromium or Firefox"]
+async fn a_page_that_still_loads_can_stop_a_request_and_can_be_left() {
+    let part = "Boolean(document.querySelector('#part'))";
+    for leave in ["location.href = '/there'; 0", "location.reload(); 0"] {
+        let (_server, page, _) = open().await;
+        page.eval("location.href = '/open'; 0").await;
+        page.wait_for("the first part", part).await;
+        page.eval(
+            "window.old = new Image(); old.src = '/never?image'; \
+             window.frame = document.createElement('iframe'); frame.src = '/never?frame'; \
+             document.body.append(frame); 0",
+        )
+        .await;
+        page.wait_for_requests("/never", 2).await;
+        page.eval("old.src = 'data:,'; 0").await;
+        page.wait_for_cancelled(1).await;
+        page.eval("frame.remove(); 0").await;
+        page.wait_for_cancelled(2).await;
+        page.eval(leave).await;
+        page.wait_for("the other page", "!window.old").await;
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        let cancelled = page.cancelled();
+        assert_eq!(cancelled.len(), 2, "{leave} {cancelled:?}");
+    }
+}
+
+/// Another tab that loads does not mean that this page is left.
+#[tokio::test]
+#[ignore = "needs Chromium or Firefox"]
+async fn another_tab_that_loads_does_not_hide_a_stop() {
+    let (_server, page, _) = open().await;
+    page.eval(
+        "const link = document.createElement('a'); link.href = '/never?tab'; \
+         link.target = '_blank'; link.id = 'link'; link.textContent = 'Open'; \
+         document.body.append(link); \
+         window.image = new Image(); image.src = '/never?image'; 0",
+    )
+    .await;
+    page.wait_for_requests("/never", 1).await;
+    page.click("#link").await;
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    page.eval("image.src = 'data:,'; 0").await;
+    page.wait_for_cancelled(1).await;
+}
+
 /// A key of an input method is a key too. Firefox drops it, so the test must not
 /// go on as if the page got it.
 #[tokio::test]
@@ -753,7 +819,9 @@ async fn a_console_line_has_each_value_once() {
 async fn a_console_line_shows_what_the_value_is() {
     let (_server, page, _) = open().await;
     page.eval(
-        "console.log(/a b/gi, document.querySelector('#out'), document.body, document); \
+        "console.log(/a b/gi, document.querySelector('#out'), document.body, document, \
+             document.querySelectorAll('p'), document.forms, Promise.resolve(), window, \
+             new WeakMap()); \
          console.group(); console.groupCollapsed(); console.trace(); console.assert(false); \
          console.timeEnd('none'); setTimeout(() => { throw 'a text' }); 0",
     )
@@ -762,7 +830,8 @@ async fn a_console_line_shows_what_the_value_is() {
     assert_eq!(
         console[..5],
         [
-            "log: /a b/gi p#out body #document",
+            "log: /a b/gi p#out body #document NodeList(1) HTMLCollection(1) Promise Window \
+             WeakMap",
             "startGroup: console.group",
             "startGroupCollapsed: console.groupCollapsed",
             "trace: console.trace",
