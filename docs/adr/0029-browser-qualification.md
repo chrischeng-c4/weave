@@ -154,6 +154,7 @@ The facts about Safari and WebKit come from documents and source code, not from 
    | A `fetch` with `redirect: 'manual'` | cancelled | not cancelled |
    | A request that a service worker answers | not in `requests` | done. No rule has an effect in either one. |
    | What a frame of another site does: its requests, its console and its violations | not in the record, and no rule is for it. Such a frame is a target of its own, and the driver uses only the one of the page. | in the record |
+   | The first click into an `<object>` of another site | reaches it | can reach the page around it, in about half of the tries, also after a second. Firefox 161 finds the object only when the page is drawn again after its load (then 46 of 46). An `<iframe>` has no such problem: none of 161 clicks was lost after the wait (2026-12-24). |
    | `isTrusted` of the events when `set_files` empties a field | false | true |
    | `set_files` without a file, for a field that is empty already | nothing | an event `cancel` |
    | `eval` of `location`, `document` or the `options` of a `<select>` | an object with the fields | `{}`. BiDi gives no fields for an object of the browser. Ask for the field itself. |
