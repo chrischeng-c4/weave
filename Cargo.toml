@@ -31,12 +31,12 @@ cli-std = { git = "https://github.com/faberline/core", tag = "v0.5.0" }
 
 # Surface, for the desktop and HTML bridges and examples. This is the only
 # place with the Surface revision: change it here.
-surface = { git = "https://github.com/chrischeng-c4/surface", rev = "5b832595c5f05555f8cf82327fed8574102295aa" }
-surface-app = { git = "https://github.com/chrischeng-c4/surface", rev = "5b832595c5f05555f8cf82327fed8574102295aa" }
-surface-material = { git = "https://github.com/chrischeng-c4/surface", rev = "5b832595c5f05555f8cf82327fed8574102295aa" }
-surface-material-html = { git = "https://github.com/chrischeng-c4/surface", rev = "5b832595c5f05555f8cf82327fed8574102295aa" }
-surface-material-tokens = { git = "https://github.com/chrischeng-c4/surface", rev = "5b832595c5f05555f8cf82327fed8574102295aa" }
-surface-platform = { git = "https://github.com/chrischeng-c4/surface", rev = "5b832595c5f05555f8cf82327fed8574102295aa" }
+surface = { git = "https://github.com/chrischeng-c4/surface", rev = "5d83e2b673e0509da49a0d2d6170a6160feb2aba" }
+surface-app = { git = "https://github.com/chrischeng-c4/surface", rev = "5d83e2b673e0509da49a0d2d6170a6160feb2aba" }
+surface-material = { git = "https://github.com/chrischeng-c4/surface", rev = "5d83e2b673e0509da49a0d2d6170a6160feb2aba" }
+surface-material-html = { git = "https://github.com/chrischeng-c4/surface", rev = "5d83e2b673e0509da49a0d2d6170a6160feb2aba" }
+surface-material-tokens = { git = "https://github.com/chrischeng-c4/surface", rev = "5d83e2b673e0509da49a0d2d6170a6160feb2aba" }
+surface-platform = { git = "https://github.com/chrischeng-c4/surface", rev = "5d83e2b673e0509da49a0d2d6170a6160feb2aba" }
 
 # Server.
 base64 = "0.23"
