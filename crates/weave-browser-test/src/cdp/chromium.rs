@@ -3,6 +3,7 @@
 use std::process::Command;
 
 use crate::process::{Process, Program, new_profile};
+use crate::slots::{self, Slot};
 
 /// The variable that names the browser program.
 const VARIABLE: &str = "WEAVE_CHROMIUM";
@@ -31,6 +32,8 @@ pub(super) async fn launch() -> (Process, String) {
     let program = PROGRAM
         .find_here()
         .unwrap_or_else(|problem| panic!("{problem}"));
+    // Before the profile: a program that ends while it waits leaves nothing.
+    let slot = Slot::acquire(&slots::folder(), slots::limit_here()).await;
     let profile = new_profile();
     let mut command = Command::new(&program);
     command
@@ -50,7 +53,7 @@ pub(super) async fn launch() -> (Process, String) {
             "--disable-sync",
             "about:blank",
         ]);
-    Process::start(command, &program, profile, BEFORE).await
+    Process::start(command, &program, profile, BEFORE, slot).await
 }
 
 #[cfg(test)]
