@@ -198,16 +198,18 @@ where
         ["content-type", "accept"].map(|name| (name.to_owned(), "application/json".to_owned()));
     let network = |error| ServerFnError::new(format!("network error: {error}"));
     let abort = AbortOnDrop::new().map_err(network)?;
-    let answer = fetch("POST", path, &headers, Some(&body), &abort.signal())
+    let answer = fetch("POST", path, &headers, Some(&body.into()), &abort.signal())
         .await
         .map_err(network)?;
-    if is_good(answer.status) {
-        serde_json::from_str::<R>(&answer.text).map_err(|error| {
+    let status = answer.status();
+    let text = answer.text().await.map_err(network)?;
+    if is_good(status) {
+        serde_json::from_str::<R>(&text).map_err(|error| {
             ServerFnError::new(format!("failed to decode server response: {error}"))
         })
     } else {
-        Err(serde_json::from_str::<ServerFnError>(&answer.text)
-            .unwrap_or_else(|_| ServerFnError::with_status(answer.status, answer.text)))
+        Err(serde_json::from_str::<ServerFnError>(&text)
+            .unwrap_or_else(|_| ServerFnError::with_status(status, text)))
     }
 }
 

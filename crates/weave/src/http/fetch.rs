@@ -9,11 +9,45 @@ use web_sys::{AbortController, AbortSignal, Headers, RequestInit, Response};
 
 use crate::base_path;
 
-/// What the server answered.
-pub(crate) struct Answer {
-    pub(crate) status: u16,
-    pub(crate) text: String,
-    pub(super) retry_after: Option<String>,
+/// What the server answered. The body is still on its way.
+pub(crate) struct Answer(Response);
+
+impl Answer {
+    pub(crate) fn status(&self) -> u16 {
+        self.0.status()
+    }
+
+    /// Reads the whole body as text.
+    pub(crate) async fn text(&self) -> Result<String, String> {
+        let text = JsFuture::from(self.0.text().map_err(problem)?)
+            .await
+            .map_err(problem)?;
+        Ok(text.as_string().unwrap_or_default())
+    }
+
+    /// Reads the whole body.
+    pub(super) async fn bytes(&self) -> Result<Vec<u8>, String> {
+        let buffer = JsFuture::from(self.0.array_buffer().map_err(problem)?)
+            .await
+            .map_err(problem)?;
+        Ok(js_sys::Uint8Array::new(&buffer).to_vec())
+    }
+
+    pub(super) fn header(&self, name: &str) -> Option<String> {
+        self.0.headers().get(name).ok().flatten()
+    }
+
+    /// Each header that the browser shows.
+    pub(super) fn headers(&self) -> Vec<(String, String)> {
+        let entries = self.0.headers().entries();
+        let pairs = entries.into_iter().filter_map(Result::ok);
+        pairs
+            .filter_map(|pair| {
+                let pair: js_sys::Array = pair.unchecked_into();
+                Some((pair.get(0).as_string()?, pair.get(1).as_string()?))
+            })
+            .collect()
+    }
 }
 
 /// Aborts its request when it is dropped. After the answer that does nothing.
@@ -35,13 +69,14 @@ impl Drop for AbortOnDrop {
     }
 }
 
-/// Asks `url`, with the base path before a path of the app, and reads the
-/// whole answer. The error is for a log.
+/// Asks `url`, with the base path before a path of the app, and waits for the
+/// status and the headers. The signal also stops the body of the answer. The
+/// error is for a log.
 pub(crate) async fn fetch(
     method: &str,
     url: &str,
     headers: &[(String, String)],
-    body: Option<&str>,
+    body: Option<&JsValue>,
     signal: &AbortSignal,
 ) -> Result<Answer, String> {
     let window = web_sys::window().ok_or("there is no window")?;
@@ -54,21 +89,11 @@ pub(crate) async fn fetch(
     init.set_headers(&all);
     init.set_signal(Some(signal));
     if let Some(body) = body {
-        init.set_body(&JsValue::from_str(body));
+        init.set_body(body);
     }
     let promise = window.fetch_with_str_and_init(&base_path::in_browser(url), &init);
-    let response: Response = JsFuture::from(promise)
-        .await
-        .map_err(problem)?
-        .unchecked_into();
-    let text = JsFuture::from(response.text().map_err(problem)?)
-        .await
-        .map_err(problem)?;
-    Ok(Answer {
-        status: response.status(),
-        text: text.as_string().unwrap_or_default(),
-        retry_after: response.headers().get("retry-after").ok().flatten(),
-    })
+    let response = JsFuture::from(promise).await.map_err(problem)?;
+    Ok(Answer(response.unchecked_into()))
 }
 
 /// The time since 1970 by the clock of the browser.
@@ -78,7 +103,7 @@ pub(super) fn now() -> Duration {
 
 /// The text of a JavaScript error. `Debug` of it can have the stack too.
 #[allow(clippy::needless_pass_by_value)]
-fn problem(error: JsValue) -> String {
+pub(super) fn problem(error: JsValue) -> String {
     error
         .dyn_ref::<js_sys::Error>()
         .map_or_else(|| format!("{error:?}"), |error| error.message().into())
