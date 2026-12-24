@@ -92,8 +92,8 @@ pub use static_site::StaticSite;
 #[cfg(feature = "ssr")]
 pub use version::Version;
 pub use weave_async::{
-    Cancel, CancelFlag, Debounce, Driver, Failure, Host, Load, Timer, Write, WriteEach, debounce,
-    interval, load, testing, timeout, write, write_each,
+    Cancel, CancelFlag, Debounce, Driver, Failure, Host, Load, Progress, Timer, Write, WriteEach,
+    debounce, interval, load, testing, timeout, write, write_each,
 };
 pub use weave_macros::{component, island, server, styles, view};
 pub use weave_reactive::{

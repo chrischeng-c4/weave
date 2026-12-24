@@ -1,6 +1,6 @@
-//! What a call gets so that it can stop, and why it has no answer.
+//! What a call gets so that it can stop and report, and why it has no answer.
 
-use std::cell::{Cell, RefCell};
+use std::cell::{Cell, OnceCell, RefCell};
 use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -20,8 +20,10 @@ struct Inner {
     /// There is an answer: the signal does nothing any more.
     answered: Cell<bool>,
     functions: RefCell<Vec<Box<dyn FnOnce()>>>,
+    /// Shows a report. Only the call of a write has it.
+    report: OnceCell<Box<dyn Fn(Progress)>>,
     #[cfg(target_arch = "wasm32")]
-    abort: std::cell::OnceCell<web_sys::AbortController>,
+    abort: OnceCell<web_sys::AbortController>,
 }
 
 impl Cancel {
@@ -39,6 +41,24 @@ impl Cancel {
         } else if !self.0.answered.get() {
             self.0.functions.borrow_mut().push(Box::new(f));
         }
+    }
+
+    /// Reports how much of an upload was sent, for
+    /// [`Write::progress`](crate::Write::progress) and
+    /// [`WriteEach::progress`](crate::WriteEach::progress).
+    ///
+    /// It does nothing in a load, after the end of the call, and after the end
+    /// of the scope of the write. So a function can report without a question.
+    pub fn report_progress(&self, progress: Progress) {
+        if let Some(report) = self.0.report.get() {
+            report(progress);
+        }
+    }
+
+    /// Sets what a report does. It must not keep the write: a function of the
+    /// app can keep the signal after the end of the call.
+    pub(crate) fn on_report(&self, report: impl Fn(Progress) + 'static) {
+        let _ = self.0.report.set(Box::new(report));
     }
 
     /// The same fact for another thread.
@@ -94,6 +114,16 @@ impl CancelFlag {
     pub fn is_cancelled(&self) -> bool {
         self.0.load(Ordering::SeqCst)
     }
+}
+
+/// How much of an upload was sent, in bytes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Progress {
+    /// What was sent up to now.
+    pub sent: u64,
+    /// The size of the whole body. For a form this is a little more than the
+    /// size of its files.
+    pub total: u64,
 }
 
 /// Why there is no answer.

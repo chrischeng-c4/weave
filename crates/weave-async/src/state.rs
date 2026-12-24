@@ -60,7 +60,7 @@ impl<T: 'static, E: 'static> State<T, E> {
 
 /// Writes nothing when there is no value. The drop of the value is code of the
 /// app, so it runs after the borrow of the signal.
-fn clear<T: 'static>((read, write): Pair<Option<T>>) {
+pub(crate) fn clear<T: 'static>((read, write): Pair<Option<T>>) {
     if read.with_untracked(Option::is_some) {
         let mut old = None;
         write.update(|value| old = value.take());

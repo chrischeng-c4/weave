@@ -5,29 +5,49 @@ use std::time::Duration;
 
 use weave_reactive::{ReadSignal, signal};
 
-use crate::cancel::{Cancel, Failure};
+use crate::cancel::{Cancel, Failure, Progress};
 use crate::handle::Handle;
 use crate::runs::{Runs, Shown};
 use crate::state::Pair;
 
-/// The inputs that are on their way, with their keys. All keys share one
-/// signal.
-struct Sent<K, I>(Pair<Vec<(K, I)>>);
+/// The runs that are on their way, with their keys. All keys share the two
+/// signals.
+struct Sent<K, I> {
+    inputs: Pair<Vec<(K, I)>>,
+    /// How far they are. A run without a report is not here.
+    progress: Pair<Vec<(K, Progress)>>,
+}
 
-impl<K: PartialEq + 'static, I: 'static, T, E> Shown<K, I, T, E> for Sent<K, I> {
+/// Takes the entry of `key` out. Without one it writes nothing.
+fn take<K: PartialEq + 'static, V: 'static>((read, write): Pair<Vec<(K, V)>>, key: &K) {
+    let place = |all: &Vec<(K, V)>| all.iter().position(|(busy, _)| busy == key);
+    if let Some(at) = read.with_untracked(place) {
+        let mut old = None;
+        write.update(|all| old = Some(all.remove(at)));
+        // The drop of an input is code of the app: it runs after the borrow.
+        drop(old);
+    }
+}
+
+impl<K: Clone + PartialEq + 'static, I: 'static, T, E> Shown<K, I, T, E> for Sent<K, I> {
     fn started(&self, key: K, input: I) {
-        self.0.1.update(|sent| sent.push((key, input)));
+        self.inputs.1.update(|sent| sent.push((key, input)));
+    }
+
+    fn progressed(&self, key: &K, progress: Progress) {
+        let (read, write) = self.progress;
+        let place = |all: &Vec<(K, Progress)>| all.iter().position(|(busy, _)| busy == key);
+        match read.with_untracked(place) {
+            Some(at) if read.with_untracked(|all| all[at].1 == progress) => {}
+            Some(at) => write.update(|all| all[at].1 = progress),
+            None => write.update(|all| all.push((key.clone(), progress))),
+        }
     }
 
     fn ended(&self, key: &K) {
-        let place = |sent: &Vec<(K, I)>| sent.iter().position(|(busy, _)| busy == key);
-        // A run that its own function cancelled is not in the list.
-        if let Some(at) = self.0.0.with_untracked(place) {
-            let mut old = None;
-            self.0.1.update(|sent| old = Some(sent.remove(at)));
-            // The drop of an input is code of the app: it runs after the borrow.
-            drop(old);
-        }
+        // A run that its own function cancelled is not in the lists.
+        take(self.inputs, key);
+        take(self.progress, key);
     }
 }
 
@@ -40,7 +60,8 @@ type Many<K, I, T, E> = Runs<K, I, T, E, Sent<K, I>>;
 /// result: [`on_done`](WriteEach::on_done) gets each one with its input. After
 /// the end of its scope, [`run`](WriteEach::run) and
 /// [`cancel`](WriteEach::cancel) do nothing, and
-/// [`running`](WriteEach::running) panics, as a read of each signal.
+/// [`running`](WriteEach::running) and [`progress`](WriteEach::progress)
+/// panic, as a read of each signal.
 ///
 /// Weave never sends a write again by itself, so there is no `retry`:
 ///
@@ -60,6 +81,7 @@ type Many<K, I, T, E> = Runs<K, I, T, E, Sent<K, I>>;
 pub struct WriteEach<K, I, T, E> {
     runs: Handle<Many<K, I, T, E>>,
     sent: ReadSignal<Vec<(K, I)>>,
+    progress: ReadSignal<Vec<(K, Progress)>>,
 }
 
 impl<K, I, T, E> Clone for WriteEach<K, I, T, E> {
@@ -87,10 +109,11 @@ where
     E: 'static,
     F: Future<Output = Result<T, E>> + 'static,
 {
-    let sent = signal(Vec::new());
+    let (inputs, progress) = (signal(Vec::new()), signal(Vec::new()));
     WriteEach {
-        runs: Runs::make(key, send, Sent(sent)),
-        sent: sent.0,
+        runs: Runs::make(key, send, Sent { inputs, progress }),
+        sent: inputs.0,
+        progress: progress.0,
     }
 }
 
@@ -132,6 +155,19 @@ where
         self.sent.with(|sent| {
             let found = sent.iter().find(|(busy, _)| busy == key);
             found.map(|(_, input)| input.clone())
+        })
+    }
+
+    /// How much of the upload of `key` was sent, while its call is on its way.
+    /// It is `None` before the first report and after the end of the call. The
+    /// function of the write reports it with [`Cancel::report_progress`]. The
+    /// running effect subscribes, and runs again at the reports of each key: a
+    /// `memo` around this stops what follows.
+    #[must_use]
+    pub fn progress(self, key: &K) -> Option<Progress> {
+        self.progress.with(|all| {
+            let found = all.iter().find(|(busy, _)| busy == key);
+            found.map(|(_, progress)| *progress)
         })
     }
 

@@ -6,7 +6,7 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use crate::call::{Answer, Call};
-use crate::cancel::{Cancel, Failure};
+use crate::cancel::{Cancel, Failure, Progress};
 use crate::driver::Driver;
 use crate::handle::Handle;
 
@@ -21,6 +21,8 @@ type OnDone<I, T, E> = Rc<RefCell<dyn FnMut(&I, &Result<T, Failure<E>>)>>;
 /// of the signals is there.
 pub(crate) trait Shown<K, I, T, E>: 'static {
     fn started(&self, key: K, input: I);
+    /// The run that is on its way sent more.
+    fn progressed(&self, key: &K, progress: Progress);
     /// The run is over, and its result can follow.
     fn ended(&self, key: &K);
     /// The run is over without a result.
@@ -43,6 +45,8 @@ struct Run<K> {
     key: K,
     number: u64,
     phase: Phase,
+    /// A report of `send` itself, which waits for the start.
+    early: Option<Progress>,
 }
 
 pub(crate) struct Runs<K, I, T, E, S> {
@@ -148,7 +152,15 @@ where
             key: key.clone(),
             number,
             phase: Phase::Starting(cancel.clone()),
+            early: None,
         };
+        // Weak, because the run keeps the signal, and the app can keep it too.
+        let runs = Rc::downgrade(self);
+        cancel.on_report(move |progress| {
+            if let Some(runs) = runs.upgrade() {
+                runs.report(number, progress);
+            }
+        });
         self.busy.borrow_mut().push(run);
         let starting = Free(self, number);
         let future = (self.send)(input.clone(), cancel.clone());
@@ -170,7 +182,37 @@ where
         // `send` can have ended the scope.
         if self.alive.get() {
             self.shown.started(key, input);
+            let early = {
+                let mut busy = self.busy.borrow_mut();
+                let run = busy.iter_mut().find(|run| run.number == number);
+                run.and_then(|run| run.early.take())
+            };
+            if let Some(progress) = early {
+                self.report(number, progress);
+            }
         }
+    }
+
+    /// Shows how far a run is. A report for a run that is over finds nothing.
+    fn report(&self, number: u64, progress: Progress) {
+        if !self.alive.get() {
+            return;
+        }
+        let key = {
+            let mut busy = self.busy.borrow_mut();
+            let Some(run) = busy.iter_mut().find(|run| run.number == number) else {
+                return;
+            };
+            match run.phase {
+                Phase::Starting(_) => {
+                    run.early = Some(progress);
+                    return;
+                }
+                Phase::Running(_) => run.key.clone(),
+                Phase::Ending => return,
+            }
+        };
+        self.driver.call(|| self.shown.progressed(&key, progress));
     }
 
     /// Gives the phase before, or `None` when the run is over.
