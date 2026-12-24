@@ -27,6 +27,9 @@ enum Questions {
     /// The first one waited while a handler worked. The line of the handler
     /// comes after this many answers.
     Answers(usize),
+    /// The same for a frame of another site. Its process has a queue of its own,
+    /// so only questions to the frame count.
+    AnswersOfFrame(usize),
     /// The page is gone.
     Fail,
     /// The page works for ever.
@@ -43,6 +46,7 @@ async fn firefox(method: &'static str, questions: Questions) -> Page {
         let (stream, _) = listener.accept().await.unwrap();
         let mut peer = tokio_tungstenite::accept_async(stream).await.unwrap();
         let mut asked = None;
+        let mut said = false;
         while let Some(Ok(message)) = peer.next().await {
             let Ok(command) = serde_json::from_str::<Value>(message.to_text().unwrap()) else {
                 break;
@@ -52,16 +56,27 @@ async fn firefox(method: &'static str, questions: Questions) -> Page {
                 "type": "success", "result": { "type": "number", "value": 1 },
             } });
             let mut say = vec![done];
-            if let Some(asked) = &mut asked {
-                *asked += 1;
+            if command["method"] == "browsingContext.getTree" {
+                say[0]["result"] = json!({ "contexts": [{
+                    "context": "tab", "children": [{ "context": "frame", "children": [] }],
+                }] });
+            } else if let Some(asked) = &mut asked {
+                let of_frame = command["params"]["target"]["context"] == "frame";
+                *asked +=
+                    usize::from(of_frame == matches!(questions, Questions::AnswersOfFrame(_)));
                 match questions {
-                    Questions::Answers(before) if *asked == before + 1 => say.insert(
-                        0,
-                        json!({ "type": "event", "method": "log.entryAdded", "params": {
+                    Questions::Answers(before) | Questions::AnswersOfFrame(before)
+                        if *asked == before + 1 && !said =>
+                    {
+                        said = true;
+                        say.insert(
+                            0,
+                            json!({ "type": "event", "method": "log.entryAdded", "params": {
                             "type": "javascript", "level": "error", "text": "Error: mine",
                         } }),
-                    ),
-                    Questions::Answers(_) => {}
+                        );
+                    }
+                    Questions::Answers(_) | Questions::AnswersOfFrame(_) => {}
                     Questions::Fail => {
                         say = vec![json!({
                             "type": "error", "id": id, "error": "unknown error",
@@ -106,6 +121,15 @@ async fn firefox_can_answer_before_the_line_of_a_busy_handler() {
             ["exception: Error: mine"],
             "press {answers}"
         );
+    }
+}
+
+#[tokio::test]
+async fn a_frame_of_firefox_can_have_a_queue_of_its_own() {
+    for answers in 0..=3 {
+        let page = firefox("script.evaluate", Questions::AnswersOfFrame(answers)).await;
+        assert_eq!(page.eval("1").await, 1);
+        assert_eq!(page.console(), ["exception: Error: mine"], "{answers}");
     }
 }
 
@@ -250,4 +274,80 @@ async fn a_page_of_chromium_that_is_gone_is_no_failure() {
         )]
     });
     page.insert_text("a").await;
+}
+
+/// The commands of a click, and the failure when there is one. The page is not
+/// drawn yet for the first `early` questions about it.
+async fn click_in_firefox(early: usize) -> (Vec<String>, Option<String>) {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = format!("ws://{}/session", listener.local_addr().unwrap());
+    let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let commands = std::sync::Arc::clone(&seen);
+    tokio::spawn(async move {
+        let (stream, _) = listener.accept().await.unwrap();
+        let mut peer = tokio_tungstenite::accept_async(stream).await.unwrap();
+        let mut early = early;
+        while let Some(Ok(message)) = peer.next().await {
+            let Ok(command) = serde_json::from_str::<Value>(message.to_text().unwrap()) else {
+                break;
+            };
+            let expression = command["params"]["expression"].as_str().unwrap_or_default();
+            let mut value = json!({ "type": "boolean", "value": true });
+            if expression.contains("requestAnimationFrame") {
+                commands.lock().unwrap().push("drawn".to_owned());
+                if early > 0 {
+                    early -= 1;
+                    value = json!({ "type": "boolean", "value": false });
+                }
+            } else if expression.contains("getBoundingClientRect") {
+                let one = json!({ "type": "number", "value": 1 });
+                value = json!({ "type": "array", "value": [one, one] });
+            } else if command["method"] == "input.performActions" {
+                commands.lock().unwrap().push("click".to_owned());
+            } else if expression.contains("getEntriesByType") {
+                // A page without a text has no such entry.
+                value = json!({ "type": "boolean", "value": false });
+            }
+            let done = json!({ "type": "success", "id": command["id"], "result": {
+                "type": "success", "result": value,
+            } });
+            peer.send(Message::text(done.to_string())).await.unwrap();
+        }
+    });
+    let mut page = page(Driver::Bidi(
+        Bidi::at(&address, Duration::from_secs(5)).await,
+    ));
+    page.timeout = Duration::from_millis(500);
+    let clicked = tokio::spawn(async move { page.click("#b").await }).await;
+    let problem = clicked.err().map(|problem| {
+        *problem
+            .into_panic()
+            .downcast::<String>()
+            .expect("a message")
+    });
+    let commands = seen.lock().unwrap().clone();
+    (commands, problem)
+}
+
+#[tokio::test]
+async fn a_click_in_firefox_waits_for_a_drawn_page() {
+    let (commands, problem) = click_in_firefox(0).await;
+    assert_eq!(problem, None);
+    assert_eq!(commands, ["drawn", "click"]);
+}
+
+#[tokio::test]
+async fn a_click_in_firefox_asks_until_the_page_is_drawn() {
+    let (commands, problem) = click_in_firefox(1).await;
+    assert_eq!(problem, None);
+    assert_eq!(commands, ["drawn", "drawn", "click"]);
+}
+
+/// A click could get lost then.
+#[tokio::test]
+async fn a_firefox_that_draws_nothing_is_a_failure() {
+    let (commands, problem) = click_in_firefox(usize::MAX).await;
+    let problem = problem.expect("a failure");
+    assert!(problem.contains("a drawn page"), "{problem}");
+    assert!(!commands.contains(&"click".to_owned()), "{commands:?}");
 }

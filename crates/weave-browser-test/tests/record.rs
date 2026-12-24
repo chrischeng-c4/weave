@@ -813,6 +813,45 @@ async fn a_request_that_is_aborted_at_once_does_not_stay_open() {
     assert_eq!(page.cancelled().len(), sent.count());
 }
 
+/// Firefox sends a request again when a service worker saw it and the server
+/// cannot be reached. The page sent it once.
+#[tokio::test]
+#[ignore = "needs Chromium or Firefox"]
+async fn a_failed_request_with_a_service_worker_is_there_once() {
+    const PAGE: &str = "<!doctype html><meta charset='utf-8'><link rel='icon' href='data:,'>\
+        <p>Worker</p><script>navigator.serviceWorker.register('/worker.js')</script>";
+    const WORKER: &str = "onfetch = () => {}; oninstall = () => skipWaiting(); \
+        onactivate = event => event.waitUntil(clients.claim())";
+    let script = [(header::CONTENT_TYPE, "text/javascript")];
+    let router = Router::new()
+        .route("/", get(async || Html(PAGE)))
+        .route("/worker.js", get(async move || (script, WORKER)))
+        .route("/save", post(async || "saved").get(async || "got"));
+    let server = TestServer::start(router).await;
+    let page = Page::open().await;
+    page.goto(&server.url("/")).await;
+    page.wait_for("the worker", "navigator.serviceWorker.controller")
+        .await;
+    for options in [
+        "{ method: 'POST' }",
+        "{ method: 'POST', body: 'a' }",
+        "{ method: 'GET' }",
+    ] {
+        let save = format!("fetch('/save', {options}).then(got => got.status, () => 'failed')");
+        let before = (page.requests().len(), page.console().len());
+        page.on_path("/save", PostRule::Fail);
+        assert_eq!(page.eval(&save).await, "failed", "{options}");
+        // A second one would come now.
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        assert_eq!(page.requests().len(), before.0 + 1, "{options}");
+        assert_eq!(page.console().len(), before.1 + 1, "{:?}", page.console());
+        // The next one is a request of its own.
+        page.release_requests();
+        assert_eq!(page.eval(&save).await, 200, "{options}");
+        assert_eq!(page.requests().len(), before.0 + 2, "{options}");
+    }
+}
+
 /// `PostRule::Fail` is a server that cannot be reached, also for a page: the
 /// page before it is gone.
 #[tokio::test]
@@ -1653,6 +1692,149 @@ async fn a_text_goes_to_the_field_in_a_frame() {
     page.compose("ㄋ").await;
     page.insert_text("你").await;
     assert_eq!(page.eval(&format!("{field}.value")).await, "a你");
+}
+
+/// A field of another site, for example the one of a payment. Its frame can have
+/// a process of its own.
+#[tokio::test]
+#[ignore = "needs Chromium or Firefox"]
+async fn a_text_goes_to_the_field_in_a_frame_of_another_site() {
+    const FIELD: &str = "<!doctype html><meta charset='utf-8'><link rel='icon' href='data:,'>\
+        <input id='in' style='position: fixed; inset: 0; width: 100%; height: 100%'><script>\
+        document.querySelector('#in').oninput = event => \
+            parent.postMessage(event.target.value, '*')</script>";
+    let router = Router::new()
+        .route(
+            "/",
+            get(async || {
+                Html(
+                    "<!doctype html><meta charset='utf-8'><link rel='icon' href='data:,'>\
+                     <script>onmessage = event => window.got = event.data</script><p>Frame</p>",
+                )
+            }),
+        )
+        .route("/field", get(async || Html(FIELD)));
+    let server = TestServer::start(router).await;
+    let page = Page::open().await;
+    page.goto(&server.url("/")).await;
+    let field = server.url("/field").replace("127.0.0.1", "localhost");
+    page.eval(&format!(
+        "new Promise(done => {{ const frame = document.createElement('iframe'); \
+             frame.id = 'frame'; frame.onload = () => done(0); frame.src = '{field}'; \
+             document.body.append(frame) }})"
+    ))
+    .await;
+    page.click("#frame").await;
+    page.insert_text("a").await;
+    page.wait_for("the text", "window.got === 'a'").await;
+    page.compose("ㄋ").await;
+    page.wait_for("the composition", "window.got === 'aㄋ'")
+        .await;
+    page.insert_text("你").await;
+    page.wait_for("the end of it", "window.got === 'a你'").await;
+    page.press("b").await;
+    page.wait_for("the key", "window.got === 'a你b'").await;
+}
+
+/// The frame can have a process of its own, and with it a queue of its own.
+#[tokio::test]
+#[ignore = "needs Chromium or Firefox"]
+async fn the_console_has_what_a_busy_frame_does() {
+    const FIELD: &str = "<!doctype html><meta charset='utf-8'><link rel='icon' href='data:,'>\
+        <input id='in' style='position: fixed; inset: 0; width: 100%; height: 100%'><script>\
+        document.querySelector('#in').onkeydown = event => { const end = performance.now() + 30; \
+            while (performance.now() < end); \
+            if (event.key === 'a') throw new Error('mine'); \
+            Promise.reject(new Error('mine')) }</script>";
+    const PAGE: &str = "<!doctype html><meta charset='utf-8'><link rel='icon' href='data:,'>\
+        <p>Frame</p>";
+    let router = Router::new()
+        .route("/", get(async || Html(PAGE)))
+        .route("/field", get(async || Html(FIELD)));
+    let server = TestServer::start(router).await;
+    let page = Page::open().await;
+    let firefox = std::env::var("WEAVE_BROWSER").is_ok_and(|browser| browser == "firefox");
+    // Chromium does not record a frame of another site, see ADR 0029.
+    let hosts: &[&str] = if firefox {
+        &["127.0.0.1", "localhost"]
+    } else {
+        &["127.0.0.1"]
+    };
+    for host in hosts {
+        page.goto(&server.url("/")).await;
+        let field = server.url("/field").replace("127.0.0.1", host);
+        page.eval(&format!(
+            "new Promise(done => {{ const frame = document.createElement('iframe'); \
+                 frame.id = 'frame'; frame.onload = () => done(0); frame.src = '{field}'; \
+                 document.body.append(frame) }})"
+        ))
+        .await;
+        page.click("#frame").await;
+        for round in 0..5 {
+            for key in ["a", "b"] {
+                // In Chromium a rejection can come a moment later.
+                if key == "b" && !firefox {
+                    continue;
+                }
+                let before = page.console().len();
+                page.press(key).await;
+                assert_eq!(page.console().len(), before + 1, "{host} {key} {round}");
+            }
+        }
+    }
+}
+
+/// The next part of the page comes all the time, also while a handler works.
+#[tokio::test]
+#[ignore = "needs Chromium or Firefox"]
+async fn the_console_has_what_a_page_does_that_still_streams() {
+    async fn stream() -> impl IntoResponse {
+        let start = format!(
+            "<!doctype html><meta charset='utf-8'><link rel='icon' href='data:,'>\
+             <script>window.work = last => new Promise(done => {{\
+             const {{ port1, port2 }} = new MessageChannel();\
+             port1.addEventListener('message', () => done(0));\
+             port1.addEventListener('message', () => {{ const end = performance.now() + 50;\
+             while (performance.now() < end); last(); }});\
+             port1.start(); port2.postMessage(0); }})</script><p>part</p><!--{}-->",
+            "x".repeat(4000)
+        );
+        let parts = futures_util::stream::unfold(Some(start), async |start| {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+            let part = start.unwrap_or_else(|| "<i>.</i>".to_owned());
+            Some((Ok::<_, std::io::Error>(part), None))
+        });
+        (
+            [(header::CONTENT_TYPE, "text/html; charset=utf-8")],
+            Body::from_stream(parts),
+        )
+    }
+    let router = Router::new()
+        .route("/", get(async || Html("<!doctype html><p>Start</p>")))
+        .route("/stream", get(stream));
+    let server = TestServer::start(router).await;
+    let page = Page::open().await;
+    page.goto(&server.url("/")).await;
+    page.eval("location.href = '/stream'; 0").await;
+    page.wait_for(
+        "the first part",
+        "window.work && document.querySelector('p')",
+    )
+    .await;
+    let firefox = std::env::var("WEAVE_BROWSER").is_ok_and(|browser| browser == "firefox");
+    for round in 0..10 {
+        let before = page.console().len();
+        page.eval("work(() => { throw new Error('mine') })").await;
+        assert_eq!(page.console().len(), before + 1, "exception {round}");
+        // In Chromium it can come a moment later, see ADR 0029.
+        if firefox {
+            page.eval("work(() => { Promise.reject(new Error('mine')) })")
+                .await;
+            assert_eq!(page.console().len(), before + 2, "rejection {round}");
+        }
+    }
+    page.expect("a page that streams", "document.readyState === 'loading'")
+        .await;
 }
 
 /// A link can open another tab. The driver stays with its own.

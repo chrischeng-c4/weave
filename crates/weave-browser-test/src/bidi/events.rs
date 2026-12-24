@@ -969,6 +969,49 @@ mod tests {
         }
     }
 
+    /// Firefox starts it again by itself, with the same id. It is one request.
+    #[test]
+    fn a_failed_request_that_starts_again_is_one_request() {
+        let mut record = Record::default();
+        record.rule = PostRule::Fail;
+        let refused = || {
+            let mut message = ended("network.fetchError", "1", "NS_ERROR_CONNECTION_REFUSED");
+            message["params"]["request"]["url"] = json!("http://a/x");
+            message
+        };
+        let fail = Some(Order::Fail(json!({ "request": "1" })));
+        assert_eq!(event(&sent("1", "POST", "/x", 0, 0), &mut record), fail);
+        event(&refused(), &mut record);
+        // The rule of the test can be another one by now.
+        record.rule = PostRule::Send;
+        assert_eq!(event(&sent("1", "POST", "/x", 0, 0), &mut record), fail);
+        event(&refused(), &mut record);
+        assert_eq!(record.requests.len(), 1);
+        assert_eq!(record.console.len(), 1, "{:?}", record.console);
+    }
+
+    /// The server itself cannot be reached. The second start can reach it.
+    #[test]
+    fn a_request_that_starts_again_can_still_get_an_answer() {
+        let mut record = Record::default();
+        event(&sent("1", "GET", "/x", 0, 0), &mut record);
+        event(
+            &ended("network.fetchError", "1", "NS_ERROR_CONNECTION_REFUSED"),
+            &mut record,
+        );
+        // This rule is for the next request, not for this one.
+        record.rule = PostRule::Fail;
+        record.paths.insert("/x".to_owned(), PostRule::Fail);
+        let goes_on = Order::Send("network.continueRequest", json!({ "request": "1" }));
+        assert_eq!(
+            event(&sent("1", "GET", "/x", 0, 0), &mut record),
+            Some(goes_on)
+        );
+        event(&ended("network.responseCompleted", "1", ""), &mut record);
+        assert_eq!(record.requests.len(), 1);
+        assert!(record.ended.get("1") == Some(&crate::record::End::Done));
+    }
+
     #[test]
     fn a_page_that_cannot_be_loaded_has_no_line() {
         for destination in ["document", "iframe"] {
