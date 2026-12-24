@@ -37,6 +37,9 @@ const FOCUS: &str = "Services.focus.activeWindow = window; gBrowser.selectedBrow
 /// that Firefox takes.
 const BODIES: u32 = 200_000_000;
 
+/// How long the page can take to draw.
+const FRAME: Duration = Duration::from_secs(1);
+
 /// How long a text can take to the field.
 const INPUT: Duration = Duration::from_secs(5);
 
@@ -281,6 +284,13 @@ impl Bidi {
             )
             .await?;
         Ok(())
+    }
+
+    /// It does not fail: the page can leave, and a page that draws nothing has
+    /// no callback to wait for.
+    pub(crate) async fn wait_for_frame(&self) {
+        let frame = self.eval("new Promise(done => requestAnimationFrame(() => done(true)))");
+        let _ = tokio::time::timeout(FRAME, frame).await;
     }
 
     pub(crate) async fn click(&self, point: &Value) -> Result<(), String> {

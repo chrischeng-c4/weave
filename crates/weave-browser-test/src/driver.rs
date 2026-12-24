@@ -126,6 +126,15 @@ impl Driver {
         on!(self, "reload", each => each.reload().await)
     }
 
+    /// Lets the page draw once, so that a callback of `requestAnimationFrame` is
+    /// done. A busy Firefox can need longer for it than the time between two
+    /// looks at the layout. With Chromium the looks were always enough.
+    pub(crate) async fn wait_for_frame(&self) {
+        if let Self::Bidi(bidi) = self {
+            bidi.wait_for_frame().await;
+        }
+    }
+
     /// Presses and releases the mouse at a point `[x, y]` in CSS pixels.
     pub(crate) async fn click(&self, point: &Value) -> Result<(), String> {
         on!(self, "click", each => each.click(point).await)

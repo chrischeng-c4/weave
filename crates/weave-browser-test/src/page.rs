@@ -157,6 +157,7 @@ impl Page {
         self.eval(&format!(
             "document.querySelector({selector_js})?.scrollIntoView({{block:'center',behavior:'instant'}})"
         )).await;
+        self.driver.wait_for_frame().await;
         let centre = format!(
             r#"(() => {{
                 const e = document.querySelector({selector_js});
