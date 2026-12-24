@@ -38,6 +38,15 @@ impl Event {
             .map(web_sys::HtmlSelectElement::value)
     }
 
+    /// Whether the checkbox, switch or radio that the event came from is on.
+    /// `None` for any other target.
+    pub fn target_checked(&self) -> Option<bool> {
+        use wasm_bindgen::JsCast;
+        let target = self.inner.target()?;
+        let input = target.dyn_ref::<web_sys::HtmlInputElement>()?;
+        matches!(input.type_().as_str(), "checkbox" | "radio").then(|| input.checked())
+    }
+
     /// The `web_sys` event, for anything this type does not cover.
     pub fn raw(&self) -> &web_sys::Event {
         &self.inner
@@ -54,6 +63,12 @@ impl Event {
     pub fn target_value(&self) -> Option<String> {
         None
     }
+
+    /// Whether the checkbox, switch or radio that the event came from is on.
+    /// `None` for any other target.
+    pub fn target_checked(&self) -> Option<bool> {
+        None
+    }
 }
 
 #[cfg(all(test, not(target_arch = "wasm32")))]
@@ -65,5 +80,6 @@ mod tests {
         let ev = Event { _server: () };
         ev.prevent_default();
         assert_eq!(ev.target_value(), None);
+        assert_eq!(ev.target_checked(), None);
     }
 }

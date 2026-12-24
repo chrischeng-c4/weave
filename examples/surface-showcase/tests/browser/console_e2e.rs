@@ -160,13 +160,42 @@ async fn check_console(app: App) {
          && document.querySelectorAll('#notes-list .island-note-item').length === 1",
     )
     .await;
+    // The Surface text field and the button follow the signals of the island.
+    page.expect(
+        "a Surface text field for the note",
+        "Boolean(document.querySelector('surface-text-field #rpc-note-input'))",
+    )
+    .await;
+    page.eval("window.noteInput = document.getElementById('rpc-note-input')")
+        .await;
+    page.type_into("#rpc-note-input", &"x".repeat(61)).await;
+    page.wait_for(
+        "a note that is too long has an error and cannot be sent",
+        "noteInput.getAttribute('aria-invalid') === 'true' \
+         && !document.getElementById('rpc-note-input-support').hidden \
+         && document.getElementById('rpc-add-note').disabled",
+    )
+    .await;
     page.type_into("#rpc-note-input", "critical: Chromium base_path RPC")
         .await;
+    page.wait_for(
+        "the error goes away, in the same field with the focus",
+        "noteInput.getAttribute('aria-invalid') !== 'true' \
+         && document.getElementById('rpc-note-input-support').hidden \
+         && !document.getElementById('rpc-add-note').disabled \
+         && document.activeElement === noteInput",
+    )
+    .await;
     page.click("#rpc-add-note").await;
     page.wait_for(
         "#[server] add_note completes under /demo-platform",
         "document.getElementById('rpc-status')?.textContent.trim() === 'Saved via #[server]' \
          && [...document.querySelectorAll('#notes-list .island-note-item')].some(e => e.textContent.includes('Chromium base_path RPC'))",
+    )
+    .await;
+    page.expect(
+        "the saved note leaves the same field empty",
+        "noteInput === document.getElementById('rpc-note-input') && noteInput.value === ''",
     )
     .await;
     let called_base_path_rpc = page
@@ -176,6 +205,25 @@ async fn check_console(app: App) {
     page.ensure(
         called_base_path_rpc,
         "#[server] POST targeted /demo-platform/_weave/fn/add_note",
+    )
+    .await;
+
+    // A note that is typed while the last one is saved stays.
+    page.eval(
+        "document.getElementById('rpc-add-note').click(); \
+         noteInput.value = 'next note'; \
+         noteInput.dispatchEvent(new Event('input', { bubbles: true }))",
+    )
+    .await;
+    page.wait_for(
+        "the save is over",
+        "document.querySelectorAll('#notes-list .island-note-item').length === 3 \
+         && document.getElementById('rpc-status')?.textContent.trim() === 'Saved via #[server]'",
+    )
+    .await;
+    page.expect(
+        "the next note is in the field",
+        "noteInput.value === 'next note'",
     )
     .await;
 

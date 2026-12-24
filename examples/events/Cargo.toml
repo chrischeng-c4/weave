@@ -1,6 +1,6 @@
 [package]
 name = "events"
-description = "Only for tests: islands that use `event_source`, `scope_slot`, timers or component styles, and their browser tests."
+description = "Only for tests: islands that use `event_source`, `scope_slot`, timers, component styles or Surface components, and their browser tests."
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -14,13 +14,14 @@ crate-type = ["cdylib", "rlib"]
 [features]
 default = ["ssr"]
 # The server build.
-ssr = ["weave/ssr"]
+ssr = ["weave/ssr", "weave-surface/ssr"]
 # The browser build: `--no-default-features --features hydrate --lib`, target wasm32.
 hydrate = ["weave/hydrate"]
 
 [dependencies]
 serde = { workspace = true }
 weave = { workspace = true }
+weave-surface = { workspace = true, features = ["html"] }
 
 # The lab fires the event of a form swap itself. Browser only.
 [target.'cfg(target_arch = "wasm32")'.dependencies]

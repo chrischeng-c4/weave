@@ -14,6 +14,9 @@ slots and browser event handlers.
 [`to_view`] converts a `Node<WeaveHost>` into a [`weave_view::View`] without
 double escaping.
 
+[`live`] gives a signal or a closure to a `live_…` option of a component, which
+then changes in place in an island. [`live_tabs`] does it for tabs.
+
 [`SurfaceStyles`], [`SurfaceScripts`], [`css_href`], [`elements_js_href`]
 and [`theme_style`] add stylesheets, scripts and custom seed themes to the
 page head while respecting Weave's `base_path` and CSP."
@@ -37,6 +40,8 @@ builders and controllers backed by `surface-material` and `weave-desktop`."
 
 #[cfg(feature = "html")]
 mod assets;
+#[cfg(all(feature = "html", target_arch = "wasm32"))]
+mod bind;
 #[cfg(feature = "html")]
 mod components;
 #[cfg(feature = "html")]
@@ -45,6 +50,10 @@ mod convert;
 pub mod desktop;
 #[cfg(feature = "html")]
 mod host;
+#[cfg(feature = "html")]
+mod live;
+#[cfg(feature = "html")]
+mod tabs;
 
 #[cfg(feature = "ssr")]
 pub use assets::assets_router;
@@ -67,6 +76,8 @@ pub use components::{
 pub use convert::{event_name, to_view, to_views};
 #[cfg(feature = "html")]
 pub use host::{WeaveHandler, WeaveHost, on_event};
+#[cfg(feature = "html")]
+pub use live::{IntoLive, live};
 #[cfg(feature = "html")]
 pub use surface_material_html as html;
 #[cfg(feature = "html")]
@@ -99,6 +110,9 @@ pub use surface_material_html::{
     ToolbarPalette, TooltipKind, TooltipOptions, TooltipPlacement, TopAppBarAppearance,
     TopAppBarOptions, VERSION, days_in_month,
 };
+
+#[cfg(feature = "html")]
+pub use tabs::{live_tabs, selected_tab};
 
 pub use surface_material_tokens as tokens;
 pub use surface_material_tokens::{

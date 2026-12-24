@@ -8,6 +8,7 @@ mod dev;
 mod files;
 mod http;
 mod hub;
+mod live;
 mod load;
 #[path = "../common/pkg.rs"]
 mod pkg;

@@ -19,7 +19,7 @@ At the same time, `weave` and `weave-view` must remain independent of any compon
    - `/_surface/surface-material.<COMBINED_MIN_CSS_HASH>.css`
    - `/_surface/surface-elements.<ELEMENTS_MIN_JS_HASH>.js`
 
-   Since v0.18.0 these are the small files of Surface: the same rules and code without comments and indentation. The full files grew with each release, and a browser needs no comment. To read them, take the files of the same Surface tag.
+   Since v0.18.0 these are the small files of Surface: the same rules and code without comments and indentation. After v0.20.0 the small script also has no extra spaces and has short local names; its exports and all names that a page can use are the same. The full files grew with each release, and a browser needs no comment. To read them, take the files of the same Surface tag.
    Apps mount it with `app().merge(weave_surface::assets_router())`. When the app uses `App::base_path_nested`, Weave nests the merged router automatically. Non-`ssr` (`wasm32`) builds omit the router and static CSS/JS payloads.
 4. **Head helpers and CSP-safe seed theming.**
    - `<SurfaceStyles base_path=.../>` (`css_href`) emits `<link rel="stylesheet" href="...">`.

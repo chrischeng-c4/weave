@@ -14,7 +14,7 @@ Weave renders pages on the server. Only islands run in the browser.
 | `weave-macros` | The macros `view!`, `#[component]`, `#[island]`, `#[server]` and `styles!`. `styles!` reads a CSS file with `cssparser` and gives each class a name with a suffix ([ADR 0023](adr/0023-component-styles.md)). |
 | `weave-build` | The library for an app's `build.rs`. It reads `src/routes`, `src/islands`, `src/server` and `#[server]` items and writes `weave_app.rs`. |
 | `weave-firebase` | Firebase for an app: the script for Google Analytics and App Check, the check of App Check tokens and of Firebase Auth ID tokens ([ADR 0015](adr/0015-firebase-auth.md)) on axum routes, and the token for islands. An app adds it by itself. |
-| `weave-surface` | Dual-track Material Design 3 (M3 Expressive) bridge to Surface across all 40 component families. Default `html` feature bridges `surface-material-html` (`WeaveHost`, `to_view`, 40-family builders, Density `0..-3`, Motion attributes, `base_path`-aware `<SurfaceStyles>`/`<SurfaceScripts>`/`theme_style`, and `ssr` `assets_router()` under `/_surface/`) with zero Canvas/Taffy/wgpu dependencies. Optional `desktop` feature (`weave_surface::desktop`) bridges `surface-material` + `weave-desktop` + `weave-reactive` with `DesktopTheme` and stateful UX controllers (`MenuState`, `ContextMenuState`, `SegmentedControl`, `BannerView`, `TooltipState`, `SnackbarQueue`, `SearchState`). See [ADR 0013](adr/0013-weave-surface-bridge.md) and [ADR 0014](adr/0014-weave-surface-dual-track-md3.md). |
+| `weave-surface` | Dual-track Material Design 3 (M3 Expressive) bridge to Surface across all 40 component families. Default `html` feature bridges `surface-material-html` (`WeaveHost`, `to_view`, 40-family builders, `live` for [signals in the options](#surface-components-that-follow-a-signal), Density `0..-3`, Motion attributes, `base_path`-aware `<SurfaceStyles>`/`<SurfaceScripts>`/`theme_style`, and `ssr` `assets_router()` under `/_surface/`) with zero Canvas/Taffy/wgpu dependencies. Optional `desktop` feature (`weave_surface::desktop`) bridges `surface-material` + `weave-desktop` + `weave-reactive` with `DesktopTheme` and stateful UX controllers (`MenuState`, `ContextMenuState`, `SegmentedControl`, `BannerView`, `TooltipState`, `SnackbarQueue`, `SearchState`). See [ADR 0013](adr/0013-weave-surface-bridge.md), [ADR 0014](adr/0014-weave-surface-dual-track-md3.md) and [ADR 0032](adr/0032-signals-in-surface-components.md). |
 | `weave-cli` | The `weave` program: `weave build` and `weave dev`, with the file watch. |
 | `weave-desktop` | Experimental. The bridge from signals to the views of the [Surface](https://github.com/chrischeng-c4/surface) component library, for a native app. See [Desktop apps](#desktop-apps). |
 | `weave-browser-test` | Only for tests, not published. It serves a router on a local port and drives a headless Chromium through the DevTools protocol, or a headless Firefox through WebDriver BiDi. See [Browser tests](#browser-tests). |
@@ -95,7 +95,7 @@ my-app/
   public/style.css                                                               → /style.css
 ```
 
-The examples are `examples/hello` (the smallest app), `examples/guide` (layouts in folders, a catch-all route, static files, the special pages and a component), `examples/todos` (progressive forms and `#[server]` functions), `examples/approvals` (`load`, `write`, `write_each`, a timer and two accounts, with a small API of its own), `examples/firebase` (`weave-firebase`), `examples/events` (only the browser tests of `event_source` and of component styles), and `examples/surface-showcase` (`weave-surface` `html`/`ssr` track with `/feedback` zero-JS acceptance page, `/console`, all 40 MD3 families, live Density `0..-3` and M3 Expressive/Standard motion switchers, and Chromium E2E UX tests). The integration tests of `weave` send requests to `hello`, `guide`, and `todos`.
+The examples are `examples/hello` (the smallest app), `examples/guide` (layouts in folders, a catch-all route, static files, the special pages and a component), `examples/todos` (progressive forms and `#[server]` functions), `examples/approvals` (`load`, `write`, `write_each`, a timer and two accounts, with a small API of its own), `examples/firebase` (`weave-firebase`), `examples/events` (only the browser tests of `event_source`, of component styles and of signals in Surface components), and `examples/surface-showcase` (`weave-surface` `html`/`ssr` track with `/feedback` zero-JS acceptance page, `/console`, all 40 MD3 families, live Density `0..-3` and M3 Expressive/Standard motion switchers, and Chromium E2E UX tests). The integration tests of `weave` send requests to `hello`, `guide`, and `todos`.
 
 ## Build time
 
@@ -207,6 +207,17 @@ Without `WEAVE_DEV_BUILD`, Weave omits the reload script and the event stream. T
 6. After the island is in the document, it runs the `on:mount` hooks (`Element::on_mount`) in the scope of the island. A hook gets the DOM node and can register `on_cleanup`. See [ADR 0007](adr/0007-island-mount-hook.md). Until step 4 is done, the island has no listeners: no handler runs for an early click, and the click is not replayed. Links and forms work without the island. The [README](../README.md#before-an-island-is-ready) says what an app can do.
 7. An island that calls `event_source` opens its connection when its function runs. `on_cleanup` closes it when the scope of the island goes away ([ADR 0019](adr/0019-server-sent-events.md)).
 8. An island that calls `new_version` joins the one watcher of the page. The watcher asks only while the page is visible, and ends when the last of these islands goes away ([ADR 0026](adr/0026-new-version-signal.md)).
+
+## Surface components that follow a signal
+
+`live(source)` of `weave-surface` makes a Surface `Live<T>` from a signal or a closure, for the `live_…` setters of the component options ([ADR 0032](adr/0032-signals-in-surface-components.md)).
+
+- **On the server** it reads the source once. Surface writes the first values into its tree, and `to_view` converts that tree as any other. So the view is `Send`, and the text is escaped once.
+- **In the browser** Surface hands each element with a live part to `WeaveHost::bind_element`, and each live text to `bind_text`. `crates/weave-surface/src/bind.rs` turns a flag into a `DynamicFlag` and a text into a `Dynamic`. An optional attribute, one class, and the properties `value` and `checked` get an effect from an `on:mount` hook. The element stays, with its focus.
+- **Before the island starts** the user can already type. Weave keeps that value and sends the missed `input` and `change`, so the signal gets it.
+- The script `surface-elements.js` sees the change of the DOM and does the rest: the modal layer, the counter, the panel of a tab.
+
+The value of a password field is only a property, never HTML.
 
 ## Scope slots
 
