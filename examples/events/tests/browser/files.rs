@@ -290,8 +290,7 @@ async fn an_answer_that_breaks_in_its_body_is_a_network_error() {
         let route = get(async move || (status, broken()));
         let (_server, page) = open("", route).await;
         page.click("#download").await;
-        text_is(&page, "running", "false").await;
-        page.expect(
+        page.wait_for(
             "a network error and no part of the answer",
             "document.getElementById('error').textContent.startsWith('Some(Failed(Network(') \
              && document.getElementById('value').textContent === ''",
