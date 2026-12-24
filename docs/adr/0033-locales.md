@@ -48,7 +48,7 @@ So a message with a named argument is work of the app. This is less than [issue 
 
 **The resolver wins over the cookie.** A resolver that reads the account of a user returns `None` when the account has no choice. When the account has one, the switch must write the account, not only the cookie.
 
-Some apps send no login with a page request, for example when the browser holds a token. There the resolver cannot know the account, and the cookie decides. When the island knows the account, it writes [the cookie](#the-cookie-weave-locale).
+Some apps send no login with a page request, for example when the browser holds a token. There the resolver cannot know the account, and the cookie decides. When the island knows the account, it writes [the cookie](#the-cookie-weave-locale). In such an app, **the island also makes the switch:** it writes the account through the app's API first, then the cookie, and loads the page again. A switch that writes only the cookie would be undone by the next page, which goes back to the language of the account.
 
 The lookup cuts a tag from the end. It does not know that `zh-TW` is written in `zh-Hant`. So a locale has **aliases**.
 
@@ -71,17 +71,18 @@ It is a public contract: the server, a script of the browser and a route of `App
 | `Secure` | yes on an HTTPS page. For development over plain HTTP, every writer leaves it out |
 | `Max-Age` | `31536000`, one year |
 | `HttpOnly` | **no** |
+| `Domain` | none |
 
 ```js
 document.cookie = "weave-locale=zh-Hant; Path=/; Max-Age=31536000; SameSite=Lax; Secure";
 ```
 
 - **Not `HttpOnly`,** because a script [cannot write over](https://www.rfc-editor.org/rfc/rfc6265#section-5.3) an `HttpOnly` cookie. `Cookie::new` sets `HttpOnly`, so the server calls `script_readable`.
-- **One `Path` for every writer.** A second cookie of this name with a longer path would be read first. Two apps on one host share the choice, and each one takes only its own tags.
+- **One `Path` and no `Domain`, for every writer.** Else the browser can hold a second cookie of this name, which the server reads in place of the new one. Two apps on one host share the choice, and each one takes only its own tags.
 - **It is safe that anyone on the page can write it.** It is input like a header. The worst value chooses another language of the app, or the next step of the order.
 - A route of `App::merge` writes the `set-cookie` header itself: `Cookie` gives its header text only to Weave.
 
-**One reload after the island writes it.** The island compares the language of the account, as a tag of the app and not an alias, with `weave::locale()`. It loads the page again only when all of these are true:
+**One reload after the island writes it.** The island compares the language of the account, as a tag of the app and not an alias, with `weave::locale()`. The app keeps its list of tags in code that both sides use. It does not do this on a page whose URL fixes the language. It loads the page again only when all of these are true:
 
 1. The tag is one of the app's, and it is not `weave::locale()`.
 2. After the write, `document.cookie` has the value. A blocked cookie stops here.
@@ -202,7 +203,7 @@ They are sub-issues of [#168](https://github.com/chrischeng-c4/weave/issues/168)
 **A. The server chooses the locale** (decisions 2 to 5)
 
 - [ ] Native tests: each step of the order, the resolver over the cookie, an alias, the lookup, weights and `q=0`, and unknown, broken and too long values.
-- [ ] A test sends a tag with markup and a line break, in the header and in the cookie. It is in no part of the response, and the next step of the order decides.
+- [ ] A test sends markup in `Accept-Language`, and markup and `%0A` in the cookie, which Weave decodes. It is in no part of the response, and the next step of the order decides.
 - [ ] `Locales::catalog` gives the catalog of a tag and of an alias, and `None` for another value.
 - [ ] `App::locales` panics for a declared tag with another character.
 - [ ] `<html>` has the attributes on a page and on the app's 404 and error pages, they replace those of the layout, and a right-to-left locale has `dir="rtl"`.
@@ -220,7 +221,7 @@ They are sub-issues of [#168](https://github.com/chrischeng-c4/weave/issues/168)
 
 - [ ] In Chromium, with and without JavaScript, a choice changes the server text and the island text on the next page.
 - [ ] In Chromium, a script writes over the cookie that the action set, and the next request has that language.
-- [ ] The example island reloads one time for another language of the account. When the resolver keeps the old language, it does not reload a second time.
+- [ ] The example island reloads one time for another language of the account. When the resolver keeps the old language, it does not reload a second time. A switch that the island makes is still there after the next load.
 
 C also writes the guide in the README: the switch, the cookie, a date in the time zone of the browser, and the cache and search rules.
 
