@@ -160,6 +160,9 @@ async fn an_answer_that_a_page_load_would_not_show_is_not_swapped_in() {
         ("content-disposition", "attachment; filename=\"doc.html\""),
         ("content-security-policy", "default-src 'self'; sandbox"),
         ("content-type", "text/plain; charset=utf-8"),
+        // Chrome downloads each type but `inline`.
+        ("content-disposition", "form-data; name=doc"),
+        ("content-security-policy", "default-src 'self';\tsandbox"),
     ] {
         let run = open("/").await;
         let page = &run.page;
@@ -188,6 +191,162 @@ async fn a_meta_of_a_noscript_is_not_added_to_the_head() {
         "!document.head.querySelector('meta[name=robots]')",
     )
     .await;
+    same_document(page).await;
+}
+
+#[tokio::test]
+#[ignore = "needs Chromium"]
+async fn an_image_of_a_noscript_in_the_head_leaves_the_metadata() {
+    let run = open("/").await;
+    let page = &run.page;
+    page.mark_window().await;
+    page.click("#to-reports").await;
+    heading(page, "Reports").await;
+    page.expect(
+        "the metadata of the new page",
+        "document.head.querySelector('meta[name=description]')?.content === 'Reports' \
+         && document.head.querySelector('link[rel=canonical]')?.getAttribute('href') === '/reports'",
+    )
+    .await;
+    same_document(page).await;
+}
+
+#[tokio::test]
+#[ignore = "needs Chromium"]
+async fn an_answer_to_a_form_without_a_head_leaves_the_head() {
+    let run = open("/form").await;
+    let page = &run.page;
+    page.mark_window().await;
+    page.click("#fragment").await;
+    page.wait_for("the answer", "!!document.getElementById('bad')")
+        .await;
+    page.expect(
+        "the head as it was",
+        "document.title === 'Form' \
+         && document.head.querySelector('meta[name=description]')?.content === 'Form'",
+    )
+    .await;
+    same_document(page).await;
+}
+
+#[tokio::test]
+#[ignore = "needs Chromium"]
+async fn the_answer_to_a_form_is_not_shown_after_back_without_a_frame() {
+    let run = open("/doc").await;
+    let page = &run.page;
+    go(page, "/form").await;
+    heading(page, "Form").await;
+    page.eval("document.querySelector('main').removeAttribute('data-weave-frame')")
+        .await;
+    page.click("#wait").await;
+    page.wait_for_posts(1).await;
+    // Back loads the page, and the browser stays: the answer is 204.
+    run.site.switches.stay.store(true, Ordering::SeqCst);
+    page.eval("history.back()").await;
+    page.wait_for_requests("/doc", 2).await;
+    run.site.switches.send.notify_one();
+    settle(page).await;
+    heading(page, "Form").await;
+}
+
+#[tokio::test]
+#[ignore = "needs Chromium"]
+async fn an_answer_that_is_not_html_to_an_old_form_is_dropped() {
+    let run = open("/form").await;
+    let page = &run.page;
+    page.mark_window().await;
+    page.click("#wait-notes").await;
+    page.wait_for_posts(1).await;
+    page.click("#away").await;
+    heading(page, "Reports").await;
+    run.site.switches.send.notify_one();
+    settle(page).await;
+    heading(page, "Reports").await;
+    same_document(page).await;
+}
+
+#[tokio::test]
+#[ignore = "needs Chromium"]
+async fn the_focus_stays_in_the_form_after_its_answer() {
+    let run = open("/form").await;
+    let page = &run.page;
+    page.click("#stay").await;
+    heading(page, "Sent").await;
+    page.wait_for("the field", "document.activeElement?.id === 'again-field'")
+        .await;
+}
+
+#[tokio::test]
+#[ignore = "needs Chromium"]
+async fn a_fragment_with_other_letters_is_found() {
+    let run = open("/").await;
+    let page = &run.page;
+    page.mark_window().await;
+    go(page, "/reports#caf%C3%A9").await;
+    heading(page, "Reports").await;
+    page.wait_for("the focus", "document.activeElement?.id === 'café'")
+        .await;
+    same_document(page).await;
+}
+
+#[tokio::test]
+#[ignore = "needs Chromium"]
+async fn a_click_shows_the_late_parts_of_the_answer() {
+    let run = open("/").await;
+    let page = &run.page;
+    page.mark_window().await;
+    go(page, "/late").await;
+    page.wait_for(
+        "the late part",
+        "!!document.querySelector('main #late-part')",
+    )
+    .await;
+    page.expect(
+        "no box of its own",
+        "getComputedStyle(document.querySelector('main weave-suspense')).display === 'contents'",
+    )
+    .await;
+    same_document(page).await;
+    clean(page, &[]).await;
+}
+
+#[tokio::test]
+#[ignore = "needs Chromium"]
+async fn a_link_of_an_island_keeps_its_mark() {
+    let run = open("/").await;
+    let page = &run.page;
+    page.eval(
+        "const a=document.createElement('a');a.id='own';a.setAttribute('href','/reports');\
+         a.setAttribute('aria-current','true');\
+         document.querySelector('#shell weave-island').append(a)",
+    )
+    .await;
+    page.click("#to-reports").await;
+    heading(page, "Reports").await;
+    page.expect(
+        "as before",
+        "document.getElementById('own').getAttribute('aria-current') === 'true'",
+    )
+    .await;
+}
+
+#[tokio::test]
+#[ignore = "needs Chromium"]
+async fn a_form_of_a_dialog_leaves_a_click_that_waits() {
+    let run = open("/").await;
+    let page = &run.page;
+    page.mark_window().await;
+    page.on_path("/reports", PostRule::Hold);
+    page.click("#to-reports").await;
+    page.wait_for_requests("/reports", 1).await;
+    page.eval(
+        "const f=document.createElement('form');f.method='dialog';\
+         document.querySelector('main').append(f);f.requestSubmit()",
+    )
+    .await;
+    settle(page).await;
+    page.release_requests();
+    heading(page, "Reports").await;
     same_document(page).await;
 }
 
@@ -346,6 +505,11 @@ async fn the_browser_does_not_restore_the_scroll_after_a_swap() {
     heading(page, "Reports").await;
     page.expect("manual", "history.scrollRestoration === 'manual'")
         .await;
+    // For a reload, which the browser restores itself.
+    page.eval("dispatchEvent(new PageTransitionEvent('pagehide'))")
+        .await;
+    page.expect("auto", "history.scrollRestoration === 'auto'")
+        .await;
     // As the browser does when it takes the page from its cache.
     page.eval(
         "history.scrollRestoration = 'auto'; dispatchEvent(new PageTransitionEvent('pageshow'))",
@@ -383,6 +547,11 @@ async fn a_tour(base: Base) {
     page.click("#reports").await;
     heading(page, "Reports").await;
     address(page, &run, "/reports").await;
+    page.expect(
+        "a meta of weave stays",
+        "!!document.head.querySelector('meta[name=weave-base-path]')",
+    )
+    .await;
     same_document(page).await;
     clean(page, &[]).await;
 }

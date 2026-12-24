@@ -153,10 +153,11 @@ impl Site {
             <html lang="en">
                 <head>
                     <meta charset="utf-8"/>
+                    // A tracking pixel, as pages often have one.
+                    <noscript><img src="/pixel"/><meta name="robots" content="noindex"/></noscript>
                     <title>{title.clone()}</title>
                     <meta name="description" content=title/>
                     <link rel="canonical" href=canonical/>
-                    <noscript><meta name="robots" content="noindex"/></noscript>
                     {deployed}
                 </head>
                 <body>
@@ -196,6 +197,7 @@ impl Site {
             {self.link("home", "/")}
             <div class=layout::tall></div>
             <p id="end">"end"</p>
+            <p id="café">"café"</p>
             <div class=layout::tall></div>
         };
         self.console("/reports", "Reports", body)
@@ -220,6 +222,8 @@ impl Site {
                 {button("script")}
                 {button("abroad")}
                 {button("reports")}
+                {button("fragment")}
+                {button("wait-notes")}
             </form>
             {self.link("away", "/reports")}
             <a id="hash" href="#end">"end"</a>
@@ -242,6 +246,14 @@ impl Site {
             Some("reports") => PageResult::Redirect("/reports".to_owned()),
             Some("abroad") => {
                 PageResult::ExternalRedirect(read(&self.switches.abroad).unwrap_or_default())
+            }
+            // An answer that is no page.
+            Some("fragment") => {
+                PageResult::from(view! { <p id="bad">"bad input"</p> }).status(422)
+            }
+            Some("wait-notes") => {
+                self.switches.send.notified().await;
+                PageResult::Redirect("/notes".to_owned())
             }
             // A view of another shell, without a redirect.
             Some("other") => self
@@ -267,7 +279,7 @@ impl Site {
             _ => {
                 let body = view! {
                     <h1 id="sent">"Sent"</h1>
-                    <form method="post" action=self.url("/form")><button id="again" name="to" value="stay">"Again"</button></form>
+                    <form method="post" action=self.url("/form")><input id="again-field" name="text"/><button id="again" name="to" value="stay">"Again"</button></form>
                     {self.link("away", "/reports")}
                 };
                 self.console("/form", "Sent", body).into()
@@ -380,6 +392,19 @@ impl Site {
         let app = app.route("/old", move |_: PageRequest| {
             let target = old.url("/doc");
             async move { PageResult::Redirect(target) }
+        });
+        let late = self.clone();
+        let app = app.route("/late", move |_: PageRequest| {
+            let content = async {
+                tokio::task::yield_now().await;
+                view! { <p id="late-part">"late"</p> }
+            };
+            let body = view! {
+                <h1>"Late"</h1>
+                <Suspense fallback="…" content={content}/>
+            };
+            let view = late.console("/late", "Late", body);
+            async move { view }
         });
         let app = app.enhance_forms(!self.plain_forms);
         match self.base {

@@ -51,6 +51,8 @@ async fn leaves_the_click(base: Base) {
         ("href=\"mailto:someone\"".to_owned(), "", ""),
         ("href=\"#end\"".to_owned(), "", ""),
         ("name=\"top\"".to_owned(), "", ""),
+        // A click in text that the user edits places the caret.
+        (href.clone(), "", "contenteditable"),
     ];
     if base != Base::Root {
         cases.push(("href=\"/reports\"".to_owned(), "", ""));
@@ -83,7 +85,7 @@ async fn leaves_the_click(base: Base) {
     settle(page).await;
     page.ensure(fetches(page, &run.url("/reports")) == 0, "no request")
         .await;
-    let took = takes(page, &with("target=\"_self\""), "", "").await;
+    let took = takes(page, &with("target=\"_SELF\""), "", "").await;
     page.ensure(took, "a link with the target `_self`").await;
 }
 
