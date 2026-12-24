@@ -120,6 +120,19 @@ mod tests {
     }
 
     #[test]
+    fn the_three_joins_give_one_address_for_the_home_page() {
+        for path in ["/", "/?x", "/#x"] {
+            let address = format!("/app{path}");
+            assert_eq!(join("/app", path), address);
+            assert_eq!(super::join_base_path("/app", path), address);
+            assert_eq!(from_meta("/app", path), address);
+            assert_eq!(join("", path), path);
+            assert_eq!(super::join_base_path("", path), path);
+            assert_eq!(from_meta("", path), path);
+        }
+    }
+
+    #[test]
     fn joins_paths() {
         assert_eq!(join("", "/"), "/");
         assert_eq!(join("", "/tasks"), "/tasks");
