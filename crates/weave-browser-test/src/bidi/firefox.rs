@@ -19,15 +19,12 @@ const PROGRAM: Program = Program {
 ///   the one that Firefox knows as "no server". After about 20 seconds it loads
 ///   the plugins for videos, also from other companies.
 /// - A link to a new tab must not take the focus from the tab of the test.
-/// - A mouse event goes to the window, and Firefox looks for the target itself.
-///   Without this, no click reaches a frame of another site.
 /// - A reload of the answer to a form asks a person first. Nobody is there.
 const SETTINGS: &str = r#"user_pref("browser.chrome.site_icons", false);
 user_pref("services.settings.server", "data:,#remote-settings-dummy/v1");
 user_pref("browser.newtabpage.trainhopAddon.xpiBaseURL", "data:,");
 user_pref("media.gmp-manager.updateEnabled", false);
 user_pref("browser.tabs.loadDivertedInBackground", true);
-user_pref("remote.events.async.mouse.enabled", true);
 user_pref("dom.confirm_repost.testing.always_accept", true);
 "#;
 

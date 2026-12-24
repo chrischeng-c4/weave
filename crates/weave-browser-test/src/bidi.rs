@@ -262,6 +262,28 @@ fn value_of(mut done: Value) -> Result<Value, String> {
     Ok(done["result"].take())
 }
 
+/// Chooses the way of the next click.
+///
+/// An event for the page does not reach a frame in another process. With the
+/// setting it goes to the window, and Firefox looks for the target itself. But
+/// there an open menu, for example the one of a `<select>`, takes each click. So
+/// the setting is on only when the page has such a frame, and then the menus
+/// close first.
+const WAY: &str = "(async () => { \
+     const page = gBrowser.selectedBrowser.browsingContext; \
+     const process = page.currentWindowGlobal?.osPid; \
+     const other = page.getAllBrowsingContextsInSubtree() \
+         .some(at => at.currentWindowGlobal?.osPid !== process); \
+     Services.prefs.setBoolPref('remote.events.async.mouse.enabled', other); \
+     const open = () => [...document.querySelectorAll('menupopup, panel')] \
+         .filter(menu => menu.state !== 'closed'); \
+     while (other && open().length) { \
+         open().forEach(menu => menu.hidePopup()); \
+         await new Promise(done => requestAnimationFrame(done)); \
+     } \
+     return 0; \
+ })()";
+
 /// The world of the driver in a page or a frame. The page does not see it, and it
 /// works also when the scripts of the page are off.
 fn world_of(context: &str) -> Value {
@@ -495,6 +517,7 @@ impl Bidi {
 
     pub(crate) async fn click(&self, point: &Value) -> Result<(), String> {
         self.end_old_composition().await?;
+        self.evaluate(&self.window, WAY).await?;
         let actions = json!([{
             "type": "pointer",
             "id": "mouse",
