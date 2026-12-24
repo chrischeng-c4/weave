@@ -4776,11 +4776,13 @@ dependencies = [
  "surface-material-tokens",
  "tokio",
  "tower",
+ "wasm-bindgen",
  "weave",
  "weave-desktop",
  "weave-reactive",
  "weave-surface",
  "weave-view",
+ "web-sys",
 ]
 
 [[package]]

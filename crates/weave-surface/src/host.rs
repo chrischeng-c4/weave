@@ -3,6 +3,8 @@
 use std::fmt;
 
 use surface_material_html::Host;
+#[cfg(target_arch = "wasm32")]
+use surface_material_html::{ElementBinding, Live, Node};
 use weave_view::{Event as WeaveEvent, View};
 
 /// Surface [`Host`] implementation targeting Weave's [`View`] tree.
@@ -12,12 +14,37 @@ use weave_view::{Event as WeaveEvent, View};
 ///   cells, scaffold regions).
 /// - `Handler` is [`WeaveHandler`], which boxes event closures on `wasm32` and
 ///   compiles down to a zero-sized `Send` stub on the server.
+///
+/// In the browser it binds the live parts of a component to the elements that
+/// the server wrote. See [`crate::live`].
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub struct WeaveHost;
 
 impl Host for WeaveHost {
     type Slot = View;
     type Handler = WeaveHandler;
+
+    // On the server the defaults write the first values, and the tree is `Send`.
+
+    #[cfg(target_arch = "wasm32")]
+    fn bind_element(
+        mut element: surface_material_html::Element<Self>,
+        bindings: Vec<ElementBinding>,
+    ) -> Node<Self> {
+        // The binding of a flag writes the attribute, also the first time.
+        element.attributes.retain(|(attribute, _)| {
+            !bindings.iter().any(
+                |part| matches!(part, ElementBinding::Flag { name, .. } if *attribute == **name),
+            )
+        });
+        let element = crate::convert::to_element(element);
+        Node::Slot(View::Element(crate::bind::bind(element, bindings)))
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    fn bind_text(text: Live<String>) -> Node<Self> {
+        Node::Slot(View::Dynamic(Box::new(move || text.get())))
+    }
 }
 
 /// Event handler attached to Surface elements inside Weave islands.

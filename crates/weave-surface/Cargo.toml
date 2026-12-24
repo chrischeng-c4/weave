@@ -10,7 +10,13 @@ repository.workspace = true
 [features]
 default = ["html"]
 # Material 3 HTML / Light-DOM Web Components bridge (zero Canvas/Taffy/wgpu deps).
-html = ["dep:surface-material-html", "dep:weave-view"]
+html = [
+    "dep:surface-material-html",
+    "dep:wasm-bindgen",
+    "dep:weave-reactive",
+    "dep:weave-view",
+    "dep:web-sys",
+]
 # Server-side asset routes for Surface CSS and Light-DOM custom elements JS.
 ssr = ["html", "dep:axum"]
 # Native desktop Material 3 bridge backed by surface-material and weave-desktop.
@@ -32,6 +38,22 @@ surface-material-tokens = { workspace = true }
 weave-desktop = { workspace = true, optional = true }
 weave-reactive = { workspace = true, optional = true }
 weave-view = { workspace = true, optional = true }
+
+# The live options write properties and classes. Browser only.
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+wasm-bindgen = { workspace = true, optional = true }
+web-sys = { workspace = true, optional = true, features = [
+    "Document",
+    "DomTokenList",
+    "Element",
+    "Event",
+    "EventInit",
+    "EventTarget",
+    "HtmlCollection",
+    "HtmlInputElement",
+    "HtmlTextAreaElement",
+    "Node",
+] }
 
 [dev-dependencies]
 axum = { workspace = true }

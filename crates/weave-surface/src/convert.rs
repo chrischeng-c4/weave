@@ -1,7 +1,7 @@
 //! Conversion from `surface_material_html::Node<WeaveHost>` into `weave_view::View`.
 
 use surface_material_html::{Element as SurfaceElement, Event as SurfaceEvent, Node, Value};
-use weave_view::{View, el};
+use weave_view::{Element, View, el};
 
 use crate::host::WeaveHost;
 
@@ -29,7 +29,7 @@ pub fn event_name(event: SurfaceEvent) -> Option<&'static str> {
 /// nested [`View`] slots are preserved directly.
 pub fn to_view(node: Node<WeaveHost>) -> View {
     match node {
-        Node::Element(element) => element_to_view(element),
+        Node::Element(element) => View::Element(to_element(element)),
         Node::Text(text) => View::Text(text),
         Node::Slot(slot) => slot,
     }
@@ -40,7 +40,7 @@ pub fn to_views(nodes: impl IntoIterator<Item = Node<WeaveHost>>) -> View {
     View::Fragment(nodes.into_iter().map(to_view).collect())
 }
 
-fn element_to_view(element: SurfaceElement<WeaveHost>) -> View {
+pub(crate) fn to_element(element: SurfaceElement<WeaveHost>) -> Element {
     let mut out = el(element.tag);
 
     for (name, value) in element.attributes {
@@ -65,5 +65,5 @@ fn element_to_view(element: SurfaceElement<WeaveHost>) -> View {
         out = out.child(to_view(child));
     }
 
-    View::Element(out)
+    out
 }
