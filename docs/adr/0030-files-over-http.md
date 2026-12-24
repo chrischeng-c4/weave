@@ -99,7 +99,7 @@ ADR 0028 left this out, and epic 168 asks for it.
     - A report that is equal to the last one writes nothing.
     - A report in the function itself, before it gives its future, counts from the start of the run.
 15. **What the numbers mean.** `sent` is what the browser gave to the network, not what the server read. So `sent` can be the total while the server still works: show that as another state, for example "The server checks the file". `total` is the whole body. For a form this is a little more than the file, because of the names and the boundaries. A browser reports some values on the way, about each 50 milliseconds, and the total at the end of the upload. A request without a body, or with an empty one, reports nothing.
-16. **To another origin the browser always asks first.** The listener for the progress makes each request need a CORS preflight, also a plain POST of a form that `send` sends at once. So the server must answer an `OPTIONS` request with `Access-Control-Allow-Origin`, and with `Access-Control-Allow-Methods` and `Access-Control-Allow-Headers` for what the app uses. When it does not, the request is `HttpError::Network`, and no upload starts. In the same origin there is no preflight.
+16. **To another origin the browser always asks first.** The listener for the progress makes each request need a CORS preflight, also a plain POST of a form that `send` sends at once. So the server must answer an `OPTIONS` request with a status from 200 to 299 and `Access-Control-Allow-Origin`, and with `Access-Control-Allow-Methods` and `Access-Control-Allow-Headers` for what the app uses. The answer to the request itself needs `Access-Control-Allow-Origin` too, as with `send`. When the first answer is not so, the request is `HttpError::Network`, and no upload starts. In the same origin there is no preflight.
 17. **An error without an answer has no reason.** `XMLHttpRequest` does not say why, so `HttpError::Network` has a fixed text. The console of the browser has the reason.
 
 | Option for the end of a run | Why not, or why |
@@ -112,7 +112,7 @@ What it costs:
 | Part | Cost |
 |---|---|
 | `XMLHttpRequest` | A second way to send, only for the browser: a listener and its life time, the headers of the answer as one text that must be split, and the abort without an `AbortSignal`. |
-| Differences from `fetch` | A second value of a header is added and does not replace the first, and a body with a GET is left out without an error. Weave does both itself. For the rest see decisions 16 and 17. |
+| Differences from `fetch` | A second value of a header is added and does not replace the first, a body with a GET is left out without an error, and an answer that has no place in memory is empty. Weave handles the three itself. For the rest see decisions 16 and 17. |
 | `weave-async` | A signal in `write` and in `write_each`, and a function of `Cancel`. |
 | Size of the `.wasm` file | See "Consequences". Only an app that calls `send_with_progress` pays for the second way. |
 
@@ -138,8 +138,8 @@ What it costs:
   | Build | Raw | gzip |
   |---|---|---|
   | Before decisions 11 to 17 | 819,278 | 208,953 |
-  | With them, and no call of `send_with_progress` | 830,048 | 211,953 |
-  | One request with `send_with_progress` in place of `send` | 853,922 | 218,562 |
+  | With them, and no call of `send_with_progress` | 830,045 | 211,954 |
+  | One request with `send_with_progress` in place of `send` | 855,610 | 219,390 |
 
   An app without that call has no `XMLHttpRequest` in its package. The difference between the first two rows is mostly the state of the progress in `write` and `write_each`, which each app with a write has.
 - Without a test: what the browser hides from another origin.

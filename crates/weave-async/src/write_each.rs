@@ -46,15 +46,16 @@ impl<K: PartialEq + 'static, I: 'static, T, E> Shown<K, I, T, E> for Sent<K, I> 
     }
 
     fn ended(&self, key: &K, number: u64) {
+        set_progress(self.progress, number, None);
         let place = |sent: &Vec<(K, I)>| sent.iter().position(|(busy, _)| busy == key);
         // A run that its own function cancelled is not in the list.
         if let Some(at) = self.inputs.0.with_untracked(place) {
             let mut old = None;
             self.inputs.1.update(|sent| old = Some(sent.remove(at)));
-            // The drop of an input is code of the app: it runs after the borrow.
+            // The drop of an input is code of the app: it runs after the
+            // borrow, and last, because it can end the scope of the signals.
             drop(old);
         }
-        set_progress(self.progress, number, None);
     }
 }
 

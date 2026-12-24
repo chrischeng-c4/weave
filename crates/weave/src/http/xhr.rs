@@ -2,6 +2,9 @@
 //! sent. Only an app that calls
 //! [`send_with_progress`](super::Request::send_with_progress) has this code.
 
+use std::cell::RefCell;
+use std::rc::Rc;
+
 use wasm_bindgen::closure::Closure;
 use wasm_bindgen::{JsCast, JsValue};
 use wasm_bindgen_futures::JsFuture;
@@ -80,9 +83,16 @@ pub(super) async fn send(
     let _listener = Listener::new(request.upload().map_err(problem)?, cancel);
     // The last event, after an answer and after an error.
     let end = js_sys::Promise::new(&mut |resolve, _| request.set_onloadend(Some(&resolve)));
-    let to_abort = request.clone();
+    // The signal keeps its functions until the end of the call. A call can send
+    // many requests, so the function lets go of one that is over.
+    let running = Rc::new(RefCell::new(Some(request.clone())));
+    let to_abort = Rc::clone(&running);
     cancel.on_cancel(move || {
-        let _ = to_abort.abort();
+        // The abort calls listeners: no borrow is held.
+        let request = to_abort.take();
+        if let Some(request) = request {
+            let _ = request.abort();
+        }
     });
     if cancel.is_cancelled() {
         return Err("the request was cancelled".to_owned());
@@ -94,6 +104,7 @@ pub(super) async fn send(
     };
     sent.map_err(problem)?;
     JsFuture::from(end).await.map_err(problem)?;
+    running.take();
     let status = request.status().map_err(problem)?;
     if status == 0 {
         // The console of the browser has the reason.
@@ -101,6 +112,10 @@ pub(super) async fn send(
     }
     let headers = request.get_all_response_headers().map_err(problem)?;
     let buffer: JsValue = request.response().map_err(problem)?;
+    // An empty body is an empty buffer.
+    if buffer.is_null() {
+        return Err("the browser cannot hold the answer".to_owned());
+    }
     let body = js_sys::Uint8Array::new(&buffer).to_vec();
     Ok((status, header_lines(&headers), body))
 }

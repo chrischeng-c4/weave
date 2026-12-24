@@ -59,7 +59,7 @@ Scope:
 - Cookies and response headers from a page. Done.
 - Signed cookies and sessions. Done in v0.11.0: see [ADR 0020](adr/0020-sessions-and-signed-cookies.md). Not done: a store on the server, encryption and sliding expiry.
 - Middleware: `App::middleware`. Done.
-- File uploads: `multipart/form-data` in form actions, held in memory, with limits. Done after v0.6.0: see [ADR 0016](adr/0016-file-uploads.md). Not done: streaming to the disk or to a store, and a progress bar.
+- File uploads: `multipart/form-data` in form actions, held in memory, with limits. Done after v0.6.0: see [ADR 0016](adr/0016-file-uploads.md). Not done: streaming to the disk or to a store, and a progress bar of a form.
 - Subpath deployment: `App::base_path` and `App::base_path_nested` with `PageRequest::base_path` and `PageRequest::href`. Done.
 
 Done when:

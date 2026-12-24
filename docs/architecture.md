@@ -230,7 +230,7 @@ The function gets a `Cancel`, and the driver drops its future. In the browser, `
 
 ## Writes
 
-`write(send)` in `weave-async`, which `weave` re-exports, sends a change with an async function of the app ([ADR 0028](adr/0028-loading-and-timers.md), decisions 21 to 26). `run(input)` calls `send` at once, one time, and gives `false` while the last one runs. Weave never sends a write again: there is no `retry`. The state has the three signals of a load, and `on_done` gets the input and each result. The time limit is 60 seconds by default.
+`write(send)` in `weave-async`, which `weave` re-exports, sends a change with an async function of the app ([ADR 0028](adr/0028-loading-and-timers.md), decisions 21 to 26). `run(input)` calls `send` at once, one time, and gives `false` while the last one runs. Weave never sends a write again: there is no `retry`. The state has the three signals of a load and `progress`, and `on_done` gets the input and each result. The time limit is 60 seconds by default.
 
 `write_each(key, send)` is one write for many things. One key runs once at a time, and different keys run together. `running(&key)` gives the input that is on its way. It has no `value` and no `error`: `on_done` gets each result. Make it in the island, not in an item of a list, so that a failure still tells somebody after the item is gone.
 
@@ -240,7 +240,7 @@ The end of the scope ends a load but not a write. The call goes on to its answer
 
 ## Requests over HTTP
 
-`weave::http::Request` is a small helper for the async function of a `load` or a `write` ([ADR 0028](adr/0028-loading-and-timers.md), decisions 53 and 54). It sends GET, POST, PUT, PATCH or DELETE with a JSON body or as `multipart/form-data`, and puts the base path before a path of the app. The `Response` keeps the bytes and the headers of the answer: `bytes`, `into_bytes`, `text`, `json` and `header` read them. `HttpError` keeps the status, the body and `Retry-After`. It takes the `Cancel` of the function, so a cancel aborts the `fetch`. It does no authentication and never sends twice.
+`weave::http::Request` is a small helper for the async function of a `load` or a `write` ([ADR 0028](adr/0028-loading-and-timers.md), decisions 53 and 54). It sends GET, POST, PUT, PATCH or DELETE with a JSON body or as `multipart/form-data`, and puts the base path before a path of the app. The `Response` keeps the bytes and the headers of the answer: `bytes`, `into_bytes`, `text`, `json` and `header` read them. `HttpError` keeps the status, the body and `Retry-After`. It takes the `Cancel` of the function, so a cancel aborts the request. It does no authentication and never sends twice.
 
 `Multipart` is a list of parts, `text` or `file` ([ADR 0030](adr/0030-files-over-http.md)). In the browser, `Request::multipart` makes a `FormData` of it, so an app without a form has none of that code. The browser writes the body and the `content-type` with its boundary. `http::File` is a file from bytes, or in the browser one that the user chose. The bytes of the second kind stay outside of the memory of the island. On the server and in a native test the parts can be made too, but not sent. The cancel covers the whole request: the upload, the wait and the body of the answer.
 

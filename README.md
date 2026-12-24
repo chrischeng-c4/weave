@@ -771,7 +771,7 @@ pub fn Tasks() -> View {
 | `timeout`, `interval` | A notice that goes away, a clock. `pause` and `resume` hold the timer, `restart` starts it again with the whole time, and `cancel` ends it for good. | It stops. |
 | `debounce(after, f)` | A search field. `call(value)` runs `f` when no call follows in time, and `flush` runs it now. `cancel` drops only the value that waits: the handle works on. | The value that waits is dropped. |
 
-**The state** is three signals: `value()`, `error()` and `running()`. A reload keeps the old value, so a list stays on the screen. Another key forgets the value: the text of one item never stands below the title of another. The error is `Failed` with the error of your function, or `TimedOut`. A load has a time limit of 30 seconds, and a write one of 60 seconds. Set another with `time_limit`.
+**The state** is three signals: `value()`, `error()` and `running()`. A write also has [`progress()`](#files-over-http). A reload keeps the old value, so a list stays on the screen. Another key forgets the value: the text of one item never stands below the title of another. The error is `Failed` with the error of your function, or `TimedOut`. A load has a time limit of 30 seconds, and a write one of 60 seconds. Set another with `time_limit`.
 
 - **On the server nothing loads.** The HTML shows the loading state, and the island starts the load in the browser. For data in the first HTML, load it in the page function and give it to the island.
 - `reload()` loads again, and `edit(f)` changes the value in place, for example with the answer of a write. `gather(time)` joins many calls of `reload` into one request. A load tries again only when you give it `retry`.
@@ -801,7 +801,7 @@ async fn report(month: String, cancel: Cancel) -> Result<Report, HttpError> {
 - `bytes()`, `into_bytes()`, `text()` and `json()` read the answer, and `header(name)` gives a header of it, for example `content-disposition`. From another origin, the server must list that one in `Access-Control-Expose-Headers`.
 - The whole answer is in memory. For a large file that needs no header of yours, use a link with `download`.
 - **For the progress of an upload,** call `send_with_progress(&cancel)` in place of `send(&cancel)`, and read `progress()` of the write: `Some(Progress { sent, total })` in bytes while the upload runs, and `None` before the first report and after the end. A `write_each` has `progress(&key)`. `sent` can be the total while the server still works on the file. All other rules are those of `send`.
-- `send_with_progress` to another origin always makes the browser ask first (a CORS preflight): the server must answer an `OPTIONS` request, also for a form that `send` sends without one.
+- `send_with_progress` to another origin always makes the browser ask first (a CORS preflight): the server must answer an `OPTIONS` request with a status from 200 to 299 and `Access-Control-Allow-Origin`, also for a form that `send` sends without one.
 - `cancel()` and the time limit also stop an upload or a download that is on its way. A write has 60 seconds: set `time_limit` for a large file.
 - In a native test, `Response::new(200, bytes).with_header("content-type", "application/pdf")` makes an answer. `call.cancel.report_progress(Progress { sent: 1, total: 2 })` on a call of `testing::Calls` reports a progress.
 
