@@ -57,8 +57,8 @@ macro_rules! links {
             "wait,",
             // Counts the navigations to another region.
             "nav=0,",
-            // A click on a link to another program is on its way.
-            "away,",
+            // The count when the post that is on its way was sent.
+            "busy,",
             "manual;",
             // A function of the window can be called without it.
             "const on=addEventListener,",
@@ -216,6 +216,9 @@ macro_rules! links {
             "if(back)scroll(saved());",
             "else{scroll();found?.scrollIntoView({behavior:\"instant\"});}",
             "};",
+            // The browser leaves: the answer to a post is dropped, unless a
+            // handler of the app objects. When in doubt, it is shown.
+            "const leave=()=>{if(busy===nav&&!ask())nav++};",
             // Before the handlers of the app.
             "on(\"click\",e=>{",
             "if(anchor(e))end();",
@@ -231,19 +234,13 @@ macro_rules! links {
             // The request goes on: this tab stays.
             "if(a.isContentEditable||a.hasAttribute(\"download\")||!isSelf(target.toLowerCase()))return;",
             "const u=new URL(a.href);",
-            // Another program opens, and the page stays. The browser fires
-            // `beforeunload` for it all the same, before the next task. A
-            // `blob:` address does leave.
-            "if(!/^https?:$/.test(u.protocol)){",
-            "away=u.protocol!==\"blob:\";",
-            "setTimeout(()=>away=0);",
-            "return;",
-            "}",
+            "if(!/^https?:$/.test(u.protocol))return;",
             "if(u.href.includes(\"#\")&&bare(u.href)===bare(L.href))return;",
             // The browser loads the page, or asks the user first.
             "if(a.closest(\"[data-weave-reload]\")||u.origin!==O",
-            "||!(u.pathname+\"/\").startsWith(BASE+\"/\")||!framed()||ask())",
-            "return stop();",
+            "||!(u.pathname+\"/\").startsWith(BASE+\"/\")||!framed())",
+            "return stop(),leave();",
+            "if(ask())return stop();",
             "e.preventDefault();",
             "go(u.href,false,a);",
             "});",
@@ -272,7 +269,6 @@ macro_rules! links {
 macro_rules! forms {
     () => {
         concat!(
-            "let busy;",
             "D.addEventListener(\"submit\",async e=>{",
             "const f=e.target;",
             "if(!(f instanceof HTMLFormElement)||e.defaultPrevented)return;",
@@ -287,21 +283,21 @@ macro_rules! forms {
             "||enc&&!multi&&enc!==\"application/x-www-form-urlencoded\"",
             "||url.origin!==O){",
             // The browser loads the page in this tab.
-            "if(self&&own(\"method\").toLowerCase()!==\"dialog\")stop();",
+            "if(self&&own(\"method\").toLowerCase()!==\"dialog\"){",
+            "stop();",
+            "if(/^https?:$/.test(url.protocol))leave();",
+            "}",
             "return;",
             "}",
             "e.preventDefault();",
             "if(busy===nav||f.hasAttribute(B))return;",
             "stop();",
             // A later navigation to another region drops the answer.
-            "const mine=busy=nav,",
-            // The browser leaves, unless a handler of the app objects.
-            "gone=e=>{if(e.isTrusted&&!away&&!e.defaultPrevented&&!e.returnValue)nav++};",
+            "const mine=busy=nav;",
             "const fail=s=>{",
             "f.setAttribute(\"data-weave-error\",s||\"network\");",
             "f.dispatchEvent(new CustomEvent(\"weave:error\",{bubbles:true,detail:{status:s}}));",
             "};",
-            "on(\"beforeunload\",gone);",
             "try{",
             "const fd=new FormData(f,b),",
             "body=new URLSearchParams();",
@@ -364,7 +360,6 @@ macro_rules! forms {
             "boot();",
             "}finally{",
             "if(busy===mine)busy=-1;",
-            "removeEventListener(\"beforeunload\",gone);",
             "f.removeAttribute(B);",
             "b?.removeAttribute(\"aria-disabled\");",
             "}",
