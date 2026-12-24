@@ -22,30 +22,33 @@
 use crate::document::adopt_css;
 
 /// Inline JavaScript that progressively enhances POST forms without a full page load.
-///
-/// It is not strict: an assignment to a name such as `__weaveForms` makes a
-/// property of `window`, in fewer bytes.
 pub(crate) const SCRIPT: &str = concat!(
     "(()=>{",
-    "if(window.__weaveForms)return;__weaveForms=1;",
+    "if(window.__weaveForms)return;window.__weaveForms=1;",
     adopt_css!(),
-    "let busy,at;",
+    "let busy,here;",
     "const D=document,L=location,",
     "loader=d=>[...d.querySelectorAll(\"script[type=module]\")]",
     ".find(s=>s.textContent.startsWith(\"import init from \")),",
     "emit=(el,name)=>el.dispatchEvent(new Event(name,{bubbles:true})),",
     // Keeps the address of the content, without its fragment.
-    "seen=()=>at=L.href.split(\"#\")[0];",
+    "seen=()=>here=L.href.split(\"#\")[0];",
     "seen();",
-    "if(loader(D))__weaveLoader=1;",
+    "if(loader(D))window.__weaveLoader=1;",
     // An island can change the query, so a click reads the address again.
     "addEventListener(\"click\",seen);",
     // A click on a link inside the page fires `popstate` too. Only another
     // path or query is another page. It gets a document of its own: after a
-    // reload, a page without this script would not follow Forward. The entry
-    // first gets the address of the content, because `replace` with the
-    // address and fragment that it has would load nothing.
-    "addEventListener(\"popstate\",()=>{const t=L.href;if(at!==t.split(\"#\")[0]){history.replaceState(null,\"\",at);L.replace(t)}});",
+    // reload, a page without this script would not follow Forward. For that,
+    // the entry needs another address before `replace`. It stays one of the
+    // target, because the user can go on before the page is there.
+    "addEventListener(\"popstate\",()=>{",
+    "const t=L.href,u=t.split(\"#\")[0];",
+    "if(here!==u){",
+    "history.replaceState(null,\"\",u+(u.includes(\"?\")?\"&\":\"?\"));",
+    "L.replace(t);",
+    "}",
+    "});",
     "D.addEventListener(\"submit\",async e=>{",
     "const f=e.target;",
     "if(!(f instanceof HTMLFormElement)||e.defaultPrevented)return;",
@@ -72,9 +75,6 @@ pub(crate) const SCRIPT: &str = concat!(
     "body=new URLSearchParams();",
     // As the browser: a urlencoded form sends the name of a file.
     "if(!multi)for(const[k,v]of fd)body.append(k,typeof v===\"string\"?v:v.name);",
-    "const h={accept:\"text/html\"};",
-    // For `FormData` the browser writes the type, with its boundary.
-    "if(!multi)h[\"content-type\"]=\"application/x-www-form-urlencoded;charset=UTF-8\";",
     "f.removeAttribute(\"data-weave-error\");",
     "f.setAttribute(\"aria-busy\",\"true\");",
     "b?.setAttribute(\"aria-disabled\",\"true\");",
@@ -87,8 +87,10 @@ pub(crate) const SCRIPT: &str = concat!(
     "try{",
     "res=await fetch(url,{",
     "method:\"POST\",",
-    "headers:h,",
-    "body:multi?fd:body.toString(),",
+    "headers:{accept:\"text/html\"},",
+    // The browser writes the `content-type` of both, with the boundary or
+    // with `charset=UTF-8`.
+    "body:multi?fd:body,",
     "signal:c.signal",
     "});",
     "if(!res.ok&&res.status!==422)",
@@ -146,7 +148,7 @@ pub(crate) const SCRIPT: &str = concat!(
     "}",
     "if(!window.__weaveLoader&&code&&D.querySelector(\"weave-island\")){",
     "D.body.append(Object.assign(D.createElement(\"script\"),{type:\"module\",textContent:code}));",
-    "__weaveLoader=1;",
+    "window.__weaveLoader=1;",
     "}",
     "}finally{",
     "busy=0;",
