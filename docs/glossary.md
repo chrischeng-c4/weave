@@ -40,7 +40,7 @@
 | Streaming | Sending the page before all its data is ready, and each part when it is. |
 | Shell | All of a page that is around its marked `<main>`. `data-weave-shell` gives it a name. |
 | Region | The marked `<main>` of a page: the part that a soft navigation replaces. |
-| Frame | A hash of all in a page that a swap of the region cannot change. Two pages with the same frame fit together. |
+| Frame | A hash of what must be the same in two pages before the region of one can go into the other: for example the attributes of `<html>`, the stylesheets, the session and the browser package. |
 | Shell key | A hash of the name of the shell, the session and the attributes of `<html>` and `<body>`: a part of the frame. |
 | Event stream | A response of the type `text/event-stream` that stays open. The server sends events on it (server-sent events). |
 | Event source | The value of `event_source`: the connection of an island to an event stream. |

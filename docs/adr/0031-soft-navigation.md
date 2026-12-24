@@ -65,7 +65,7 @@ main[aria-busy="true"] { opacity: .6; transition: opacity .2s .15s }
 
 1. **`<main data-weave-shell="name">` turns it on, and says which shell the page has.** Only links of such a page are enhanced, and only an answer with the same shell is swapped. The name is any text of the app. A page without the attribute is as today.
    - A layout gets only its page, and not the request (`fn(View) -> View`). So the place that writes the shell is also the place that knows its name.
-   - The attribute counts on the first `<main>` of a page. It does nothing on a later one, inside an island and inside a `<Suspense>`, and the server reports that on the standard error stream. `<Suspense>` means its content, also when it is ready at once or comes as a late part, and its fallback. Otherwise the speed of the server would decide whether the page has a shell.
+   - The attribute counts on the first `<main>` that is outside of an island and of a `<Suspense>`. It does nothing on a later one, inside an island and inside a `<Suspense>`, and the server reports that on the standard error stream. A `<main>` in one of these does not count as the first, so the script finds the region by its shell key (decision 5) and not as the first `<main>`. `<Suspense>` means its content, also when it is ready at once or comes as a late part, and its fallback. Otherwise the speed of the server would decide whether the page has a shell.
 
 | Option | Why not, or why |
 |---|---|
@@ -91,7 +91,7 @@ main[aria-busy="true"] { opacity: .6; transition: opacity .2s .15s }
 
 ### Which answer is swapped
 
-5. **The server says which pages fit together.** It writes a **frame** on the marked `<main>`, as `data-weave-frame`: a hash of all that a swap cannot change. The script swaps an answer only when its frame is equal to the one of the page. The frame covers:
+5. **The server says which pages fit together.** It writes a **frame** on the marked `<main>`, as `data-weave-frame`: a hash of the things below, which a swap does not change and which can make the page of the answer wrong. The script swaps an answer only when its frame is equal to the one of the page. The frame covers:
    - the name of the shell;
    - the attributes of `<html>` and `<body>`, for example the language, each `<base>` and each `<meta http-equiv>`, also one in the region;
    - each stylesheet, each `<style>` and each script that runs, when the app wrote it outside the region;
@@ -99,6 +99,8 @@ main[aria-busy="true"] { opacity: .6; transition: opacity .2s .15s }
    - the text of the Weave script, the address of the browser package with its hash ([ADR 0017](0017-hashed-browser-package.md)), and the value of `App::version`, when there is one. In `weave dev`, which has no hash and no version, the build counts.
 
    The order of the attributes of an element does not count. The order of the stylesheets, styles and scripts does. Until step 3, the text of the Weave script is the one of the form script, when `App::enhance_forms` is on.
+
+   **All else in the shell can differ under one frame,** for example the text of the menu or the props of an island. The shell then stays as it is (decision 12).
 
    **The frame describes the page as the server sends its first part.** What a late part brings is not known then: see [Consequences](#consequences).
 
@@ -112,8 +114,8 @@ main[aria-busy="true"] { opacity: .6; transition: opacity .2s .15s }
 
    **The frame is on `<main>`.** The first draft of this ADR had it on the script. The script comes at the end of the page, but with step 4 the script needs the frame together with the region. On `<main>` the frame is also there on a page without a form, before step 3 brings the script.
 
-6. **A page with the attribute has no frame when a swap would show it wrong.** The browser then loads it, both when a click leads to it and when a click leaves it. The page still has the script, which then leaves each link to the browser. Its forms follow decision 22, so a login page with a `<style>` in its region works too. The server reports it one time for each route.
-   - Its region has a `<style>` or a script that runs. A script in a parsed document never runs. A `<style>` can be blocked: the policy of the first page stays for the life of the document, and it does not have the hash. The rule is the same for an app without `Csp`, so that turning the policy on does not change a page. Data such as `application/ld+json` is not concerned.
+6. **A page with the attribute has no frame when a swap would show it wrong.** The browser then loads it, both when a click leads to it and when a click leaves it. The page still has the script, which then leaves each link to the browser. Its forms follow decision 22, so a login page with a `<style>` in its region works too. The server reports it one time for each route and reason. The 404 page and the error page have a name of their own there.
+   - Its region has a `<style>` with a text or a script that runs. A script in a parsed document never runs. A `<style>` can be blocked: the policy of the first page stays for the life of the document, and it does not have the hash. The rule is the same for an app without `Csp`, so that turning the policy on does not change a page. Data such as `application/ld+json` is not concerned.
    - It sets its own `content-security-policy`, or the one with `-report-only`. The browser would go on with the policy of the page before. A page that answers `PageResult::NotFound` gives its headers to the 404 page, so that page has no frame then.
 
 7. **Everything else loads as a whole page:** an answer without a frame or with another one, an answer that is not HTML, no answer, and no complete region within 60 seconds. The limit is the one of an enhanced form, and it is longer than two times `App::timeout`. A shorter one would make the server do the work of a slow page twice.
@@ -309,6 +311,7 @@ Not checked:
 - A drawer in the shell stays open. When it is a modal `<dialog>`, the region cannot take the focus. Close it at `weave:before-swap`.
 - A link that starts a download, or a GET with an effect, needs `download` or `data-weave-reload`, or the server can run it twice.
 - A script in a late part does not run after a soft navigation. A stylesheet, a `<style>` or a script in a late part is also not in the frame, and a late part does not take the frame away: the frame is sent before it. When the same content is ready at once, it counts. Put these elements into the layout.
+- The shell key and the frame differ for each session, also in a page that was the same for each user. They are hashes without a secret, so who reads the page can test a guess for a simple session value, such as a user name. A page with a session has `cache-control: no-store`. Do not mark a page that sets a public `cache-control` itself and is sent to users with a session.
 - A script with a `nonce` that differs for each request gives each page another frame, so each click loads a whole page.
 - A static export works in the same way: the frame is in its files.
 

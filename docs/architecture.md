@@ -287,14 +287,14 @@ Today only a form swaps `<main>`. A click on a link loads a whole page. [ADR 003
 
 ## The frame of a page
 
-`<main data-weave-shell="name">` in a layout names the shell, which is all around `<main>` ([ADR 0031](adr/0031-soft-navigation.md), decisions 5 and 6). Two pages with the same frame differ only in what a swap of `<main>` can change. Nothing reads the frame yet: no link is swapped, and the form script does not use it.
+`<main data-weave-shell="name">` in a layout names the shell, which is all around `<main>` ([ADR 0031](adr/0031-soft-navigation.md), decisions 5 and 6). The frame is a hash of what must be the same in two pages before `<main>` of one can go into the other: the list is below. The rest of the shell, for example the text of the menu, can differ, and a swap leaves it as it is. Nothing reads the frame yet: no link is swapped, and the form script does not use it.
 
 1. While `weave-view` writes the HTML, it also notes what belongs to the shell (`crates/weave-view/src/shell.rs`): the attributes of `<html>` and `<body>`, each `<base>` and `<meta http-equiv>`, and the stylesheets, styles and scripts outside of `<main>`. It notes a `<style>` or a script inside of `<main>` too.
 2. `crates/weave/src/frame.rs` adds the session, the text of the form script, the address of the browser package and the version, and hashes all of it. It writes `data-weave-shell-key` and `data-weave-frame` on `<main>`.
-3. A page gets no frame when its `<main>` has a `<style>` or a script that runs, or when the page sets its own policy. The server says so one time for each route. The key is still there.
+3. A page gets no frame when its `<main>` has a `<style>` or a script that runs, or when the page sets its own policy. The server says so one time for each route and reason. The key is still there.
 4. Under strict style attributes, a marked page of an app with islands has the rule `weave-island{display:contents}`, also without an island.
 
-The attribute does nothing inside an island, inside a `<Suspense>` and on a second `<main>`, and the server reports it. A page without the attribute has the bytes that it had before.
+The attribute counts on the first `<main>` outside of an island and of a `<Suspense>`. Elsewhere it does nothing, and the server reports it. A page without the attribute has the bytes that it had before.
 
 ## Parts of a streamed page
 
