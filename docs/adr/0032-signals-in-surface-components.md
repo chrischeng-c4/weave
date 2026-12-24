@@ -33,7 +33,7 @@ let save = button(ButtonOptions::new("save", "Save", action).live_disabled(live(
 
 ## Decisions
 
-1. **`live(source)` makes the `Live<T>` of a signal or a closure.** The app gives it to a `live_…` setter of Surface. So there is one new name, and the option types stay those of Surface. An app does not call `Live::new` with a signal: on the server that does not compile, because a signal is not `Send`.
+1. **`live(source)` makes the `Live<T>` of a signal or a closure.** The app gives it to a `live_…` setter of Surface. So there is one new name, and the option types stay those of Surface. `live` and `live_tabs` are also the only way to the binding code of the browser: a `Live` of `Live::new` alone is not followed. So the compiler leaves that code out of an app that calls neither (measured: about 9 KB of WebAssembly and 3 KB of JavaScript of a console that uses Surface components without signals). An app does not call `Live::new` with a signal: on the server that does not compile, because a signal is not `Send`.
 2. **The server reads the source once, at the call.** The result is `Live::fixed`, so the options and the view stay `Send`. `WeaveHost` keeps the defaults of `Host` there, which write the first values. Text and attributes go through the renderer of Weave as before, so they are escaped once. No signal, effect or marker is added to the HTML.
 3. **The browser binds the element that the server wrote.** `WeaveHost::bind_element` and `bind_text` are different only on `wasm32`:
 

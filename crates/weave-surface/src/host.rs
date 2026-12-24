@@ -28,17 +28,14 @@ impl Host for WeaveHost {
 
     #[cfg(target_arch = "wasm32")]
     fn bind_element(
-        mut element: surface_material_html::Element<Self>,
+        element: surface_material_html::Element<Self>,
         bindings: Vec<ElementBinding>,
     ) -> Node<Self> {
-        // The binding of a flag writes the attribute, also the first time.
-        element.attributes.retain(|(attribute, _)| {
-            !bindings.iter().any(
-                |part| matches!(part, ElementBinding::Flag { name, .. } if *attribute == **name),
-            )
-        });
-        let element = crate::convert::to_element(element);
-        Node::Slot(View::Element(crate::bind::bind(element, bindings)))
+        match crate::bind::installed() {
+            Some(bind) => bind(element, bindings),
+            // The element has the first values.
+            None => Node::Element(element),
+        }
     }
 
     #[cfg(target_arch = "wasm32")]

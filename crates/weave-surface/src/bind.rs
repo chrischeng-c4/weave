@@ -1,15 +1,48 @@
 //! The live parts of an element in the browser (ADR 0032).
 //!
 //! This module compiles only for `wasm32`. The native tests do not run it.
+//!
+//! Only [`install`] leads to this code, and only [`crate::live`] and
+//! [`crate::live_tabs`] call it. So the compiler leaves it out of an app that
+//! calls neither.
 
+use std::cell::Cell;
+
+use surface_material_html::{Element as SurfaceElement, Node};
 use surface_material_html::{ElementBinding, Live};
 use wasm_bindgen::JsCast;
 use weave_reactive::effect;
-use weave_view::{AttrValue, DomElement, Element};
+use weave_view::{AttrValue, DomElement, View};
 use web_sys::{EventInit, HtmlInputElement, HtmlTextAreaElement};
 
+use crate::convert::to_element;
+use crate::host::WeaveHost;
+
+type Bind = fn(SurfaceElement<WeaveHost>, Vec<ElementBinding>) -> Node<WeaveHost>;
+
+thread_local! {
+    static INSTALLED: Cell<Option<Bind>> = const { Cell::new(None) };
+}
+
+/// Turns the binding on, before the first component that needs it is built.
+pub(crate) fn install() {
+    INSTALLED.set(Some(bind));
+}
+
+/// The binding, when something installed it.
+pub(crate) fn installed() -> Option<Bind> {
+    INSTALLED.get()
+}
+
 /// Binds the live parts to `element`, which has their first values.
-pub(crate) fn bind(mut element: Element, bindings: Vec<ElementBinding>) -> Element {
+fn bind(mut surface: SurfaceElement<WeaveHost>, bindings: Vec<ElementBinding>) -> Node<WeaveHost> {
+    // The binding of a flag writes the attribute, also the first time.
+    surface.attributes.retain(|(attribute, _)| {
+        !bindings
+            .iter()
+            .any(|part| matches!(part, ElementBinding::Flag { name, .. } if *attribute == **name))
+    });
+    let mut element = to_element(surface);
     for binding in bindings {
         element = match binding {
             ElementBinding::Flag { name, on } => {
@@ -29,7 +62,7 @@ pub(crate) fn bind(mut element: Element, bindings: Vec<ElementBinding>) -> Eleme
             _ => element,
         };
     }
-    element
+    Node::Slot(View::Element(element))
 }
 
 fn follow_attribute(node: DomElement, name: &'static str, value: Live<Option<String>>) {

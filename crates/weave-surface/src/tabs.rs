@@ -31,6 +31,8 @@ use crate::host::WeaveHost;
 /// assert!(live_tabs(options, live(active)).is_some());
 /// ```
 pub fn live_tabs(options: TabsOptions<'_, WeaveHost>, active: Live<usize>) -> Option<View> {
+    #[cfg(target_arch = "wasm32")]
+    crate::bind::install();
     let options = options.active_index(active.get());
     let mut tree = surface_material_html::tabs(options)?;
     bind_tabs(tab_list(&mut tree)?, &active);

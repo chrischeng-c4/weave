@@ -23,6 +23,7 @@ impl<T: Clone + Send + Sync + 'static, F: Fn() -> T + 'static> IntoLive<T> for F
 
 #[cfg(target_arch = "wasm32")]
 fn from_fn<T: 'static>(read: impl Fn() -> T + 'static) -> Live<T> {
+    crate::bind::install();
     Live::new(read)
 }
 
@@ -38,6 +39,11 @@ fn from_fn<T: Clone + Send + Sync + 'static>(read: impl Fn() -> T + 'static) -> 
 /// In an island in the browser, the component changes in place when a signal
 /// changes. On the server, the source is read once, at this call, and the
 /// component has its first state.
+///
+/// Make each live value with this function. It also brings the code that
+/// follows a value into the WebAssembly of the app, so an app that does not
+/// call it does not pay for that code. A value of `Live::new` alone is not
+/// followed.
 ///
 /// ```
 /// use weave_reactive::signal;
