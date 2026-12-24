@@ -133,4 +133,13 @@ What it costs:
 - **A file can change on the disk after the user chose it.** Chrome looks at the file when something asks for its `size()`. A change after that ends the request, which is `HttpError::Network`. Without that call, Chrome sends the new content. This was checked by hand in Chrome, not in Firefox or Safari, and has no test.
 - A file from bytes is one time in the memory of the island, and one time in the browser after `multipart`.
 - An app that uses `Request` with JSON only also gets the code for the bytes and the headers of the answer. `examples/approvals` in a release build without `wasm-opt` grew from 805,148 to 819,278 bytes, and with gzip from 205,157 to 208,953.
+- The progress of an upload, measured in the same way with `examples/approvals`, which has a `write` and a `write_each`:
+
+  | Build | Raw | gzip |
+  |---|---|---|
+  | Before decisions 11 to 17 | 819,278 | 208,953 |
+  | With them, and no call of `send_with_progress` | 830,048 | 211,953 |
+  | One request with `send_with_progress` in place of `send` | 853,922 | 218,562 |
+
+  An app without that call has no `XMLHttpRequest` in its package. The difference between the first two rows is mostly the state of the progress in `write` and `write_each`, which each app with a write has.
 - Without a test: what the browser hides from another origin.
