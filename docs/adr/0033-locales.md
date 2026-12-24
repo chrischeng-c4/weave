@@ -25,10 +25,10 @@ Weave chooses one locale for each request, writes it into the document, and give
 
 | Way | A missing text | Arguments and plurals | Texts in the WASM | Cost and risk |
 |---|---|---|---|---|
-| Texts compiled in: `typed-i18n` 1.0.0, `rust-i18n` 4.2.4, or a macro of Weave | `typed-i18n`: a fallback fixed at compile time. `rust-i18n`: the key at run time | `typed-i18n`: checked arguments, no plurals. `rust-i18n`: not checked, no plurals | all locales | The WASM grows with each language. `rust-i18n` has a global locale, so a server must pass the locale in each call |
+| Texts compiled in: `typed-i18n` 1.0.0, `rust-i18n` 4.2.4, or a macro of Weave | `typed-i18n`: a fallback fixed at compile time. `rust-i18n`: a fallback locale, else the locale and the key | `typed-i18n`: checked arguments, no plurals. `rust-i18n`: not checked, no plurals | all locales | The WASM grows with each language. `rust-i18n` has a global locale, so a server must pass the locale in each call |
 | **The server sends the catalog of one locale** (chosen) | the app decides, for example the key | the app's crate or code | none | The app parses at run time, and a test of the app checks the keys |
 | Weave builds on Fluent (`fluent-bundle` 0.16.0) | the caller gets `None` | named arguments; plurals from `intl_pluralrules` 7.0.2 (2022, CLDR 37) | none, with this delivery | Weave has to keep the API of Fluent |
-| `mf2` 3.0.0 or `message-format` 0.2.0 (MessageFormat 2) | `mf2`: the source language. `message-format`: an error | checked through generated code; plurals | per locale | Both are new in 2026, and the views of `mf2` are for Leptos |
+| `mf2` 3.0.0 or `message-format` 0.2.0 (MessageFormat 2) | both: the source language | checked through generated code; plurals | per locale | Both are new in 2026, and the views of `mf2` are for Leptos |
 | ICU4X 2.4 | not a catalog | plurals, numbers and dates | data per locale | A part for one of the ways above |
 
 The versions are those of crates.io on 2026-12-25. None of them was built for this ADR, so their WASM sizes are not known here. The author of `mf2` [measured](https://github.com/EvanCarroll/rust-mf2/blob/main/bench/fluent-ab/SNAPSHOT.md) 18,853 bytes of Brotli for each more locale with `leptos-fluent`, which compiles the texts in, for 1,600 messages.
@@ -44,7 +44,7 @@ So a message with a named argument is work of the app. This is less than [issue 
 3. `Accept-Language`: the ranges by their weight ([RFC 9110](https://www.rfc-editor.org/rfc/rfc9110#section-12.5.4)), each one with the [lookup of RFC 4647](https://www.rfc-editor.org/rfc/rfc4647#section-3.4), so `en-US` finds `en`. A range with `q=0` and `*` are skipped.
 4. The default.
 
-**The resolver wins over the cookie.** A resolver that reads the account of a user returns `None` when the account has no choice. Else the switch must write the account, not only the cookie.
+**The resolver wins over the cookie.** A resolver that reads the account of a user returns `None` when the account has no choice. When the account has one, the switch must write the account, not only the cookie.
 
 The lookup cuts a tag from the end. It does not know that `zh-TW` is written in `zh-Hant`. So a locale has **aliases**.
 
@@ -71,9 +71,9 @@ With `App::locales`, each answer of a page or an action, also a redirect and the
 
 - `content-language` with the tag;
 - `cache-control: private, no-cache`, when nothing else set one;
-- `vary: cookie, accept-language`, added to the `vary` of the page, when the resolver did not decide. A resolver that reads a header adds its `vary` itself.
+- `vary: cookie, accept-language`, added to the `vary` of the page, when the resolver did not decide. When the resolver reads a header, a page that sets a public `cache-control` also sets the `vary` for it, with `PageResult::header`.
 
-`vary` alone is not enough. [Cloudflare](https://developers.cloudflare.com/cache/concepts/cache-control/) does not use it for this without a setting. [CloudFront](https://docs.aws.amazon.com/AmazonCloudFront/latest/DeveloperGuide/RequestAndResponseBehaviorCustomOrigin.html) removes `Accept-Language` before the server without a cache policy. [Google Cloud CDN](https://docs.cloud.google.com/cdn/docs/caching) keeps no response with `vary: cookie`. So a page that a shared cache may keep needs its language in the URL: the resolver reads it, and the page sets its public `cache-control`.
+`vary` alone is not enough. [Cloudflare](https://developers.cloudflare.com/cache/concepts/cache-control/) does not use it for this without a setting. [CloudFront](https://docs.aws.amazon.com/AmazonCloudFront/latest/DeveloperGuide/RequestAndResponseBehaviorCustomOrigin.html) removes `Accept-Language` before the server, unless it is set to cache by it. [Google Cloud CDN](https://docs.cloud.google.com/cdn/docs/caching) keeps no response with `vary: cookie`. So a page that a shared cache may keep needs its language in the URL: the resolver reads it, and the page sets its public `cache-control`.
 
 A static export sends no cookie and no `Accept-Language`, so it has the default locale, and it gets none of these headers. With `[lang]` routes and `StaticSite` entries, the resolver gives each file its language.
 
