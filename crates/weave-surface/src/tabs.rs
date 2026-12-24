@@ -77,11 +77,12 @@ fn bind_tabs(list: &mut Element<WeaveHost>, active: &Live<usize>) {
 pub fn selected_tab(event: &Event) -> Option<usize> {
     use wasm_bindgen::JsCast;
 
-    let root = event.raw().target()?.dyn_into::<web_sys::Element>().ok()?;
-    // The event of a control in a panel comes here too.
-    if !root.class_list().contains("sm-tabs") {
+    let raw = event.raw();
+    // The events of a panel come here too, also those of other tabs in it.
+    if raw.target() != raw.current_target() {
         return None;
     }
+    let root = raw.target()?.dyn_into::<web_sys::Element>().ok()?;
     let list = root.query_selector("[role=tablist]").ok()??;
     let tabs = list.children();
     (0..tabs.length())

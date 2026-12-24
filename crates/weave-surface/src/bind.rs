@@ -58,7 +58,10 @@ fn follow_class(node: &DomElement, name: &'static str, on: Live<bool>) {
 
 fn follow_value(node: &DomElement, value: Live<String>) {
     let changed = if let Some(input) = node.dyn_ref::<HtmlInputElement>().cloned() {
-        let changed = input.value() != input.default_value();
+        let changed = copy(node).is_some_and(|copy: HtmlInputElement| {
+            copy.set_value(&input.default_value());
+            copy.value() != input.value()
+        });
         let field = input.clone();
         follow_property(
             changed,
@@ -68,9 +71,12 @@ fn follow_value(node: &DomElement, value: Live<String>) {
         );
         changed
     } else if let Some(area) = node.dyn_ref::<HtmlTextAreaElement>().cloned() {
-        let changed = area
-            .default_value()
-            .is_ok_and(|first| first != area.value());
+        let changed = copy(node).is_some_and(|copy: HtmlTextAreaElement| {
+            area.default_value().is_ok_and(|first| {
+                copy.set_value(&first);
+                copy.value() != area.value()
+            })
+        });
         let field = area.clone();
         follow_property(
             changed,
@@ -90,6 +96,12 @@ fn follow_value(node: &DomElement, value: Live<String>) {
             tell(node, "change");
         }
     }
+}
+
+/// A copy of the control that is not in the page. It shows what the browser
+/// makes of a text: it changes some, for example a line break of Windows.
+fn copy<T: JsCast>(node: &DomElement) -> Option<T> {
+    node.clone_node().ok()?.dyn_into().ok()
 }
 
 fn follow_checked(node: &DomElement, on: Live<bool>) {

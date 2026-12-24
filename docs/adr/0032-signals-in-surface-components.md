@@ -20,7 +20,7 @@ let field = text_field(
     TextFieldOptions::new("note", "note", "Note")
         .live_value(live(note))
         .live_error(live(move || {
-            (note.with(|note| note.len() > 60)).then(|| "The note is too long.".to_owned())
+            (note.with(|note| note.chars().count() > 60)).then(|| "The note is too long.".to_owned())
         }))
         .on_input(on_event(move |event| {
             if let Some(text) = event.target_value() {
@@ -48,13 +48,15 @@ let save = button(ButtonOptions::new("save", "Save", action).live_disabled(live(
    The element is never built again, so its focus, its selection and its scroll position stay. The last three start in an `on:mount` hook and belong to the scope of the island, or of the branch or item around the component. They write only when the DOM has another value: a field keeps its cursor while the app copies what the user types.
 4. **These writes are DOM calls and no `style` attribute.** They need nothing in the policy, also with `Csp::strict_style_attributes`.
 5. **The last change wins, whoever made it.** This is the rule of Surface. The app hears the user through `input`, `change` and `close`, and writes its signal there. An app that does not listen has a signal that says something else than the page. It must then write the old value first, for example `false` and then `true` for a dialog that the user closed.
-6. **What the user did before the island started stays.** [ADR 0012](0012-true-hydration-and-v04-reactivity.md) promises this for typed text. A control whose `value` differs from its `defaultValue`, or whose `checked` differs from its `defaultChecked`, was changed by the user or by the browser when it restored a form. Weave does not write the first value of the signal over it. It sends the events that the app missed, so that the signal gets the value:
+6. **What the user did before the island started stays.** [ADR 0012](0012-true-hydration-and-v04-reactivity.md) promises this for typed text. A control whose `value` differs from what the browser makes of its `defaultValue`, or whose `checked` differs from its `defaultChecked`, was changed by the user or by the browser when it restored a form. Weave does not write the first value of the signal over it. It sends the events that the app missed, so that the signal gets the value:
    - `input` for a field, and `change` too when the field does not have the focus. With the focus, the browser sends `change` later.
    - `input` and `change` for a checkbox, a switch, and a radio that is now on. A browser sends none for a radio that went off.
 
-   This is for `live_value` and `live_checked`. A dialog, sheet or drawer that the user opened before the start gets the state of the signal.
+   This is for `live_value` and `live_checked`. The browser changes some texts when it takes them, for example a line break of Windows in a textarea or a space around an e-mail address. That is not the work of the user, so Weave compares with a copy of the control that holds the default.
+
+   A dialog, sheet or drawer that the user opened or closed before the start gets the state of the signal, and so does a tab that the user selected. The island hears nothing of it. The page has no mark that says who changed these, so the signal wins.
 7. **The value of a password field is never in the HTML.** Surface leaves it out, and Weave does not write a `Value` on the server. In the browser it is only the property. The props of an island are in the HTML: do not put a password there.
-8. **`live_tabs(options, active)` selects a tab from a signal.** Surface has no live option for tabs, and its script follows `aria-selected`. So `weave-surface` binds that attribute of each tab, and the script moves the class, the Tab stop and the panel. `selected_tab(&event)` gives the index in the handler of `on_change`. When Surface gets a live option for it, `live_tabs` can use that.
+8. **`live_tabs(options, active)` selects a tab from a signal.** Surface has no live option for tabs, and its script follows `aria-selected`. So `weave-surface` binds that attribute of each tab, and the script moves the class, the Tab stop and the panel. `selected_tab(&event)` gives the index in the handler of `on_change`, and `None` for an event that comes from inside a panel, also from other tabs in it. When Surface gets a live option for it, `live_tabs` can use that.
 9. **`Event::target_checked`** gives the state of a checkbox, a switch or a radio, as `target_value` gives the text of a field. Without it, a handler could only turn its signal around.
 10. **The bridge is in `weave-surface`.** `weave-view` gets no new kind of attribute value, so an app without Surface does not pay for it. `web-sys` is a dependency of `weave-surface` only for `wasm32`.
 

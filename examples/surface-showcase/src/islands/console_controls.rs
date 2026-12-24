@@ -61,7 +61,7 @@ pub fn ConsoleControls(initial_notes: Vec<String>) -> View {
                 let note = if text.trim().is_empty() {
                     String::from("critical: Live server ping")
                 } else {
-                    text
+                    text.clone()
                 };
                 set_rpc_status.set(String::from("Saving..."));
                 #[cfg(target_arch = "wasm32")]
@@ -70,7 +70,10 @@ pub fn ConsoleControls(initial_notes: Vec<String>) -> View {
                         match crate::api::add_note(note).await {
                             Ok(updated) => {
                                 set_notes.set(updated);
-                                set_draft.set(String::new());
+                                // What was typed during the save stays.
+                                if draft.with(|draft| *draft == text) {
+                                    set_draft.set(String::new());
+                                }
                                 set_rpc_status.set(String::from("Saved via #[server]"));
                             }
                             Err(err) => {
@@ -81,7 +84,7 @@ pub fn ConsoleControls(initial_notes: Vec<String>) -> View {
                 }
                 #[cfg(not(target_arch = "wasm32"))]
                 {
-                    let _ = (note, set_draft, set_notes, set_rpc_status);
+                    let _ = (note, text, set_draft, set_notes, set_rpc_status);
                 }
             })),
         )

@@ -920,7 +920,7 @@ let field = text_field(
     TextFieldOptions::new("note", "note", "Note")
         .live_value(live(note))
         .live_error(live(move || note.with(|note| {
-            (note.len() > 60).then(|| "The note is too long.".to_owned())
+            (note.chars().count() > 60).then(|| "The note is too long.".to_owned())
         })))
         .on_input(on_event(move |event| {
             if let Some(text) = event.target_value() {
@@ -930,7 +930,7 @@ let field = text_field(
 );
 let save = button(
     ButtonOptions::new("save", "Save", action)
-        .live_disabled(live(move || note.with(|note| note.len() > 60))),
+        .live_disabled(live(move || note.with(|note| note.chars().count() > 60))),
 );
 ```
 
