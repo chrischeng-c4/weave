@@ -290,6 +290,7 @@ fn long(title: &str, to: &str) -> View {
 /// Opens `/long`. Its form leads to `/answer`, which shows another heading for
 /// GET than for POST. The policy has the hash of the script.
 async fn start_long() -> (TestServer, Page) {
+    let reads = Arc::new(AtomicUsize::new(0));
     let app = App::new()
         .route("/long", |_: PageRequest| async { long("Long", "/answer") })
         .action("/long", |_: PageRequest| async {
@@ -298,6 +299,17 @@ async fn start_long() -> (TestServer, Page) {
         .route("/answer", |_: PageRequest| async { long("Read", "/long") })
         .action("/answer", |_: PageRequest| async {
             PageResult::from(long("Answered", "/long"))
+        })
+        // Only the first read has a form, and so the script.
+        .route("/once", move |_: PageRequest| {
+            let first = reads.fetch_add(1, Ordering::SeqCst) == 0;
+            async move {
+                if first {
+                    long("Once", "/answer")
+                } else {
+                    view! { <html><head><title>"Gone"</title></head><body><main><h1>"Gone"</h1></main></body></html> }
+                }
+            }
         })
         .security(Security::new().csp(Csp::new()));
     let server = TestServer::start(app.into_router()).await;
@@ -455,6 +467,28 @@ async fn back_from_a_query_that_an_island_added_at_a_click_loads_the_page() {
     .await;
     page.click("#tab").await;
     shows(&page, "/long?tab=2", "Second tab", false).await;
+    page.eval("history.back()").await;
+    shows(&page, "/long", "Long", false).await;
+}
+
+#[tokio::test]
+#[ignore = "needs Chromium"]
+async fn forward_from_a_page_that_has_no_script_any_more_shows_the_right_page() {
+    let (server, page) = start_long().await;
+    page.goto(&server.url("/once")).await;
+    page.click(SEND).await;
+    shows(&page, "/answer", "Answered", false).await;
+
+    let gone = "location.pathname === '/once' && !window.__weaveForms \
+                && document.querySelector('h1')?.textContent === 'Gone'";
+    page.eval("history.back()").await;
+    page.wait_for("the page without the script", gone).await;
+    page.eval("history.forward()").await;
+    shows(&page, "/answer", "Read", false).await;
+
+    page.eval("history.back()").await;
+    page.wait_for("the page without the script again", gone)
+        .await;
     page.eval("history.back()").await;
     shows(&page, "/long", "Long", false).await;
 }
