@@ -4,10 +4,10 @@ Status: proposed (2026-12-25, [issue 173](https://github.com/chrischeng-c4/weave
 
 ## Context
 
-- Weave sets no `lang` and no `dir`. A layout writes `<html lang="en">` by hand, and a layout does not get the request.
+- Weave chooses no `lang` and no `dir`. A layout writes `<html lang="en">` by hand, and it does not get the request. A page can set the value of one request with `<Head><html lang="de"/></Head>`.
 - An island gets only its props. There is no context that a page gives to its views. An app can pass the locale and the texts as props today.
 - The [hydration](0012-true-hydration-and-v04-reactivity.md) does not compare a static text. When the server and the island have two languages, the page keeps the text of the server and says nothing. A text in a closure gets the value of the browser. So a mix of languages is silent.
-- A page has no `cache-control` and no `vary`, except when it belongs to a session or a post. A cache in front of the server can give one language to everybody.
+- A page has no `vary` for a language, and it has a `cache-control` only when it belongs to a session or a post. A cache in front of the server can give one language to everybody.
 - The case that shaped this ADR: a large app whose whole page is one island. Almost all of its text is in that island. So a translation on the server alone does not help.
 
 ## If this waits
@@ -15,7 +15,7 @@ Status: proposed (2026-12-25, [issue 173](https://github.com/chrischeng-c4/weave
 Waiting makes nothing in Weave harder: every part below is new and opt-in. Keep these points from now:
 
 - **In Weave.** The attributes of `<html>` stay in the frame and the shell key of [soft navigation](0031-soft-navigation.md). A new text that a user reads can be replaced by the app. A page gets no public cache by default.
-- **In an app.** Make each visible text through one function, and in an island write it as a closure: `{move || text("cart.title")}`. Do not format a date or a number for the first render with the settings of the server. Give each error of a server function a stable code.
+- **In an app.** Make each visible text through one function, and in an island write it as a closure: `{move || text("cart.title")}`. Do not format a date or a number for the first render with the settings of the server. `ServerFnError` has a status and a message only, so put a stable code in the message of your own errors. Map the errors that Weave makes by their status.
 
 ## Decisions
 
@@ -23,27 +23,32 @@ Waiting makes nothing in Weave harder: every part below is new and opt-in. Keep 
 
 Weave chooses one locale for each request, writes it into the document, and gives it to views and islands. It can also carry one **catalog** for each locale: a text that Weave does not read. The app parses it with the crate that it likes: JSON with `serde_json`, or Fluent. Weave adds no message syntax, no plural rule and no date format.
 
-| Way | Checked by the compiler | Texts in the WASM | Cost and risk |
-|---|---|---|---|
-| Texts compiled in: `typed-i18n` 1.0.0, `rust-i18n` 4.2.4, or a macro of Weave | keys and, with some, arguments | all locales | The WASM grows with each language. `rust-i18n` has a global locale, so a server must pass the locale in each call |
-| **The server sends the catalog of one locale** (chosen) | no: a test of the app checks the keys | none | The app parses at run time |
-| Weave builds on Fluent (`fluent-bundle` 0.16.0) | no | none, with this delivery | Weave has to keep a parser and its API. The plurals come from `intl_pluralrules` 7.0.2 (2022, CLDR 36) |
-| ICU4X 2.4, or MessageFormat 2 with `mf2` 3.0.0 or `message-format` 0.2.0 | `mf2`: yes | per locale | ICU4X is parts, not a catalog. The two others are some weeks old, and the views of `mf2` are for Leptos |
+| Way | A missing text | Arguments and plurals | Texts in the WASM | Cost and risk |
+|---|---|---|---|---|
+| Texts compiled in: `typed-i18n` 1.0.0, `rust-i18n` 4.2.4, or a macro of Weave | `typed-i18n`: a fallback fixed at compile time. `rust-i18n`: the key at run time | `typed-i18n`: checked arguments, no plurals. `rust-i18n`: not checked, no plurals | all locales | The WASM grows with each language. `rust-i18n` has a global locale, so a server must pass the locale in each call |
+| **The server sends the catalog of one locale** (chosen) | the app decides, for example the key | the app's crate or code | none | The app parses at run time, and a test of the app checks the keys |
+| Weave builds on Fluent (`fluent-bundle` 0.16.0) | the caller gets `None` | named arguments; plurals from `intl_pluralrules` 7.0.2 (2022, CLDR 37) | none, with this delivery | Weave has to keep the API of Fluent |
+| `mf2` 3.0.0 or `message-format` 0.2.0 (MessageFormat 2) | `mf2`: the source language. `message-format`: an error | checked through generated code; plurals | per locale | Both are new in 2026, and the views of `mf2` are for Leptos |
+| ICU4X 2.4 | not a catalog | plurals, numbers and dates | data per locale | A part for one of the ways above |
 
 The versions are those of crates.io on 2026-12-25. None of them was built for this ADR, so their WASM sizes are not known here. The author of `mf2` [measured](https://github.com/EvanCarroll/rust-mf2/blob/main/bench/fluent-ab/SNAPSHOT.md) 18,853 bytes of Brotli for each more locale with `leptos-fluent`, which compiles the texts in, for 1,600 messages.
 
-The library crates of Fluent, ICU4X and `typed-i18n` are not tied to a web framework. `leptos_i18n`, `leptos-fluent` and `dioxus-i18n` are.
+`typed-i18n`, `rust-i18n`, Fluent and ICU4X are not tied to a web framework. `leptos_i18n`, `leptos-fluent` and `dioxus-i18n` are.
+
+So a message with a named argument is work of the app. This is less than [issue 173](https://github.com/chrischeng-c4/weave/issues/173) asks for. A value of an argument goes into a view as any text does, so the renderer escapes it.
 
 ### 2. The order: the app, the cookie, `Accept-Language`, the default
 
-1. The resolver of the app, when it gives a supported tag, for example from the account of the user. It gets the `PageRequest`, so it can also read a path parameter.
+1. The resolver of the app, when it gives a supported tag. It gets the `PageRequest`, so it can read a path parameter. It is not `async`: an account that needs a call is read by a middleware, and the resolver reads `request.extension`.
 2. The cookie `weave-locale`.
 3. `Accept-Language`: the ranges by their weight ([RFC 9110](https://www.rfc-editor.org/rfc/rfc9110#section-12.5.4)), each one with the [lookup of RFC 4647](https://www.rfc-editor.org/rfc/rfc4647#section-3.4), so `en-US` finds `en`. A range with `q=0` and `*` are skipped.
 4. The default.
 
+**The resolver wins over the cookie.** A resolver that reads the account of a user returns `None` when the account has no choice. Else the switch must write the account, not only the cookie.
+
 The lookup cuts a tag from the end. It does not know that `zh-TW` is written in `zh-Hant`. So a locale has **aliases**.
 
-No URL needs a language. An app that wants one URL for each language uses a route such as `[lang]` and reads it in the resolver.
+No URL needs a language. An app that wants one URL for each language uses a route such as `[lang]` and reads it in the resolver. A server function and the 404 page have no path parameters. There the cookie and the header decide, so such an app passes the tag to a server function as an argument.
 
 ### 3. Only a tag of the app leaves the resolver
 
@@ -51,33 +56,36 @@ A header, a cookie and the answer of the resolver are input. Weave compares them
 
 ### 4. The document says the locale, and both sides read it there
 
-- With `App::locales`, Weave sets `lang`, `dir`, `data-weave-locale` and, with a catalog, `data-weave-catalog` (a hash of it) on `<html>`. They replace what a layout or a `Head` wrote there. A page without `<html>` is rendered in the default locale, and the server reports the route one time.
+- With `App::locales`, Weave sets `lang`, `dir`, `data-weave-locale` and, with a catalog, `data-weave-catalog` (a hash of it) on `<html>`. They replace what a layout or a `Head` wrote there. A page of the app without `<html>` is then an error: its islands could not know the locale. The built-in 404 and error pages stay English, without these headers and attributes.
 - The island reads `data-weave-locale`, not `lang`: a translator of the browser changes `lang`.
-- The catalog of the locale is in `<script type="application/json">`, as a JSON string with `<` written as `\u003c`. The browser does not run it. So an island has it before it hydrates, without another request.
+- The catalog of the locale is in `<script type="application/json">` in `<head>`, before the loader, as a JSON string with `<` written as `\u003c`. The browser does not run it. So an island has it before it hydrates, without another request. Each page carries the whole catalog, and each reader can see it: put no secret there.
+- In the browser, `weave::locale()` and `weave::catalog()` read a signal that lives as long as the page. So a closure that calls them runs again when a later version changes the locale.
 
-The attributes of `<html>` are in the frame of soft navigation, so a link to a page with another locale or catalog loads a whole page. No change is needed there.
+The attributes of `<html>` are in the frame of [soft navigation](0031-soft-navigation.md). So when its links are built, a link to a page with another locale or catalog loads a whole page.
 
-On the server, `weave::locale()` and `weave::catalog()` work in the whole task of the request: the page function, the layouts, components, islands, the late parts of `<Suspense>` (they run in another task, and Weave sets the value there again), server functions, and the 404 and error pages. They do not work in a task that the app spawns. This is wider than the render call, because a page function and its components run before it.
+On the server, `weave::locale()` and `weave::catalog()` work in the whole task of the request: the page function, the layouts, components, islands, the late parts of `<Suspense>` (they run in another task, and Weave sets the value there again), server functions, and the 404 and error pages. They give `None` in a task that the app spawns, in a middleware and in a route of `App::merge`. This is wider than the render call, because a page function and its components run before it.
 
 ### 5. A cache gets no page to share
 
-With `App::locales`, each answer of a page or an action, also a redirect, the 404 page and the error page, gets:
+With `App::locales`, each answer of a page or an action, also a redirect and the app's 404 and error pages, gets:
 
 - `content-language` with the tag;
-- `vary: cookie, accept-language`, added to the `vary` of the page;
-- `cache-control: private, no-cache`, when nothing else set one.
+- `cache-control: private, no-cache`, when nothing else set one;
+- `vary: cookie, accept-language`, added to the `vary` of the page, when the resolver did not decide. A resolver that reads a header adds its `vary` itself.
 
-`vary` alone is not enough. [Cloudflare](https://developers.cloudflare.com/cache/concepts/cache-control/) does not use it for this without a setting. [Google Cloud CDN](https://docs.cloud.google.com/cdn/docs/caching) does not keep such a response without one. [CloudFront](https://docs.aws.amazon.com/AmazonCloudFront/latest/DeveloperGuide/header-caching.html) takes the header out of the request without one. A page that sets a public `cache-control` itself must give the CDN a key with the locale.
+`vary` alone is not enough. [Cloudflare](https://developers.cloudflare.com/cache/concepts/cache-control/) does not use it for this without a setting. [CloudFront](https://docs.aws.amazon.com/AmazonCloudFront/latest/DeveloperGuide/RequestAndResponseBehaviorCustomOrigin.html) removes `Accept-Language` before the server without a cache policy. [Google Cloud CDN](https://docs.cloud.google.com/cdn/docs/caching) keeps no response with `vary: cookie`. So a page that a shared cache may keep needs its language in the URL: the resolver reads it, and the page sets its public `cache-control`.
 
 A static export sends no cookie and no `Accept-Language`, so it has the default locale, and it gets none of these headers. With `[lang]` routes and `StaticSite` entries, the resolver gives each file its language.
 
-For search engines, one URL with a chosen language has no `hreflang`, and a crawler that sends neither header nor cookie reads the default. An app with one URL for each language writes `canonical`, `alternate` and `locale` of [`Metadata`](0004-seo.md) as today.
+For search engines, one URL with a chosen language has no `hreflang`, and a crawler that sends neither header nor cookie reads the default. [Google recommends](https://developers.google.com/search/docs/specialty/international/locale-adaptive-pages) one URL for each language. An app with one URL for each language writes `canonical`, `alternate` and `locale` of [`Metadata`](0004-seo.md) as today.
 
 ### 6. A change of the language loads the page again
 
-A form posts the choice, the action sets the cookie and redirects, and the next request has the new language. The form has `data-weave-reload`: an enhanced form replaces only `<main>`, so the shell and the catalog would keep the old language. For the same reason, the form script loads the whole page when the answer has another locale, for example after a change in another tab. The script has a limit of 4,096 bytes. When this check does not fit, the choice goes back to the maintainer.
+A form posts the choice, the action sets the cookie and redirects, and the next request has the new language. The form has `data-weave-reload`: an enhanced form replaces only `<main>`, so the shell and the catalog would keep the old language.
 
-**A reload loses unsent text and chosen files.** A script cannot fill a file input again. An app with such a form waits with the switch, or saves its draft first.
+**One case stays open.** A user changes the language in one tab, and then sends an enhanced form in another, older tab. That page then shows two languages until its next whole load. A check in the form script does not fit: it has 4,052 of its limit of 4,096 bytes. When soft navigation is built, a marked page loads as a whole after a redirect to another language ([decision 22 of ADR 0031](0031-soft-navigation.md)).
+
+**A reload loses unsent text and chosen files.** An app that must keep them saves them first, for example the `File` objects in IndexedDB, and puts them back with `DataTransfer`. Weave does not do this.
 
 A switch without a reload is not in the first version. It can be added later as `weave::set_locale`, which gets the other catalog and keeps the islands. It changes only text in closures, which is why [If this waits](#if-this-waits) asks for them.
 
@@ -86,7 +94,7 @@ A switch without a reload is not in the first version. It can be added later as 
 The first render must come from the same Rust code on both sides. The server has no `Intl`, two CLDR versions can give two texts, and the server does not know the time zone of the browser.
 
 - **Plurals** in the first render: the app uses one Rust crate on both sides.
-- **Dates with the time zone of the browser:** the server renders a form without a zone, or nothing. After the mount, the island formats with `js_sys::Intl`, which adds no locale data to the WASM.
+- **Numbers and dates with the settings of the browser:** the server renders a neutral form, or nothing. After the mount, the island formats with `js_sys::Intl`, which adds no locale data to the WASM.
 - **Weave builds none of these.**
 
 ### 8. An app without locales pays nothing
@@ -94,7 +102,7 @@ The first render must come from the same Rust code on both sides. The server has
 Only `weave::locale()` and `weave::catalog()` reach the browser code of this ADR. The generated start function does not call them. The checks:
 
 - CI searches the WASM of an example without locales for `data-weave-locale` and finds nothing. It finds it in the example with locales, so the search works.
-- The pull request compares the WASM of an example with an island, built from `main` and from the branch on one machine at one path. The bytes are equal. The [Lighthouse limits](0027-lighthouse-check.md) have a margin of 10 %, so they cannot show this.
+- The pull request compares the WASM of an example with an island, built from `main` and from the branch on one machine at one path. The size is equal, and the pull request explains any other difference of the bytes. The [Lighthouse limits](0027-lighthouse-check.md) have a margin of 10 %, so they cannot show this.
 - A native test compares the response of an app without `App::locales` with the one of before.
 
 ## The public API, as a draft
@@ -103,14 +111,15 @@ Only `weave::locale()` and `weave::catalog()` reach the browser code of this ADR
 // src/main.rs, on the server. The catalogs are not in the WASM.
 let app = my_app::app().locales(
     Locales::new(Locale::new("en").catalog(include_str!("../locales/en.json")))
-        .add(
+        .with(
             Locale::new("zh-Hant")
                 .alias("zh-TW")
                 .alias("zh-HK")
                 .catalog(include_str!("../locales/zh-Hant.json")),
         )
-        .add(Locale::new("ar").rtl())
-        .resolve(|request| request.session::<User>().map(|user| user.locale)),
+        .with(Locale::new("ar").rtl())
+        // For routes such as `[lang]/about.rs`.
+        .resolve(|request| request.param("lang").map(str::to_owned)),
 );
 ```
 
@@ -130,16 +139,18 @@ pub fn Cart() -> View {
 // The action of the switch. weave::locale() is Option<&'static str>.
 pub async fn action(request: PageRequest) -> PageResult {
     let tag = request.form("locale").unwrap_or_default();
-    PageResult::Redirect("/settings".into()).cookie(Cookie::new("weave-locale", tag))
+    let year = Duration::from_secs(365 * 24 * 60 * 60);
+    PageResult::Redirect("/settings".into())
+        .cookie(Cookie::new("weave-locale", tag).max_age(year))
 }
 ```
 
-A value of an argument goes into a view as any text does, so the renderer escapes it. `PageRequest::locale()` gives the same as `weave::locale()`.
+`PageRequest::locale()` gives the same as `weave::locale()`.
 
 ## Not in the first version
 
 - A message syntax, typed keys, plural, number and date formats.
-- A switch without a reload.
+- A switch without a reload, and keeping unsent text through one.
 - Routes, `hreflang` and `og:locale` that Weave makes from the locales.
 - A manifest in more than one language.
 - A translation of the texts of Weave and `weave-surface`: the built-in 404 and error pages, "This part could not be loaded.", the messages of server functions and the default labels of components. An app has its own 404 and error pages, and passes the labels that have an option. A code field in `ServerFnError` is a separate question.
@@ -147,27 +158,29 @@ A value of an argument goes into a view as any text does, so the renderer escape
 
 ## Issues and their acceptance criteria
 
-They are sub-issues of [#168](https://github.com/chrischeng-c4/weave/issues/168) and are opened when the maintainer starts the work.
+They are sub-issues of [#168](https://github.com/chrischeng-c4/weave/issues/168) and are opened when the maintainer starts the work. The order is A, B, C.
 
 **A. The server chooses the locale** (decisions 2 to 5)
 
-- [ ] Native tests: each step of the order, an alias, the lookup, weights and `q=0`, and unknown, broken and too long values.
+- [ ] Native tests: each step of the order, the resolver over the cookie, an alias, the lookup, weights and `q=0`, and unknown, broken and too long values.
 - [ ] A test sends a tag with markup and a line break. It is in no part of the response.
-- [ ] `<html>` has the attributes on a page, a 404 page and an error page, and they replace those of the layout.
-- [ ] `weave::locale()` is right in a page function, a component, an island and a late part, with two requests at the same time.
-- [ ] The headers of decision 5 are there, a `cache-control` of the page wins, and an export has none of them.
+- [ ] `App::locales` panics for a declared tag with another character.
+- [ ] `<html>` has the attributes on a page and on the app's 404 and error pages, they replace those of the layout, and a right-to-left locale has `dir="rtl"`.
+- [ ] A page without `<html>` is an error. A built-in page has no `content-language`.
+- [ ] `weave::locale()` is right in a page function, a component, an island, a late part and a server function, with two requests at the same time.
+- [ ] The headers of decision 5 are there on a view and a redirect. A `cache-control` of the page or of a session wins. There is no `vary` when the resolver decided. An export has none of the headers.
 
 **B. The island has the same locale and catalog** (decisions 1, 4 and 8)
 
-- [ ] An example has two locales. In Chromium, for each one, the text of the island is the same before and after hydration, and the nodes are the same nodes.
+- [ ] An example has two locales and a text with an argument. In Chromium, for each locale and for an unknown tag, which gets the default, the text of the island is the same before and after hydration, and the nodes are the same nodes.
 - [ ] A catalog and an argument with `</script>` and markup show as text.
 - [ ] The three checks of decision 8.
 
 **C. A change of the language** (decisions 6 and 7)
 
 - [ ] In Chromium, with and without JavaScript, a choice changes the server text and the island text on the next page.
-- [ ] An enhanced form whose answer has another locale does not leave two languages on the page.
-- [ ] The README shows the switch, a date in the time zone of the browser, and the cache and search rules.
+
+C also writes the guide in the README: the switch, a date in the time zone of the browser, and the cache and search rules.
 
 Weave logs no warning for a difference in hydration, so the criterion "zero hydration mismatch warnings" of issue 173 is tested as the first line of B.
 
