@@ -142,6 +142,43 @@ With one server, or when a short sign-out of some users is no problem, step 1 is
 
 **When the key leaked,** use `Sessions::new(new)` at once, without `also_accept`. All users are signed out.
 
+## Upgrading to v0.21.0
+
+No code change is needed in most apps. Check these points first: they can need a change in your code, in your deployment or in your tests. For an app with `weave-surface`, and for a desktop app, read [Surface v0.21.0](#surface-v0210) too.
+
+- **The script of enhanced forms changed, so its hash changed.** Weave writes the hash into the policy that it sets. A page that sets `content-security-policy` itself gets no policy of Weave, so its own rules must allow this script. Take the hash from the policy that this release writes. The scripts of `<Suspense>` did not change.
+- **Back and Forward on a page with an enhanced form** load a page only when the path or the query changes. Before, the script loaded the page at each `popstate`, so also at a click on a link such as `#notes`. That click now loads nothing, and typed text stays. See [ADR 0011](../adr/0011-server-functions-and-progressive-forms.md), decision 16.
+- **An island that adds a history entry outside of a click must handle `popstate` itself,** for example after a `fetch`, at a key or from a timer. Until the next click, Back from such an entry changes the address and loads nothing, so the content stays. Before, the script loaded the page.
+- **After Back or Forward to another page, the entry has no `history.state`.** Keep what an island needs in the address. While the page is on its way, the address ends with `?` or `&`. When the user goes on or stops the load, the entry keeps that character.
+- **The key function of a `load` can run twice for one change of the key.** This happens when the key, the value or the error needs a drop, for example a `String`. The load looks at the key once more, because a drop can write it. So the key function must have no side effects.
+- **Your own items can have the same names.** `weave::*` now has `Progress`. `weave_surface::*` now has `live`, `IntoLive`, `live_tabs` and `selected_tab`. If your app has such an item and also has one of these imports, your own item wins. Check that the code still uses the item you mean.
+- **The browser package can be larger.** Measured with `examples/approvals`, a release build without `wasm-opt`: PUT, forms and binary answers in `Request` added about 14 KB (4 KB with gzip), and the progress in `write` and `write_each` about 11 KB (3 KB with gzip).
+- **Leave `data-weave-shell` alone for now.** No link is swapped yet. A `<main>` with this attribute gets `data-weave-shell-key` and, when the page fits, `data-weave-frame`, so its bytes differ for each session. The server writes a line in its log when a page gets no frame. With `Csp::strict_style_attributes`, such a page of an app with islands has the style rule of the islands. A page without the attribute gets neither attribute. See [ADR 0031](../adr/0031-soft-navigation.md).
+- **Tests with `weave-browser-test` can see more.** `eval`, `wait_for`, `click`, `press`, `insert_text`, `type_into`, `compose` and `set_files` ask the page again before they return, so the console and the violations are more complete. A method panics when the browser gives no answer for 20 seconds. `click` waits until the page is drawn. In Chromium, the console now has the lines for `null` and `undefined`, a request with a body that is no text is recorded, and `press("Delete")` removes text.
+
+New in v0.21.0:
+
+- **Files over HTTP in islands.** `Request::put` and `Request::multipart`, and `Response::bytes`, `into_bytes` and `header`. `send_with_progress` and `Write::progress` show how much of an upload was sent. It uses `XMLHttpRequest`, so another origin always gets an `OPTIONS` request first. See [the section of the README](../../README.md#files-over-http) and [ADR 0030](../adr/0030-files-over-http.md).
+- **Surface components that follow a signal.** `weave_surface::live` and `live_tabs` change a component in an island in place, so it keeps its focus. `Event::target_checked` gives the state of a checkbox, a switch or a radio. See [ADR 0032](../adr/0032-signals-in-surface-components.md).
+- **A `write` and a `load` no longer panic** when the drop of an old value, error or key ends their scope.
+
+### Surface v0.21.0
+
+Surface moves from v0.20.0 to v0.21.0. An app that names Surface crates in its `Cargo.toml` must give each of them the same revision as Weave. `wasm-bindgen` stays `=0.2.130`. An app without `weave-surface` and without `weave-desktop` has nothing to do here.
+
+Check these points when you use `weave-surface`:
+
+- **A dialog or a modal sheet that gets `open` after the start is now modal.** The page behind it gets dark and is locked. Before, the page stayed bright and usable. Call `show()` of the element to keep the old look.
+- **The script follows the other changes of a host too.** A standard sheet that the host closes fires `close` once. A dialog in a hidden place, such as a closed tab, waits until the place is shown, also when the server wrote it open.
+- **A table with selectable rows** takes ArrowUp, ArrowDown, Home and End on the checkbox of a row. Before, these keys scrolled the page. Cell focus with `TableOptions::grid` is off by default.
+- **The small script has short local names and very long lines.** Its exports and all names that a page can use are the same. It has 112,769 bytes in place of 139,216. To debug, format it in the browser tools.
+- **A constant with a `TextFieldCounterOptions` cannot be a pattern** of `match` or `if let` any more. Compare it with `==`.
+- **`surface_material_html::small::small_js` is gone,** also as `weave_surface::html::small::small_js`. `ELEMENTS_MIN_JS` has the small script.
+
+Check this point in a desktop app:
+
+- **`disclosure_expanded` on a menu item now tells assistive technology "open" or "closed".** Before, it cleared the state of a menu item.
+
 ## Upgrading to v0.20.0
 
 Weave v0.20.0 changes no public API and no behavior of its crates. An app without Surface has nothing to do. Since v0.19.0 only the browser tests of this repo changed: a part of them also runs in Firefox ([ADR 0029](../adr/0029-browser-qualification.md)). This is not yet a statement that an app works in Firefox. For a desktop app, and for an app with `weave-surface`, read [Surface v0.20.0](#surface-v0200).
