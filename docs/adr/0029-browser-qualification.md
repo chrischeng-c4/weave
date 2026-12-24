@@ -93,6 +93,7 @@ The facts about Safari and WebKit come from documents and source code, not from 
 7. The text of a violation differs between browsers. `violations()` of Firefox gives the same form as today, `<directive> blocked <what>`, made from the log text. A test with a fixed text guards this form for each directive, also for `form-action`, `base-uri`, `require-trusted-types-for` and `trusted-types`. When a policy entry cannot be read, it is reported in full and not dropped. Firefox does not ask for `/favicon.ico` in the tests. Under a strict policy it reports that request as a violation, and Chromium does not.
    - **The record of Firefox follows Chromium.** `requests` is in the order of the events: a request waits until the driver has read the body of the one before it. A frame that the policy blocked, a file from the memory of the browser and a WebSocket are not in it, and no rule is for them. A URL has no fragment.
    - A page load that another page load replaces is `cancelled`. Any other request that ends because the page is left is not, also not for a moment, and also when the answer of the load keeps the page (204). Only the load of a frame differs, see the table. Firefox names a reason for each stop, but only some of them tell a script from a page that is left. For the others the script in the window waits up to 200 ms and looks if the page went away, or if the next page is on its way. A page that is there and whose end still comes, for example with a part that loads, counts as a request of itself: it is not `cancelled` when it is left.
+   - A request that the server ended, cut or confirmed (304) is not `cancelled`. Firefox stops some of these itself when they are over, for example the stream of an `EventSource`, and says their end a second time. Only the first end counts.
    - `status()` is the one of the page itself, in both browsers: not the one of a frame, and not the 304 for a copy.
    - Firefox writes no line for a load that failed. The driver adds the one of Chromium, `error: Failed to load resource: …`. If not, a test that wants an empty console does not see a missing file. For a page or a frame that cannot be reached, the browser shows a page about it, and there is no line in both browsers.
    - Firefox can send a line of the console after the value of the expression that caused it. So `eval` asks the page once more before it returns.
@@ -117,12 +118,15 @@ The facts about Safari and WebKit come from documents and source code, not from 
    | What the scripts of the page made, in `eval` after `disable_javascript` and before the next page: a value on an element (`line.own = 5`), a method or a getter of an object | there | not there. The world of `eval` does not see it. |
    | A frame that goes to another page while its request is open | cancelled | not finished. Firefox gives the same reason as for a page that is left. |
    | A frame that still loads when the page around it is left | cancelled | not finished, as the other requests of the page |
-   | A download | cancelled | done |
+   | A `fetch` with `keepalive` that a script stops | cancelled | not finished. Firefox gives it no window, and each other value is the same as for a request of a `blob:` worker. A guess would make such a request `cancelled` when the page is left. |
+   | A download | cancelled, or not finished for a link with `download` | done |
    | A `fetch` with `redirect: 'manual'` | cancelled | not cancelled |
    | A request that a service worker answers | not in `requests` | done. No rule has an effect in either one. |
    | The same violation from the same line, more than once | one entry | one for each |
    | `reportError` with a text | `exception: …` | `error: …` |
    | More lines in the console | for a `fetch` with `redirect: 'error'` | for a module with the status 404, and for a font that the policy blocks |
+   | A stylesheet that is refused for its type (`nosniff`) | cancelled | failed |
+   | An `<object>` with an image, in the text of a failed check | done | not finished |
    | A page load with the answer 204 | cancelled | not finished |
    | Back to a page with a status of 400 or more | loads it again, with its status | takes it from its memory: no request, and `status()` stays |
    | A cookie with `SameSite=None` and without `Secure`, or a page without an encoding | no line | a line in the console |
