@@ -2,11 +2,13 @@
 //! stops.
 
 use std::ffi::OsString;
+#[cfg(unix)]
+use std::io::Write as _;
 use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStderr, Command, Stdio};
 use std::sync::atomic::{AtomicU32, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use tokio::sync::oneshot;
@@ -67,10 +69,71 @@ impl Program {
     }
 }
 
+/// What the guard of a browser does. Its standard input is a pipe that only the
+/// test program writes to, so it ends also when the program is killed. Then the
+/// guard kills the other processes of its group, which are those of the
+/// browser, and removes the profile. It runs on bash and on dash.
+///
+/// A line on the input says the same as its end: a child that another thread
+/// started at the same moment can hold the pipe open on macOS.
+///
+/// Without `ps` it stops its whole group, itself last.
+#[cfg(unix)]
+const GUARD: &str = r#"
+trap '' HUP INT QUIT TERM
+read -r _
+remove() {
+    tries=0
+    while [ -e "$WEAVE_PROFILE" ] && [ "$tries" -lt 100 ]; do
+        rm -rf "$WEAVE_PROFILE" || sleep 0.02
+        tries=$((tries + 1))
+    done
+}
+passes=0
+while [ "$passes" -lt 50 ]; do
+    if ! all=$(ps -A -o pid=,pgid=,stat=); then
+        kill -TERM -- "-$$"
+        sleep 1
+        remove
+        kill -KILL -- "-$$"
+    fi
+    again=
+    for pid in $(echo "$all" | awk -v group="$$" '$2 == group && $1 != group && $3 !~ /^Z/ {print $1}'); do
+        kill -KILL "$pid" && again=1
+    done
+    [ -n "$again" ] || break
+    passes=$((passes + 1))
+    sleep 0.02
+done
+remove
+"#;
+
+/// One process starts at a time: on macOS the pipe of a child can be inherited
+/// by a child that another thread starts in the same moment.
+static STARTING: Mutex<()> = Mutex::new(());
+
+/// Starts the guard of one browser. The guard keeps the place too, so the place
+/// is free only when the browser is gone.
+#[cfg(unix)]
+fn guard(profile: &Path, slot: &Slot) -> std::io::Result<Child> {
+    let mut command = Command::new("/bin/sh");
+    command
+        .args(["-c", GUARD])
+        .env("PATH", "/usr/bin:/bin")
+        // Not an argument: the list of processes shows no profile for it.
+        .env("WEAVE_PROFILE", profile)
+        .stdin(Stdio::piped())
+        .stdout(slot.keep())
+        .stderr(Stdio::null());
+    std::os::unix::process::CommandExt::process_group(&mut command, 0);
+    command.spawn()
+}
+
 /// A running browser with a new, empty profile. Dropping it stops the process
-/// and removes the profile.
+/// and removes the profile. So does the end of the test program (ADR 0032).
 pub(crate) struct Process {
     process: Child,
+    guard: Option<Child>,
     pub(crate) profile: PathBuf,
     _slot: Option<Slot>,
 }
@@ -85,22 +148,35 @@ impl Process {
         before: &'static str,
         slot: Slot,
     ) -> (Self, String) {
-        // A group of its own, so that `drop` can stop the child processes too.
-        #[cfg(unix)]
-        std::os::unix::process::CommandExt::process_group(&mut command, 0);
-        let mut process = command
+        command
             .stdin(Stdio::null())
             .stdout(Stdio::null())
-            .stderr(Stdio::piped())
-            .spawn()
-            .unwrap_or_else(|error| {
-                // No guard exists yet, and no child has written to the profile.
-                let _ = std::fs::remove_dir_all(&profile);
-                panic!("cannot start {}: {error}", program.display());
-            });
+            .stderr(Stdio::piped());
+        let failed = |what: &Path, error: std::io::Error| -> ! {
+            // No child has written to the profile.
+            let _ = std::fs::remove_dir_all(&profile);
+            panic!("cannot start {}: {error}", what.display());
+        };
+        let starting = STARTING.lock().unwrap_or_else(PoisonError::into_inner);
+        // The browser is in the group of its guard from its first moment.
+        #[cfg(unix)]
+        let guard = {
+            let guard =
+                guard(&profile, &slot).unwrap_or_else(|error| failed(Path::new("/bin/sh"), error));
+            let group = i32::try_from(guard.id()).expect("a process id");
+            std::os::unix::process::CommandExt::process_group(&mut command, group);
+            Some(guard)
+        };
+        #[cfg(not(unix))]
+        let guard = None;
+        let spawned = command.spawn();
+        drop(starting);
+        // The guard ends by itself when its pipe closes with this panic.
+        let mut process = spawned.unwrap_or_else(|error| failed(program, error));
         let stderr = process.stderr.take().expect("stderr is a pipe");
         let browser = Self {
             process,
+            guard,
             profile,
             _slot: Some(slot),
         };
@@ -170,6 +246,7 @@ impl Process {
         let process = command.arg("60").spawn().expect("the program `sleep`");
         Self {
             process,
+            guard: None,
             profile: new_profile(),
             _slot: None,
         }
@@ -178,18 +255,24 @@ impl Process {
 
 impl Drop for Process {
     fn drop(&mut self) {
-        // Stopping only the first process leaves renderers of Google Chrome
-        // behind on macOS. The program `kill` stops the whole group.
         #[cfg(unix)]
-        let _ = Command::new("kill")
-            .args(["-s", "KILL", "--", &format!("-{}", self.process.id())])
-            .stderr(Stdio::null())
-            .status();
+        if let Some(mut guard) = self.guard.take() {
+            if let Some(mut pipe) = guard.stdin.take() {
+                let _ = pipe.write_all(b"\n");
+            }
+            // A guard that failed or that somebody killed did not clean up.
+            // Its group is the group of the browser.
+            if !guard.wait().is_ok_and(|status| status.success()) {
+                kill_group(guard.id());
+            }
+        } else {
+            kill_group(self.process.id());
+        }
         let _ = self.process.kill();
         let _ = self.process.wait();
         // The child processes of the browser can still write for a moment.
         for _ in 0..50 {
-            if std::fs::remove_dir_all(&self.profile).is_ok() {
+            if !self.profile.exists() || std::fs::remove_dir_all(&self.profile).is_ok() {
                 break;
             }
             std::thread::sleep(Duration::from_millis(20));
@@ -197,9 +280,19 @@ impl Drop for Process {
     }
 }
 
+/// Stopping only the first process leaves renderers of Google Chrome behind on
+/// macOS. The program `kill` stops the whole group.
+#[cfg(unix)]
+fn kill_group(group: u32) {
+    let _ = Command::new("kill")
+        .args(["-s", "KILL", "--", &format!("-{group}")])
+        .stderr(Stdio::null())
+        .status();
+}
+
 #[cfg(all(test, unix))]
 mod tests {
-    use std::io::{BufRead as _, BufReader};
+    use std::io::BufReader;
     use std::os::unix::process::CommandExt as _;
     use std::time::Instant;
 
@@ -375,6 +468,54 @@ mod tests {
         leaves_nothing("sleep", Some(("KILL", false)));
     }
 
+    /// A small container has no `ps`, and a sandbox can refuse it.
+    #[test]
+    fn the_guard_works_without_ps() {
+        let tools = new_profile();
+        let profile = new_profile();
+        for tool in ["rm", "sleep"] {
+            std::os::unix::fs::symlink(Path::new("/bin").join(tool), tools.join(tool))
+                .expect("a link to a tool");
+        }
+        std::fs::write(tools.join("ps"), "#!/bin/sh\nexit 1\n").expect("a `ps` that fails");
+        std::fs::set_permissions(
+            tools.join("ps"),
+            std::os::unix::fs::PermissionsExt::from_mode(0o755),
+        )
+        .expect("a program");
+        let mut guard = Command::new("/bin/sh")
+            .args(["-c", GUARD])
+            .env("PATH", &tools)
+            .env("WEAVE_PROFILE", &profile)
+            .stdin(Stdio::piped())
+            .stderr(Stdio::null())
+            .process_group(0)
+            .spawn()
+            .expect("the guard");
+        let group = i32::try_from(guard.id()).expect("a pid");
+        let mut browser = Command::new("/bin/sleep")
+            .arg("30")
+            .process_group(group)
+            .spawn()
+            .expect("a browser");
+
+        drop(guard.stdin.take());
+        guard.wait().expect("the guard ends");
+
+        let end = Instant::now() + SOON;
+        while browser.try_wait().expect("the browser").is_none() && Instant::now() < end {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let gone = browser.try_wait().expect("the browser").is_some();
+        let _ = browser.kill();
+        let _ = browser.wait();
+        let left = profile.exists();
+        let _ = std::fs::remove_dir_all(&profile);
+        let _ = std::fs::remove_dir_all(&tools);
+        assert!(gone, "the browser");
+        assert!(!left, "the profile");
+    }
+
     /// The guard can be killed, for example when the memory runs out.
     #[tokio::test]
     async fn drop_stops_a_browser_whose_guard_is_gone() {
@@ -420,6 +561,6 @@ mod tests {
             .expect("the place is free");
         assert!(started.exists());
         drop(browser);
-        let _ = std::fs::remove_dir_all(places);
+        let _ = std::fs::remove_dir_all(&places);
     }
 }

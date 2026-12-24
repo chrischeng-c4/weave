@@ -1,15 +1,44 @@
 //! The places for browsers on one computer (ADR 0032).
+//!
+//! A place is a lock of the operating system on a file. The system gives the
+//! lock back when the last process that has the file open ends.
 
+use std::collections::HashMap;
 use std::ffi::OsString;
+use std::fs::{File, TryLockError};
+use std::io::Write as _;
 use std::path::{Path, PathBuf};
+use std::process::Stdio;
+use std::sync::{Arc, LazyLock, Mutex, PoisonError, Weak};
+use std::thread::ThreadId;
+use std::time::Duration;
 
 /// The variable that says how many places there are.
 const VARIABLE: &str = "WEAVE_BROWSER_LIMIT";
 
+/// How often a test that waits looks again.
+const AGAIN: Duration = Duration::from_millis(50);
+
+/// The place that the test of each thread has.
+type Held = HashMap<(ThreadId, PathBuf), Weak<File>>;
+
+static HELD: LazyLock<Mutex<Held>> = LazyLock::new(Mutex::default);
+
 /// The number of places: the value of the variable, or a part of the cores.
 fn limit(named: Option<OsString>, cores: usize) -> Result<usize, String> {
-    let _ = (named, cores);
-    Ok(usize::MAX)
+    let Some(named) = named else {
+        return Ok((cores / 4).max(2));
+    };
+    named
+        .to_str()
+        .and_then(|text| text.parse().ok())
+        .filter(|places| *places > 0)
+        .ok_or_else(|| {
+            format!(
+                "{VARIABLE} is `{}`. It must be a whole number of 1 or more",
+                named.display()
+            )
+        })
 }
 
 /// The number of places on this computer.
@@ -28,14 +57,87 @@ pub(crate) fn folder() -> PathBuf {
     }
 }
 
-/// A place for one browser. Dropping it gives it back.
-pub(crate) struct Slot;
+/// Makes the folder, so that each user of the computer can use it.
+fn prepare(folder: &Path) {
+    if std::fs::create_dir(folder).is_ok() {
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+            let all = std::fs::Permissions::from_mode(0o1777);
+            let _ = std::fs::set_permissions(folder, all);
+        }
+    }
+}
+
+/// The file of one place. A lock needs no right to write, so the file of
+/// another user works too.
+fn open(path: &Path) -> std::io::Result<File> {
+    File::open(path).or_else(|_| {
+        File::options()
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(path)
+    })
+}
+
+/// The first free place, locked.
+fn free(folder: &Path, limit: usize) -> Option<File> {
+    (0..limit).find_map(|number| {
+        let path = folder.join(format!("slot-{number}"));
+        let file =
+            open(&path).unwrap_or_else(|error| panic!("cannot open {}: {error}", path.display()));
+        match file.try_lock() {
+            Ok(()) => Some(file),
+            Err(TryLockError::WouldBlock) => None,
+            Err(TryLockError::Error(error)) => {
+                panic!("cannot lock {}: {error}", path.display())
+            }
+        }
+    })
+}
+
+/// A place for one browser. Dropping it gives it back, when no other holder of
+/// the file is left.
+pub(crate) struct Slot(Arc<File>);
 
 impl Slot {
-    /// Waits for a place.
+    /// Waits for a place. A test that has one already shares it: it would wait
+    /// for itself. libtest runs each test on a thread of its own.
     pub(crate) async fn acquire(folder: &Path, limit: usize) -> Self {
-        let _ = (folder, limit);
-        Self
+        prepare(folder);
+        let test = (std::thread::current().id(), folder.to_owned());
+        let mut waited = Duration::ZERO;
+        loop {
+            {
+                let mut held = HELD.lock().unwrap_or_else(PoisonError::into_inner);
+                if let Some(file) = held.get(&test).and_then(Weak::upgrade) {
+                    return Self(file);
+                }
+                if let Some(file) = free(folder, limit) {
+                    let file = Arc::new(file);
+                    held.insert(test, Arc::downgrade(&file));
+                    return Self(file);
+                }
+            }
+            tokio::time::sleep(AGAIN).await;
+            waited += AGAIN;
+            if waited == Duration::from_secs(5) {
+                // Past the capture of libtest, so that a person sees it.
+                let _ = writeln!(
+                    std::io::stderr(),
+                    "waiting for one of {limit} places for a browser ({VARIABLE})"
+                );
+            }
+        }
+    }
+
+    /// The file of the place, for a process that keeps it while it runs.
+    pub(crate) fn keep(&self) -> Stdio {
+        self.0
+            .try_clone()
+            .unwrap_or_else(|error| panic!("cannot keep the place: {error}"))
+            .into()
     }
 }
 
