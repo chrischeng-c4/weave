@@ -35,7 +35,7 @@ CONSOLE_PLAIN_HTTP=1 cargo run -p weave-cli -- dev --manifest-path examples/cons
 
 ## Safari
 
-Use a private window (Shift+Command+N). Do the steps in this order. Write `pass` in the last column, or what you saw. `L` is <http://localhost:3000/login>, `O` is <http://localhost:3000/>, `R` is <http://localhost:3000/reports> and `S` is <http://localhost:3000/settings>.
+Use a private window (Shift+Command+N), except for S11. Do the steps in this order. Write `pass` in the last column, or what you saw. `L` is <http://localhost:3000/login>, `O` is <http://localhost:3000/>, `R` is <http://localhost:3000/reports> and `S` is <http://localhost:3000/settings>.
 
 | Step | Where | Do | Expected | Result |
 |---|---|---|---|---|
@@ -48,9 +48,9 @@ Use a private window (Shift+Command+N). Do the steps in this order. Write `pass`
 | S7 | On `R`. | Press the Back button of Safari three times, then Forward once. | Each time, the address, the heading and the bold menu entry fit together. The live feed goes on. | not done yet |
 | S8 | On `S` (click "Settings"). | Press "Save" with an empty "Note". Then type `tea` and press "Save". | First "Write a note of 1 to 200 characters.", with the cursor in "Note". Then "Your note: tea". The live feed goes on. | not done yet |
 | S9 | On `S`. | Type `secret` into "Note" and do not save. Press "Sign out". Then press Back until the button does nothing more, at most ten times. | The sign-in page on `L`. Back never shows a menu, a live feed or a note, and "Name", "Password" and "Note" never hold what was typed before. | not done yet |
-| S10 | On `L`. | Sign in as `ben`. Then press Back until the button does nothing more, at most ten times. | Nothing that belongs to `ada`: no "Signed in as ada", no report of `ada`, no `tea` and no `secret`. The sign-in page names both accounts in its hint; that is meant. | not done yet |
-| S11 | On `O`, signed in as `ada` (sign out `ben` first). | Press Command+T, open `O` in the new tab, and press "Sign out" there. Go back to the first tab and click "Reports". | The sign-in page shows in the first tab, without the menu. Before the click, the feed of the first tab may go on counting: that is a known limit. | not done yet |
-| S12 | Turn JavaScript off: in Safari, Develop menu, "Disable JavaScript" (turn the menu on in Settings, Advanced). Then open `L`. | Sign in as `ada`. Click "Reports". Click "Settings", press "Save" with an empty note, then save `tea`. Press "Sign out", then Back. | All works, with a whole page load for each step. On `R` the report shows **below** the shell and the heading, at the end of the page. The live feed stays at "Live feed: connecting". After "Sign out", Back shows nothing of `ada`. Turn JavaScript on again. | not done yet |
+| S10 | On `L`, after S9. | Sign in as `ada`. Click "Reports", then "Settings". Type `secret` into "Note" without saving and press "Sign out". **Do not press Back now:** sign in as `ben` first. Then press Back until the button does nothing more, at most ten times. | Nothing that belongs to `ada`: no "Signed in as ada", no report of `ada`, no `tea` and no `secret`, and no `ada` in "Name". The sign-in page names both accounts in its hint; that is meant. | not done yet |
+| S11 | In a **normal** window (Command+N), because each private tab has cookies of its own. Open `O`. | Sign in as `ada` (press "Sign out" first if `ben` is signed in). Press Command+T, open `O` in the new tab, and press "Sign out" there. Go back to the first tab and click "Reports". | The sign-in page shows in the first tab, without the menu. Before the click, the feed of the first tab may go on counting: that is a known limit. Close this window afterwards. | not done yet |
+| S12 | In a new private window. Turn JavaScript off: in Safari, Develop menu, "Disable JavaScript" (turn the menu on in Settings, Advanced). Then open `L`. | Sign in as `ada`. Click "Reports". Click "Settings", press "Save" with an empty note, then save `tea`. Press "Sign out", then Back. | All works, with a whole page load for each step. On `R` the report shows **below** the shell and the heading, at the end of the page. The live feed stays at "Live feed: connecting". After "Sign out", Back shows nothing of `ada`. Turn JavaScript on again. | not done yet |
 
 ## Screen reader
 
