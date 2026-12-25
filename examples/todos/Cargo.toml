@@ -34,6 +34,10 @@ required-features = ["ssr"]
 name = "forms"
 required-features = ["ssr"]
 
+[[test]]
+name = "two_apps"
+required-features = ["ssr"]
+
 [dev-dependencies]
 tokio = { workspace = true }
 weave-browser-test = { workspace = true }
