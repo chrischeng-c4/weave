@@ -11,12 +11,13 @@ use std::time::Duration;
 use axum::Router;
 use axum::body::Body;
 use axum::extract::{Request, State};
+use axum::http::header;
 use axum::middleware::{Next, from_fn_with_state};
 use axum::response::Response;
 use events::islands::status::{Status, StatusProps};
 use futures_util::{StreamExt, stream};
 use tokio::sync::watch;
-use weave::{App, Csp, PageRequest, PageResult, Security, Suspense, SuspenseProps, View, view};
+use weave::{App, Csp, PageRequest, PageResult, Security, Suspense, SuspenseProps, View, el, view};
 use weave_browser_test::{Page, TestServer};
 
 use super::hub::Hub;
@@ -39,6 +40,8 @@ struct Gates {
     dropped: Arc<watch::Sender<usize>>,
     /// Breaks the connection of each answer of `/slow`.
     cut: Arc<watch::Sender<bool>>,
+    /// Holds back the answer of `/tail-next` from its `<footer>` on.
+    footer: Arc<watch::Sender<bool>>,
 }
 
 /// Counts a future that is dropped before its gate is open.
@@ -59,6 +62,7 @@ impl Gates {
             two: Arc::new(watch::Sender::new(false)),
             dropped: Arc::new(watch::Sender::new(0)),
             cut: Arc::new(watch::Sender::new(false)),
+            footer: Arc::new(watch::Sender::new(false)),
         }
     }
 
@@ -158,6 +162,42 @@ fn risky(site: &Site, gates: &Gates) -> View {
     site.page("console", "/risky", "Risky", body)
 }
 
+/// A shell of its own with links after `<main>`. `here` is the address of the
+/// page.
+fn tail(here: &str, title: &str, body: View) -> View {
+    let title = title.to_owned();
+    let links: Vec<View> = [("tail-a", "/tail"), ("tail-b", "/tail-next")]
+        .iter()
+        .map(|(id, to)| {
+            let link = el("a").attr("id", *id).attr("href", *to);
+            let link = if *to == here {
+                link.attr("aria-current", "page")
+            } else {
+                link
+            };
+            View::from(link.child("link"))
+        })
+        .collect();
+    view! {
+        <html lang="en">
+            <head><meta charset="utf-8"/><title>{title}</title></head>
+            <body>
+                <main data-weave-shell="tail">{body}</main>
+                <footer>{links}</footer>
+            </body>
+        </html>
+    }
+}
+
+fn tail_next(gates: &Gates) -> View {
+    let one = gates.content(&gates.one, view! { <p id="one">"one"</p> });
+    let body = view! {
+        <h1>"Next"</h1>
+        <Suspense fallback=view! { <p id="wait-one">"wait one"</p> } content={one}/>
+    };
+    tail("/tail-next", "Next", body)
+}
+
 fn app(site: &Site, gates: &Gates) -> App {
     let security = if site.open_policy {
         Security::new()
@@ -166,6 +206,7 @@ fn app(site: &Site, gates: &Gates) -> App {
     };
     let (first, second, third, fourth) = (site.clone(), site.clone(), site.clone(), site.clone());
     let (slow_gates, risky_gates) = (gates.clone(), gates.clone());
+    let next_gates = gates.clone();
     let app = App::new()
         .package("events")
         .with_islands()
@@ -183,6 +224,13 @@ fn app(site: &Site, gates: &Gates) -> App {
             let view = risky(&third, &risky_gates);
             async move { view }
         })
+        .route("/tail", |_: PageRequest| async {
+            tail("/tail", "Tail", view! { <h1>"Tail"</h1> })
+        })
+        .route("/tail-next", move |_: PageRequest| {
+            let view = tail_next(&next_gates);
+            async move { view }
+        })
         .action("/slow", move |_: PageRequest| {
             let body = view! { <h1 id="sent">"Sent"</h1> };
             let view = fourth.page("console", "/slow", "Sent", body);
@@ -195,8 +243,37 @@ fn app(site: &Site, gates: &Gates) -> App {
     }
 }
 
+/// Sends the answer of `/tail-next` in two pieces: up to its `<footer>`, and
+/// the rest when the gate is open.
+async fn split(gates: Gates, mut request: Request, next: Next) -> Response {
+    // Compressed bytes could not be cut at a tag.
+    request.headers_mut().remove(header::ACCEPT_ENCODING);
+    let (parts, body) = next.run(request).await.into_parts();
+    let data = body.into_data_stream().flat_map(move |chunk| {
+        let chunk = chunk.expect("a piece of the page");
+        let footer = b"<footer>";
+        let at = chunk.windows(footer.len()).position(|at| at == footer);
+        let Some(at) = at.map(|at| at + footer.len()) else {
+            return stream::once(std::future::ready(chunk)).left_stream();
+        };
+        let (first, rest) = (chunk.slice(..at), chunk.slice(at..));
+        let mut open = gates.footer.subscribe();
+        let rest = async move {
+            let _ = open.wait_for(|open| *open).await;
+            rest
+        };
+        stream::once(std::future::ready(first))
+            .chain(stream::once(rest))
+            .right_stream()
+    });
+    Response::from_parts(parts, Body::from_stream(data.map(Ok::<_, io::Error>)))
+}
+
 /// Ends the body of `/slow` with an error when the test says so.
 async fn cut(State(gates): State<Gates>, request: Request, next: Next) -> Response {
+    if request.uri().path().ends_with("/tail-next") {
+        return split(gates, request, next).await;
+    }
     let slow = request.uri().path().ends_with("/slow");
     let response = next.run(request).await;
     if !slow {
@@ -461,6 +538,43 @@ async fn after_the_pointer_the_saved_position_is_not_set_again() {
     let run = back_to_a_scrolled_page().await;
     run.page.click("main h1").await;
     a_user_who_scrolled_stays(run).await;
+}
+
+#[tokio::test]
+#[ignore = "needs Chromium or Firefox"]
+async fn after_the_wheel_the_saved_position_is_not_set_again() {
+    let run = back_to_a_scrolled_page().await;
+    // The harness has no wheel of a mouse. The script only listens.
+    run.page
+        .eval("document.body.dispatchEvent(new WheelEvent('wheel', { bubbles: true }))")
+        .await;
+    a_user_who_scrolled_stays(run).await;
+}
+
+/// The links of the shell that the first piece of an answer does not have get
+/// their `aria-current` when the rest is there.
+#[tokio::test]
+#[ignore = "needs Chromium or Firefox"]
+async fn a_link_of_the_shell_after_the_region_gets_the_current_of_the_answer() {
+    let mut quiet = site(Base::Root);
+    quiet.quiet = true;
+    let run = open_with(quiet, None).await;
+    let page = &run.page;
+    page.goto(&run.url("/tail")).await;
+    page.mark_window().await;
+    follow(page, "tail-b").await;
+    heading(page, "Next").await;
+    run.gates.footer.send_replace(true);
+    run.gates.one.send_replace(true);
+    there(page, "the part", "main #one").await;
+    page.wait_for(
+        "the current link",
+        "document.getElementById('tail-b').getAttribute('aria-current') === 'page' \
+         && !document.getElementById('tail-a').hasAttribute('aria-current')",
+    )
+    .await;
+    same_document(page).await;
+    clean(page, &[]).await;
 }
 
 #[tokio::test]
