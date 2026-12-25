@@ -525,9 +525,7 @@ async fn back_then(page: &Page, next: &str) {
 }
 
 #[tokio::test]
-// Only Chromium until issue 242: Firefox has one history entry less after
-// Back twice while a page loads, so Forward does nothing.
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 async fn a_page_that_back_did_not_finish_stays_in_the_history() {
     let (server, page, held) = start_slow().await;
     page.goto(&server.url("/once")).await;
