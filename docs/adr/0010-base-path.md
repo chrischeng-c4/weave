@@ -37,6 +37,6 @@ Local testing without a reverse proxy needs the same URLs while the server itsel
 
 ## Consequences
 
-- Pages and layouts must use `request.href("/...")` for `<a href>`, `<form action>`, and static asset links when the app may run under a subpath. `PageResult::Redirect` does not need `request.href` because the server prefixes it automatically.
+- Pages must use `request.href("/...")` for `<a href>` and `<form action>` when the app may run under a subpath. A layout gets no request, so it cannot call `request.href`: it can name a file of `public/` with `asset("/...")`, which adds the prefix, but a link or a form action has to be written by a page, or by a function that the page calls with its request. [Issue 239](https://github.com/chrischeng-c4/weave/issues/239) is about a layout that knows the request. `PageResult::Redirect` does not need `request.href` because the server prefixes it automatically.
 - `App::merge` routes (such as `weave_surface::assets_router()`) are nested automatically under `base_path_nested`.
 - If a document has no `<head>`, `<meta name="weave-base-path">` is not written, and browser `#[server]` calls fall back to root-relative `/_weave/fn/<name>`.

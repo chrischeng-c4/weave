@@ -1,6 +1,6 @@
 # ADR 0031: soft navigation for links
 
-Status: accepted (2026-12-24, [issue 170](https://github.com/chrischeng-c4/weave/issues/170), epic [168](https://github.com/chrischeng-c4/weave/issues/168)). [Step 1](#1-a-link-inside-the-page-does-not-load-it-again), [step 2](#2-the-frame), [step 3](#3-the-links) and [step 4](#4-late-parts) are built, [step 5](#5-an-example-and-the-guide) is not. The maintainer accepted the recommendation in each of the [four choices](#choices-of-the-maintainer).
+Status: accepted (2026-12-24, [issue 170](https://github.com/chrischeng-c4/weave/issues/170), epic [168](https://github.com/chrischeng-c4/weave/issues/168)). [Step 1](#1-a-link-inside-the-page-does-not-load-it-again), [step 2](#2-the-frame), [step 3](#3-the-links) and [step 4](#4-late-parts) are built. [Step 5](#5-an-example-and-the-guide) has its example and its guide; the [manual checks](../operations/soft-navigation-checks.md) are not done yet. The maintainer accepted the recommendation in each of the [four choices](#choices-of-the-maintainer).
 
 ## Context
 
@@ -45,6 +45,8 @@ pub fn layout(page: View) -> View {
     }
 }
 ```
+
+A layout gets the page and not the request (`fn(View) -> View`). So it cannot add the [base path](0010-base-path.md) to a link, and it cannot write `aria-current`. An app that needs either writes the shell in a function that takes the request, and each page calls it, as [`examples/console`](../../examples/console) does. [Issue 239](https://github.com/chrischeng-c4/weave/issues/239) is about the design of a layout that knows the request.
 
 That is all. The links stay plain links. Between two pages with the shell `console`, a click replaces `<main>`. A page without the attribute, or with another name, loads as a whole page.
 
@@ -396,9 +398,9 @@ Built.
 
 ### 5. An example and the guide
 
-- [ ] An example has a shell with an event stream, a menu, three routes and a login page.
-- [ ] The README says what belongs into the shell, and lists the consequences above for an app.
-- [ ] The checks run in Firefox, and by hand in Safari and with one screen reader. The results are in `docs/operations/`.
+- [x] An example has a shell with an event stream, a menu, three routes and a login page: [`examples/console`](../../examples/console).
+- [x] The README says what belongs into the shell, and lists the consequences above for an app: [Soft navigation](../../README.md#soft-navigation).
+- [ ] The checks run in Firefox, and by hand in Safari and with one screen reader. The results are in [`docs/operations/`](../operations/soft-navigation-checks.md). The browser tests of the example run in Firefox; the checks by hand are not done yet.
 
 ## Choices of the maintainer
 
