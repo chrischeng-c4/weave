@@ -1080,7 +1080,6 @@ The reasons are in [ADR 0003](docs/adr/0003-firebase-crate.md).
 - JSON bodies for form actions. For uploads: streaming to the disk or to a store, and a progress bar of a form
 - Rewriting `url()` and `@import` inside CSS files to the hashed names, `cache-control` for the plain names, `last-modified`, subresource integrity and minifying ([ADR 0022](docs/adr/0022-hashed-static-files.md))
 - Preload hints, and more than one WebAssembly file
-- After a soft navigation: the fallbacks of `<Suspense>` and its late parts. A click waits for the whole answer ([ADR 0031](docs/adr/0031-soft-navigation.md), step 4)
 - For [loads](#loading-writing-and-timers): a cache or a store for the page, a reload when the page gets the focus or the network comes back, and a load during server rendering ([ADR 0028](docs/adr/0028-loading-and-timers.md))
 - For an app on the home screen: a service worker, offline pages, push messages, icons that weave makes, and a manifest in more than one language ([ADR 0025](docs/adr/0025-web-app-manifest.md))
 - `weave upgrade` and `weave issue`

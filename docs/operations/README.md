@@ -175,8 +175,8 @@ With the attribute, soft navigation is now on, with no change of your code. A cl
 
 | Script of a marked page | Hash |
 |---|---|
-| Links and enhanced forms (the default) | `sha256-OyhyRrUEeyMLzo38evfcoynnZ7x53WDqxeaFugmC1Hw=` |
-| Links alone, with `enhance_forms(false)` | `sha256-yQn8euwm1m/28YLDV9zcNjfXMpuoDG4BVE15+CL38m0=` |
+| Links and enhanced forms (the default) | `sha256-MjKir8c6ik37AyYnC9zFG3ns+yE13YnBMkoZYKt4VdU=` |
+| Links alone, with `enhance_forms(false)` | `sha256-U/e6NnSSY42Vf5aCHtGwJffwa+Ga561CMFWL17B4m4s=` |
 
 The policy that Weave sets has the right one. Act only when something else sets the policy. These values change when the script changes, so take them from the release that you run.
 
@@ -185,7 +185,7 @@ The policy that Weave sets has the right one. Act only when something else sets 
 
 **Code that expects a whole page load.** The document now lives on from page to page.
 
-- `DOMContentLoaded` and `load` do not fire again, and the scripts of the shell do not run again. A listener on an element inside `<main>` is lost with the element. Listen on `document`, or start again at the event `weave:after-swap`. `weave:before-swap` fires before the old `<main>` goes.
+- `DOMContentLoaded` and `load` do not fire again, and the scripts of the shell do not run again. A listener on an element inside `<main>` is lost with the element. Listen on `document`, or start again at the event `weave:after-swap`. `weave:before-swap` fires before the old `<main>` goes. Both also fire for each late part of a page that streams.
 - An inline script that counts page views runs one time. Count at `weave:after-swap`, and only when the address changed: the event also fires after an enhanced form, also one with errors, and for each late part of a page that streams.
 - A `beforeunload` handler now runs before each soft navigation too. Use it only to ask the user: a handler that closes a connection would close it at a click, while the page stays.
 - Of the head, only `<title>`, `<meta name>`, `<meta property>` and the canonical link follow the new page. Icons, `alternate` links and JSON-LD in the head stay those of the first page.
@@ -195,17 +195,27 @@ The policy that Weave sets has the right one. Act only when something else sets 
 - Back and Forward load the region again. A half-filled form is empty after that.
 - After a navigation, the focus goes to the target of the fragment, to the first invalid or `autofocus` field, to the `<h1>`, or to `<main>`. Give each page an `<h1>`. A modal `<dialog>` in the shell keeps the focus: close it at `weave:before-swap`.
 - When the user follows a link while a post is on its way, the server gets the post, but its answer is not shown: no message, no errors and no event. This is also so for a click that only ends in a download.
-- While the answer is on its way, `<main>` has `aria-busy="true"`. The browser shows no progress of its own, so style it, for example `main[aria-busy="true"] { opacity: .6 }`.
+- Until the new `<main>` is there, the old one has `aria-busy="true"`. The browser shows no progress of its own, so style it, for example `main[aria-busy="true"] { opacity: .6 }`.
+
+**Pages with `<Suspense>`.** After a click, Back or Forward, the fallbacks show at once, and each part goes to its place when it arrives.
+
+- Code that runs at `weave:after-swap` runs for the new `<main>` and again for each part that arrives after it. Make it safe to run more than one time.
+- A click on a link, Back or Forward to another region ends the request, and the server drops the futures that are not done. Work that must finish does not belong into the future of a `<Suspense>`.
+- The focus is chosen when the new `<main>` is there. An `<h1>`, a field with `aria-invalid` or an `autofocus` in a late part does not get it. A fragment target in a late part is scrolled to when it comes, but does not get the focus either. Put the `<h1>` outside of the `<Suspense>`.
+- When the connection breaks, the fallbacks stay. They also stay when a click on a link ends the request and then brings no other region, for example a download from a link without `download`.
+- A script in a late part does not run. A `<style>` or a script in a late part or in a fallback, or a stylesheet in one outside of `<main>`, makes the result depend on the speed of the server: put them into the layout, outside of `<main>`. A part for a place in the shell is dropped.
+- After Back or Forward, the script sets the saved scroll position again after each part, until the user scrolls with a wheel, presses a key, or presses on the page. A drag of the scrollbar does not count.
+- A browser that cannot read an answer piece by piece waits for the whole answer.
 
 **The server.**
 
 - **A click that ends in a whole page load can reach the server two times:** first from the script, then from the browser. This is so also for a plain link to a page of another shell or without the attribute. Think of rate limits, view counts and messages that are shown one time. `data-weave-reload` on the link avoids it.
 - So a link that starts a download, or a `GET` that changes something, needs `download` or `data-weave-reload`. A link that redirects to another origin, such as a start of OAuth, needs `data-weave-reload` too.
 - A middleware sees a click as `sec-fetch-mode: cors` and `sec-fetch-dest: empty`, not as `navigate` and `document`.
-- A page whose `<main>` has a `<style>` or a script that runs loads as a whole page. So does a page with other attributes on `<html>` or `<body>`, another `<base>` or `<meta http-equiv>`, or other stylesheets, styles or scripts outside `<main>`, than the page before. A `nonce` that differs for each request makes every click load a whole page.
+- A page whose `<main>` has a `<style>` or a script that runs, outside of its late parts, loads as a whole page. So does a page with other attributes on `<html>` or `<body>`, another `<base>` or `<meta http-equiv>`, or other stylesheets, styles or scripts outside `<main>`, than the page before. A `nonce` that differs for each request makes every click load a whole page.
 - A form that leads through a redirect to another shell, to another session, to other attributes on `<html>` or `<body>`, or to a page without the attribute, now loads that page as a whole. A message that is shown only one time can be lost there.
 
-**Not done yet, and not tested.** After a click, `<Suspense>` shows no fallback: the old page stays until the whole answer is there ([#204](https://github.com/chrischeng-c4/weave/issues/204)). The browser tests of soft navigation ran only in Chromium. Firefox, Safari, a screen reader, a real `beforeunload` dialog and the count of page views in an analytics product were not tried.
+**Not done yet, and not tested.** The example app and the guide are not there ([#205](https://github.com/chrischeng-c4/weave/issues/205)). The browser tests of late parts also ran in Firefox. The other browser tests of soft navigation ran only in Chromium. Safari, a screen reader, a real `beforeunload` dialog and the count of page views in an analytics product were not tried.
 
 ### Browser tests with `weave-browser-test`
 
