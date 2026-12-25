@@ -15,6 +15,7 @@ use tokio::sync::{Notify, mpsc};
 use weave::{Csp, Security, view};
 use weave_browser_test::{Page, TestServer};
 
+use super::firefox;
 use super::http::{BOTH_WAYS, FAILED, broken, text_is};
 use super::{clean, document, island_ready, pkg_dir};
 
@@ -116,7 +117,7 @@ fn form(boundary: &str, parts: &[(&str, &[u8])]) -> Vec<u8> {
 }
 
 #[tokio::test]
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 async fn a_form_with_text_and_bytes_reaches_the_server_unchanged() {
     for progress in BOTH_WAYS {
         let (route, mut sent) = keep();
@@ -150,7 +151,7 @@ async fn a_form_with_text_and_bytes_reaches_the_server_unchanged() {
 }
 
 #[tokio::test]
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 async fn a_file_that_the_user_chose_is_sent_with_put() {
     for progress in BOTH_WAYS {
         let (route, mut sent) = keep();
@@ -177,7 +178,7 @@ async fn a_file_that_the_user_chose_is_sent_with_put() {
 }
 
 #[tokio::test]
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 async fn an_answer_gives_its_bytes_and_its_headers() {
     for progress in BOTH_WAYS {
         let all: Vec<u8> = (0..=255).collect();
@@ -203,7 +204,7 @@ async fn an_answer_gives_its_bytes_and_its_headers() {
 }
 
 #[tokio::test]
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 async fn a_cancel_stops_an_upload_that_is_on_its_way() {
     for progress in BOTH_WAYS {
         let (sender, mut said) = mpsc::unbounded_channel::<Result<usize, usize>>();
@@ -258,7 +259,7 @@ impl Drop for Gone {
 }
 
 #[tokio::test]
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 async fn a_cancel_stops_an_answer_whose_headers_came() {
     for progress in BOTH_WAYS {
         let (sender, mut gone) = mpsc::unbounded_channel();
@@ -300,19 +301,30 @@ async fn a_cancel_stops_an_answer_whose_headers_came() {
 }
 
 #[tokio::test]
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 async fn an_answer_that_breaks_in_its_body_is_a_network_error() {
     for progress in BOTH_WAYS {
         for status in [StatusCode::OK, StatusCode::BAD_GATEWAY] {
             let route = get(async move || (status, broken()));
             let (_server, page) = open("", route, progress).await;
             page.click("#download").await;
-            page.wait_for(
-                "a network error and no part of the answer",
-                "document.getElementById('error').textContent.startsWith('Some(Failed(Network(') \
-             && document.getElementById('value').textContent === ''",
-            )
-            .await;
+            // Firefox takes a cut-off body with a status of 400 or more as
+            // complete, with and without a driver: the app gets the part.
+            if firefox() && status == StatusCode::BAD_GATEWAY {
+                page.wait_for(
+                    "the status with the part of the body",
+                    "document.getElementById('error').textContent.startsWith(\
+                     'Some(Failed(Status { status: 502, body: \\\"[1\\\"')",
+                )
+                .await;
+            } else {
+                page.wait_for(
+                    "a network error and no part of the answer",
+                    "document.getElementById('error').textContent.startsWith('Some(Failed(Network(') \
+                     && document.getElementById('value').textContent === ''",
+                )
+                .await;
+            }
             clean(&page, &[FAILED]).await;
         }
     }

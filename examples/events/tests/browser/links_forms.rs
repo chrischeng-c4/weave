@@ -34,7 +34,7 @@ async fn busy(page: &Page) {
 }
 
 #[tokio::test]
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 async fn a_newer_click_aborts_the_one_that_waits_and_leaves_no_entry() {
     let run = open("/").await;
     let page = &run.page;
@@ -55,7 +55,7 @@ async fn a_newer_click_aborts_the_one_that_waits_and_leaves_no_entry() {
 }
 
 #[tokio::test]
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 async fn back_aborts_a_click_that_waits() {
     let run = then("/", "#to-doc", "Doc").await;
     let page = &run.page;
@@ -72,7 +72,7 @@ async fn back_aborts_a_click_that_waits() {
 }
 
 #[tokio::test]
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 async fn a_form_aborts_a_click_that_waits() {
     let run = open("/form").await;
     let page = &run.page;
@@ -93,7 +93,7 @@ async fn a_form_aborts_a_click_that_waits() {
 }
 
 #[tokio::test]
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 async fn a_link_of_the_browser_ends_a_click_that_waits() {
     let run = open("/").await;
     let page = &run.page;
@@ -118,7 +118,7 @@ async fn a_link_of_the_browser_ends_a_click_that_waits() {
 }
 
 #[tokio::test]
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 async fn a_fragment_and_a_download_leave_a_click_that_waits() {
     let run = open("/").await;
     let page = &run.page;
@@ -142,7 +142,7 @@ async fn a_fragment_and_a_download_leave_a_click_that_waits() {
 }
 
 #[tokio::test]
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 async fn a_second_back_aborts_the_one_that_waits() {
     let run = then("/", "#to-doc", "Doc").await;
     let page = &run.page;
@@ -162,7 +162,7 @@ async fn a_second_back_aborts_the_one_that_waits() {
 }
 
 #[tokio::test]
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 async fn a_click_ends_a_back_that_waits_first() {
     let run = then("/doc", "#to-reports", "Reports").await;
     let page = &run.page;
@@ -181,7 +181,7 @@ async fn a_click_ends_a_back_that_waits_first() {
 }
 
 #[tokio::test]
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 async fn a_form_ends_a_back_that_waits_first() {
     let run = then("/doc", "#to-home", "Home").await;
     let page = &run.page;
@@ -201,7 +201,7 @@ async fn a_form_ends_a_back_that_waits_first() {
 }
 
 #[tokio::test]
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 async fn the_answer_to_a_form_is_not_shown_after_a_click_and_the_new_page_sends() {
     let run = open("/form").await;
     let page = &run.page;
@@ -234,7 +234,7 @@ async fn the_answer_to_a_form_is_not_shown_after_a_click_and_the_new_page_sends(
 }
 
 #[tokio::test]
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 async fn the_answer_to_a_form_is_not_shown_after_back() {
     let run = then("/", "#to-doc", "Doc").await;
     let page = &run.page;
@@ -251,7 +251,7 @@ async fn the_answer_to_a_form_is_not_shown_after_back() {
 }
 
 #[tokio::test]
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 async fn the_answer_to_a_form_is_shown_after_a_move_inside_the_page() {
     let run = open("/form").await;
     let page = &run.page;
@@ -268,7 +268,7 @@ async fn the_answer_to_a_form_is_shown_after_a_move_inside_the_page() {
 }
 
 #[tokio::test]
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 async fn a_redirect_to_the_same_shell_is_swapped() {
     let run = open("/form").await;
     let page = &run.page;
@@ -296,25 +296,25 @@ async fn loads_as_a_whole(from: &str, button: &str, title: &str, path: &str) {
 }
 
 #[tokio::test]
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 async fn a_login_from_a_login_page_loads_the_console_as_a_whole() {
     loads_as_a_whole("/login", "#enter", "Home", "/?saved").await;
 }
 
 #[tokio::test]
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 async fn a_login_from_a_login_page_without_a_frame_does_the_same() {
     loads_as_a_whole("/bare-login", "#enter", "Home", "/?saved").await;
 }
 
 #[tokio::test]
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 async fn a_redirect_from_the_console_to_the_login_page_loads_it_as_a_whole() {
     loads_as_a_whole("/form", "#login", "Login", "/login").await;
 }
 
 #[tokio::test]
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 async fn a_redirect_to_a_page_without_the_attribute_loads_it_as_a_whole() {
     let run = open("/form").await;
     let page = &run.page;
@@ -327,7 +327,7 @@ async fn a_redirect_to_a_page_without_the_attribute_loads_it_as_a_whole() {
 }
 
 #[tokio::test]
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 async fn a_post_without_a_redirect_does_not_change_the_shell_key_of_the_page() {
     let run = open("/form").await;
     let page = &run.page;
@@ -343,7 +343,7 @@ async fn a_post_without_a_redirect_does_not_change_the_shell_key_of_the_page() {
 }
 
 #[tokio::test]
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 async fn a_redirect_after_a_new_deployment_is_swapped_and_the_next_click_loads() {
     let run = open("/form").await;
     let page = &run.page;
@@ -367,7 +367,7 @@ async fn sign_in_as_another(run: &Run) {
 }
 
 #[tokio::test]
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 async fn after_another_session_a_click_loads_the_whole_page() {
     let run = open_with(site(Base::Root), "/", true).await;
     let page = &run.page;
@@ -390,7 +390,7 @@ async fn after_another_session_a_click_loads_the_whole_page() {
 }
 
 #[tokio::test]
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 async fn after_another_session_a_form_that_redirects_loads_the_whole_page() {
     let run = open_with(site(Base::Root), "/form", true).await;
     let page = &run.page;
@@ -402,7 +402,7 @@ async fn after_another_session_a_form_that_redirects_loads_the_whole_page() {
 }
 
 #[tokio::test]
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 async fn what_a_whole_page_would_not_run_does_not_run_after_a_swap() {
     let mut open_policy = site(Base::Root);
     open_policy.open_policy = true;

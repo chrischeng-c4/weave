@@ -80,6 +80,10 @@ impl Hub {
     fn accept(&self, query: String, headers: &HeaderMap) -> Body {
         let (send, mut receive) = mpsc::unbounded_channel::<String>();
         let (dropped, closed) = watch::channel(false);
+        // A comment, as a server that keeps a stream alive sends. Firefox
+        // reports the stream as open only with the first byte of the body,
+        // Chromium already with the headers.
+        send.send(":\n\n".to_owned()).expect("the receiver is here");
         let connection = Arc::new(Connection {
             send: Mutex::new(Some(send)),
             query,

@@ -10,7 +10,7 @@ use weave::{App, view};
 use weave_browser_test::{Page, TestServer};
 
 use crate::hub::Hub;
-use crate::{clean, document, open, pkg_dir};
+use crate::{REFUSED_STREAM, clean, document, firefox, open, pkg_dir};
 
 /// The path of the stream of the reload script.
 const EVENTS: &str = "/_weave/dev/events";
@@ -69,7 +69,7 @@ fn transition(name: &str, persisted: bool) -> String {
 }
 
 #[tokio::test]
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 async fn kept_pages_of_the_development_mode_hold_no_connection() {
     let (server, page) = open(dev_app().into_router(), "/page").await;
     for number in 2..=9 {
@@ -80,7 +80,7 @@ async fn kept_pages_of_the_development_mode_hold_no_connection() {
 }
 
 #[tokio::test]
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 async fn a_kept_page_comes_back_and_loads_a_new_build() {
     let (_server, page, hub, _) = start().await;
     let first = hub.nth(0).await;
@@ -90,9 +90,11 @@ async fn a_kept_page_comes_back_and_loads_a_new_build() {
     first.closed().await;
     page.eval("history.back()").await;
     let second = hub.nth(1).await;
-    page.ensure(page.window_is_marked().await, "the kept page")
+    // Firefox does not keep a page with an open stream: it loads it again.
+    page.ensure(page.window_is_marked().await != firefox(), "the known page")
         .await;
     assert_eq!((hub.count(), hub.live()), (2, 1));
+    page.mark_window().await;
     // The server has another build now.
     second.send("data: b2\n\n");
     loaded_again(&page).await;
@@ -101,7 +103,7 @@ async fn a_kept_page_comes_back_and_loads_a_new_build() {
 }
 
 #[tokio::test]
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 async fn a_restart_of_the_server_loads_the_page_again() {
     let (_server, page, hub, refuse) = start().await;
     let first = hub.nth(0).await;
@@ -114,11 +116,15 @@ async fn a_restart_of_the_server_loads_the_page_again() {
     let second = hub.nth(1).await;
     second.send("data: b2\n\n");
     loaded_again(&page).await;
-    clean(&page, &["Failed to load resource", "EventSource"]).await;
+    clean(
+        &page,
+        &["Failed to load resource", "EventSource", REFUSED_STREAM],
+    )
+    .await;
 }
 
 #[tokio::test]
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 async fn a_kept_page_drops_the_retry_that_waits() {
     let (_server, page, hub, refuse) = start().await;
     let first = hub.nth(0).await;
@@ -142,11 +148,15 @@ async fn a_kept_page_drops_the_retry_that_waits() {
     page.expect("one new connection", "window.__made === 1")
         .await;
     hub.nth(1).await;
-    clean(&page, &["Failed to load resource", "EventSource"]).await;
+    clean(
+        &page,
+        &["Failed to load resource", "EventSource", REFUSED_STREAM],
+    )
+    .await;
 }
 
 #[tokio::test]
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 async fn a_page_that_is_not_kept_leaves_the_connection_alone() {
     let (_server, page, hub, _) = start().await;
     let first = hub.nth(0).await;

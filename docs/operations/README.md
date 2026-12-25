@@ -84,13 +84,15 @@ The test program looks for `chromium` or `google-chrome` in `PATH`, then for the
 
 At most `WEAVE_BROWSER_LIMIT` tests on the computer have a browser at the same time, over all test programs. Without the variable it is a quarter of the cores, and at least 2. The others wait, and the wait is not part of their time limits. A browser ends with its test program, also after Ctrl-C, `timeout` or `kill -9`, and its profile is removed ([ADR 0034](../adr/0034-browser-limit-and-cleanup.md)).
 
-To run the tests that also support Firefox in Firefox:
+To run the tests that also support Firefox in Firefox, with the same target and the same `wasm-opt`:
 
 ```bash
 CARGO_TARGET_DIR=/tmp/cargo-target/weave python3 scripts/check-browser.py --browser firefox
 ```
 
 The test program looks for `firefox` in `PATH`, then for the application on macOS. Set `WEAVE_FIREFOX` to use another program. Firefox gets a new home folder too, because it writes to the home folder even with a profile of its own. Its profile turns off what Firefox loads from Mozilla and others by itself. To run one test in Firefox, set `WEAVE_BROWSER=firefox` for `cargo test`.
+
+A new test has the marker `needs Chromium or Firefox`. It has `needs Chromium` only when it needs a function that only Chromium has, and a comment above the marker names it, or when it shows a large defect with its own issue, which the comment names ([ADR 0029](../adr/0029-browser-qualification.md), decision 8).
 
 | Marker | Chromium | Firefox | Safari, later |
 |---|---|---|---|

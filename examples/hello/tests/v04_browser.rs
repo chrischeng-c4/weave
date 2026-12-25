@@ -166,7 +166,7 @@ async fn wait_hydrated(page: &Page) {
 }
 
 #[tokio::test]
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 async fn true_hydration_preserves_input_identity_focus_and_typed_text() {
     let (_server, page, gate) = start_v04(true).await;
 
@@ -246,7 +246,7 @@ async fn true_hydration_preserves_input_identity_focus_and_typed_text() {
 }
 
 #[tokio::test]
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 async fn show_toggles_branches_and_disposes_old_scope_and_listeners() {
     let (_server, page, gate) = start_v04(true).await;
 
@@ -335,7 +335,7 @@ async fn show_toggles_branches_and_disposes_old_scope_and_listeners() {
 }
 
 #[tokio::test]
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 async fn a_mismatched_keyed_item_disposes_partial_branches_before_rebuilding() {
     let (_server, page, gate) = start_v04(true).await;
     // The preceding Show branch and the first row will already have mounted
@@ -368,7 +368,7 @@ async fn a_mismatched_keyed_item_disposes_partial_branches_before_rebuilding() {
 }
 
 #[tokio::test]
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 async fn for_keyed_list_adds_reorders_and_removes_preserving_dom_identity() {
     let (_server, page, gate) = start_v04(true).await;
 
@@ -455,7 +455,7 @@ async fn for_keyed_list_adds_reorders_and_removes_preserving_dom_identity() {
 }
 
 #[tokio::test]
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 async fn shared_signal_syncs_two_separate_islands_in_the_browser() {
     let (_server, page, _gate) = start_v04(false).await;
     wait_hydrated(&page).await;
@@ -595,19 +595,19 @@ async fn swaps_and_stays_live(word: &str, shows: &str) {
 }
 
 #[tokio::test]
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 async fn an_island_stays_live_after_a_422_replaces_main() {
     swaps_and_stays_live("", "document.querySelector('.problem')").await;
 }
 
 #[tokio::test]
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 async fn an_island_stays_live_after_a_followed_303_replaces_main() {
     swaps_and_stays_live("a", "document.querySelector('.notice')").await;
 }
 
 #[tokio::test]
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 async fn repeated_submissions_keep_one_live_instance() {
     let (_server, page) = start_swap("/swap").await;
     expect_mounts(&page, 1).await;
@@ -620,7 +620,7 @@ async fn repeated_submissions_keep_one_live_instance() {
 }
 
 #[tokio::test]
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 async fn an_island_stays_live_after_the_whole_body_is_replaced() {
     let (_server, page) = start_swap("/swap").await;
     expect_mounts(&page, 1).await;
@@ -666,19 +666,19 @@ async fn loads_the_islands_of_the_answer(word: &str, shows: &str) {
 }
 
 #[tokio::test]
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 async fn a_422_brings_islands_to_a_page_without_one() {
     loads_the_islands_of_the_answer("", "document.querySelector('.problem')").await;
 }
 
 #[tokio::test]
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 async fn a_followed_303_brings_islands_to_a_page_without_one() {
     loads_the_islands_of_the_answer("a", "location.pathname === '/swap'").await;
 }
 
 #[tokio::test]
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 async fn the_reload_opt_out_still_loads_a_new_page_with_a_live_island() {
     let (_server, page) = start_swap("/swap").await;
     expect_mounts(&page, 1).await;
@@ -693,7 +693,7 @@ async fn the_reload_opt_out_still_loads_a_new_page_with_a_live_island() {
 }
 
 #[tokio::test]
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 async fn an_island_outside_main_keeps_its_state_over_a_swap() {
     let (_server, page) = start_swap("/swap").await;
     expect_mounts(&page, 1).await;

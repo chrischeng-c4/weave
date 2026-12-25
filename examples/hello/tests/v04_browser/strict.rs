@@ -135,31 +135,31 @@ async fn pure_page(prefix: &str) {
 }
 
 #[tokio::test]
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 async fn strict_styles_hydrate_at_the_root() {
     hydration("").await;
 }
 
 #[tokio::test]
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 async fn strict_styles_hydrate_under_a_base_path() {
     hydration("/team").await;
 }
 
 #[tokio::test]
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 async fn strict_styles_cover_a_late_island_at_the_root() {
     late_island("").await;
 }
 
 #[tokio::test]
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 async fn strict_styles_cover_a_late_island_under_a_base_path() {
     late_island("/team").await;
 }
 
 #[tokio::test]
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 async fn strict_styles_add_nothing_to_a_pure_page() {
     pure_page("").await;
     pure_page("/team").await;
