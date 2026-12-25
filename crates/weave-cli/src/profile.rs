@@ -1,9 +1,21 @@
 //! The size settings of the release build of the browser half (ADR 0035).
 
-use std::ffi::OsString;
-use std::path::Path;
+use std::ffi::{OsStr, OsString};
+use std::fs;
+use std::path::{Path, PathBuf};
 
-use anyhow::Result;
+use anyhow::{Context, Result, bail};
+use toml::{Table, Value};
+
+/// The keys of the release profile and the values that make the file small.
+const SIZE: [(&str, &str, &str); 3] = [
+    ("opt-level", "CARGO_PROFILE_RELEASE_OPT_LEVEL", "s"),
+    ("lto", LTO, "fat"),
+    ("codegen-units", "CARGO_PROFILE_RELEASE_CODEGEN_UNITS", "1"),
+];
+const LTO: &str = "CARGO_PROFILE_RELEASE_LTO";
+const NOTE: &str = "the rustflags do not go with LTO (`embed-bitcode=no` or `prefer-dynamic`), \
+                    so the browser package is built without it";
 
 /// What the release build of the browser half gets.
 #[derive(Debug, Default, PartialEq, Eq)]
@@ -19,11 +31,171 @@ pub(crate) struct Settings {
 /// Finds the settings. `workspace_root` holds the `Cargo.toml` of the
 /// workspace, Cargo runs in `cwd`, and `vars` are the environment variables.
 pub(crate) fn settings(
-    _workspace_root: &Path,
-    _cwd: &Path,
-    _vars: &[(OsString, OsString)],
+    workspace_root: &Path,
+    cwd: &Path,
+    vars: &[(OsString, OsString)],
 ) -> Result<Settings> {
-    Ok(Settings::default())
+    // In the order in which Cargo takes a key from them, after the environment.
+    let mut tables = config_files(cwd, vars)?;
+    let configs = tables.len();
+    tables.push(read(&workspace_root.join("Cargo.toml"))?);
+    let in_files = |key: &str| {
+        tables
+            .iter()
+            .find_map(|table| table.get("profile")?.get("release")?.get(key))
+    };
+
+    let lto = match var(vars, LTO) {
+        Some(value) => Some(Value::String(value.to_string_lossy().into_owned())),
+        None => in_files("lto").cloned(),
+    };
+    // Without a setting, the one that is added here turns it on.
+    let lto_on = match &lto {
+        None => true,
+        Some(Value::Boolean(on)) => *on,
+        // Cargo also builds with an empty value, as long as it runs no LTO.
+        Some(Value::String(level)) => !matches!(level.as_str(), "" | "off" | "false" | "n" | "no"),
+        Some(_) => false,
+    };
+    let blocked = lto_on && (flags_in_vars(vars) || tables[..configs].iter().any(flags_in_config));
+
+    let env = SIZE
+        .iter()
+        .filter(|(key, name, _)| var(vars, name).is_none() && in_files(key).is_none())
+        .filter(|(_, name, _)| !(blocked && *name == LTO))
+        .map(|&(_, name, value)| (name, value))
+        .collect();
+    Ok(Settings {
+        env,
+        cdylib_only: lto_on && !blocked,
+        note: blocked.then_some(NOTE),
+    })
+}
+
+fn var<'a>(vars: &'a [(OsString, OsString)], name: &str) -> Option<&'a OsStr> {
+    vars.iter()
+        .find(|(key, _)| key == name)
+        .map(|(_, value)| value.as_os_str())
+}
+
+/// The config files of Cargo, the one that wins first.
+fn config_files(cwd: &Path, vars: &[(OsString, OsString)]) -> Result<Vec<Table>> {
+    let set = |name| var(vars, name).filter(|value| !value.is_empty());
+    let home = match set("CARGO_HOME") {
+        Some(home) => Some(cwd.join(home)),
+        None => set("HOME")
+            .or_else(|| set("USERPROFILE"))
+            .map(|home| Path::new(home).join(".cargo")),
+    };
+    let folders = cwd
+        .ancestors()
+        .map(|folder| folder.join(".cargo"))
+        .chain(home);
+
+    let mut seen: Vec<PathBuf> = Vec::new();
+    let mut tables = Vec::new();
+    for folder in folders {
+        // Cargo takes `config` when both are there.
+        let Some(file) = ["config", "config.toml"]
+            .iter()
+            .map(|name| folder.join(name))
+            .find(|file| file.is_file())
+        else {
+            continue;
+        };
+        // `CARGO_HOME` is often also a parent of the current folder.
+        let real = file.canonicalize().unwrap_or_else(|_| file.clone());
+        if !seen.contains(&real) {
+            seen.push(real);
+            with_includes(&file, &mut Vec::new(), &mut tables)?;
+        }
+    }
+    Ok(tables)
+}
+
+/// Adds the file, then the files of its `include`, the later one first.
+fn with_includes(file: &Path, open: &mut Vec<PathBuf>, tables: &mut Vec<Table>) -> Result<()> {
+    if open.iter().any(|other| other == file) {
+        bail!("{} includes itself", file.display());
+    }
+    let table = read(file)?;
+    let includes = match table.get("include") {
+        Some(Value::Array(entries)) => entries.clone(),
+        Some(entry) => vec![entry.clone()],
+        None => Vec::new(),
+    };
+    tables.push(table);
+    open.push(file.to_path_buf());
+    for entry in includes.iter().rev() {
+        let (path, optional) = match entry {
+            Value::String(path) => (Some(path.as_str()), false),
+            _ => (
+                entry.get("path").and_then(Value::as_str),
+                entry.get("optional").and_then(Value::as_bool) == Some(true),
+            ),
+        };
+        let path =
+            path.with_context(|| format!("{}: an include without a path", file.display()))?;
+        let path = file.parent().unwrap_or(Path::new(".")).join(path);
+        if !optional || path.is_file() {
+            with_includes(&path, open, tables)?;
+        }
+    }
+    open.pop();
+    Ok(())
+}
+
+fn read(file: &Path) -> Result<Table> {
+    let cannot_read = || format!("cannot read {}", file.display());
+    let text = fs::read_to_string(file).with_context(cannot_read)?;
+    toml::from_str(text.trim_start_matches('\u{feff}')).with_context(cannot_read)
+}
+
+/// Whether one of the variables that hold flags for `rustc` stops LTO.
+fn flags_in_vars(vars: &[(OsString, OsString)]) -> bool {
+    vars.iter()
+        .filter(|(name, _)| name.to_string_lossy().ends_with("RUSTFLAGS"))
+        .any(|(_, value)| {
+            let value = value.to_string_lossy();
+            // `CARGO_ENCODED_RUSTFLAGS` separates the flags with `0x1f`.
+            stops_lto(value.split(|c: char| c.is_whitespace() || c == '\u{1f}'))
+        })
+}
+
+/// The same for `build.rustflags` and `target.<name>.rustflags` of a config file.
+fn flags_in_config(config: &Table) -> bool {
+    let targets = config.get("target").and_then(Value::as_table);
+    let targets = targets.into_iter().flat_map(|targets| targets.values());
+    config
+        .get("build")
+        .into_iter()
+        .chain(targets)
+        .filter_map(|table| table.get("rustflags"))
+        .any(|flags| match flags {
+            Value::String(flags) => stops_lto(flags.split_whitespace()),
+            Value::Array(flags) => stops_lto(flags.iter().filter_map(Value::as_str)),
+            _ => false,
+        })
+}
+
+/// `rustc` refuses these two together with LTO. All targets count: a file that
+/// is a little larger is better than a build that fails.
+fn stops_lto<'a>(flags: impl Iterator<Item = &'a str>) -> bool {
+    flags.into_iter().any(|flag| {
+        let flag = flag
+            .strip_prefix("--codegen=")
+            .or_else(|| flag.strip_prefix("-C"))
+            .unwrap_or(flag);
+        let (name, value) = match flag.split_once('=') {
+            Some((name, value)) => (name, Some(value)),
+            None => (flag, None),
+        };
+        match name.replace('_', "-").as_str() {
+            "embed-bitcode" => matches!(value, Some("no" | "n" | "off" | "false")),
+            "prefer-dynamic" => matches!(value, None | Some("yes" | "y" | "on" | "true")),
+            _ => false,
+        }
+    })
 }
 
 #[cfg(test)]

@@ -80,6 +80,7 @@ const TOPICS: &[Topic] = &[
 - `weave build --manifest-path <app>/Cargo.toml [--release] [--locked] [--wasm-opt auto|off|require]` builds the browser package, then the server.\n\
 - The browser package is in `<target-dir>/weave/<app>/pkg/`. The server is in `<target-dir>/<profile>/<app>`.\n\
 - `weave build` puts the package into `pkg/<hash>/` and names it in `pkg/weave-manifest.json`. Deploy the whole `pkg/` folder. The files are served as `/_weave/<hash>/<app>.js` with a one-year immutable `cache-control`.\n\
+- With `--release`, the browser half is built for size: `opt-level=\"s\"`, `lto=\"fat\"`, `codegen-units=1`. The server build keeps the settings of Cargo. A key that the app sets in `[profile.release]` of the workspace, in `.cargo/config.toml` or in `CARGO_PROFILE_RELEASE_*` wins. To turn it off, set `opt-level = 3`, `lto = false` and `codegen-units = 16`.\n\
 - With `--release`, `wasm-opt -Oz` of binaryen makes the `.wasm` file smaller. `auto` (default) skips it when it is missing or fails; `require` makes that an error.\n\
 - `weave dev` uses the plain names `/_weave/<app>.js`, has no manifest and does not run `wasm-opt`.\n\
 - `weave dev --manifest-path <app>/Cargo.toml` builds, then runs the server. It watches `src/`, `public/`, `Cargo.toml` and `build.rs` of the app.\n\

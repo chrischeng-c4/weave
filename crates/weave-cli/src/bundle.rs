@@ -8,6 +8,7 @@ use wasm_bindgen_cli_support::Bindgen;
 
 use crate::optimize::{WasmOpt, optimize};
 use crate::package::{Staging, remove_manifest};
+use crate::profile::{self, Settings};
 use crate::project::{Project, cargo};
 
 fn run(mut command: Command, what: &str) -> Result<()> {
@@ -20,10 +21,10 @@ fn run(mut command: Command, what: &str) -> Result<()> {
     Ok(())
 }
 
-fn cargo_build(project: &Project) -> Command {
+fn cargo_command(project: &Project, subcommand: &str) -> Command {
     let mut command = cargo();
     command
-        .arg("build")
+        .arg(subcommand)
         .arg("--manifest-path")
         .arg(&project.manifest_path);
     if project.release {
@@ -51,8 +52,23 @@ pub(crate) fn build(project: &Project, mode: Mode) -> Result<()> {
         drop(remove_manifest(&out)?);
     }
 
-    // 1. The library for the browser: only the islands.
-    let mut browser = cargo_build(project);
+    // 1. The library for the browser: only the islands. A release build also
+    // gets the size settings that the app does not have (ADR 0035).
+    let size = match mode {
+        Mode::Release(_) if project.release => {
+            let cwd = std::env::current_dir().context("cannot find the current folder")?;
+            let vars: Vec<_> = std::env::vars_os().collect();
+            profile::settings(&project.workspace_root, &cwd, &vars)?
+        }
+        _ => Settings::default(),
+    };
+    if let Some(note) = size.note {
+        eprintln!("weave: {note}");
+    }
+    // `cargo rustc` can leave out the `rlib`, with which Cargo runs no LTO.
+    let subcommand = if size.cdylib_only { "rustc" } else { "build" };
+    let mut browser = cargo_command(project, subcommand);
+    browser.envs(size.env);
     browser.args([
         "--lib",
         "--target",
@@ -61,6 +77,9 @@ pub(crate) fn build(project: &Project, mode: Mode) -> Result<()> {
         "--features",
         "hydrate",
     ]);
+    if size.cdylib_only {
+        browser.args(["--crate-type", "cdylib"]);
+    }
     run(browser, "the browser package")?;
 
     // 2. The JavaScript glue, and 3. the server with the default features of the app.
@@ -72,7 +91,7 @@ pub(crate) fn build(project: &Project, mode: Mode) -> Result<()> {
             bindgen(project, &out)?;
             // Not while Cargo runs, and not while the server of `dev` runs.
             drop(lock);
-            run(cargo_build(project), "the server")
+            run(cargo_command(project, "build"), "the server")
         }
         Mode::Release(wasm_opt) => {
             let staging = Staging::new(out)?;
@@ -81,7 +100,7 @@ pub(crate) fn build(project: &Project, mode: Mode) -> Result<()> {
                 let wasm = staging.dir().join(format!("{package}_bg.wasm"));
                 optimize(&wasm, wasm_opt)?;
             }
-            run(cargo_build(project), "the server")?;
+            run(cargo_command(project, "build"), "the server")?;
             // Last, so that a failed build leaves the old package in use.
             staging.publish(&package)
         }
@@ -107,7 +126,7 @@ mod tests {
     use std::path::PathBuf;
     use std::process::Command;
 
-    use super::{cargo_build, run};
+    use super::{cargo_command, run};
     use crate::project::Project;
 
     #[test]
@@ -124,11 +143,12 @@ mod tests {
         let project = Project {
             manifest_path: PathBuf::from("/app/Cargo.toml"),
             name: "demo".into(),
+            workspace_root: PathBuf::from("/app"),
             target_dir: PathBuf::from("/tmp/out"),
             release: true,
             locked: true,
         };
-        let cmd = cargo_build(&project);
+        let cmd = cargo_command(&project, "build");
         let args: Vec<_> = cmd
             .get_args()
             .map(|a| a.to_string_lossy().into_owned())
