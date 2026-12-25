@@ -163,8 +163,8 @@ fn risky(site: &Site, gates: &Gates) -> View {
 }
 
 /// A shell of its own with links after `<main>`. `here` is the address of the
-/// page.
-fn tail(here: &str, title: &str, body: View) -> View {
+/// page, and `late` what the shell has last.
+fn tail(here: &str, title: &str, body: View, late: View) -> View {
     let title = title.to_owned();
     let links: Vec<View> = [("tail-a", "/tail"), ("tail-b", "/tail-next")]
         .iter()
@@ -183,10 +183,22 @@ fn tail(here: &str, title: &str, body: View) -> View {
             <head><meta charset="utf-8"/><title>{title}</title></head>
             <body>
                 <main data-weave-shell="tail">{body}</main>
-                <footer>{links}</footer>
+                <footer>{links}{late}</footer>
             </body>
         </html>
     }
+}
+
+/// A link to `/tail-next` with a query of its own, so that only its copy in the
+/// other page has the same address.
+fn tail_menu(current: bool) -> View {
+    let link = el("a").attr("id", "tail-c").attr("href", "/tail-next?menu");
+    let link = if current {
+        link.attr("aria-current", "page")
+    } else {
+        link
+    };
+    View::from(link.child("menu"))
 }
 
 fn tail_next(gates: &Gates) -> View {
@@ -195,7 +207,9 @@ fn tail_next(gates: &Gates) -> View {
         <h1>"Next"</h1>
         <Suspense fallback=view! { <p id="wait-one">"wait one"</p> } content={one}/>
     };
-    tail("/tail-next", "Next", body)
+    let menu = gates.content(&gates.two, tail_menu(true));
+    let late = view! { <Suspense fallback="…" content={menu}/> };
+    tail("/tail-next", "Next", body, late)
 }
 
 fn app(site: &Site, gates: &Gates) -> App {
@@ -225,7 +239,7 @@ fn app(site: &Site, gates: &Gates) -> App {
             async move { view }
         })
         .route("/tail", |_: PageRequest| async {
-            tail("/tail", "Tail", view! { <h1>"Tail"</h1> })
+            tail("/tail", "Tail", view! { <h1>"Tail"</h1> }, tail_menu(false))
         })
         .route("/tail-next", move |_: PageRequest| {
             let view = tail_next(&next_gates);
@@ -552,7 +566,8 @@ async fn after_the_wheel_the_saved_position_is_not_set_again() {
 }
 
 /// The links of the shell that the first piece of an answer does not have get
-/// their `aria-current` when the rest is there.
+/// their `aria-current` when the rest is there, also one that a late part of
+/// the shell brings.
 #[tokio::test]
 #[ignore = "needs Chromium or Firefox"]
 async fn a_link_of_the_shell_after_the_region_gets_the_current_of_the_answer() {
@@ -565,12 +580,13 @@ async fn a_link_of_the_shell_after_the_region_gets_the_current_of_the_answer() {
     follow(page, "tail-b").await;
     heading(page, "Next").await;
     run.gates.footer.send_replace(true);
-    run.gates.one.send_replace(true);
+    run.gates.open();
     there(page, "the part", "main #one").await;
     page.wait_for(
         "the current link",
         "document.getElementById('tail-b').getAttribute('aria-current') === 'page' \
-         && !document.getElementById('tail-a').hasAttribute('aria-current')",
+         && !document.getElementById('tail-a').hasAttribute('aria-current') \
+         && document.getElementById('tail-c').getAttribute('aria-current') === 'page'",
     )
     .await;
     same_document(page).await;
