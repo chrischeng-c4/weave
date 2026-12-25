@@ -44,7 +44,7 @@ Then open `http://127.0.0.1:3000/`.
 - `/blog/abc` shows the path parameter `abc`.
 - `/counter` has one island. The button counts in the browser.
 
-[`examples/guide`](examples/guide) shows the other features: a layout in a folder, a catch-all route, static files, the 404 page and the error page, a redirect, a query parameter, a component with [its own styles](#component-styles), a session, the metadata, sitemap and `robots.txt` of the [SEO](#seo) section, and the content security policy of the [Security](#security) section. [`examples/todos`](examples/todos) shows a form that works without JavaScript, enhances without a full reload when JavaScript is on, and exposes `#[server]` functions. [`examples/approvals`](examples/approvals) shows [loads, writes and timers](#loading-writing-and-timers) with a small API and two accounts. [`examples/surface-showcase`](examples/surface-showcase) shows `weave-surface` with Material 3 HTML components, Light-DOM Web Components, `base_path`, `#[server]`, true hydration, `<Show>`, `<For>` and `shared_signal`.
+[`examples/guide`](examples/guide) shows the other features: a layout in a folder, a catch-all route, static files, the 404 page and the error page, a redirect, a query parameter, a component with [its own styles](#component-styles), a session, the metadata, sitemap and `robots.txt` of the [SEO](#seo) section, and the content security policy of the [Security](#security) section. [`examples/todos`](examples/todos) shows a form that works without JavaScript, enhances without a full reload when JavaScript is on, and exposes `#[server]` functions. [`examples/approvals`](examples/approvals) shows [loads, writes and timers](#loading-writing-and-timers) with a small API and two accounts. [`examples/console`](examples/console) shows [soft navigation](#soft-navigation) with a shell, sessions and an event stream. [`examples/surface-showcase`](examples/surface-showcase) shows `weave-surface` with Material 3 HTML components, Light-DOM Web Components, `base_path`, `#[server]`, true hydration, `<Show>`, `<For>` and `shared_signal`.
 
 `weave dev` builds the app and runs it. It watches `src/`, `public/`, `Cargo.toml` and `build.rs` of the app.
 After a change it builds again, starts the server again, and the browser loads the page again.
@@ -707,7 +707,47 @@ A form whose action redirects to another origin needs `data-weave-reload`: `fetc
 
 **Opt out of the form script.** A form with `data-weave-reload` posts with a full page load, and the page gets no form script when none of its `<form method="post">` elements is enhanced. To turn it off for the whole app, call `App::enhance_forms(false)`. A page does not have its own switch: give each of its POST forms `data-weave-reload`.
 
-**Links that keep the shell.** Write `<main data-weave-shell="console">` in a layout. A click on a link between two pages with that name then replaces only `<main>`, so an island and an event stream around it go on. A page with `<Suspense>` shows its fallbacks at once, and each part when it arrives, as on a whole page. `data-weave-reload` on a link, or on an element around it, loads the whole page. A page with that attribute has the script for links, also with `enhance_forms(false)`. [ADR 0031](docs/adr/0031-soft-navigation.md) gives the rules and what an app must know, for example about a login page.
+**Links that keep the shell.** Write `<main data-weave-shell="console">` around the content of a page: see [Soft navigation](#soft-navigation). A click on a link between two pages with that name then replaces only `<main>`, so an island and an event stream around it go on. A page with `<Suspense>` shows its fallbacks at once, and each part when it arrives, as on a whole page. `data-weave-reload` on a link, or on an element around it, loads the whole page. A page with that attribute has the script for links, also with `enhance_forms(false)`. [ADR 0031](docs/adr/0031-soft-navigation.md) gives the rules.
+
+## Soft navigation
+
+With `<main data-weave-shell="name">`, a click, Back and Forward replace only `<main>`. All around it is the shell. [`examples/console`](examples/console) is an app to copy: a menu and a live feed in the shell, three pages, and a sign-in page with sessions.
+
+**What belongs in the shell**
+
+- What lives longer than one page: the menu, the name of the user, an island with an event stream or a timer. A click leaves it as it is.
+- Not what differs from page to page: a title, breadcrumbs, a `class="active"`, a count. Only `aria-current` of the links follows. So put these into `<main>`, and style `a[aria-current="page"]`.
+- Not props of a shell island that depend on the page. The island does not start again.
+- Stylesheets and scripts, in the `<head>` of the layout. Another set of them, or a `<style>` or a script that runs in `<main>`, loads a whole page. A script in a late part does not run after a click.
+
+**Where to write it.** A layout can write the shell when the shell needs nothing from the request. A layout gets only the page (`fn(View) -> View`), so it cannot add a base path to a link or write `aria-current`. Then write one function that takes the request, and call it from each page, as [`shell.rs`](examples/console/src/shell.rs) does. A page that does not call it has no shell and loads as a whole page. [Issue 239](https://github.com/chrischeng-c4/weave/issues/239) is about a layout that knows the request.
+
+**Sign-in and users**
+
+- Give the sign-in page a shell name of its own, for example `login`. With one name for both, the answer to the sign-in form can put the console into the sign-in page.
+- Send the sign-in page with `cache-control: no-store`, and give its name field `autocomplete="off"`. Without them, Back after a sign-out can show the form with the password or the name that was typed.
+- Redirect after a sign-in and a sign-out. The answer to a form without a redirect goes into the old shell, also when it has another name.
+- Give the sign-out form `data-weave-reload`. The script sends one form at a time and drops a second one, so a press while a save is on its way would do nothing.
+- A tab can stay open while another user signs in to the same browser. An answer without a redirect, such as a 422, then goes into the shell of the user before. So a form names its user in a hidden field, and the action redirects when that is not the user of the session. It also saves nothing then.
+- An event stream connects again by itself, with the cookie of that moment. So the island names its user, and the route refuses another one. A `#[server]` call of a shell island does the same: its arguments name the user, and the function refuses another one.
+- Check the session in each page, each action, each `#[server]` function and each route of `App::merge`. The shell checks nothing, and a server function and a merged route have no check of their own.
+- A stream checks the session when it connects. A sign-out in one tab does not end the stream of another tab, and a session has no store on the server, so a copy of the cookie works until it expires. End a stream on the server if that matters.
+- An app with a login of its own, and not `App::sessions`, writes the user on the document, for example `<Head><html data-user=key/></Head>`, with a value that differs for each user and role. Without that, a click can put the content of one user into the shell of another.
+
+**What an app must watch**
+
+- **`weave:after-swap`.** `DOMContentLoaded` and `load` do not fire again. Start your own code again at this event, or listen on `document`.
+- **Page views.** Count the first page as you do today, because the event does not fire for it. Count later ones at `weave:after-swap`, and only when the address changed: the event also fires after an enhanced form and for each late part of a page that streams.
+- **`beforeunload`.** It runs before each soft navigation too. Use it only to ask the user: a handler that closes a connection closes it while the page stays.
+- **`data-weave-reload`.** Put it on a link that must load a whole page, for example one that redirects to another origin, or a `GET` that changes something.
+- **Download links.** Give them `download`. Without it, the script asks first and then the browser asks again.
+- **Two requests.** A click that ends in a whole page load can reach the server two times. Think of view counts, rate limits and messages that are shown one time.
+- **Content security policy.** The policy of Weave allows the script. A policy of a proxy or a middleware must allow it too, with `connect-src 'self'`, and in an app with islands the hash of the loader and `'wasm-unsafe-eval'`. A page that sets its own policy loads as a whole page, and its policy must still allow the script.
+- **Focus.** Give each page an `<h1>`: it gets the focus after a navigation, unless the link has a fragment or the page has a field with `aria-invalid` or `autofocus`. Style `main[aria-busy="true"]`, because the browser shows no progress of its own.
+
+For two apps on one host, see [the guide](docs/operations/small-browser-file.md).
+
+The checks by hand in Safari and with a screen reader are [not done yet](docs/operations/soft-navigation-checks.md).
 
 ## Streaming
 

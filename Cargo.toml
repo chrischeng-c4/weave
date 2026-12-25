@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/*", "examples/approvals", "examples/desktop", "examples/events", "examples/firebase", "examples/guide", "examples/hello", "examples/surface-showcase", "examples/todos"]
+members = ["crates/*", "examples/approvals", "examples/console", "examples/desktop", "examples/events", "examples/firebase", "examples/guide", "examples/hello", "examples/surface-showcase", "examples/todos"]
 
 [workspace.package]
 version = "0.22.0"

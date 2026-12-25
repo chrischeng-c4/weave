@@ -85,6 +85,7 @@ jobs:
       - run: cargo run --locked -p weave-cli -- build --manifest-path examples/guide/Cargo.toml --static --out "$RUNNER_TEMP/guide-site"
       - run: cargo check -p firebase --lib --target wasm32-unknown-unknown --no-default-features --features hydrate --locked
       - run: cargo check -p approvals --lib --target wasm32-unknown-unknown --no-default-features --features hydrate --locked
+      - run: cargo check -p console --lib --target wasm32-unknown-unknown --no-default-features --features hydrate --locked
       - run: cargo check -p todos --lib --target wasm32-unknown-unknown --no-default-features --features hydrate --locked
       - run: cargo run --locked -p weave-cli -- build --manifest-path examples/firebase/Cargo.toml
 
@@ -95,7 +96,9 @@ jobs:
     needs: [lint]
     # A fixed image, not `-latest`: the browser is the one of the image.
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    # The whole set took 19 minutes and 46 seconds, which leaves no room in a
+    # limit of 20.
+    timeout-minutes: 30
     env:
       WEAVE_CHROMIUM: /usr/bin/google-chrome
     steps:

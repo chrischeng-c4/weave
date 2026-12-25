@@ -48,7 +48,7 @@ Every change follows this order. A step starts when the step before it is comple
   - `cargo fmt --all -- --check`
   - `cargo clippy --workspace --all-targets --locked -- -D warnings`
   - `cargo test --workspace --locked`
-  - `cargo test -p weave-browser-test -p todos -p hello -p events -p guide -p approvals --locked -- --include-ignored`. It needs Chromium or Google Chrome, and `wasm-opt` of binaryen. If the machine has none, say so.
+  - `cargo test -p weave-browser-test -p todos -p hello -p events -p guide -p approvals -p console --locked -- --include-ignored`. It needs Chromium or Google Chrome, and `wasm-opt` of binaryen. If the machine has none, say so.
   - `cargo check -p hello --lib --target wasm32-unknown-unknown --no-default-features --features hydrate --locked`
 - `WEAVE_BROWSER_LIMIT` says how many tests on the computer can have a browser at the same time ([ADR 0034](docs/adr/0034-browser-limit-and-cleanup.md)). Do not raise it on a computer that others use.
 - A test that needs a browser has a marker that says which one: `#[ignore = "needs Chromium"]`, `#[ignore = "needs Chromium or Firefox"]` or `#[ignore = "needs any browser"]`. "Any browser" is for Safari too. The default is `needs Chromium or Firefox`: `needs Chromium` is only for a function that only Chromium has, with a comment above the marker that names it, or for a test of a large defect that has its own issue, which the comment names. A failure in Firefox alone is not a reason. CI runs all of them in the job `test: browser`, and those for Firefox also in `test: browser (firefox)`. `scripts/check-browser.py` fails for another marker.

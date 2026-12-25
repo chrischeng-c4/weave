@@ -154,7 +154,7 @@ Not planned with it: a store or a cache for the page, a reload on focus or on re
 
 ## Soft navigation
 
-A click on a link that replaces only `<main>`, so the shell of a console with its event stream and its islands goes on. [ADR 0031](adr/0031-soft-navigation.md) gives the design and the steps. Built: step 1, a link inside the page, step 2, the frame that the server writes, step 3, the links, and step 4, late parts. Open: an example with a guide.
+A click on a link that replaces only `<main>`, so the shell of a console with its event stream and its islands goes on. [ADR 0031](adr/0031-soft-navigation.md) gives the design and the steps. Built: step 1, a link inside the page, step 2, the frame that the server writes, step 3, the links, step 4, late parts, and step 5, the example `examples/console` with its guide in the README. Open: the [manual checks](operations/soft-navigation-checks.md) in Safari and with a screen reader.
 
 ## Locales
 
