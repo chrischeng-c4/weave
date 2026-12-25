@@ -90,19 +90,19 @@ async fn leaves_the_click(base: Base) {
 }
 
 #[tokio::test]
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 async fn some_clicks_are_left_to_the_browser() {
     leaves_the_click(Base::Root).await;
 }
 
 #[tokio::test]
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 async fn under_a_base_path_a_link_outside_of_it_is_left_too() {
     leaves_the_click(Base::Stripped).await;
 }
 
 #[tokio::test]
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 async fn the_browser_follows_a_link_that_asks_for_a_whole_page() {
     let run = open("/").await;
     let page = &run.page;
@@ -120,7 +120,7 @@ async fn the_browser_follows_a_link_that_asks_for_a_whole_page() {
 }
 
 #[tokio::test]
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 async fn without_javascript_a_link_loads_the_page() {
     let (server, _hub, _page_hub) = serve(site(Base::Root), false).await;
     let page = Page::open().await;
@@ -142,7 +142,7 @@ async fn loads_after_a_click(run: &Run, path: &str) {
 }
 
 #[tokio::test]
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 async fn another_frame_loads_the_whole_page() {
     let run = open("/").await;
     loads_after_a_click(&run, "/styled").await;
@@ -153,7 +153,7 @@ async fn another_frame_loads_the_whole_page() {
 }
 
 #[tokio::test]
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 async fn a_page_without_a_frame_loads_as_a_whole() {
     let run = open("/").await;
     loads_after_a_click(&run, "/bare-login").await;
@@ -169,7 +169,7 @@ async fn a_page_without_a_frame_loads_as_a_whole() {
 }
 
 #[tokio::test]
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 async fn an_answer_that_is_not_html_loads_as_a_whole() {
     let run = open("/").await;
     loads_after_a_click(&run, "/notes").await;
@@ -179,7 +179,7 @@ async fn an_answer_that_is_not_html_loads_as_a_whole() {
 }
 
 #[tokio::test]
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 async fn a_lost_connection_ends_in_a_page_load() {
     let run = open("/").await;
     let page = &run.page;
@@ -197,7 +197,7 @@ async fn a_lost_connection_ends_in_a_page_load() {
 }
 
 #[tokio::test]
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 async fn a_request_over_the_time_limit_ends_in_a_page_load() {
     let (server, _hub, _page_hub) = serve(site(Base::Root), false).await;
     let page = Page::open().await;
@@ -219,7 +219,7 @@ async fn a_request_over_the_time_limit_ends_in_a_page_load() {
 }
 
 #[tokio::test]
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 async fn an_answer_of_another_origin_is_not_swapped_in() {
     // The same app, so its pages have the same frame.
     let mut open_policy = site(Base::Root);
@@ -323,31 +323,31 @@ async fn a_handler_that_objects(base: Base, way: &str) {
 }
 
 #[tokio::test]
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 async fn a_handler_that_prevents_the_default_stops_a_click_and_back() {
     a_handler_that_objects(Base::Root, WAYS[0]).await;
 }
 
 #[tokio::test]
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 async fn a_handler_that_sets_a_return_value_stops_a_click_and_back() {
     a_handler_that_objects(Base::Root, WAYS[1]).await;
 }
 
 #[tokio::test]
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 async fn a_handler_that_returns_a_text_stops_a_click_and_back() {
     a_handler_that_objects(Base::Root, WAYS[2]).await;
 }
 
 #[tokio::test]
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 async fn a_handler_stops_a_click_and_back_under_a_base_path() {
     a_handler_that_objects(Base::Stripped, WAYS[0]).await;
 }
 
 #[tokio::test]
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 async fn a_handler_stops_a_click_and_back_under_a_nested_base_path() {
     a_handler_that_objects(Base::Nested, WAYS[0]).await;
 }
@@ -362,7 +362,7 @@ async fn focused(page: &Page, element: &str) {
 }
 
 #[tokio::test]
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 async fn after_a_click_the_heading_has_the_focus() {
     let run = open("/").await;
     let page = &run.page;
@@ -387,7 +387,7 @@ async fn after_a_click_the_heading_has_the_focus() {
 }
 
 #[tokio::test]
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 async fn the_focus_goes_to_what_the_new_region_asks_for() {
     let run = open("/").await;
     let page = &run.page;
@@ -403,7 +403,7 @@ async fn the_focus_goes_to_what_the_new_region_asks_for() {
 }
 
 #[tokio::test]
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 async fn the_focus_stays_in_a_field_of_the_shell() {
     let run = open("/").await;
     let page = &run.page;

@@ -22,7 +22,7 @@ async fn region_heading(page: &Page, text: &str) {
 }
 
 #[tokio::test]
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 async fn the_answer_to_a_form_goes_into_the_marked_main() {
     let mut aside = site(Base::Root);
     aside.aside = true;
@@ -53,7 +53,7 @@ async fn counts_the_questions(page: &Page) {
 }
 
 #[tokio::test]
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 async fn back_to_the_address_without_its_fragment_asks_one_time() {
     let run = open("/doc").await;
     let page = &run.page;
@@ -72,7 +72,7 @@ async fn back_to_the_address_without_its_fragment_asks_one_time() {
 }
 
 #[tokio::test]
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 async fn back_to_a_fragment_of_the_address_loads_it_when_the_browser_asks() {
     let run = open("/doc#end").await;
     let page = &run.page;
@@ -132,7 +132,7 @@ async fn on_the_other_origin(page: &Page, target: &str) {
 }
 
 #[tokio::test]
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 async fn back_to_an_entry_that_moved_to_another_origin_goes_there() {
     let (run, _other, target) = two_origins("/doc").await;
     let page = &run.page;
@@ -144,7 +144,7 @@ async fn back_to_an_entry_that_moved_to_another_origin_goes_there() {
 }
 
 #[tokio::test]
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 async fn a_form_that_redirects_to_another_origin_goes_there() {
     let (run, _other, target) = two_origins("/form").await;
     let page = &run.page;
@@ -154,7 +154,7 @@ async fn a_form_that_redirects_to_another_origin_goes_there() {
 }
 
 #[tokio::test]
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 async fn an_answer_that_a_page_load_would_not_show_is_not_swapped_in() {
     for header in [
         ("content-disposition", "attachment; filename=\"doc.html\""),
@@ -179,7 +179,7 @@ async fn an_answer_that_a_page_load_would_not_show_is_not_swapped_in() {
 }
 
 #[tokio::test]
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 async fn a_meta_of_a_noscript_is_not_added_to_the_head() {
     let run = open("/").await;
     let page = &run.page;
@@ -195,7 +195,7 @@ async fn a_meta_of_a_noscript_is_not_added_to_the_head() {
 }
 
 #[tokio::test]
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 async fn an_image_of_a_noscript_in_the_head_leaves_the_metadata() {
     let run = open("/").await;
     let page = &run.page;
@@ -212,7 +212,7 @@ async fn an_image_of_a_noscript_in_the_head_leaves_the_metadata() {
 }
 
 #[tokio::test]
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 async fn an_answer_to_a_form_without_a_head_leaves_the_head() {
     let run = open("/form").await;
     let page = &run.page;
@@ -230,7 +230,7 @@ async fn an_answer_to_a_form_without_a_head_leaves_the_head() {
 }
 
 #[tokio::test]
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 async fn the_answer_to_a_form_is_not_shown_after_back_without_a_frame() {
     let run = open("/doc").await;
     let page = &run.page;
@@ -250,7 +250,7 @@ async fn the_answer_to_a_form_is_not_shown_after_back_without_a_frame() {
 }
 
 #[tokio::test]
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 async fn an_answer_that_is_not_html_to_an_old_form_is_dropped() {
     let run = open("/form").await;
     let page = &run.page;
@@ -266,7 +266,7 @@ async fn an_answer_that_is_not_html_to_an_old_form_is_dropped() {
 }
 
 #[tokio::test]
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 async fn the_focus_stays_in_the_form_after_its_answer() {
     let run = open("/form").await;
     let page = &run.page;
@@ -277,7 +277,7 @@ async fn the_focus_stays_in_the_form_after_its_answer() {
 }
 
 #[tokio::test]
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 async fn a_fragment_with_other_letters_is_found() {
     let run = open("/").await;
     let page = &run.page;
@@ -290,7 +290,7 @@ async fn a_fragment_with_other_letters_is_found() {
 }
 
 #[tokio::test]
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 async fn a_click_shows_the_late_parts_of_the_answer() {
     let run = open("/").await;
     let page = &run.page;
@@ -311,7 +311,7 @@ async fn a_click_shows_the_late_parts_of_the_answer() {
 }
 
 #[tokio::test]
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 async fn a_link_of_an_island_keeps_its_mark() {
     let run = open("/").await;
     let page = &run.page;
@@ -331,7 +331,7 @@ async fn a_link_of_an_island_keeps_its_mark() {
 }
 
 #[tokio::test]
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 async fn a_form_of_a_dialog_leaves_a_click_that_waits() {
     let run = open("/").await;
     let page = &run.page;
@@ -351,7 +351,7 @@ async fn a_form_of_a_dialog_leaves_a_click_that_waits() {
 }
 
 #[tokio::test]
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 async fn a_redirect_keeps_the_fragment_of_the_link() {
     let run = open("/").await;
     let page = &run.page;
@@ -365,7 +365,7 @@ async fn a_redirect_keeps_the_fragment_of_the_link() {
 }
 
 #[tokio::test]
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 async fn a_user_who_stays_keeps_the_address_of_a_page_without_a_frame() {
     let run = open("/doc").await;
     let page = &run.page;
@@ -385,7 +385,7 @@ async fn a_user_who_stays_keeps_the_address_of_a_page_without_a_frame() {
 }
 
 #[tokio::test]
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 async fn a_click_starts_the_islands_of_a_page_that_has_the_first_one() {
     let mut quiet = site(Base::Root);
     quiet.quiet = true;
@@ -400,7 +400,7 @@ async fn a_click_starts_the_islands_of_a_page_that_has_the_first_one() {
 }
 
 #[tokio::test]
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 async fn a_redirect_of_a_form_while_back_waits_leaves_the_entry_of_the_content() {
     let run = open("/doc").await;
     let page = &run.page;
@@ -445,19 +445,19 @@ async fn the_browser_sends_a_form(plain_forms: bool) {
 }
 
 #[tokio::test]
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 async fn a_form_of_the_browser_ends_a_click_that_waits() {
     the_browser_sends_a_form(false).await;
 }
 
 #[tokio::test]
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 async fn a_form_ends_a_click_that_waits_without_the_enhanced_forms() {
     the_browser_sends_a_form(true).await;
 }
 
 #[tokio::test]
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 async fn one_post_is_on_its_way_at_a_time() {
     let run = open("/form").await;
     let page = &run.page;
@@ -481,7 +481,7 @@ async fn one_post_is_on_its_way_at_a_time() {
 }
 
 #[tokio::test]
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 async fn a_click_reads_the_address_that_an_island_wrote() {
     let run = open("/doc").await;
     let page = &run.page;
@@ -497,7 +497,7 @@ async fn a_click_reads_the_address_that_an_island_wrote() {
 }
 
 #[tokio::test]
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 async fn the_browser_does_not_restore_the_scroll_after_a_swap() {
     let run = open("/").await;
     let page = &run.page;
@@ -557,13 +557,13 @@ async fn a_tour(base: Base) {
 }
 
 #[tokio::test]
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 async fn a_tour_under_a_base_path() {
     a_tour(Base::Stripped).await;
 }
 
 #[tokio::test]
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 async fn a_tour_under_a_nested_base_path() {
     a_tour(Base::Nested).await;
 }
@@ -586,7 +586,7 @@ const LEAVE: &str = "const a=document.createElement('a');a.href='/doc';a.dataset
      document.querySelector('main').append(a);a.click()";
 
 #[tokio::test]
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 async fn the_answer_to_a_form_is_not_shown_after_the_browser_leaves() {
     let run = a_post_waits("null").await;
     let page = &run.page;
@@ -598,7 +598,7 @@ async fn the_answer_to_a_form_is_not_shown_after_the_browser_leaves() {
 }
 
 #[tokio::test]
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 async fn the_answer_to_a_form_is_shown_when_a_handler_objects_to_leaving() {
     // Without a gesture of the user the browser does not ask, and goes on.
     let run = a_post_waits("addEventListener('beforeunload', e => e.preventDefault())").await;
@@ -610,7 +610,7 @@ async fn the_answer_to_a_form_is_shown_when_a_handler_objects_to_leaving() {
 }
 
 #[tokio::test]
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 async fn a_request_whose_answer_is_not_taken_is_stopped() {
     let stays = site(Base::Root);
     stays.switches.stay.store(true, Ordering::SeqCst);

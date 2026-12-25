@@ -51,7 +51,7 @@ async fn expect_refused(page: &Page, problem: &str) {
 }
 
 #[tokio::test]
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 async fn an_added_item_shows_with_the_notice_one_time() {
     let (_server, page) = todos().await;
     add(&page, "Milk").await;
@@ -67,7 +67,7 @@ async fn an_added_item_shows_with_the_notice_one_time() {
 // The server trims the item before it checks it, so the field comes back
 // empty and not with the spaces.
 #[tokio::test]
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 async fn an_item_of_only_spaces_is_refused() {
     let (_server, page) = todos().await;
     page.mark_window().await;
@@ -83,7 +83,7 @@ async fn an_item_of_only_spaces_is_refused() {
 }
 
 #[tokio::test]
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 async fn a_refused_item_stays_in_the_field() {
     let (_server, page) = todos().await;
     page.mark_window().await;
@@ -104,7 +104,7 @@ async fn a_refused_item_stays_in_the_field() {
 }
 
 #[tokio::test]
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 async fn the_form_works_without_javascript() {
     let (server, page) = start().await;
     page.disable_javascript().await;
@@ -120,7 +120,7 @@ async fn the_form_works_without_javascript() {
 }
 
 #[tokio::test]
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 async fn a_refused_item_has_status_422_without_javascript() {
     let (server, page) = start().await;
     page.disable_javascript().await;
@@ -132,7 +132,7 @@ async fn a_refused_item_has_status_422_without_javascript() {
 }
 
 #[tokio::test]
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 async fn the_policy_blocks_nothing_of_the_page() {
     let (_server, page) = todos().await;
     add(&page, "Milk").await;
@@ -153,7 +153,7 @@ async fn the_policy_blocks_nothing_of_the_page() {
 }
 
 #[tokio::test]
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 async fn a_post_updates_the_page_without_a_full_reload() {
     let (_server, page) = todos().await;
     let initial_documents = page
@@ -192,7 +192,7 @@ fn shows(text: &str) -> String {
 }
 
 #[tokio::test]
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 async fn sending_shows_on_the_button_and_two_fast_submits_send_one_post() {
     let (_server, page) = todos().await;
     page.expect("no sending text", &format!("!{}", shows("Adding…")))
@@ -238,7 +238,7 @@ async fn sending_shows_on_the_button_and_two_fast_submits_send_one_post() {
 }
 
 #[tokio::test]
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 async fn the_pressed_button_is_sent() {
     let (_server, page) = todos().await;
     page.eval("Object.assign(document.querySelector('button'), { name: 'via', value: 'button' })")
@@ -254,7 +254,7 @@ async fn the_pressed_button_is_sent() {
 }
 
 #[tokio::test]
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 async fn after_an_added_item_the_field_has_the_focus() {
     let (_server, page) = todos().await;
     add(&page, "Milk").await;
@@ -265,7 +265,7 @@ async fn after_an_added_item_the_field_has_the_focus() {
 }
 
 #[tokio::test]
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 async fn a_field_that_is_not_valid_is_marked_and_has_the_focus() {
     let (_server, page) = todos().await;
     add(&page, "   ").await;
@@ -280,7 +280,7 @@ async fn a_field_that_is_not_valid_is_marked_and_has_the_focus() {
 }
 
 #[tokio::test]
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 async fn without_a_connection_the_text_stays_and_can_be_sent_again() {
     let (_server, page) = todos().await;
     page.expect(
@@ -320,7 +320,7 @@ async fn without_a_connection_the_text_stays_and_can_be_sent_again() {
 }
 
 #[tokio::test]
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 async fn a_server_error_has_its_own_text() {
     let (_server, page) = todos().await;
     page.on_post(PostRule::Answer {

@@ -655,25 +655,25 @@ async fn click_between_routes(base: Base) {
 }
 
 #[tokio::test]
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 async fn a_click_swaps_the_region_and_what_belongs_to_it() {
     click_between_routes(Base::Root).await;
 }
 
 #[tokio::test]
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 async fn a_click_swaps_the_region_under_a_base_path() {
     click_between_routes(Base::Stripped).await;
 }
 
 #[tokio::test]
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 async fn a_click_swaps_the_region_under_a_nested_base_path() {
     click_between_routes(Base::Nested).await;
 }
 
 #[tokio::test]
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 async fn the_island_of_the_shell_goes_on_and_the_one_of_the_region_ends() {
     let run = open("/").await;
     let page = &run.page;
@@ -738,7 +738,7 @@ async fn follow(page: &Page, id: &str) {
 }
 
 #[tokio::test]
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 async fn back_and_forward_show_the_page_the_address_and_the_positions() {
     let run = open("/").await;
     let page = &run.page;
@@ -774,7 +774,7 @@ async fn back_and_forward_show_the_page_the_address_and_the_positions() {
 }
 
 #[tokio::test]
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 async fn a_click_with_a_fragment_starts_at_its_element() {
     let run = open("/").await;
     let page = &run.page;
@@ -792,7 +792,7 @@ async fn a_click_with_a_fragment_starts_at_its_element() {
 }
 
 #[tokio::test]
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 async fn back_to_a_fragment_of_another_region_loads_it_and_inside_one_region_loads_nothing() {
     let run = open("/doc").await;
     let page = &run.page;
@@ -831,7 +831,7 @@ async fn back_to_a_fragment_of_another_region_loads_it_and_inside_one_region_loa
 }
 
 #[tokio::test]
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 async fn an_entry_of_an_island_with_another_query_and_no_mark_loads_the_region() {
     let run = open("/doc").await;
     let page = &run.page;
@@ -848,7 +848,7 @@ async fn an_entry_of_an_island_with_another_query_and_no_mark_loads_the_region()
 }
 
 #[tokio::test]
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 async fn the_link_to_the_page_that_is_shown_loads_it_again_without_an_entry() {
     let run = open("/doc").await;
     let page = &run.page;
@@ -876,7 +876,7 @@ pub async fn not_found(page: &Page) {
 /// Back to `/doc` after it was deleted. `history` of the test has the entry
 /// before it, then `/doc`, then `/reports`.
 #[tokio::test]
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 async fn back_to_a_deleted_page_shows_the_404_page_and_forward_the_right_one() {
     let run = open("/").await;
     let page = &run.page;
@@ -907,7 +907,7 @@ async fn back_to_a_deleted_page_shows_the_404_page_and_forward_the_right_one() {
 }
 
 #[tokio::test]
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 async fn the_same_holds_when_the_two_addresses_differ_only_in_the_fragment() {
     let run = deleted_behind_a_fragment().await;
     let page = &run.page;
@@ -942,7 +942,7 @@ async fn deleted_behind_a_fragment() -> Run {
 }
 
 #[tokio::test]
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 async fn back_two_times_before_the_page_is_there_shows_the_first_one() {
     let run = open("/").await;
     let page = &run.page;

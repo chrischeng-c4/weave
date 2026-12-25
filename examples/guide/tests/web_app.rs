@@ -49,6 +49,7 @@ async fn installable(prefix: &str) {
 }
 
 #[tokio::test]
+// Only Chromium: `app_manifest` and `installability_errors` have no command in Firefox.
 #[ignore = "needs Chromium"]
 async fn the_browser_would_install_the_guide() {
     installable("").await;

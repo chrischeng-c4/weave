@@ -144,25 +144,25 @@ async fn both(button: &str, address: &str, route: &str, step: &str) {
 }
 
 #[tokio::test]
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 async fn the_address_follows_the_action_of_a_form() {
     both("#other", "/app/other", "/other", "-").await;
 }
 
 #[tokio::test]
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 async fn the_address_follows_the_formaction_of_a_button() {
     both("#button", "/app/other", "/other", "-").await;
 }
 
 #[tokio::test]
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 async fn the_address_has_the_query_of_the_action() {
     both("#query", "/app/other?step=2", "/other", "2").await;
 }
 
 #[tokio::test]
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 async fn the_address_follows_an_answer_with_422() {
     both("#refused", "/app/refused", "/refused", "-").await;
 }
@@ -176,13 +176,13 @@ async fn an_empty_formaction(javascript: bool) {
 }
 
 #[tokio::test]
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 async fn an_empty_formaction_posts_to_the_page_with_javascript() {
     an_empty_formaction(true).await;
 }
 
 #[tokio::test]
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 async fn an_empty_formaction_posts_to_the_page_without_javascript() {
     an_empty_formaction(false).await;
 }
@@ -194,19 +194,19 @@ async fn a_redirect(javascript: bool) {
 }
 
 #[tokio::test]
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 async fn the_address_follows_a_redirect_with_javascript() {
     a_redirect(true).await;
 }
 
 #[tokio::test]
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 async fn the_address_follows_a_redirect_without_javascript() {
     a_redirect(false).await;
 }
 
 #[tokio::test]
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 async fn the_address_is_new_before_the_swap_and_the_heading_has_the_focus() {
     let (_server, page) = start(true, "/app/").await;
     page.eval(&format!(
@@ -229,7 +229,7 @@ async fn the_address_is_new_before_the_swap_and_the_heading_has_the_focus() {
 }
 
 #[tokio::test]
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 async fn back_and_forward_work_after_a_post_to_another_route() {
     let (_server, page) = start(true, "/app/").await;
     page.click("#other").await;
@@ -264,19 +264,19 @@ fn answer(status: u16) -> PostRule {
 }
 
 #[tokio::test]
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 async fn a_refused_origin_keeps_the_address() {
     keeps_the_address(answer(403), "403").await;
 }
 
 #[tokio::test]
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 async fn a_body_that_is_too_large_keeps_the_address() {
     keeps_the_address(answer(413), "413").await;
 }
 
 #[tokio::test]
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 async fn a_lost_connection_keeps_the_address() {
     keeps_the_address(PostRule::Fail, "network").await;
 }

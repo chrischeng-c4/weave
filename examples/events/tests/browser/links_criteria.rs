@@ -38,31 +38,31 @@ async fn the_answer_is_shown_after(script: &str) {
 }
 
 #[tokio::test]
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 async fn a_click_on_a_place_in_the_page_keeps_the_answer() {
     the_answer_is_shown_after("document.getElementById('hash').click()").await;
 }
 
 #[tokio::test]
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 async fn a_download_keeps_the_answer() {
     the_answer_is_shown_after(&a_link("/notes", "a.download='n.txt'")).await;
 }
 
 #[tokio::test]
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 async fn a_link_to_another_tab_keeps_the_answer() {
     the_answer_is_shown_after(&a_link("/nothing", "a.target='_blank'")).await;
 }
 
 #[tokio::test]
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 async fn a_link_for_the_top_window_keeps_the_answer() {
     the_answer_is_shown_after(&a_link("/nothing", "a.target='_top'")).await;
 }
 
 #[tokio::test]
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 async fn a_link_for_the_tab_of_the_base_keeps_the_answer() {
     let base =
         "document.head.append(Object.assign(document.createElement('base'),{target:'_blank'}))";
@@ -70,7 +70,7 @@ async fn a_link_for_the_tab_of_the_base_keeps_the_answer() {
 }
 
 #[tokio::test]
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 async fn a_link_outside_of_the_base_path_drops_the_answer() {
     let run = posted(Base::Stripped).await;
     // The answer to this address is 204, so the browser stays.
@@ -84,7 +84,7 @@ async fn a_link_outside_of_the_base_path_drops_the_answer() {
 /// The answer to a post is shown after a click that waited and was aborted by
 /// Back inside the region.
 #[tokio::test]
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 async fn a_click_that_back_aborts_inside_the_region_keeps_the_answer() {
     let run = open("/form").await;
     let page = &run.page;
@@ -102,7 +102,7 @@ async fn a_click_that_back_aborts_inside_the_region_keeps_the_answer() {
 }
 
 #[tokio::test]
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 async fn a_link_to_another_tab_leaves_a_click_that_waits() {
     let run = open("/").await;
     let page = &run.page;
@@ -131,7 +131,7 @@ async fn a_link_while_back_waits(href: &str, set: &str) -> Run {
 }
 
 #[tokio::test]
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 async fn a_place_in_the_page_ends_a_back_that_waits_first() {
     let run = a_link_while_back_waits("#end", "0").await;
     address(&run.page, &run, "/reports#end").await;
@@ -140,7 +140,7 @@ async fn a_place_in_the_page_ends_a_back_that_waits_first() {
 }
 
 #[tokio::test]
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 async fn a_link_of_the_browser_ends_a_back_that_waits_first() {
     let run = a_link_while_back_waits("/nothing", "a.dataset.weaveReload=''").await;
     run.page.wait_for_requests("/nothing", 1).await;
@@ -149,7 +149,7 @@ async fn a_link_of_the_browser_ends_a_back_that_waits_first() {
 }
 
 #[tokio::test]
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 async fn back_and_forward_to_a_marked_entry_of_the_region_load_nothing() {
     let run = open("/doc").await;
     let page = &run.page;
@@ -173,7 +173,7 @@ async fn back_and_forward_to_a_marked_entry_of_the_region_load_nothing() {
 }
 
 #[tokio::test]
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 async fn by_keyboard_the_focus_goes_to_the_place_of_the_fragment() {
     let run = open("/").await;
     let page = &run.page;
@@ -248,13 +248,13 @@ async fn a_rough_tour(base: Base) {
 }
 
 #[tokio::test]
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 async fn the_harder_cases_under_a_base_path() {
     a_rough_tour(Base::Stripped).await;
 }
 
 #[tokio::test]
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 async fn the_harder_cases_under_a_nested_base_path() {
     a_rough_tour(Base::Nested).await;
 }

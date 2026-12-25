@@ -139,7 +139,7 @@ async fn island_works(root: &Path, prefix: &'static str) {
 }
 
 #[tokio::test]
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 async fn the_island_works_from_a_file_server() {
     let built = build("root");
     island_works(&built.0.join("site"), "").await;
@@ -192,7 +192,7 @@ async fn island_link_is_plain(page: &Page, prefix: &str) {
 }
 
 #[tokio::test]
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 async fn the_style_sheet_loads_by_its_hashed_name() {
     let built = build("assets");
 
@@ -218,7 +218,7 @@ async fn the_style_sheet_loads_by_its_hashed_name() {
 /// What the README says: the island does not get a click that came before it
 /// took over. The `.wasm` file waits, so the order is always the same.
 #[tokio::test]
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 async fn a_click_before_the_island_is_ready_is_lost() {
     let _built = build("early");
     let (open, gate) = watch::channel(false);

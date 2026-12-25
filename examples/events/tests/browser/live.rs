@@ -107,7 +107,7 @@ async fn heard(page: &Page, lines: &str) {
 }
 
 #[tokio::test]
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 async fn the_island_takes_the_elements_of_the_server() {
     let (_server, page) = start("").await;
     page.expect(
@@ -127,7 +127,7 @@ async fn the_island_takes_the_elements_of_the_server() {
 }
 
 #[tokio::test]
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 async fn an_error_comes_and_goes_and_the_focus_stays() {
     let (_server, page) = start("").await;
     page.click("#name").await;
@@ -158,7 +158,7 @@ async fn an_error_comes_and_goes_and_the_focus_stays() {
 }
 
 #[tokio::test]
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 async fn controls_turn_off_and_on_and_an_attribute_goes_away() {
     let (_server, page) = start("").await;
     page.click("#secret").await;
@@ -193,7 +193,7 @@ async fn controls_turn_off_and_on_and_an_attribute_goes_away() {
 }
 
 #[tokio::test]
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 async fn a_value_reaches_a_field_that_the_user_edited() {
     let (_server, page) = start("").await;
     page.type_into("#name", "typed").await;
@@ -230,7 +230,7 @@ async fn a_value_reaches_a_field_that_the_user_edited() {
 }
 
 #[tokio::test]
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 async fn a_checkbox_and_radios_follow_after_the_user_clicked() {
     let (_server, page) = start("").await;
     page.click("#agree").await;
@@ -258,7 +258,7 @@ async fn a_checkbox_and_radios_follow_after_the_user_clicked() {
 }
 
 #[tokio::test]
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 async fn a_dialog_opens_and_closes_from_both_sides() {
     let (_server, page) = start("").await;
     page.click("#name").await;
@@ -288,7 +288,7 @@ async fn a_dialog_opens_and_closes_from_both_sides() {
 }
 
 #[tokio::test]
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 async fn tabs_a_chip_and_a_progress_follow() {
     let (_server, page) = start("").await;
     let on = |tab: &str, other: &str| {
@@ -333,7 +333,7 @@ async fn tabs_a_chip_and_a_progress_follow() {
 }
 
 #[tokio::test]
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 async fn what_the_user_did_before_the_start_stays() {
     let (_server, page) = start(
         "at('name').value = 'early'; at('secret').value = 'typed'; \
@@ -363,7 +363,7 @@ async fn what_the_user_did_before_the_start_stays() {
 }
 
 #[tokio::test]
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 async fn a_field_with_the_focus_gets_its_change_from_the_browser() {
     let (_server, page) = start("at('name').focus(); at('name').value = 'early';").await;
     heard(&page, "input early;").await;
@@ -376,7 +376,7 @@ async fn a_field_with_the_focus_gets_its_change_from_the_browser() {
 }
 
 #[tokio::test]
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 async fn a_password_is_only_a_property() {
     let (_server, page) = start("").await;
     page.wait_for(
@@ -405,7 +405,7 @@ async fn a_password_is_only_a_property() {
 }
 
 #[tokio::test]
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 async fn a_component_that_the_browser_builds_follows_too() {
     let (_server, page) = start("").await;
     run(&page, "fail").await;
@@ -440,7 +440,7 @@ async fn a_component_that_the_browser_builds_follows_too() {
 }
 
 #[tokio::test]
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 async fn a_value_that_the_browser_changes_is_not_the_work_of_the_user() {
     let (_server, page) = open("/live-odd", "").await;
     run(&page, "late-area").await;
@@ -460,7 +460,7 @@ async fn a_value_that_the_browser_changes_is_not_the_work_of_the_user() {
 }
 
 #[tokio::test]
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 async fn a_textarea_keeps_what_was_typed_before_the_start() {
     let (_server, page) = start("at('bio').value = 'early';").await;
     heard(&page, "bio early;bio change;").await;
@@ -473,7 +473,7 @@ async fn a_textarea_keeps_what_was_typed_before_the_start() {
 }
 
 #[tokio::test]
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 async fn a_box_that_was_clicked_before_the_start_sends_input_too() {
     let (_server, page) = start(
         "window.inputs = 0; at('agree').addEventListener('input', () => window.inputs++); \
@@ -486,7 +486,7 @@ async fn a_box_that_was_clicked_before_the_start_sends_input_too() {
 }
 
 #[tokio::test]
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 async fn a_tab_of_inner_tabs_is_not_a_tab_of_the_outer_tabs() {
     let (_server, page) = start("").await;
     page.click("#inner-tab-b").await;
@@ -505,7 +505,7 @@ async fn a_tab_of_inner_tabs_is_not_a_tab_of_the_outer_tabs() {
 
 /// The signal wins over a tab or a close from before the start (ADR 0032).
 #[tokio::test]
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 async fn a_tab_and_a_close_from_before_the_start_get_the_state_of_the_signal() {
     let (_server, page) = open(
         "/live-asking",
@@ -526,7 +526,7 @@ async fn a_tab_and_a_close_from_before_the_start_get_the_state_of_the_signal() {
 }
 
 #[tokio::test]
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 async fn a_switch_a_select_and_a_supporting_text_follow() {
     let (_server, page) = start("").await;
     run(&page, "check").await;
@@ -550,7 +550,7 @@ async fn a_switch_a_select_and_a_supporting_text_follow() {
 }
 
 #[tokio::test]
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 async fn sheets_and_a_drawer_open_and_close() {
     let (_server, page) = start("").await;
     let shown = "at('below').open && at('aside').open \
@@ -571,7 +571,7 @@ async fn sheets_and_a_drawer_open_and_close() {
 
 /// Only `live` and `live_tabs` bring the binding into the bundle of a page.
 #[tokio::test]
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 async fn a_live_value_that_was_made_without_live_keeps_its_first_value() {
     let (_server, page) = open_direct("/live-direct", "direct").await;
     page.click("#turn-off").await;
@@ -593,7 +593,7 @@ async fn a_live_value_that_was_made_without_live_keeps_its_first_value() {
 }
 
 #[tokio::test]
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 async fn live_tabs_follow_a_value_that_was_made_without_live() {
     let (_server, page) = open_direct("/live-direct-tabs", "direct-tabs").await;
     page.click("#second").await;

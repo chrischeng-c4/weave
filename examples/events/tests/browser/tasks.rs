@@ -86,7 +86,7 @@ async fn is(page: &Page, what: &str, expression: &str, value: &str) {
 }
 
 #[tokio::test]
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 async fn the_first_update_after_hydration_changes_only_that_item() {
     let (_server, page, gate) = serve().await;
     page.eval(&format!(
@@ -114,7 +114,7 @@ async fn the_first_update_after_hydration_changes_only_that_item() {
 }
 
 #[tokio::test]
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 async fn equal_content_writes_nothing_also_in_an_item_built_in_the_browser() {
     let (_server, page) = open().await;
     click(&page, "add").await;
@@ -162,7 +162,7 @@ async fn start_typing(page: &Page, id: u32) {
 }
 
 #[tokio::test]
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 async fn the_focused_input_keeps_focus_cursor_and_text_when_the_list_changes() {
     for id in [1, 2, 4, 5] {
         let (_server, page) = open().await;
@@ -204,7 +204,7 @@ async fn the_focused_input_keeps_focus_cursor_and_text_when_the_list_changes() {
 }
 
 #[tokio::test]
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 async fn scroll_positions_in_items_stay() {
     let (_server, page) = open().await;
     page.eval("document.querySelectorAll('.notes').forEach(e => e.scrollTop = 30)")
@@ -227,7 +227,7 @@ async fn scroll_positions_in_items_stay() {
 }
 
 #[tokio::test]
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 async fn a_removed_item_runs_no_code_again() {
     let (_server, page) = open().await;
     page.eval(&format!("window.__hit = {}.querySelector('.hit')", row(2)))
@@ -248,7 +248,7 @@ async fn a_removed_item_runs_no_code_again() {
 }
 
 #[tokio::test]
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 async fn a_removed_item_of_a_list_built_in_the_browser_runs_no_code_again() {
     let (_server, page) = open().await;
     click(&page, "fresh").await;
@@ -271,7 +271,7 @@ async fn a_removed_item_of_a_list_built_in_the_browser_runs_no_code_again() {
 }
 
 #[tokio::test]
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 async fn items_with_the_same_key_are_matched_in_their_order() {
     let (_server, page) = open().await;
     click(&page, "twins").await;
@@ -289,7 +289,7 @@ async fn items_with_the_same_key_are_matched_in_their_order() {
 }
 
 #[tokio::test]
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 async fn a_list_inside_an_item_changes_in_place() {
     let (_server, page) = open().await;
     page.eval(&format!(
@@ -317,7 +317,7 @@ async fn a_list_inside_an_item_changes_in_place() {
 }
 
 #[tokio::test]
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 async fn a_show_at_the_root_of_an_item_moves_and_leaves_with_it() {
     let (_server, page) = open().await;
     let all = "task 1,task 2,task 3,task 4,task 5";
@@ -344,7 +344,7 @@ async fn a_show_at_the_root_of_an_item_moves_and_leaves_with_it() {
 }
 
 #[tokio::test]
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 async fn a_list_inside_a_hidden_show_keeps_its_items() {
     let (_server, page) = open().await;
     // An item that the list adds after the branch was built leaves with it.
@@ -372,7 +372,7 @@ async fn a_list_inside_a_hidden_show_keeps_its_items() {
 }
 
 #[tokio::test]
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 async fn a_write_to_the_list_while_it_is_built_is_shown() {
     let (_server, page) = open().await;
     is(
@@ -386,7 +386,7 @@ async fn a_write_to_the_list_while_it_is_built_is_shown() {
 }
 
 #[tokio::test]
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 async fn a_handler_writes_the_list_while_it_reads_its_item() {
     let (_server, page) = open().await;
     page.eval(&format!("{}.querySelector('.finish').click()", row(2)))
@@ -402,7 +402,7 @@ async fn a_handler_writes_the_list_while_it_reads_its_item() {
 }
 
 #[tokio::test]
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 async fn a_composition_of_an_input_method_goes_on_while_the_list_changes() {
     let (_server, page) = open().await;
     let input = "#tasks > li[data-id=\"5\"] input";
@@ -437,7 +437,7 @@ async fn a_composition_of_an_input_method_goes_on_while_the_list_changes() {
 }
 
 #[tokio::test]
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 async fn one_item_of_a_long_list_changes() {
     let (_server, page) = open().await;
     click(&page, "thousand").await;
@@ -464,7 +464,7 @@ async fn one_item_of_a_long_list_changes() {
 }
 
 #[tokio::test]
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 async fn a_list_that_the_browser_renders_as_html_keeps_no_signal() {
     let (_server, page) = open().await;
     click(&page, "print").await;
@@ -482,7 +482,7 @@ async fn a_list_that_the_browser_renders_as_html_keeps_no_signal() {
 }
 
 #[tokio::test]
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 async fn a_list_builds_no_item_more_after_its_hydration_failed() {
     let (_server, page, gate) = serve().await;
     // The island does not match after its list, which hydrated already.

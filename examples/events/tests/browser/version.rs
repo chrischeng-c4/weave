@@ -222,7 +222,7 @@ async fn silent(page: &Page, route: &Route) {
 }
 
 #[tokio::test]
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 async fn three_answers_show_the_new_version_in_each_island_without_a_reload() {
     let (_server, page, route) = start().await;
     // The answer of the app itself is the version of the page.
@@ -246,7 +246,7 @@ async fn three_answers_show_the_new_version_in_each_island_without_a_reload() {
 }
 
 #[tokio::test]
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 async fn a_redirect_an_error_page_and_a_broken_connection_are_not_a_new_version() {
     let (_server, page, route) = start().await;
     let plain = "text/plain";
@@ -273,7 +273,7 @@ async fn a_redirect_an_error_page_and_a_broken_connection_are_not_a_new_version(
 }
 
 #[tokio::test]
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 async fn a_hidden_page_does_not_ask_and_asks_when_it_shows_again() {
     let (_server, page, route) = start().await;
     visibility(&page, "hidden").await;
@@ -297,7 +297,7 @@ async fn a_hidden_page_does_not_ask_and_asks_when_it_shows_again() {
 }
 
 #[tokio::test]
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 async fn a_page_from_the_back_forward_cache_asks_again() {
     let (server, page, route) = start().await;
     page.eval("window.__clock.sleep(120000)").await;
@@ -316,7 +316,7 @@ async fn a_page_from_the_back_forward_cache_asks_again() {
 }
 
 #[tokio::test]
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 async fn the_watcher_ends_with_the_last_island_and_starts_again() {
     let (_server, page, route) = start().await;
     question(&page, &route, 5 * MINUTE, 1).await;
@@ -336,7 +336,7 @@ async fn the_watcher_ends_with_the_last_island_and_starts_again() {
 }
 
 #[tokio::test]
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 async fn an_island_of_a_form_answer_shows_what_the_page_knows() {
     let (_server, page, route) = start().await;
     // Before the answer is known, a swap does not add a second watcher.
@@ -363,7 +363,7 @@ async fn an_island_of_a_form_answer_shows_what_the_page_knows() {
 }
 
 #[tokio::test]
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 async fn the_question_has_the_base_path() {
     let route = Route::new();
     let router = route.wrap(app().base_path_nested("/base").into_router());
@@ -382,7 +382,7 @@ async fn the_question_has_the_base_path() {
 }
 
 #[tokio::test]
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 async fn a_page_without_a_version_never_asks() {
     let route = Route::new();
     let app = events::app()
@@ -446,7 +446,7 @@ fn static_host(dir: PathBuf) -> Router {
 }
 
 #[tokio::test]
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 async fn a_static_export_shows_a_new_version_of_its_file() {
     let temp = Folder(std::env::temp_dir().join(format!("weave-version-{}", std::process::id())));
     let _ = fs::remove_dir_all(&temp.0);
@@ -483,7 +483,7 @@ async fn a_static_export_shows_a_new_version_of_its_file() {
 }
 
 #[tokio::test]
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 async fn a_question_without_an_answer_ends_after_10_seconds() {
     let (_server, page, route) = start().await;
     route.say(Says::Hang);
@@ -499,7 +499,7 @@ async fn a_question_without_an_answer_ends_after_10_seconds() {
 /// `AbortSignal.timeout` came with Chrome 103 (complete with 124), Firefox 100
 /// and Safari 16. A browser without it must not lose the islands of the page.
 #[tokio::test]
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 async fn a_browser_without_abort_signal_timeout_works_the_same() {
     let route = Route::new();
     let router = route.wrap(app().into_router());
@@ -521,7 +521,7 @@ async fn a_browser_without_abort_signal_timeout_works_the_same() {
 /// Chromium also sends `visibilitychange` when a page comes back from the
 /// cache. This test sends `pageshow` alone, for a browser that does not.
 #[tokio::test]
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 async fn pageshow_of_a_kept_page_alone_asks_again() {
     let (_server, page, route) = start().await;
     page.eval("window.__clock.sleep(120000)").await;

@@ -42,7 +42,7 @@ async fn compact_console() -> (TestServer, Page) {
 }
 
 #[tokio::test]
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 async fn compact_console_fits_beside_a_vertical_scrollbar() {
     for gutter in [15, 21] {
         let (_server, page) = compact_console().await;
@@ -77,7 +77,7 @@ async fn compact_console_fits_beside_a_vertical_scrollbar() {
 }
 
 #[tokio::test]
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 async fn compact_console_keeps_navigation_and_islands_usable_across_resizes() {
     let (_server, page) = compact_console().await;
     check_layout(&page, 320).await;

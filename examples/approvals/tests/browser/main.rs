@@ -160,7 +160,7 @@ async fn clean(page: &Page, failed: usize) {
 }
 
 #[tokio::test]
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 async fn the_answer_of_the_first_item_never_shows_below_the_second() {
     let (_server, page, gate) = open().await;
     enter(&page, 1, "Laptop").await;
@@ -190,7 +190,7 @@ async fn the_answer_of_the_first_item_never_shows_below_the_second() {
 }
 
 #[tokio::test]
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 async fn a_failed_write_names_the_item_that_the_filter_hides() {
     let (_server, page, gate) = open().await;
     enter(&page, 1, "Laptop").await;
@@ -224,7 +224,7 @@ async fn a_failed_write_names_the_item_that_the_filter_hides() {
 }
 
 #[tokio::test]
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 async fn the_next_account_hears_nothing_of_the_first() {
     for sign_out in [true, false] {
         let (_server, page, gate) = open().await;
@@ -275,7 +275,7 @@ async fn the_next_account_hears_nothing_of_the_first() {
 }
 
 #[tokio::test]
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 async fn a_refused_write_signs_out() {
     let (_server, page, gate) = open().await;
     enter(&page, 1, "Laptop").await;
@@ -297,7 +297,7 @@ async fn a_refused_write_signs_out() {
 }
 
 #[tokio::test]
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 async fn a_dialog_saves_a_note_and_escape_closes_it() {
     let (_server, page, gate) = open().await;
     enter(&page, 1, "Laptop").await;
@@ -324,7 +324,7 @@ async fn a_dialog_saves_a_note_and_escape_closes_it() {
 }
 
 #[tokio::test]
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 async fn a_notice_waits_under_the_pointer() {
     let (_server, page, _gate) = open().await;
     enter(&page, 1, "Laptop").await;
@@ -346,7 +346,7 @@ async fn a_notice_waits_under_the_pointer() {
 }
 
 #[tokio::test]
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 async fn a_list_that_did_not_load_can_be_tried_again() {
     let (_server, page, gate) = open().await;
     gate.answer("/api/items", StatusCode::BAD_GATEWAY);
@@ -360,7 +360,7 @@ async fn a_list_that_did_not_load_can_be_tried_again() {
 }
 
 #[tokio::test]
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 async fn a_notice_stays_under_a_pointer_that_sent_no_event() {
     let (_server, page, _gate) = open().await;
     enter(&page, 1, "Laptop").await;
@@ -380,7 +380,7 @@ async fn a_notice_stays_under_a_pointer_that_sent_no_event() {
 }
 
 #[tokio::test]
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 async fn an_item_that_did_not_load_can_be_tried_again() {
     let (_server, page, gate) = open().await;
     enter(&page, 1, "Laptop").await;
@@ -397,7 +397,7 @@ async fn an_item_that_did_not_load_can_be_tried_again() {
 }
 
 #[tokio::test]
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 async fn a_note_without_an_answer_can_be_checked_from_its_dialog() {
     let (_server, page, gate) = open().await;
     enter(&page, 1, "Laptop").await;
@@ -459,13 +459,13 @@ async fn a_tap_does_not_keep_the_notice(tapped: &[(&str, &str)]) {
 }
 
 #[tokio::test]
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 async fn a_touch_on_the_notice_does_not_keep_it() {
     a_tap_does_not_keep_the_notice(&[("#notice", "pointerenter")]).await;
 }
 
 #[tokio::test]
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 async fn a_tap_elsewhere_does_not_keep_the_notice_under_its_hover() {
     a_tap_does_not_keep_the_notice(&[("#filter", "pointerdown")]).await;
 }

@@ -128,19 +128,19 @@ async fn islands_before_and_after_the_part(csp: Csp) {
 }
 
 #[tokio::test]
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 async fn streamed_islands_work_under_the_policy() {
     islands_before_and_after_the_part(Csp::new()).await;
 }
 
 #[tokio::test]
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 async fn streamed_islands_work_with_strict_style_attributes() {
     islands_before_and_after_the_part(Csp::new().strict_style_attributes()).await;
 }
 
 #[tokio::test]
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 async fn a_late_part_brings_the_first_island() {
     let gate = WasmGate::new(false);
     let part = Arc::clone(&gate);
@@ -175,7 +175,7 @@ async fn a_late_part_brings_the_first_island() {
 }
 
 #[tokio::test]
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 async fn an_island_of_a_fallback_is_unmounted() {
     let gate = WasmGate::new(false);
     let part = Arc::clone(&gate);
@@ -200,7 +200,7 @@ async fn an_island_of_a_fallback_is_unmounted() {
 }
 
 #[tokio::test]
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 async fn wasm_that_starts_after_the_move_mounts_one_time() {
     let gate = WasmGate::new(true);
     let part = Arc::clone(&gate);
@@ -232,7 +232,7 @@ async fn wasm_that_starts_after_the_move_mounts_one_time() {
 
 /// The WebAssembly can start when a part is parsed and not moved yet.
 #[tokio::test]
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 async fn an_island_inside_a_part_that_waits_is_not_mounted() {
     let app = app(Csp::new()).route("/stream", |_| async {
         document(view! {
@@ -252,7 +252,7 @@ async fn an_island_inside_a_part_that_waits_is_not_mounted() {
 }
 
 #[tokio::test]
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 async fn the_content_is_there_without_javascript() {
     let app = app(Csp::new()).route("/stream", |_| async {
         document(view! {
@@ -369,13 +369,13 @@ async fn forms_while_the_page_streams(own_main: bool, csp: Csp) {
 }
 
 #[tokio::test]
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 async fn forms_swap_main_while_the_page_streams() {
     forms_while_the_page_streams(true, Csp::new()).await;
 }
 
 #[tokio::test]
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 async fn forms_swap_the_body_while_the_page_streams() {
     forms_while_the_page_streams(false, Csp::new().strict_style_attributes()).await;
 }
@@ -383,7 +383,7 @@ async fn forms_swap_the_body_while_the_page_streams() {
 const ONE_LOADER: &str = "document.querySelectorAll('script[type=module]').length === 1";
 
 #[tokio::test]
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 async fn many_late_islands_load_the_webassembly_one_time() {
     let (first, second) = (WasmGate::new(false), WasmGate::new(false));
     let gates = (Arc::clone(&first), Arc::clone(&second));
@@ -426,7 +426,7 @@ async fn many_late_islands_load_the_webassembly_one_time() {
 /// The answer to a form brings the first island while a part outside `<main>`
 /// still waits, and that part has an island too.
 #[tokio::test]
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 async fn a_form_answer_and_a_late_part_load_the_webassembly_one_time() {
     let gate = WasmGate::new(false);
     let part = Arc::clone(&gate);
@@ -462,7 +462,7 @@ async fn a_form_answer_and_a_late_part_load_the_webassembly_one_time() {
 }
 
 #[tokio::test]
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 async fn a_form_answer_does_not_load_the_webassembly_again() {
     let app = app(Csp::new())
         .route("/stream", |_| async {
@@ -516,7 +516,7 @@ const FOUR: &str = "['ready', 'late', 'nested', 'failed'].every(id => \
      document.querySelector(`main weave-suspense #${id}`) !== null)";
 
 #[tokio::test]
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 async fn every_kind_of_boundary_arrives_in_a_page_and_in_a_form_answer() {
     // The first page has no boundary, so it has no rule for them: the form
     // script gives the ones of the answer their layout.

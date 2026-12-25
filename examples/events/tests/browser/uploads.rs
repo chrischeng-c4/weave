@@ -93,7 +93,7 @@ async fn is_half_way(page: &Page) {
 }
 
 #[tokio::test]
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 async fn a_large_upload_shows_values_on_the_way_and_the_total_at_the_end() {
     let (mut slow, route) = Slow::new();
     let (_server, page) = open(route, None).await;
@@ -121,7 +121,7 @@ async fn a_large_upload_shows_values_on_the_way_and_the_total_at_the_end() {
 }
 
 #[tokio::test]
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 async fn a_small_upload_ends_with_the_total_and_no_body_has_no_progress() {
     let (_server, page) = open(any(async || StatusCode::OK), None).await;
     page.click("#upload").await;
@@ -137,7 +137,7 @@ async fn a_small_upload_ends_with_the_total_and_no_body_has_no_progress() {
 }
 
 #[tokio::test]
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 async fn an_upload_goes_on_after_the_end_of_its_scope_and_tells_nobody() {
     let (mut slow, route) = Slow::new();
     let (_server, page) = open(route, None).await;
@@ -163,7 +163,7 @@ async fn an_upload_goes_on_after_the_end_of_its_scope_and_tells_nobody() {
 }
 
 #[tokio::test]
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 async fn a_reader_of_the_progress_can_cancel_the_upload() {
     // The first upload never gets an answer, so only the cancel can end it. An
     // answer could come before the cancel when the upload is fast.
@@ -209,7 +209,7 @@ async fn other_origin(asked: StatusCode) -> (TestServer, mpsc::UnboundedReceiver
 }
 
 #[tokio::test]
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 async fn a_progress_makes_the_browser_ask_another_origin_first() {
     let (other, mut methods) = other_origin(StatusCode::NO_CONTENT).await;
     let nothing = || any(async || StatusCode::NOT_FOUND);
