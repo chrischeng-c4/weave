@@ -125,6 +125,8 @@ pub fn build_wasm_pkg() -> &'static PathBuf {
             .args(["--release", "--locked", "--wasm-opt", "require"])
             .arg("--manifest-path")
             .arg(&manifest)
+            // `scripts/check-browser.py` reads the result lines on stdout.
+            .stdout(std::io::stderr())
             .status()
             .expect("run weave build for surface-showcase");
         assert!(status.success(), "weave build of surface-showcase failed");
