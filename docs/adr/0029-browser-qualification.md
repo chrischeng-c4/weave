@@ -197,6 +197,7 @@ The facts about Safari and WebKit come from documents and source code, not from 
    | A cut-off body of an answer with a status of 400 or more, for `fetch` and `XMLHttpRequest` | a network error | the part that arrived, without an error (checked without the driver) |
    | A `fetch` that waits when a page load starts that leaves the page where it is (204) | goes on | ends with a `TypeError`. An enhanced form says `network` then ([issue 236](https://github.com/chrischeng-c4/weave/issues/236)). A download or a link for another program does not end it. |
    | A 413 that the server sends before it read a body far over the limit | the page reads it | the connection is reset: `NS_ERROR_NET_RESET`, also without the driver ([issue 235](https://github.com/chrischeng-c4/weave/issues/235)) |
+   | Forward, or Back once more, while a `location.replace` from `popstate` still loads | Forward drops the load. A second Back and Forward show the page that was left. | Forward does not drop the load. A second Back leaves one history entry less, so Forward does nothing ([issue 242](https://github.com/chrischeng-c4/weave/issues/242), checked without the driver) |
    | Forward to a document that a `location.replace` in `popstate` left | loads the page | shows the kept document, with no `popstate`. The scripts of Weave reload then ([ADR 0011](0011-server-functions-and-progressive-forms.md), decision 16). |
 
 ### Which tests run where
