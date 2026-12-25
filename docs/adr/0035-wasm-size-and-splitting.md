@@ -134,7 +134,7 @@ No app of this repository has more than a few islands.
 | Shared row types in the props | about 2.4 KB for each type that goes | not measured | estimate | None; a rule for apps | [#226](https://github.com/chrischeng-c4/weave/issues/226) (guide) |
 | `wasm-opt --converge`, on top of the size profile | -242 | -188 | measured | None; not worth it | none: too small |
 
-- The repository sets no release profile, and `weave build` passes none. So a Weave app has the defaults of Cargo: `opt-level=3`, no full LTO, 16 code units.
+- At the time of this measurement, the repository set no release profile and `weave build` passed none. So a Weave app had the defaults of Cargo: `opt-level=3`, no full LTO, 16 code units.
 - The size profile is for the browser build only. `weave build` runs the build for the browser and the build for the server as two commands, so the server can keep its speed.
 - `immediate-abort` stays unstable ([tracking issue](https://github.com/rust-lang/rust/issues/147286)). It was built with `-Zbuild-std=std,panic_abort` and `RUSTFLAGS="-Zunstable-options -Cpanic=immediate-abort"`, and the nightly compiler itself can explain a part of the number.
 - **Build time:** a clean build of the 17 generated apps with their dependencies took 31 seconds today and 30 seconds with the size profile. One run each, on a shared machine. The build time of a large real app was not measured.
