@@ -102,7 +102,7 @@ async fn each_page_of_the_console_sends_a_visitor_to_the_sign_in_page() {
 #[tokio::test]
 async fn the_action_of_the_settings_checks_the_session() {
     let router = router();
-    let answer = post(&router, "/settings", "", "note=from+nobody").await;
+    let answer = post(&router, "/settings", "", "user=ada&note=from+nobody").await;
     assert_eq!(answer.status, StatusCode::SEE_OTHER);
     assert_eq!(answer.header(header::LOCATION), "/login");
     for user in ["ada", "ben"] {
@@ -116,7 +116,7 @@ async fn the_action_of_the_settings_checks_the_session() {
 async fn each_user_reads_their_own_note() {
     let router = router();
     let ada = sign_in(&router, "ada").await;
-    let saved = post(&router, "/settings", &ada, "note=%3Cb%3Ecakes").await;
+    let saved = post(&router, "/settings", &ada, "user=ada&note=%3Cb%3Ecakes").await;
     assert_eq!(saved.status, StatusCode::SEE_OTHER);
     assert_eq!(saved.header(header::LOCATION), "/settings");
     let page = get(&router, "/settings", &ada).await;
@@ -131,8 +131,8 @@ async fn each_user_reads_their_own_note() {
 async fn an_empty_or_long_note_is_refused() {
     let router = router();
     let ada = sign_in(&router, "ada").await;
-    let long = format!("note={}", "x".repeat(201));
-    for form in ["note=+++", long.as_str()] {
+    let long = format!("user=ada&note={}", "x".repeat(201));
+    for form in ["user=ada&note=+++", long.as_str()] {
         let answer = post(&router, "/settings", &ada, form).await;
         assert_eq!(answer.status, StatusCode::UNPROCESSABLE_ENTITY);
         assert!(answer.text.contains("aria-invalid=\"true\""));
@@ -257,7 +257,7 @@ async fn the_feed_needs_a_session_and_is_of_that_user() {
     assert_eq!(nobody.status, StatusCode::UNAUTHORIZED);
     for user in ["ada", "ben"] {
         let cookie = sign_in(&router, user).await;
-        let request = Request::get("/feed")
+        let request = Request::get(format!("/feed?user={user}"))
             .header(header::COOKIE, cookie)
             .body(Body::empty())
             .expect("a request");
@@ -295,4 +295,35 @@ async fn the_browser_does_not_keep_the_sign_in_page() {
     let router = router();
     let page = get(&router, "/login", "").await;
     assert_eq!(page.header(header::CACHE_CONTROL), "no-store");
+}
+
+#[tokio::test]
+async fn a_form_that_another_user_was_shown_changes_nothing() {
+    // A tab of ada stays open while ben signs in to the same browser. Without
+    // a redirect, the answer would go into the shell that names ada.
+    let router = router();
+    let ben = sign_in(&router, "ben").await;
+    for form in ["user=ada&note=plums", "user=ada&note=", "note=plums"] {
+        let answer = post(&router, "/settings", &ben, form).await;
+        assert_eq!(answer.status, StatusCode::SEE_OTHER, "{form}");
+        assert_eq!(answer.header(header::LOCATION), "/settings", "{form}");
+    }
+    let page = get(&router, "/settings", &ben).await;
+    assert!(!page.text.contains("plums"), "{}", page.text);
+}
+
+#[tokio::test]
+async fn the_feed_is_only_for_the_user_of_the_page() {
+    // An event stream connects again by itself, with the cookie of then.
+    let router = router();
+    let ben = sign_in(&router, "ben").await;
+    for path in ["/feed?user=ada", "/feed"] {
+        // Only the status: a stream that is let through has no end.
+        let request = Request::get(path)
+            .header(header::COOKIE, ben.as_str())
+            .body(Body::empty())
+            .expect("a request");
+        let answer = router.clone().oneshot(request).await.expect("an answer");
+        assert_eq!(answer.status(), StatusCode::FORBIDDEN, "{path}");
+    }
 }

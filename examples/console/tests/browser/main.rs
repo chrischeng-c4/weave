@@ -19,7 +19,7 @@ use axum::middleware::{self, Next};
 use axum::response::IntoResponse;
 use tower::ServiceExt as _;
 use weave::{Sessions, SigningKey};
-use weave_browser_test::{Page, TestServer};
+use weave_browser_test::{Page, PostRule, TestServer};
 
 /// How the app is below a path.
 #[derive(Clone, Copy, PartialEq)]
@@ -186,7 +186,7 @@ async fn no_trace(page: &Page, user: &str, when: &str) {
              const typed = [...document.querySelectorAll('input')].map(input => input.value); \
              return ['Signed in as {user}', '{user}: update', 'Report of {user}', 'tangerine']\
              .filter(text => shown.includes(text)) \
-             .concat(typed.filter(value => value === '{user}' || value === 'tangerine')) \
+             .concat(typed.filter(value => value === '{user}' || value.includes('tangerine'))) \
              .join(', '); }})()"
         ))
         .await;
@@ -206,12 +206,26 @@ async fn no_shell(page: &Page) {
     .await;
 }
 
-/// Goes one entry back, and waits until the browser is done.
+/// Goes one entry back. It fails when the browser stays where it was.
 async fn back(page: &Page) {
-    page.eval("setTimeout(() => history.back(), 0)").await;
-    tokio::time::sleep(Duration::from_millis(500)).await;
-    page.wait_for("a loaded page", "document.readyState === 'complete'")
-        .await;
+    static STEPS: AtomicUsize = AtomicUsize::new(0);
+    // A document that Back shows again keeps its marks, so each call has a
+    // value of its own.
+    let step = STEPS.fetch_add(1, Ordering::SeqCst);
+    page.eval(&format!("window.weaveStep = {step}")).await;
+    let before = page.eval("location.href").await;
+    page.eval("history.back()").await;
+    page.wait_for(
+        "Back to leave the page",
+        &format!(
+            "(window.weaveStep !== {step} || location.href !== {before}) \
+             && document.readyState === 'complete' \
+             && !document.querySelector('main[aria-busy]')"
+        ),
+    )
+    .await;
+    // A request that Back started can still be on its way.
+    tokio::time::sleep(Duration::from_millis(300)).await;
 }
 
 const REPORTS: &str = "nav li:nth-child(2) a";
@@ -340,7 +354,9 @@ async fn a_form_keeps_the_shell_below_a_base_path() {
     the_form_keeps_the_shell(Base::Stripped).await;
 }
 
-async fn signing_out_leaves_nothing(base: Base) {
+/// Signed in as `ada`, with a saved note, a note that is typed and not saved,
+/// and then signed out.
+async fn ada_signs_out(base: Base) -> Run {
     let run = Run::open(base, "ada").await;
     let page = &run.page;
     page.click(REPORTS).await;
@@ -351,6 +367,8 @@ async fn signing_out_leaves_nothing(base: Base) {
     page.click("#save").await;
     page.wait_for("the saved note", "!!document.getElementById('saved')")
         .await;
+    page.type_into("input[name=note]", "tangerine, not saved")
+        .await;
     page.mark_window().await;
 
     page.click("#sign-out").await;
@@ -359,17 +377,28 @@ async fn signing_out_leaves_nothing(base: Base) {
         .await;
     no_shell(page).await;
     no_trace(page, "ada", "after the sign-out").await;
+    run
+}
+
+async fn signing_out_leaves_nothing(base: Base) {
+    let run = ada_signs_out(base).await;
+    let page = &run.page;
+    // The settings, the reports, the overview and the first sign-in page.
     for step in 1..=4 {
         back(page).await;
         no_shell(page).await;
         no_trace(page, "ada", &format!("after Back number {step}")).await;
     }
+}
 
-    page.goto(&run.url("/login")).await;
+async fn the_next_user_sees_nothing(base: Base) {
+    let run = ada_signs_out(base).await;
+    let page = &run.page;
     run.sign_in("ben").await;
     live(page, "ben").await;
     no_trace(page, "ada", "when ben is signed in").await;
-    for step in 1..=8 {
+    // Each entry of `ada`, down to the first sign-in page.
+    for step in 1..=5 {
         back(page).await;
         no_trace(page, "ada", &format!("after Back number {step} of ben")).await;
     }
@@ -492,4 +521,49 @@ async fn the_console_works_without_javascript() {
 #[ignore = "needs Chromium or Firefox"]
 async fn the_console_works_without_javascript_below_a_base_path() {
     works_without_javascript(Base::Nested).await;
+}
+
+#[tokio::test]
+#[ignore = "needs Chromium or Firefox"]
+async fn the_next_user_of_the_browser_sees_nothing() {
+    the_next_user_sees_nothing(Base::Root).await;
+}
+
+#[tokio::test]
+#[ignore = "needs Chromium or Firefox"]
+async fn the_next_user_sees_nothing_below_a_base_path() {
+    the_next_user_sees_nothing(Base::Stripped).await;
+}
+
+#[tokio::test]
+#[ignore = "needs Chromium or Firefox"]
+async fn a_form_of_a_tab_that_another_user_signed_in_to_loads_a_new_shell() {
+    let run = Run::open(Base::Root, "ada").await;
+    let page = &run.page;
+    page.click(SETTINGS).await;
+    run.shows("/settings", "Settings").await;
+    page.mark_window().await;
+    another_tab(&run, "user=ben&password=demo").await;
+    page.click("#save").await;
+    live(page, "ben").await;
+    run.shows("/settings", "Settings").await;
+    page.ensure(!page.window_is_marked().await, "a whole page load")
+        .await;
+    no_trace(page, "ada", "in the shell of ben").await;
+}
+
+#[tokio::test]
+#[ignore = "needs Chromium or Firefox"]
+async fn a_sign_out_is_sent_while_a_save_is_on_its_way() {
+    let run = Run::open(Base::Root, "ada").await;
+    let page = &run.page;
+    page.click(SETTINGS).await;
+    run.shows("/settings", "Settings").await;
+    page.on_path("/settings", PostRule::Hold);
+    page.type_into("input[name=note]", "tea").await;
+    page.click("#save").await;
+    page.wait_for_posts(2).await;
+    page.click("#sign-out").await;
+    run.shows("/login", "Sign in").await;
+    no_shell(page).await;
 }
