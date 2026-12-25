@@ -13,6 +13,8 @@ pub(crate) struct Project {
     pub(crate) manifest_path: PathBuf,
     /// The package name, as in `Cargo.toml`.
     pub(crate) name: String,
+    /// The folder of the `Cargo.toml` of the workspace.
+    pub(crate) workspace_root: PathBuf,
     pub(crate) target_dir: PathBuf,
     pub(crate) release: bool,
     pub(crate) locked: bool,
@@ -44,9 +46,15 @@ impl Project {
         let metadata: Value =
             serde_json::from_slice(&output.stdout).context("cannot read `cargo metadata`")?;
         let (name, target_dir) = read_metadata(&metadata, &manifest_path)?;
+        let workspace_root = metadata["workspace_root"]
+            .as_str()
+            .map(PathBuf::from)
+            // A stub of Cargo in a test leaves it out.
+            .unwrap_or_else(|| manifest_path.parent().unwrap_or(Path::new(".")).into());
         Ok(Self {
             manifest_path,
             name,
+            workspace_root,
             target_dir,
             release: args.release,
             locked: args.locked,
@@ -148,6 +156,7 @@ mod tests {
         let project = Project {
             manifest_path: PathBuf::from("/work/app/Cargo.toml"),
             name: "my-app".to_owned(),
+            workspace_root: PathBuf::from("/work"),
             target_dir: PathBuf::from("/out"),
             release: false,
             locked: false,

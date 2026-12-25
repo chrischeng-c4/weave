@@ -11,7 +11,7 @@ use crate::md3_ux::{
     verify_live_density_and_motion_controls, verify_menu_typeahead_roving_and_escape_restore,
     verify_segmented_button_roving_ux,
 };
-use crate::support::build_wasm_pkg;
+use crate::support::{build_wasm_pkg, wasm_size};
 
 const ALL_25_CUSTOM_ELEMENTS: &[&str] = &[
     "surface-button",
@@ -54,6 +54,15 @@ async fn verify_all_25_custom_elements_upgraded(page: &Page) {
         ),
     )
     .await;
+}
+
+/// The limit of issue 224. It needs no browser: the marker keeps the release
+/// build in the jobs that have `wasm-opt`.
+#[test]
+#[ignore = "needs Chromium or Firefox"]
+fn the_release_wasm_file_is_small() {
+    let size = wasm_size();
+    assert!(size <= 290_000, "{size} bytes");
 }
 
 #[tokio::test]

@@ -126,7 +126,7 @@ No app of this repository has more than a few islands.
 | `opt-level="z"` alone | -91,830 (-25%) | -24,987 | measured | Speed | [#224](https://github.com/chrischeng-c4/weave/issues/224) |
 | `lto` and `codegen-units=1` alone | -29,953 (-8%) | -7,168 | measured | Build time | [#224](https://github.com/chrischeng-c4/weave/issues/224) |
 | Size profile: both | -103,621 (-28%) | -28,260 | measured | Speed; browser tests not run | [#224](https://github.com/chrischeng-c4/weave/issues/224) |
-| The same with `opt-level="s"` | -85,308 (-23%) | -24,092 | measured | Less speed risk than `"z"`, not measured | [#224](https://github.com/chrischeng-c4/weave/issues/224) |
+| The same with `opt-level="s"` | -85,308 (-23%) | -24,092 | measured | Less speed risk than `"z"`; measured in issue 224 | [#224](https://github.com/chrischeng-c4/weave/issues/224) |
 | Icon table of Surface | about -39,000 | about -9,000 | measured size of the table; the fix is not written | A change in the Surface API | a request to Surface |
 | `-Cpanic=immediate-abort`, on top of the size profile | -28,683 | -9,225 | measured with a nightly compiler of 2026-07-24 | Nightly and `-Zbuild-std`; no panic messages | none: Weave builds with stable Rust |
 | Fewer or smaller dependencies | see the table above | | measured for seven crates | The app loses the crate | [#226](https://github.com/chrischeng-c4/weave/issues/226) (guide) |
@@ -134,11 +134,63 @@ No app of this repository has more than a few islands.
 | Shared row types in the props | about 2.4 KB for each type that goes | not measured | estimate | None; a rule for apps | [#226](https://github.com/chrischeng-c4/weave/issues/226) (guide) |
 | `wasm-opt --converge`, on top of the size profile | -242 | -188 | measured | None; not worth it | none: too small |
 
-- The repository sets no release profile, and `weave build` passes none. So a Weave app has the defaults of Cargo: `opt-level=3`, no full LTO, 16 code units.
+- At the time of this measurement, the repository set no release profile and `weave build` passed none. So a Weave app had the defaults of Cargo: `opt-level=3`, no full LTO, 16 code units.
 - The size profile is for the browser build only. `weave build` runs the build for the browser and the build for the server as two commands, so the server can keep its speed.
 - `immediate-abort` stays unstable ([tracking issue](https://github.com/rust-lang/rust/issues/147286)). It was built with `-Zbuild-std=std,panic_abort` and `RUSTFLAGS="-Zunstable-options -Cpanic=immediate-abort"`, and the nightly compiler itself can explain a part of the number.
 - **Build time:** a clean build of the 17 generated apps with their dependencies took 31 seconds today and 30 seconds with the size profile. One run each, on a shared machine. The build time of a large real app was not measured.
-- What `opt-level="z"` does to the speed of an island was not measured.
+- What `opt-level="z"` does to the speed of an island was not measured here. [Issue 224](#the-size-settings-of-weave-build---release-issue-224) measured it.
+
+## The size settings of `weave build --release` (issue 224)
+
+Built after the decision above ([issue 224](https://github.com/chrischeng-c4/weave/issues/224)). The numbers of the measurement are in the issue, and the tool is in [pull request 233](https://github.com/chrischeng-c4/weave/pull/233).
+
+**A correction to the measurements above.** Cargo does not run LTO for a library that also builds an `rlib`, and it says nothing. An app of Weave has `crate-type = ["cdylib", "rlib"]`, so no build above ran LTO: the "size profile", the row "`lto` and `codegen-units=1` alone" (its savings come from `codegen-units=1`) and the build times. `weave build` therefore builds the browser half with `cargo rustc --lib --crate-type cdylib`.
+
+### The settings
+
+A release build of the browser half, and only that build, gets these keys of the release profile:
+
+| Key | Value |
+|---|---|
+| `opt-level` | `"s"` |
+| `lto` | `"fat"` |
+| `codegen-units` | `1` |
+
+- `"s"` and not `"z"`: in headless Chromium, the script time to update a list of 1,000 rows was 24% more with `"z"` than with the defaults of Cargo, over the limit of 20% of the issue. With a forced layout it was 6% to 7% more. In Firefox the noise was larger than the difference. With `"s"` and LTO the update was 14% faster.
+- The server build and `weave dev` get no setting.
+
+### A setting of the app wins
+
+`weave build` sets a key only when nothing sets it. It looks where Cargo looks:
+
+1. The variables `CARGO_PROFILE_RELEASE_OPT_LEVEL`, `CARGO_PROFILE_RELEASE_LTO` and `CARGO_PROFILE_RELEASE_CODEGEN_UNITS`.
+2. `[profile.release]` of the files `.cargo/config.toml` (or `.cargo/config`) in the current folder and its parents, then in `CARGO_HOME`, with the files that they `include`.
+3. `[profile.release]` of the `Cargo.toml` of the workspace. Cargo ignores a profile in a member, and so does Weave.
+
+So an app turns the small build off with the defaults of Cargo in the `Cargo.toml` of its workspace:
+
+```toml
+[profile.release]
+opt-level = 3
+lto = false
+codegen-units = 16
+```
+
+With `lto = false` or `"off"`, the browser half is built with `cargo build`, as before.
+
+### When LTO is left out
+
+With `-C embed-bitcode=no` or `-C prefer-dynamic` in the rustflags, LTO makes the build fail. `weave build` looks for both in the variables whose name ends with `RUSTFLAGS` and in the `rustflags` of the config files. When it finds one, it builds with `cargo build`, adds no `lto` and says so.
+
+### What is not supported
+
+- A setting from `cargo --config`: `weave build` has no such option.
+- A custom profile. `weave build` uses `release`.
+- Settings of one package, such as `[profile.release.package.<name>]`, still win over the value for all packages, because Cargo does that. They do not stop `weave build` from setting the value for the other packages.
+- LTO fails when two dependencies export the same `#[no_mangle]` name. Set `lto = false`.
+- A build script that reads `OPT_LEVEL` as a number fails with `"s"`. Set `opt-level = 3`.
+- A build script that runs Cargo itself gives that run the variables that `weave build` added.
+- A library that has only `crate-type = ["rlib"]` now builds a browser file too.
 
 ## The designs
 
@@ -234,7 +286,7 @@ Later, when a real app passes 300 KB, a trial of lazy chunks on a branch that is
 
 ## Not checked
 
-- The speed of any build, and the time to compile and start the file.
+- The time to compile and start a file on a phone. The speed of a desktop browser is in [issue 224](https://github.com/chrischeng-c4/weave/issues/224).
 - Designs A and C: nothing was built. The effects come from the code and from the sources.
 - Two apps in one process.
-- The size profile on an app with a browser test.
+- The build time of a large app with LTO.

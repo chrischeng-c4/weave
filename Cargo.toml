@@ -82,6 +82,8 @@ web-sys = "0.3"
 anyhow = "1"
 clap = { version = "4", features = ["derive"] }
 notify = "9"
+# Only to see which keys of the release profile an app sets.
+toml = "1"
 
 # Tests.
 brotli = "9"

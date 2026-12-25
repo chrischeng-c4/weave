@@ -3785,7 +3785,6 @@ dependencies = [
  "tokio",
  "tower",
  "unicode-segmentation",
- "wasm-bindgen-cli-support",
  "wasm-bindgen-futures",
  "weave",
  "weave-browser-test",
@@ -4713,6 +4712,7 @@ dependencies = [
  "notify",
  "serde_json",
  "sha2 0.11.3",
+ "toml",
  "wasm-bindgen-cli-support",
 ]
 

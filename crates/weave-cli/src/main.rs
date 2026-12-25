@@ -5,6 +5,7 @@ mod cli;
 mod docs;
 mod optimize;
 mod package;
+mod profile;
 mod project;
 mod static_site;
 mod watch;
