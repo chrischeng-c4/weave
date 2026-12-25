@@ -549,9 +549,7 @@ async fn a_page_that_back_did_not_finish_stays_in_the_history() {
 }
 
 #[tokio::test]
-// Only Chromium until issue 242: Firefox does not drop the load of Back when
-// the user goes Forward, so that page replaces the answer.
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 async fn forward_while_back_waits_keeps_the_answer_and_back_still_works() {
     let (_server, page, held) = start_slow().await;
     let loaded = documents(&page);
@@ -571,4 +569,64 @@ async fn forward_while_back_waits_keeps_the_answer_and_back_still_works() {
     shows(&page, "/long", "Long", false).await;
     page.wait_for("the page of the server", "!window.__weaveMark")
         .await;
+}
+
+/// Firefox keeps one page for all entries that one document made. So Back to the
+/// first entry gives the page that was kept for the last one.
+#[tokio::test]
+#[ignore = "needs Chromium or Firefox"]
+async fn back_to_the_first_entry_does_not_show_the_page_kept_for_the_last_one() {
+    let (_server, page) = start_long().await;
+    page.click(SEND).await;
+    shows(&page, "/answer", "Answered", false).await;
+    page.eval("document.querySelector('#form').setAttribute('action', '/answer?page=2')")
+        .await;
+    page.click(SEND).await;
+    shows(&page, "/answer?page=2", "Answered", false).await;
+
+    page.eval("history.back()").await;
+    shows(&page, "/answer", "Read", false).await;
+    // The answer was in the first document, and this entry gets a new one.
+    page.eval("history.forward()").await;
+    shows(&page, "/answer?page=2", "Read", false).await;
+    page.eval("history.back()").await;
+    shows(&page, "/answer", "Read", false).await;
+    page.eval("history.back()").await;
+    shows(&page, "/long", "Long", false).await;
+    page.eval("history.forward()").await;
+    shows(&page, "/answer", "Read", false).await;
+    page.eval("history.forward()").await;
+    shows(&page, "/answer?page=2", "Read", false).await;
+}
+
+/// Firefox ends the requests of a page when a page load starts, also when the
+/// load is dropped later (ADR 0029). Chromium does not, and the script must not
+/// end them either.
+#[tokio::test]
+#[ignore = "needs Chromium or Firefox"]
+async fn forward_while_back_waits_ends_only_what_the_browser_ended() {
+    let (_server, page, held) = start_slow().await;
+    page.click(SEND).await;
+    shows(&page, "/answer", "Answered", false).await;
+    page.on_path("/once", PostRule::Hold);
+    page.eval(
+        "window.request = 'waits'; fetch('/once').then(() => request = 'answered', \
+         () => request = 'ended'); 0",
+    )
+    .await;
+    page.wait_for_requests("/once", 1).await;
+
+    held.store(true, Ordering::SeqCst);
+    back_then(&page, "history.forward()").await;
+    page.wait_for_requests("/long", 2).await;
+    page.wait_for("the entry of the answer", "location.pathname === '/answer'")
+        .await;
+    shows(&page, "/answer", "Answered", false).await;
+    held.store(false, Ordering::SeqCst);
+    page.release_requests();
+    let firefox = std::env::var("WEAVE_BROWSER").is_ok_and(|browser| browser == "firefox");
+    let end = if firefox { "ended" } else { "answered" };
+    page.wait_for("the request", &format!("window.request === '{end}'"))
+        .await;
+    shows(&page, "/answer", "Answered", false).await;
 }
