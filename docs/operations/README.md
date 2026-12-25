@@ -158,6 +158,36 @@ With one server, or when a short sign-out of some users is no problem, step 1 is
 
 **When the key leaked,** use `Sessions::new(new)` at once, without `also_accept`. All users are signed out.
 
+## Upgrading to v0.24.0
+
+No code change is needed in most apps. An app has to act when something other than Weave sets its content security policy.
+
+### Content security policy
+
+Both scripts of Weave that handle forms and links changed, so their hashes changed. The policy that Weave sets has the new ones. Act only when something else sets the policy: a page that sets `content-security-policy` or `-report-only` itself, a proxy, a middleware, or a recorded page of your tests.
+
+| Script | Hash in v0.24.0 |
+|---|---|
+| Enhanced forms, on a page without `<main data-weave-shell>` | `sha256-lWOHpmdOD81YSV2hkv62CE+4h6zVs45iDgpMowBKrrM=` |
+| Links and enhanced forms, on a marked page (the default) | `sha256-8ui+SUZ+CKa3Lqi+pktbhApm28xcJa1goWShWUjJnUc=` |
+| Links alone, on a marked page with `enhance_forms(false)` | `sha256-QRwmRepcXK8L/6G7YZd54ISkq2RQttspXKfNkgehq8I=` |
+
+The scripts of `<Suspense>` did not change. These values change when a script changes, so take them from the release that you run.
+
+### Back and Forward in Firefox
+
+Both cases that "Upgrading to v0.23.0" lists as known limits are fixed ([#242](https://github.com/chrischeng-c4/weave/issues/242)):
+
+- **Forward while Back still loads a page** keeps the page that Forward goes to, with what the user typed or the answer to a form. Before, the page of Back took its place.
+- **Back to an earlier page showed a later one.** The cause was not the speed of the user: Firefox kept one page for several entries of the history. The script now sees that and loads the right page. The page is then loaded again, so text that was typed there is gone, as after each Back that loads a page.
+
+In Chromium, Back and Forward work as before.
+
+What stays in Firefox:
+
+- A page load that starts ends the event streams and the running requests of the page, also when Forward drops that load. An island in the shell does not get an `error` event then. Call `reopen()` when the stream must go on. Chromium keeps the stream.
+- Firefox before version 147 has no Navigation API. There, the second case is not fixed.
+
 ## Upgrading to v0.23.0
 
 No code change is needed in most apps. Install the `weave` command again: without it, you do not get the new build settings for the browser file. An app has to act when it sets its own content security policy, when it sets `lto` in its release profile, or when it uses a part of Surface that changed: see [Surface v0.23.0](#surface-v0230). We found no public Rust item of the Weave crates that was removed or changed its signature. `weave_surface` re-exports items of Surface, and some of those changed.
