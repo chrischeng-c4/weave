@@ -689,3 +689,32 @@ async fn a_kept_page_of_its_own_entry_is_not_loaded_again() {
     )
     .await;
 }
+
+/// A browser without the Navigation API, such as Firefox before 147. A click
+/// while the page of Back loads does not mean that the user stays, so the page
+/// that is left and shown again is still loaded.
+#[tokio::test]
+#[ignore = "needs Chromium or Firefox"]
+async fn forward_after_a_click_while_back_waited_shows_the_right_page() {
+    let (server, page, held) = start_slow().await;
+    page.run_before_load("Object.defineProperty(window, 'navigation', { value: undefined })")
+        .await;
+    page.goto(&server.url("/long")).await;
+    page.expect("no Navigation API", "window.navigation === undefined")
+        .await;
+    page.click(SEND).await;
+    shows(&page, "/answer", "Answered", false).await;
+    page.mark_window().await;
+
+    held.store(true, Ordering::SeqCst);
+    back_then(&page, "document.querySelector('h1').click()").await;
+    // The page load before the test, the one of `goto` and the one of Back.
+    page.wait_for_requests("/long", 3).await;
+    tokio::time::sleep(Duration::from_millis(800)).await;
+    held.store(false, Ordering::SeqCst);
+    page.wait_for("the page of Back", "!window.__weaveMark")
+        .await;
+    shows(&page, "/long", "Long", false).await;
+    page.eval("history.forward()").await;
+    shows(&page, "/answer", "Read", false).await;
+}
