@@ -30,7 +30,7 @@ pub(crate) const SCRIPT: &str = concat!(
     "const D=document,L=location,on=addEventListener,",
     "loader=d=>[...d.querySelectorAll(\"script[type=module]\")]",
     ".find(s=>s.textContent.startsWith(\"import init from \")),",
-    "emit=(el,name)=>el.dispatchEvent(new Event(name,{bubbles:true})),",
+    "emit=(el,name)=>el.dispatchEvent(new Event(name,{bubbles:1})),",
     // Keeps the address of the content, without its fragment.
     "seen=()=>here=L.href.split(\"#\")[0];",
     "seen();",
@@ -49,7 +49,9 @@ pub(crate) const SCRIPT: &str = concat!(
     // `popstate`: then the content is not the one of the entry.
     "on(\"pageshow\",e=>e.persisted&&L.reload());",
     "history.replaceState(null,\"\",u+(u.includes(\"?\")?\"&\":\"?\"));",
-    "L.replace(t);",
+    // In a task of its own: in the task of the `popstate`, Firefox can
+    // add an entry and keep the one with the `?`.
+    "setTimeout(()=>L.replace(t));",
     "}",
     "});",
     "D.addEventListener(\"submit\",async e=>{",
@@ -71,7 +73,7 @@ pub(crate) const SCRIPT: &str = concat!(
     "if(busy)return;busy=1;",
     "const fail=s=>{",
     "f.setAttribute(\"data-weave-error\",s||\"network\");",
-    "f.dispatchEvent(new CustomEvent(\"weave:error\",{bubbles:true,detail:{status:s}}));",
+    "f.dispatchEvent(new CustomEvent(\"weave:error\",{bubbles:1,detail:{status:s}}));",
     "};",
     "try{",
     "const fd=new FormData(f,b),",

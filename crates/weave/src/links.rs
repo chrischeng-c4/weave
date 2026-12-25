@@ -57,7 +57,7 @@ macro_rules! links {
             "an=e=>e.composedPath().find(a=>a instanceof HTMLAnchorElement&&a.hasAttribute(\"href\"));",
             "if([...all(D,\"script[type=module]\")]",
             ".some(s=>s.textContent.startsWith(\"import init from \")))",
-            "window.__weaveLoader=1;",
+            "self.__weaveLoader=1;",
             // `cur` is the mark of the entry that is shown: `s` for its scroll
             // position, `r` for its region. `here` is the address of the content.
             "let old=H.state?.weave,",
@@ -88,10 +88,10 @@ macro_rules! links {
             "scroll=p=>chain(rg()).forEach((e,i)=>",
             "e.scrollTo({left:p?.[i]?.[0]||0,top:p?.[i]?.[1]||0,behavior:\"instant\"})),",
             // The browser would scroll before the content is there.
-            "st=()=>{H.scrollRestoration=\"manual\";mn=1};",
+            "st=_=>{H.scrollRestoration=\"manual\";mn=1};",
             "mark();",
             // An entry with a mark was here before, for example before a reload.
-            "if(old){st();const p=saved();if(p)scroll(p)}",
+            "if(old){st();const p=saved();p&&scroll(p)}",
             "on(\"pagehide\",()=>{save();if(mn)H.scrollRestoration=\"auto\"});",
             // A document that Back left can be shown again: see the form script.
             "on(\"pageshow\",e=>mn>1?e.persisted&&L.reload():mn&&st());",
@@ -110,7 +110,7 @@ macro_rules! links {
             "hop=(t,how)=>{L[how](t);if(t.includes(\"#\")&&bare(t)===bare(here))L.reload()},",
             // For Back, the entry gets a document of its own: see the form script.
             "wh=(t,back)=>{",
-            "if(back){mn=2;const u=bare(t);H.replaceState(H.state,\"\",u+(u.includes(\"?\")?\"&\":\"?\"));L.replace(t)}",
+            "if(back){mn=2;const u=bare(t);H.replaceState(H.state,\"\",u+(/\\?/.test(u)?\"&\":\"?\"));setTimeout(_=>L.replace(t))}",
             "else hop(t,\"assign\")",
             "},",
             // As a `<noscript>` the parser of the answer would read its content,
@@ -184,9 +184,9 @@ macro_rules! links {
             "},",
             // The first island of the page came with this answer.
             "boot=()=>{",
-            "if(!window.__weaveLoader&&CODE&&Q(D,\"weave-island\")){",
+            "if(!self.__weaveLoader&&CODE&&Q(D,\"weave-island\")){",
             "D.body.append(Object.assign(D.createElement(\"script\"),{type:\"module\",textContent:CODE}));",
-            "window.__weaveLoader=1",
+            "self.__weaveLoader=1",
             "}",
             "},",
             "focus=t=>{",
@@ -320,7 +320,7 @@ macro_rules! links {
             // A click on a fragment, or an entry of an island: nothing to load.
             "if(!m&&bare(t)===bare(here)){cur={s:uid(),r:cur.r};mark();here=t;return}",
             "stop();",
-            "if(m&&m.r===cur.r){cur=m;here=t;const p=saved();if(p)scroll(p);return}",
+            "if(m&&m.r===cur.r){cur=m;here=t;const p=saved();p&&scroll(p);return}",
             "if(ask()){",
             // The browser asks. The address and the content belong together when
             // the user stays.
