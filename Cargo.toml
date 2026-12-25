@@ -3,7 +3,7 @@ resolver = "2"
 members = ["crates/*", "examples/approvals", "examples/console", "examples/desktop", "examples/events", "examples/firebase", "examples/guide", "examples/hello", "examples/surface-showcase", "examples/todos"]
 
 [workspace.package]
-version = "0.22.0"
+version = "0.23.0"
 edition = "2024"
 license = "MIT"
 authors = ["Faberline contributors"]
@@ -31,12 +31,12 @@ cli-std = { git = "https://github.com/faberline/core", tag = "v0.5.0" }
 
 # Surface, for the desktop and HTML bridges and examples. This is the only
 # place with the Surface revision: change it here.
-surface = { git = "https://github.com/chrischeng-c4/surface", rev = "7d83c12d7f2fea733cf62c75803e05123991fd82" }
-surface-app = { git = "https://github.com/chrischeng-c4/surface", rev = "7d83c12d7f2fea733cf62c75803e05123991fd82" }
-surface-material = { git = "https://github.com/chrischeng-c4/surface", rev = "7d83c12d7f2fea733cf62c75803e05123991fd82" }
-surface-material-html = { git = "https://github.com/chrischeng-c4/surface", rev = "7d83c12d7f2fea733cf62c75803e05123991fd82" }
-surface-material-tokens = { git = "https://github.com/chrischeng-c4/surface", rev = "7d83c12d7f2fea733cf62c75803e05123991fd82" }
-surface-platform = { git = "https://github.com/chrischeng-c4/surface", rev = "7d83c12d7f2fea733cf62c75803e05123991fd82" }
+surface = { git = "https://github.com/chrischeng-c4/surface", rev = "43cac214b5ed3d52168e51206b75e2da03ff15cd" }
+surface-app = { git = "https://github.com/chrischeng-c4/surface", rev = "43cac214b5ed3d52168e51206b75e2da03ff15cd" }
+surface-material = { git = "https://github.com/chrischeng-c4/surface", rev = "43cac214b5ed3d52168e51206b75e2da03ff15cd" }
+surface-material-html = { git = "https://github.com/chrischeng-c4/surface", rev = "43cac214b5ed3d52168e51206b75e2da03ff15cd" }
+surface-material-tokens = { git = "https://github.com/chrischeng-c4/surface", rev = "43cac214b5ed3d52168e51206b75e2da03ff15cd" }
+surface-platform = { git = "https://github.com/chrischeng-c4/surface", rev = "43cac214b5ed3d52168e51206b75e2da03ff15cd" }
 
 # Server.
 base64 = "0.23"
