@@ -1,7 +1,8 @@
 //! Who is signed in.
 //!
 //! The shell checks nothing. So each page and each action of the console asks
-//! [`login`] first, and so does the route of the feed.
+//! [`login`] first, and so does the route of the feed. A `#[server]` function
+//! or another merged route would have to do the same.
 
 use serde::{Deserialize, Serialize};
 use weave::{PageRequest, PageResult};

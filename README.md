@@ -727,20 +727,23 @@ With `<main data-weave-shell="name">`, a click, Back and Forward replace only `<
 - Give the sign-in page a shell name of its own, for example `login`. With one name for both, the answer to the sign-in form can put the console into the sign-in page.
 - Send the sign-in page with `cache-control: no-store`, and give its name field `autocomplete="off"`. Without them, Back after a sign-out can show the form with the password or the name that was typed.
 - Redirect after a sign-in and a sign-out. The answer to a form without a redirect goes into the old shell, also when it has another name.
-- Check the session in each page, each action and each route of `App::merge`. The shell checks nothing, and a merged route has no check of its own.
-- A stream checks the session when it connects. A sign-out in one tab does not end the stream of another tab. End it on the server if that matters.
-- An app with a login of its own, and not `App::sessions`, writes the user on the document, for example `<Head><html data-user=key/></Head>`. Without that, a click can put the content of one user into the shell of another.
+- Give the sign-out form `data-weave-reload`. The script sends one form at a time and drops a second one, so a press while a save is on its way would do nothing.
+- A tab can stay open while another user signs in to the same browser. An answer without a redirect, such as a 422, then goes into the shell of the user before. So a form names its user in a hidden field, and the action redirects when that is not the user of the session. It also saves nothing then.
+- An event stream connects again by itself, with the cookie of that moment. So the island names its user, and the route refuses another one.
+- Check the session in each page, each action, each `#[server]` function and each route of `App::merge`. The shell checks nothing, and a server function and a merged route have no check of their own.
+- A stream checks the session when it connects. A sign-out in one tab does not end the stream of another tab, and a session has no store on the server, so a copy of the cookie works until it expires. End a stream on the server if that matters.
+- An app with a login of its own, and not `App::sessions`, writes the user on the document, for example `<Head><html data-user=key/></Head>`, with a value that differs for each user and role. Without that, a click can put the content of one user into the shell of another.
 
 **What an app must watch**
 
 - **`weave:after-swap`.** `DOMContentLoaded` and `load` do not fire again. Start your own code again at this event, or listen on `document`.
-- **Page views.** Count at `weave:after-swap`, and only when the address changed. The event also fires after an enhanced form and for each late part of a page that streams.
+- **Page views.** Count the first page as you do today, because the event does not fire for it. Count later ones at `weave:after-swap`, and only when the address changed: the event also fires after an enhanced form and for each late part of a page that streams.
 - **`beforeunload`.** It runs before each soft navigation too. Use it only to ask the user: a handler that closes a connection closes it while the page stays.
 - **`data-weave-reload`.** Put it on a link that must load a whole page, for example one that redirects to another origin, or a `GET` that changes something.
 - **Download links.** Give them `download`. Without it, the script asks first and then the browser asks again.
 - **Two requests.** A click that ends in a whole page load can reach the server two times. Think of view counts, rate limits and messages that are shown one time.
-- **Content security policy.** The policy of Weave allows the script. A policy of a proxy or a middleware must allow it too, with `connect-src 'self'`, and in an app with islands the hash of the loader and `'wasm-unsafe-eval'`. A page that sets its own policy loads as a whole page.
-- **Focus.** Give each page an `<h1>`: it gets the focus after a navigation. Style `main[aria-busy="true"]`, because the browser shows no progress of its own.
+- **Content security policy.** The policy of Weave allows the script. A policy of a proxy or a middleware must allow it too, with `connect-src 'self'`, and in an app with islands the hash of the loader and `'wasm-unsafe-eval'`. A page that sets its own policy loads as a whole page, and its policy must still allow the script.
+- **Focus.** Give each page an `<h1>`: it gets the focus after a navigation, unless the link has a fragment or the page has a field with `aria-invalid` or `autofocus`. Style `main[aria-busy="true"]`, because the browser shows no progress of its own.
 
 For two apps on one host, see [the guide](docs/operations/small-browser-file.md).
 

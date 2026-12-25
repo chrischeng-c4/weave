@@ -35,6 +35,8 @@ pub fn console(request: &PageRequest, login: &Login, page: View) -> View {
         })
         .collect();
     // It redirects, so the sign-in page loads as a whole, without this shell.
+    // `data-weave-reload` leaves the post to the browser: the script sends one
+    // form at a time, and would drop this one while another is on its way.
     let sign_out = request.href("/login");
     let user = login.user.clone();
     view! {
@@ -44,8 +46,8 @@ pub fn console(request: &PageRequest, login: &Login, page: View) -> View {
                 <summary>"Help"</summary>
                 <p>"This text stays open while you change the page."</p>
             </details>
-            <Feed/>
-            <form method="post" action=sign_out>
+            <Feed user={login.user.clone()}/>
+            <form method="post" action=sign_out data-weave-reload=true>
                 <span>"Signed in as " {user}</span>
                 <button id="sign-out" type="submit" name="sign-out" value="yes">"Sign out"</button>
             </form>

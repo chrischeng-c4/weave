@@ -1,18 +1,26 @@
 # Checks of soft navigation by hand
 
-The browser tests of [`examples/console`](../../examples/console) run in Chromium and in Firefox. Safari and a screen reader need a person. **These checks are not done yet.**
+**These checks are not done yet.** The browser tests of [`examples/console`](../../examples/console) run in Chromium and in Firefox. Safari and a screen reader need a person. You do not have to read any code to do them.
 
 ## Start the example
 
-In the root of the repo:
+You need [rustup](https://rustup.rs), which installs the version of Rust and the browser target that this repository names, and a copy of this repository. Check out the commit that you want to check, and write it into the [record](#record-of-the-run). Run this in the root of the repository:
 
 ```sh
 CONSOLE_PLAIN_HTTP=1 cargo run -p weave-cli -- dev --manifest-path examples/console/Cargo.toml
 ```
 
-Open `http://localhost:3000`. The accounts are `ada` and `ben`, both with the password `demo`.
+- The first build takes some minutes. The server is ready when the terminal says `weave: watching` and <http://localhost:3000/login> shows a page.
+- `CONSOLE_PLAIN_HTTP=1` lets the session cookie go over plain HTTP, because Safari may not keep a `Secure` cookie on `localhost`. Use it only on your own machine.
+- There are two accounts, `ada` and `ben`. The password of both is `demo`.
+- To start again from nothing, stop the server with Control-C, run the command again, and use a new private window.
+- Do not change a file of the example while you check: the server builds again and loads the page again.
 
-`CONSOLE_PLAIN_HTTP=1` lets the session cookie go over plain HTTP, because Safari may not keep a `Secure` cookie on `localhost`. Use it only on your own machine. Stop the server when you are done.
+## What you see
+
+- **The sign-in page** has the heading "Sign in", the fields "Name" and "Password" and the button "Sign in". It has no menu.
+- **The console** has a menu with "Overview", "Reports" and "Settings", a line "Help" that opens, a line "Live feed: ada: update 7", "Signed in as ada" and the button "Sign out". This part is the **shell**. Below it is the **content** of the page, with a heading.
+- The number of the live feed goes up by one each second. It starts at 1 again when the whole page loads. So a number that goes on shows that the shell stayed.
 
 ## Record of the run
 
@@ -25,39 +33,39 @@ Open `http://localhost:3000`. The accounts are `ada` and `ben`, both with the pa
 | Screen reader and version | not applicable | not done yet |
 | Commit of Weave | not done yet | not done yet |
 
-For the screen reader, VoiceOver with Safari on macOS is enough (Command+F5 turns it on). Use the keyboard only.
-
 ## Safari
 
-Write `pass`, or what you saw.
+Use a private window (Shift+Command+N). Do the steps in this order. Write `pass` in the last column, or what you saw. `L` is <http://localhost:3000/login>, `O` is <http://localhost:3000/>, `R` is <http://localhost:3000/reports> and `S` is <http://localhost:3000/settings>.
 
-| Step | Do | Expected | Result |
-|---|---|---|---|
-| S1 | Open `/reports` while signed out. | The sign-in page. No menu. | not done yet |
-| S2 | Sign in with a wrong password. | A message. The name stays in its field. | not done yet |
-| S3 | Sign in as `ada`. | The overview, with the menu and a live feed of `ada`. | not done yet |
-| S4 | Note the number of the live feed. Click Reports, Settings and Overview. | Only the content changes. The number goes on and does not start at 1 again. The menu marks the page that is shown. | not done yet |
-| S5 | Open "Help" in the shell. Click two links. | "Help" stays open. | not done yet |
-| S6 | Click Reports. | "Loading the report…" and then the report. | not done yet |
-| S7 | Press Back three times, then Forward. | Each page with its address and content. | not done yet |
-| S8 | On Settings, save an empty note, then a note. | A message, then the saved note. The feed goes on. | not done yet |
-| S9 | Press "Sign out". Press Back. | The sign-in page. Back does not show a page or a name of `ada`. | not done yet |
-| S10 | Sign in as `ben`. Press Back several times. | Nothing of `ada`. | not done yet |
-| S11 | Sign in. In a second tab, sign out. In the first tab, click a link. | The sign-in page loads as a whole page. | not done yet |
-| S12 | Turn JavaScript off (Settings, Security), and do S3, S6, S8 and S9 again. | All works with whole page loads. The report shows at the end of the page ([ADR 0018](../adr/0018-streaming-suspense.md), decision 8). The feed does not run. | not done yet |
+| Step | Where | Do | Expected | Result |
+|---|---|---|---|---|
+| S1 | Type `R` into the address bar. | Nothing more. | The address changes to `L`. The sign-in page shows, without a menu. | not done yet |
+| S2 | On `L`. | Type `ada` and the password `wrong`. Press "Sign in". | "That name and password do not fit." `ada` stays in "Name". | not done yet |
+| S3 | On `L`. | Type `ada` and `demo`. Press "Sign in". | The address is `O`. Heading "Overview", the menu, and "Live feed: ada: update" with a number that goes up. "Overview" is bold in the menu. | not done yet |
+| S4 | On `O`. | Note the number of the live feed. Click "Reports", then "Settings", then "Overview". | Only the content changes; the shell does not flash. The number goes on and does not start at 1. The page that is shown is bold in the menu. | not done yet |
+| S5 | On `O`. | Click "Help" so that its text shows. Then click "Reports" and "Settings". | The text of "Help" stays open. | not done yet |
+| S6 | On `S`, after S5. | Click "Overview", then "Reports". | The address is `R`. First "Loading the report…", after about one second "Report of ada: all is well." | not done yet |
+| S7 | On `R`. | Press the Back button of Safari three times, then Forward once. | Each time, the address, the heading and the bold menu entry fit together. The live feed goes on. | not done yet |
+| S8 | On `S` (click "Settings"). | Press "Save" with an empty "Note". Then type `tea` and press "Save". | First "Write a note of 1 to 200 characters.", with the cursor in "Note". Then "Your note: tea". The live feed goes on. | not done yet |
+| S9 | On `S`. | Type `secret` into "Note" and do not save. Press "Sign out". Then press Back until the button does nothing more, at most ten times. | The sign-in page on `L`. Back never shows a menu, a live feed or a note, and "Name", "Password" and "Note" never hold what was typed before. | not done yet |
+| S10 | On `L`. | Sign in as `ben`. Then press Back until the button does nothing more, at most ten times. | Nothing that belongs to `ada`: no "Signed in as ada", no report of `ada`, no `tea` and no `secret`. The sign-in page names both accounts in its hint; that is meant. | not done yet |
+| S11 | On `O`, signed in as `ada` (sign out `ben` first). | Press Command+T, open `O` in the new tab, and press "Sign out" there. Go back to the first tab and click "Reports". | The sign-in page shows in the first tab, without the menu. Before the click, the feed of the first tab may go on counting: that is a known limit. | not done yet |
+| S12 | Turn JavaScript off: in Safari, Develop menu, "Disable JavaScript" (turn the menu on in Settings, Advanced). Then open `L`. | Sign in as `ada`. Click "Reports". Click "Settings", press "Save" with an empty note, then save `tea`. Press "Sign out", then Back. | All works, with a whole page load for each step. On `R` the report shows **below** the shell and the heading, at the end of the page. The live feed stays at "Live feed: connecting". After "Sign out", Back shows nothing of `ada`. Turn JavaScript on again. | not done yet |
 
 ## Screen reader
 
-| Step | Do | Expected | Result |
-|---|---|---|---|
-| R1 | Sign in as `ada` with the keyboard. | The page title and the heading are read. | not done yet |
-| R2 | Move to "Reports" in the menu and press Return. | The focus goes to the heading, and it is read one time. | not done yet |
-| R3 | Read the menu. | The current page is named as current, and only that one. | not done yet |
-| R4 | Wait for the report. | The content can be read. Note whether anything announces that it arrived. | not done yet |
-| R5 | On Settings, save an empty note. | The focus goes to the field, and its error can be read. | not done yet |
-| R6 | Listen for one minute without doing anything. | The live feed does not interrupt. | not done yet |
-| R7 | Press "Sign out". | The sign-in page is read. | not done yet |
+VoiceOver with Safari on macOS is enough. Turn it on with Command+F5. Use the keyboard only. By default Tab skips links in Safari: use Option+Tab, or turn on "Press Tab to highlight each item" in Safari, Settings, Advanced. Return presses a link or a button. Control+Option+Right Arrow reads the next item. Start in a private window on <http://localhost:3000/login>. `L`, `O`, `R` and `S` are the addresses above.
+
+| Step | Where | Do | Expected to hear | Result |
+|---|---|---|---|---|
+| R1 | On `L`. | Type `ada` and `demo` into the two fields and press Return. | The name of the new page, "Overview - Console". This is a whole page load: note what else is read. | not done yet |
+| R2 | On `O`. | Move to the link "Reports" in the menu and press Return. | "Reports, heading level 1", one time. The focus is on the heading, not on the menu. | not done yet |
+| R3 | On `R`. | Move to the menu and read its three links. | Only "Reports" is named as the current page. | not done yet |
+| R4 | On `R`. | Wait two seconds, then read the content below the heading. | "Report of ada: all is well." Note whether anything announced that it arrived. | not done yet |
+| R5 | On `R`. | Choose "Settings" in the menu. Move to "Save" and press Return with an empty "Note". | The focus goes to the field "Note". It is said to be invalid. "Write a note of 1 to 200 characters." is read, or can be read next. | not done yet |
+| R6 | On `S`. | Do nothing for one minute. | Silence. The live feed does not interrupt. | not done yet |
+| R7 | On `S`. | Move to "Sign out" and press Return. | The name of the sign-in page, "Sign in - Console". No item of the menu is left to read. | not done yet |
 
 ## After the run
 
-Put the results into the tables, with the date and the versions. Open an issue for each step that fails, and link it here.
+Put the results into the tables, with the date and the versions, in a pull request. Open an issue for each step that fails, and write its link into the "Result" column.
