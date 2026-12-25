@@ -160,7 +160,7 @@ With one server, or when a short sign-out of some users is no problem, step 1 is
 
 ## Upgrading to v0.23.0
 
-No code change is needed in most apps. Install the `weave` command again, or nothing of the smaller browser file reaches you. An app has to act when it sets its own content security policy, when it sets `lto` in its release profile, or when it uses a part of Surface that changed: see [Surface v0.23.0](#surface-v0230). We found no public Rust item of the Weave crates that was removed or changed its signature. `weave_surface` re-exports items of Surface, and some of those changed.
+No code change is needed in most apps. Install the `weave` command again: without it, you do not get the new build settings for the browser file. An app has to act when it sets its own content security policy, when it sets `lto` in its release profile, or when it uses a part of Surface that changed: see [Surface v0.23.0](#surface-v0230). We found no public Rust item of the Weave crates that was removed or changed its signature. `weave_surface` re-exports items of Surface, and some of those changed.
 
 ### Install the `weave` command again
 
@@ -227,20 +227,21 @@ The full notes are in ["Changes after v0.22.0" of Surface](https://github.com/ch
 **The open button of a FAB menu is now a close button** (`weave_surface::fab_menu`).
 
 - The button keeps one name while the menu opens and closes. A screen reader hears the menu name and "expanded". `FabMenuOptions::close_label` is not read out any more. A test that finds the open button by that name must use the menu name and `aria-expanded="true"`.
-- The open button is a circle with another color and a smaller icon. Screenshot tests can change.
+- While the menu is open, the button is a circle with a smaller icon. With the container palettes (`PrimaryContainer` is the default) and with `Surface`, its color changes too. Screenshot tests can change.
 - Take the style sheet and the script from the same revision, if you serve your own copies. The routes of `weave-surface` do this for you.
 - Render a server-open menu again, if you cache its markup. Markup of your own needs `aria-label` on the button.
 
 **Canvas menus follow Material 3 more closely,** in a desktop app. No public name of Surface was changed or removed. What can change:
 
-- `context_menu_custom` and `ContextMenuState::render_custom`, and the menus that you build with `Theme::menu_at`, `menu_item`, `menu_item_with`, the split button and the button group: background, row width, padding, icon color, text size, hover, focus and press layers, and the focus ring. Screenshot and layout tests can change. `context_menu`, `anchored_menu` and `MenuController` use the command menu, which this change does not restyle.
-- With a right-to-left direction, a `menu_at` menu (and so `context_menu_custom`) mirrors each row whose root is a `MenuItem`. If you mirrored rows by hand, by the order of the children, remove that, or a row is mirrored two times.
+- `context_menu_custom` and `ContextMenuState::render_custom`, the menus that you build with `Theme::menu_at`, `Theme::menu_item` and `Theme::menu_item_with`, and the menus of the split button, of `Theme::fab_menu` and of the button group overflow: background, row width, padding, icon color, text size, hover, focus and press layers, and the focus ring. Screenshot and layout tests can change. `context_menu`, `anchored_menu` and `MenuController` use the command menu, which this change does not restyle. `weave_surface::desktop::menu_item` makes an entry of that menu.
+- With a right-to-left direction, a `menu_at` menu (and so `context_menu_custom`) mirrors each row whose root node has the role `Role::MenuItem`. If you mirrored rows by hand, by the order of the children, remove that, or a row is mirrored two times.
 - The open button of the canvas FAB menu (`Theme::fab_menu`) keeps the name `open_label`. Before, it took `close_label`. A test that finds it by that name must use `open_label`.
 - In every area with a scrollbar that stays visible, the focus ring ends beside the bar.
 
 ### Known limits
 
-- **The checks of soft navigation by hand in Safari and with a screen reader are not done** ([the steps](soft-navigation-checks.md), [#205](https://github.com/chrischeng-c4/weave/issues/205)). Windows and a real proxy product were not tried.
+- **The checks of soft navigation by hand in Safari and with a screen reader are not done** ([the steps](soft-navigation-checks.md), [#205](https://github.com/chrischeng-c4/weave/issues/205)).
+- **Not tried:** the small build on Windows, and two apps or soft navigation behind a real proxy product.
 - **Firefox:** in two cases the page that shows at the end is not the one of the last step ([#242](https://github.com/chrischeng-c4/weave/issues/242)). Forward while Back still loads a page ends on the page of Back. And after Forward, a Back at once, while that page still loads again, can have no effect. The second case was seen in a test, and its cause is not proven.
 - **Firefox:** a post with a body far over `App::body_limit` shows a network error, not 413 ([#235](https://github.com/chrischeng-c4/weave/issues/235)). A page load that stays on the page, such as an answer with status 204, ends the post of an enhanced form, although the server got it ([#236](https://github.com/chrischeng-c4/weave/issues/236)).
 - **Two apps on one origin:** a form that posts to another Weave app puts its page into the old one. Put `data-weave-reload` on such a form ([#234](https://github.com/chrischeng-c4/weave/issues/234)).
