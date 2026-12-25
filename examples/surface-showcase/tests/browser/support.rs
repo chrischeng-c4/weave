@@ -9,7 +9,6 @@ use axum::body::Body;
 use axum::http::{HeaderMap, Request, StatusCode, header};
 use http_body_util::BodyExt;
 use tower::ServiceExt;
-use wasm_bindgen_cli_support::Bindgen;
 use weave_browser_test::Page;
 
 pub fn app_router() -> Router {
@@ -107,60 +106,53 @@ pub fn contains_inline_event_attr(html: &str) -> bool {
     false
 }
 
-/// Builds the real `wasm32` browser bundle once into a dedicated target
-/// directory so Chromium tests on `/console` hydrate real Weave islands.
+/// Builds the browser package once with `weave build --release`, so that the
+/// Chromium and Firefox tests hydrate the file that a deployment serves.
 pub fn build_wasm_pkg() -> &'static PathBuf {
     static PKG_DIR: OnceLock<PathBuf> = OnceLock::new();
     PKG_DIR.get_or_init(|| {
         if let Ok(existing) = std::env::var("WEAVE_PKG_DIR") {
             let dir = PathBuf::from(existing);
-            if dir.join("surface_showcase.js").exists()
-                && dir.join("surface_showcase_bg.wasm").exists()
-            {
+            if dir.join("weave-manifest.json").exists() {
                 return dir;
             }
         }
 
-        let target_dir = std::env::var_os("CARGO_TARGET_DIR")
-            .map(PathBuf::from)
-            .unwrap_or_else(|| PathBuf::from("/tmp/cargo-target/weave"))
-            .join("surface-showcase-wasm");
-        let manifest = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("Cargo.toml");
         let cargo = std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
-        let status = Command::new(cargo)
-            .args([
-                "build",
-                "--locked",
-                "--lib",
-                "--target",
-                "wasm32-unknown-unknown",
-                "--no-default-features",
-                "--features",
-                "hydrate",
-                "--manifest-path",
-            ])
+        let manifest = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("Cargo.toml");
+        let status = Command::new(&cargo)
+            .args(["run", "--locked", "-p", "weave-cli", "--", "build"])
+            .args(["--release", "--locked", "--wasm-opt", "require"])
+            .arg("--manifest-path")
             .arg(&manifest)
-            .arg("--target-dir")
-            .arg(&target_dir)
             .status()
-            .expect("run cargo build for wasm32 surface-showcase");
-        assert!(status.success(), "wasm32 build of surface-showcase failed");
+            .expect("run weave build for surface-showcase");
+        assert!(status.success(), "weave build of surface-showcase failed");
 
-        let wasm = target_dir.join("wasm32-unknown-unknown/debug/surface_showcase.wasm");
-        let pkg_dir = target_dir.join("pkg");
-        std::fs::create_dir_all(&pkg_dir).expect("create wasm pkg dir");
-        // A manifest of `weave build` in this folder would hide the plain names.
-        let _ = std::fs::remove_file(pkg_dir.join("weave-manifest.json"));
-        Bindgen::new()
-            .input_path(&wasm)
-            .web(true)
-            .expect("select web target")
-            .out_name("surface_showcase")
-            .typescript(false)
-            .generate(&pkg_dir)
-            .expect("generate wasm-bindgen glue");
-        pkg_dir
+        let output = Command::new(&cargo)
+            .args(["metadata", "--format-version", "1", "--no-deps"])
+            .arg("--manifest-path")
+            .arg(&manifest)
+            .output()
+            .expect("run cargo metadata");
+        let metadata: serde_json::Value =
+            serde_json::from_slice(&output.stdout).expect("read cargo metadata");
+        let target = metadata["target_directory"]
+            .as_str()
+            .expect("a target folder");
+        PathBuf::from(target).join("weave/surface-showcase/pkg")
     })
+}
+
+/// The size of the WebAssembly file of the package.
+pub fn wasm_size() -> u64 {
+    let pkg = build_wasm_pkg();
+    let manifest = std::fs::read(pkg.join("weave-manifest.json")).expect("a manifest");
+    let manifest: serde_json::Value = serde_json::from_slice(&manifest).expect("a JSON manifest");
+    let hash = manifest["hash"].as_str().expect("a hash");
+    std::fs::metadata(pkg.join(hash).join("surface_showcase_bg.wasm"))
+        .expect("the WebAssembly file")
+        .len()
 }
 
 /// Dispatches a trusted keyboard press via CDP `Input.dispatchKeyEvent`.

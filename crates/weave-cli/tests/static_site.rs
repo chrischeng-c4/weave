@@ -36,7 +36,7 @@ impl Demo {
         executable(
             &demo.0.join("cargo"),
             &format!(
-                "#!/bin/sh\ncase \"$1\" in\n    metadata) cat '{}' ;;\n    build) ;;\n    *) exit 64 ;;\nesac\n",
+                "#!/bin/sh\ncase \"$1\" in\n    metadata) cat '{}' ;;\n    build|rustc) ;;\n    *) exit 64 ;;\nesac\n",
                 app.join("metadata.json").display()
             ),
         );

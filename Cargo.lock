@@ -3785,7 +3785,6 @@ dependencies = [
  "tokio",
  "tower",
  "unicode-segmentation",
- "wasm-bindgen-cli-support",
  "wasm-bindgen-futures",
  "weave",
  "weave-browser-test",
