@@ -1,6 +1,6 @@
-# ADR 0034: the size of the WebAssembly file, and when to split it
+# ADR 0035: the size of the WebAssembly file, and when to split it
 
-Status: proposed (2026-12-25, [issue 172](https://github.com/chrischeng-c4/weave/issues/172), epic [168](https://github.com/chrischeng-c4/weave/issues/168))
+Status: accepted (2026-12-25, [issue 172](https://github.com/chrischeng-c4/weave/issues/172), epic [168](https://github.com/chrischeng-c4/weave/issues/168))
 
 ## Context
 
@@ -11,8 +11,8 @@ Status: proposed (2026-12-25, [issue 172](https://github.com/chrischeng-c4/weave
 ## Decision
 
 1. **Weave does not split the WebAssembly file now.**
-2. **First, make the one file smaller.** The measurements below show savings that need no split: a size profile for the browser build (-28%), and the icon table of Surface (about -40 KB on `/console`).
-3. **Weave looks at splitting again when a real app has a browser file over 300 KB with Brotli** (level 4, what the server of Weave sends), measured after the size profile. `weave build` will print the size, so that an app sees it.
+2. **First, make the one file smaller.** The measurements below show savings that need no split: a size profile for the browser build (-28%, [issue 224](https://github.com/chrischeng-c4/weave/issues/224)), and the icon table of Surface (about -40 KB on `/console`), by a request to Surface.
+3. **Weave looks at splitting again when a real app has a browser file over 300 KB with Brotli** (level 4, what the server of Weave sends), measured after the size profile. `weave build` will print the size, so that an app sees it ([issue 225](https://github.com/chrischeng-c4/weave/issues/225)).
 4. **The design to try then is one core file and lazy chunks that share one memory.** It is the only design of the four that keeps `shared_signal` and also helps an app that is one large island.
 5. **Until then, the boundary for a very large app is more than one Weave app,** each on its own `base_path`. It needs no new code in the framework.
 
@@ -123,15 +123,15 @@ No app of this repository has more than a few islands.
 
 | Change | Raw on `/console` | Brotli | State | Risk | Issue |
 |---|---|---|---|---|---|
-| `opt-level="z"` alone | -91,830 (-25%) | -24,987 | measured | Speed | 1 |
-| `lto` and `codegen-units=1` alone | -29,953 (-8%) | -7,168 | measured | Build time | 1 |
-| Size profile: both | -103,621 (-28%) | -28,260 | measured | Speed; browser tests not run | 1 |
-| The same with `opt-level="s"` | -85,308 (-23%) | -24,092 | measured | Less speed risk than `"z"`, not measured | 1 |
-| Icon table of Surface | about -39,000 | about -9,000 | measured size of the table; the fix is not written | A change in the Surface API | 2 |
+| `opt-level="z"` alone | -91,830 (-25%) | -24,987 | measured | Speed | [#224](https://github.com/chrischeng-c4/weave/issues/224) |
+| `lto` and `codegen-units=1` alone | -29,953 (-8%) | -7,168 | measured | Build time | [#224](https://github.com/chrischeng-c4/weave/issues/224) |
+| Size profile: both | -103,621 (-28%) | -28,260 | measured | Speed; browser tests not run | [#224](https://github.com/chrischeng-c4/weave/issues/224) |
+| The same with `opt-level="s"` | -85,308 (-23%) | -24,092 | measured | Less speed risk than `"z"`, not measured | [#224](https://github.com/chrischeng-c4/weave/issues/224) |
+| Icon table of Surface | about -39,000 | about -9,000 | measured size of the table; the fix is not written | A change in the Surface API | a request to Surface |
 | `-Cpanic=immediate-abort`, on top of the size profile | -28,683 | -9,225 | measured with a nightly compiler of 2026-07-24 | Nightly and `-Zbuild-std`; no panic messages | none: Weave builds with stable Rust |
-| Fewer or smaller dependencies | see the table above | | measured for seven crates | The app loses the crate | 4 (guide) |
-| Work on the server with `#[server]` | the size of the code that moves | | not measured | A request for each use | 4 (guide) |
-| Shared row types in the props | about 2.4 KB for each type that goes | not measured | estimate | None; a rule for apps | 4 (guide) |
+| Fewer or smaller dependencies | see the table above | | measured for seven crates | The app loses the crate | [#226](https://github.com/chrischeng-c4/weave/issues/226) (guide) |
+| Work on the server with `#[server]` | the size of the code that moves | | not measured | A request for each use | [#226](https://github.com/chrischeng-c4/weave/issues/226) (guide) |
+| Shared row types in the props | about 2.4 KB for each type that goes | not measured | estimate | None; a rule for apps | [#226](https://github.com/chrischeng-c4/weave/issues/226) (guide) |
 | `wasm-opt --converge`, on top of the size profile | -242 | -188 | measured | None; not worth it | none: too small |
 
 - The repository sets no release profile, and `weave build` passes none. So a Weave app has the defaults of Cargo: `opt-level=3`, no full LTO, 16 code units.
@@ -160,7 +160,7 @@ Each part of the product is its own crate and app, with its own `base_path` ([AD
 
 ### Effects
 
-"Code" means the code of this repository at 41c69bd. Nothing in A and C was built or run.
+"Code" means the code of this repository at 41c69bd, but the row of soft navigation is read at 0d490f6, where links are swapped. Nothing in A and C was built or run.
 
 | | A. Package for each group | C. Core and chunks | D. More than one app |
 |---|---|---|---|
@@ -169,7 +169,7 @@ Each part of the product is its own crate and app, with its own `base_path` ([AD
 | `Csp` | Each page needs a loader for its groups. The server hashes each inline script for each page, so this needs no new rule. | The default policy has `script-src 'self'` and, with WebAssembly, `'wasm-unsafe-eval'`. Chunks of the same origin should pass. Not tested. | Each app sets its own `Security`. |
 | `base_path` | The loader has the base path, as today. | A chunk must be fetched relative to the module. `wasm_split_cli_support` does so ([source](https://github.com/WorldSEnder/wasm-split-prototype/blob/main/crates/wasm_split_cli/src/js.rs)). | This is what separates the apps. |
 | `StaticSite` | The export copies the hash folder of one package. More folders need new code. | The export copies the whole hash folder, so the chunks go with it. | One export for each app. |
-| Soft navigation ([ADR 0031](0031-soft-navigation.md): accepted, no link is swapped yet) | The frame has the address of the package, so a link to a page of another group would load the whole page. To swap, the frame and the scripts must change. Already today, an enhanced form adds the loader of an answer at most once in a document, so the islands of a further group would not start. | The package is the same for all pages, so a swap works. The islands of the new region start when their chunk is there, so `mount_islands` must wait. | Always a whole page load between apps. |
+| Soft navigation ([ADR 0031](0031-soft-navigation.md): links are swapped, late parts are not built) | The frame has the address of the package, so a link to a page of another group loads the whole page. To swap, the frame and the scripts must change. The scripts of links and of enhanced forms add the loader of an answer at most once in a document, so the islands of a further group would not start. | The package is the same for all pages, so a swap works. The islands of the new region start when their chunk is there, so `mount_islands` must wait. | Always a whole page load between apps. |
 | `wasm-bindgen` | One run for each group. The JavaScript glue (20 KB to 34 KB here, not minified) is there for each group. | No support in `wasm-bindgen` itself ([issue 3939](https://github.com/wasm-bindgen/wasm-bindgen/issues/3939), open). The tool must run before it and depends on its internals. | No change. |
 | Build | One Cargo build and one `wasm-opt` for each group. `weave-build` must pick the islands of a group. | The linker keeps relocations (`--emit-relocs`), then split, `wasm-bindgen`, and `wasm-opt` for each file. `wasm-opt` removes the relocations, so it cannot come before the split. The order of `crates/weave-cli/src/bundle.rs` changes. Time not measured. | One `weave build` for each app. It builds one app each run, so a server that holds two apps needs its own build. Otherwise a proxy sends each path to its own server. |
 | Download and cache | The base again for each group. A user who visits all groups downloads it many times. | The base one time. With one hash for the folder, a deployment makes a browser get the core and its chunks again. | The base again for each app. Each app has its own deployment and cache. |
@@ -210,53 +210,27 @@ Some apps have one island that draws the whole page. A split by route or by isla
 
 ## Choices of the maintainer
 
-Open. The first way in each row is the recommendation.
+Decided on 2026-12-25. The maintainer took the recommendation each time.
 
-| Choice | Recommended | The other ways |
-|---|---|---|
-| **1. Split now?** | No. Make the one file smaller, and look again at the number of choice 3. | Try lazy chunks now. Or only write down how to use more than one app. |
-| **2. The size profile** | `weave build --release` uses it for the browser, and a setting of the app wins. | Only with a flag. Or only a note for `Cargo.toml`. |
-| **3. When to look again** | A browser file over 300 KB with Brotli. | 200 KB. Or 500 KB. |
-| **4. The design to try then** | One core and lazy chunks. | A package for each group. Or more than one app only. |
+| Choice | Decided |
+|---|---|
+| **1. Split now?** | No. Make the one file smaller first. |
+| **2. The size profile** | `weave build --release` makes the browser file small by default, and an app can turn it off. The speed is measured first, and [issue 224](https://github.com/chrischeng-c4/weave/issues/224) says which `opt-level` follows from it. |
+| **3. When to look again** | A browser file over 300 KB with Brotli. |
+| **4. The follow-up work** | All of it: the three issues below and the request to Surface. |
 
-## Follow-up issues
+The design to try at that size (decision 4 above) was not asked as a question of its own. It is the proposal of this ADR, and the trial checks it.
 
-Not opened. The maintainer decides.
+## Follow-up work
 
-### 1. `weave build` uses the size profile for the browser
+Each issue holds its own acceptance criteria.
 
-An environment variable wins over `Cargo.toml` in Cargo. So `weave build` cannot only set `CARGO_PROFILE_RELEASE_*`. It reads the `[profile.release]` of the workspace and the settings of Cargo that are there, and sets only the keys that are missing. An app that sets `opt-level` for its server keeps it for the browser too.
+- [Issue 224](https://github.com/chrischeng-c4/weave/issues/224): a small browser file by default in `weave build --release`.
+- [Issue 225](https://github.com/chrischeng-c4/weave/issues/225): `weave build` prints the size of the browser file.
+- [Issue 226](https://github.com/chrischeng-c4/weave/issues/226): a guide to keep the browser file small, and two apps on one host.
+- A request to Surface: include only the icons that an app uses, so that `/console` of `surface-showcase` is at least 30,000 bytes smaller and no path of an unused symbol is in the file.
 
-- [ ] `weave build --release` of `surface-showcase` gives a `.wasm` file of at most 290,000 bytes (measured here: 266,693 with `"z"`, 285,006 with `"s"`).
-- [ ] The build of the server has no new setting. A test of the two commands shows it.
-- [ ] For an app that is a member of a workspace, a key that is set in `[profile.release]`, in `.cargo/config.toml` or in the environment wins.
-- [ ] The tests of `surface-showcase` that load the package (`console_e2e`, `responsive`) run against a package made by `weave build --release`. They get the marker `needs Chromium or Firefox` and pass in both. Today they need Chromium and build a debug file, and only `examples/hello` has a test of a release build.
-- [ ] The pull request has the time to start an island and to update a list of 1,000 rows, today, with `opt-level="s"` and with `"z"`. `"z"` is the default when it is at most 20% slower than today, else `"s"` under the same limit. When both are slower, the maintainer chooses again.
-- [ ] `docs/operations/lighthouse.md` and the table of sizes have the new numbers.
-
-### 2. Surface: only the icons that an app uses (in `chrischeng-c4/surface`)
-
-- [ ] The `.wasm` file of an app with one button with one icon does not hold the path of another symbol.
-- [ ] `/console` of `surface-showcase` is at least 30,000 bytes smaller.
-
-### 3. `weave build` prints the size of the browser file
-
-- [ ] After a release build it prints the raw size and the size with Brotli level 4 of the `brotli` crate, and a test compares them with the file.
-- [ ] Above 300 KB with Brotli it prints a warning that links to the guide of issue 4.
-
-### 4. A guide: keep the browser file small
-
-- [ ] `docs/operations/` has the points of "An app that is one large island", and the table of dependencies with its date.
-- [ ] It says how two apps run on one host, and an example or a test runs it: two apps, two `base_path`, each with its own package.
-
-### 5. Later: a trial of lazy chunks
-
-Starts when a real app passes the number of the decision.
-
-- [ ] On a branch that is not merged, `surface-showcase` with one lazy part hydrates under its strict policy in Chromium and Firefox.
-- [ ] `shared_signal` works between the core and a chunk.
-- [ ] A chunk that cannot be fetched ends in a whole page load.
-- [ ] The sizes and the build time are written into a new ADR.
+Later, when a real app passes 300 KB, a trial of lazy chunks on a branch that is not merged. It has no issue yet. It checks that `surface-showcase` with one lazy part hydrates under its strict policy in Chromium and Firefox, that `shared_signal` works between the core and a chunk, that a chunk that cannot be fetched ends in a whole page load, and it records the sizes and the build time in a new ADR.
 
 ## Not checked
 

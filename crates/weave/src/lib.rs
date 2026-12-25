@@ -30,6 +30,8 @@ pub mod http;
 #[cfg(feature = "ssr")]
 mod icon;
 #[cfg(feature = "ssr")]
+mod links;
+#[cfg(feature = "ssr")]
 mod metadata;
 mod new_version;
 #[cfg(feature = "ssr")]

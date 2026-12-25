@@ -3,6 +3,7 @@
 use std::process::Command;
 
 use crate::process::{Process, Program, new_profile};
+use crate::slots::{self, Slot};
 
 const PROGRAM: Program = Program {
     variable: "WEAVE_FIREFOX",
@@ -34,6 +35,8 @@ pub(super) async fn launch() -> (Process, String) {
     let program = PROGRAM
         .find_here()
         .unwrap_or_else(|problem| panic!("{problem}"));
+    // Before the profile: a program that ends while it waits leaves nothing.
+    let slot = Slot::acquire(&slots::folder(), slots::limit_here()).await;
     let folder = new_profile();
     // Firefox writes to the home folder also when it has a profile. It does
     // not start when it cannot, and it must not touch the one of the user.
@@ -64,8 +67,14 @@ pub(super) async fn launch() -> (Process, String) {
         // The window around the page can give the page the focus. BiDi has no
         // command for it.
         .env("MOZ_REMOTE_ALLOW_SYSTEM_ACCESS", "1");
-    let (browser, address) =
-        Process::start(command, &program, folder, "WebDriver BiDi listening on ").await;
+    let (browser, address) = Process::start(
+        command,
+        &program,
+        folder,
+        "WebDriver BiDi listening on ",
+        slot,
+    )
+    .await;
     (browser, format!("{address}/session"))
 }
 

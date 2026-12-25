@@ -5,7 +5,7 @@ use crate::document::{self, Document};
 use crate::metadata::Metadata;
 use crate::page::{Outcome, PageRequest, PageResult};
 use crate::redirect::Kind;
-use crate::{assets, forms, frame, redirect};
+use crate::{assets, frame, links, redirect};
 use axum::http::header::{
     CACHE_CONTROL, CONTENT_SECURITY_POLICY, CONTENT_SECURITY_POLICY_REPORT_ONLY, LOCATION,
     SET_COOKIE,
@@ -186,7 +186,7 @@ async fn html(
                 .sessions
                 .as_ref()
                 .and_then(|sessions| sessions.frame_value(&request.headers)),
-            script: shared.enhance_forms.then_some(forms::SCRIPT),
+            script: Some(links::script(shared.enhance_forms)),
             loader: document::loader(package, folder, &shared.base_path),
             version: shared.version.as_deref(),
             dev: shared.dev.as_deref(),

@@ -91,7 +91,28 @@ fn attribute(tag: &str, name: &str) -> Option<String> {
     Some(rest[..rest.find('"')?].to_owned())
 }
 
+/// The page without the script for links, which every marked page has, or
+/// without the form script, which a page without the name has when it
+/// streams. The text of the first names the two attributes.
+fn without_script(html: &str) -> String {
+    let script = html.split_inclusive("</script>").find_map(|part| {
+        let tag = &part[part.rfind("<script")?..];
+        tag.contains("window.__weaveForms=1").then_some(tag)
+    });
+    html.replace(script.unwrap_or_default(), "")
+}
+
+/// The inline script for links, with its tag.
+pub(super) fn links_script(html: &str) -> Option<String> {
+    html.split_inclusive("</script>").find_map(|part| {
+        let tag = &part[part.rfind("<script")?..];
+        tag.contains("main[data-weave-shell-key]")
+            .then(|| tag.to_owned())
+    })
+}
+
 fn marks_of(html: &str) -> Marks {
+    let html = &without_script(html);
     let rest = &html[html.find("<main").expect("a <main>")..];
     let tag = &rest[..rest.find('>').expect("the end of the tag")];
     let marks = Marks {
@@ -195,7 +216,7 @@ async fn the_marks_are_the_only_difference_to_a_page_without_the_name() {
     }))
     .await;
     assert_eq!(
-        marked
+        without_script(&marked)
             .replace(&text, "")
             .replace(" data-weave-shell=\"console\"", ""),
         bare
@@ -242,13 +263,13 @@ async fn the_marks_are_the_only_difference_also_in_a_page_with_late_parts_and_st
                         .security(security.clone())
                         .streaming(streaming)
                 };
-                let marked = html(page(Some("console"))).await;
+                let marked = without_script(&html(page(Some("console"))).await);
                 let start = marked.find(" data-weave-shell-key").expect("the marks");
                 let end = marked.find(" data-weave-shell=").expect("the name");
                 let without = format!("{}{}", &marked[..start], &marked[end..]);
                 assert_eq!(
                     shortened(&without.replace(" data-weave-shell=\"console\"", "")),
-                    shortened(&html(page(None)).await)
+                    shortened(&without_script(&html(page(None)).await))
                 );
             }
         }

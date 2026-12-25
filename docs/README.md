@@ -30,6 +30,8 @@
   - [ADR 0030](adr/0030-files-over-http.md): Files over HTTP in islands
   - [ADR 0031](adr/0031-soft-navigation.md): Soft navigation for links (accepted; the frame is built, no link is swapped yet)
   - [ADR 0032](adr/0032-signals-in-surface-components.md): Signals in Surface components
-  - [ADR 0034](adr/0034-wasm-size-and-splitting.md): The size of the WebAssembly file, and when to split it (proposed)
+  - [ADR 0033](adr/0033-locales.md): One locale for the server and the islands (accepted, not built)
+  - [ADR 0035](adr/0035-wasm-size-and-splitting.md): The size of the WebAssembly file, and when to split it (accepted)
 - [domain/](domain/): the rules of each part of the framework.
 - [operations/](operations/): how to build and run an app.
+  [The cost of a page on the server](operations/render-cost.md) has the benchmark.

@@ -4,6 +4,9 @@
 //! its own headless browser, with its own empty profile. The variable
 //! `WEAVE_BROWSER` chooses it: `chromium`, the default, or `firefox`.
 //!
+//! At most `WEAVE_BROWSER_LIMIT` tests on the computer have a browser at the
+//! same time, and a browser ends when its test program ends (ADR 0034).
+//!
 //! A marker says which browsers a test needs: `#[ignore = "needs Chromium"]`,
 //! `#[ignore = "needs Chromium or Firefox"]` or
 //! `#[ignore = "needs any browser"]`. So `cargo test` passes on a machine
@@ -18,6 +21,7 @@ mod page;
 mod process;
 mod record;
 mod server;
+mod slots;
 mod web_socket;
 
 pub use clock::CLOCK;

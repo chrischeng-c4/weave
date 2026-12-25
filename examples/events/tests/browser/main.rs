@@ -8,6 +8,12 @@ mod dev;
 mod files;
 mod http;
 mod hub;
+mod links;
+mod links_cases;
+mod links_criteria;
+mod links_external;
+mod links_forms;
+mod links_leave;
 mod live;
 mod load;
 #[path = "../common/pkg.rs"]

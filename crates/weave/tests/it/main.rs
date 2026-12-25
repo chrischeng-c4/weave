@@ -6,8 +6,10 @@
 #![deny(unused_parens, unused_braces)]
 
 mod assets;
+mod base_path;
 mod events;
 mod frame;
+mod links;
 mod package;
 mod response_edges;
 mod seo;
@@ -2843,8 +2845,8 @@ fn subpath_url_helpers_normalize_and_join_base_path() {
         weave::join_base_path("/tw/springs/", "/guanziling"),
         "/tw/springs/guanziling"
     );
-    assert_eq!(weave::join_base_path("/tw/springs", "/"), "/tw/springs");
-    assert_eq!(weave::join_base_path("/tw/springs/", "/"), "/tw/springs");
+    assert_eq!(weave::join_base_path("/tw/springs", "/"), "/tw/springs/");
+    assert_eq!(weave::join_base_path("/tw/springs/", "/"), "/tw/springs/");
     assert_eq!(weave::join_base_path("/tw/springs", ""), "/tw/springs");
     assert_eq!(weave::join_base_path("", "/"), "/");
     assert_eq!(weave::join_base_path("", ""), "");
