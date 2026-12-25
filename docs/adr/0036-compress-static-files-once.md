@@ -9,7 +9,7 @@ One `CompressionLayer` of `tower-http` wraps the whole router. So the server com
 ## Decisions
 
 1. **The compressed bytes are made at the first request for them and stay in memory.** Each router has its own cache.
-2. **Brotli has level 6 for these files, and gzip keeps its level 6.** The work is done one time, so it can cost more. Level 9 was measured in the server and not taken: compressing one file took a peak of about 35 to 41 MB in place of 5 to 8 MB, for a WebAssembly file that is 0.7% smaller and a stylesheet that is 5% smaller. Pages and all other responses keep the levels of `tower-http` (Brotli 4, gzip 6).
+2. **Brotli has level 6 for these files, and gzip keeps its level 6.** The work is done one time, so it can cost more. Level 9 was measured in the server and not taken: with level 9, the peak memory of one request for a file was about 35 to 41 MB, and with level 6 it is about 7 to 10 MB, for a WebAssembly file that is 0.7% smaller and a stylesheet that is 5% smaller. Pages and all other responses keep the levels of `tower-http` (Brotli 4, gzip 6).
 3. **What is kept:** a `GET` answer with status 200 that has `accept-encoding`, and that is either
    - a file that Weave read: the browser package or a file of `public/`, also under a hashed name, with a body that is still the bytes of the file, or
    - an answer below `/_surface/` with `cache-control: public, max-age=31536000, immutable`: the files of `weave_surface::assets_router`.

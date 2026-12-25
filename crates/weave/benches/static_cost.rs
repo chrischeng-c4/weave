@@ -43,7 +43,7 @@ struct Options {
     /// The folder of a built browser package, with `<name>_bg.wasm`.
     package_dir: PathBuf,
     package: String,
-    /// `wasm`, `package-js`, `surface-css`, `surface-js` or `none`.
+    /// `wasm`, `package-js`, `surface-css` or `surface-js`.
     file: String,
     encoding: String,
     /// The requests after the first, one after the other.
