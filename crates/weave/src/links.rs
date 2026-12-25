@@ -62,7 +62,9 @@ macro_rules! links {
             "nav=0,",
             // The count when the post that is on its way was sent.
             "busy,",
-            "manual;",
+            "manual,",
+            // `whole` left this document for Back.
+            "gone;",
             // A function of the window can be called without it.
             "const on=addEventListener,",
             "mark=u=>H.replaceState({...H.state,weave:cur},\"\",u),",
@@ -80,7 +82,8 @@ macro_rules! links {
             // An entry with a mark was here before, for example before a reload.
             "if(old){still();const p=saved();if(p)scroll(p);}",
             "on(\"pagehide\",()=>{save();if(manual)H.scrollRestoration=\"auto\"});",
-            "on(\"pageshow\",()=>{if(manual)H.scrollRestoration=\"manual\"});",
+            // A document that `whole` left can be shown again: see the form script.
+            "on(\"pageshow\",e=>{if(gone&&e.persisted)L.reload();else if(manual)H.scrollRestoration=\"manual\"});",
             // A handler of `beforeunload` that objects, in each of its ways.
             "const ask=()=>{",
             "const e=D.createEvent(\"BeforeUnloadEvent\");",
@@ -96,7 +99,7 @@ macro_rules! links {
             "hop=(t,how)=>{L[how](t);if(t.includes(\"#\")&&bare(t)===bare(here))L.reload()},",
             // For Back, the entry gets a document of its own: see the form script.
             "whole=(t,back)=>{",
-            "if(back){const u=bare(t);H.replaceState(H.state,\"\",u+(u.includes(\"?\")?\"&\":\"?\"));L.replace(t)}",
+            "if(back){gone=1;const u=bare(t);H.replaceState(H.state,\"\",u+(u.includes(\"?\")?\"&\":\"?\"));L.replace(t)}",
             "else hop(t,\"assign\")",
             "},",
             // As a `<noscript>` the parser of the answer would read its content,
@@ -259,7 +262,11 @@ macro_rules! links {
             // The browser asks. The address and the content belong together when
             // the user stays.
             "push(here);",
-            "hop(t,\"replace\");",
+            // Without a gesture the browser does not ask, and leaves.
+            "gone=1;",
+            // In a task of its own: in Firefox, a `replace` in the task of the
+            // `pushState` adds an entry.
+            "setTimeout(()=>hop(t,\"replace\"));",
             "return;",
             "}",
             "go(t,true);",
