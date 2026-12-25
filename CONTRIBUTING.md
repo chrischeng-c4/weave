@@ -29,6 +29,8 @@ and verifies that each test passed. The markers are
 `#[ignore = "needs Chromium"]`, `#[ignore = "needs Chromium or Firefox"]`
 and `#[ignore = "needs any browser"]`. With `--browser firefox` the script
 runs the tests of the last two in Firefox.
+A new test has `needs Chromium or Firefox`. It has `needs Chromium` only for a
+function that only Chromium has, with a comment that names it.
 
 On one computer, only a few tests have a browser at the same time. Set `WEAVE_BROWSER_LIMIT` to change the number ([ADR 0034](docs/adr/0034-browser-limit-and-cleanup.md)).
 

@@ -1,6 +1,6 @@
 # ADR 0029: browser tests in Firefox and Safari, and the check on phones
 
-Status: accepted (2026-12-23, proposed 2026-12-22, [issue 174](https://github.com/chrischeng-c4/weave/issues/174), epic [168](https://github.com/chrischeng-c4/weave/issues/168)). Built so far: the driver below `Page` and `WEAVE_BROWSER` ([issue 179](https://github.com/chrischeng-c4/weave/issues/179)), and Firefox ([issue 180](https://github.com/chrischeng-c4/weave/issues/180) and [issue 181](https://github.com/chrischeng-c4/weave/issues/181)). The maintainer answered the [questions](#decisions-of-the-maintainer).
+Status: accepted (2026-12-23, proposed 2026-12-22, [issue 174](https://github.com/chrischeng-c4/weave/issues/174), epic [168](https://github.com/chrischeng-c4/weave/issues/168)). Built so far: the driver below `Page` and `WEAVE_BROWSER` ([issue 179](https://github.com/chrischeng-c4/weave/issues/179)), and Firefox ([issue 180](https://github.com/chrischeng-c4/weave/issues/180) and [issue 181](https://github.com/chrischeng-c4/weave/issues/181)), and the tests of the workspace in Firefox ([issue 182](https://github.com/chrischeng-c4/weave/issues/182)). The maintainer answered the [questions](#decisions-of-the-maintainer).
 
 ## Context
 
@@ -196,6 +196,7 @@ The facts about Safari and WebKit come from documents and source code, not from 
 ### Which tests run where
 
 8. **The marker says which browsers a test needs.** `#[ignore = "needs Chromium or Firefox"]` runs in these two. `#[ignore = "needs Chromium"]` stays for a test that only Chromium can run, with the reason in a comment. `#[ignore = "needs any browser"]` runs in Safari too.
+   - **The default is `needs Chromium or Firefox`.** A test keeps `needs Chromium` only when it needs a function that only Chromium has, and a comment above the marker names that function. A failure in Firefox is not a reason: first find out if it is a defect of Weave, a test that expects the behavior of Chromium, or a function that the driver does not have.
 9. **`scripts/check-browser.py` gets `--browser`.** It lists the tests of the markers for this browser, runs exactly these, and fails when one did not run or when there are none. It stays Python because it exists: this is not a new tool.
 10. **A test that shows a defect of Weave in Firefox stays red until the fix,** or gets its own issue and the marker `needs Chromium` with the number of that issue. It is not made weaker.
 11. **Where browsers differ, a test asserts the known result of each browser.** Example: after "back" to a page with an open stream, Chromium must have kept the page, and Firefox must have loaded it again. Only where the result is not known, as in Safari, the test accepts each right result and writes down which one it was. In every browser the stream is open and the island works. So the tests of [ADR 0019](0019-server-sent-events.md) stay as strict in Chromium as they are.
@@ -208,7 +209,7 @@ The facts about Safari and WebKit come from documents and source code, not from 
 
 ### CI
 
-15. **`test: browser (firefox)`** is a new job on `ubuntu-24.04`, beside the present one. The job of Chromium took 8 minutes on 2026-12-22. The Firefox job is expected to take about 8 to 12 minutes; nobody has measured that. It runs in parallel, so a pull request waits only for the difference.
+15. **`test: browser (firefox)`** is a new job on `ubuntu-24.04`, beside the present one. The job of Chromium took 8 minutes on 2026-12-22. The Firefox job is expected to take about 8 to 12 minutes; nobody has measured that. It runs in parallel, so a pull request waits only for the difference. Since [issue 182](https://github.com/chrischeng-c4/weave/issues/182) it runs the tests of all packages, so it also needs the `wasm32-unknown-unknown` target and the same `wasm-opt` as the job of Chromium.
 16. It first runs without being in `gate`. After two weeks without a failure that has no cause in the code, it goes into `gate` (sub-issue 9).
 17. **`test: browser (safari)`** runs on `macos-26` on a push to `main` and by hand, not on a pull request, and it is not in `gate`. A failure is an issue, not a blocked merge.
 18. The versions of the browsers come from the runner image, as today. The log shows them. `safaridriver --enable` runs first if the image has remote automation off.

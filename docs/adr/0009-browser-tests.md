@@ -34,4 +34,4 @@ The browser is the one that `WEAVE_CHROMIUM` names, else an installed Chromium o
 - The client is our code. A new need can mean a new DevTools command in it.
 - The version of the browser in CI changes with the runner image. A test can fail without a change in the repository. The log of the job shows the version.
 - `cargo test --workspace` on a developer machine does not run the browser tests. Run them by hand after a change to a page or to the client.
-- Firefox runs a part of the tests since [issue 180](https://github.com/chrischeng-c4/weave/issues/180). Safari is not tested.
+- Firefox runs the tests since [issue 180](https://github.com/chrischeng-c4/weave/issues/180) and [issue 182](https://github.com/chrischeng-c4/weave/issues/182), except those that need a function of Chromium. Safari is not tested.
