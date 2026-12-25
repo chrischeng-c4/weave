@@ -90,6 +90,17 @@ Surface v0.18.0 has small copies of its two files, without comments and indentat
 | CSS bytes | all three | 262846 | 220172 | 281600 | 242688 |
 | JS bytes | `/console` | 215561 | 163239 | 220160 | 180224 |
 
+### A small browser file (issue 224)
+
+Since [issue 224](https://github.com/chrischeng-c4/weave/issues/224), `weave build --release` builds the browser half for size ([ADR 0035](../adr/0035-wasm-size-and-splitting.md#the-size-settings-of-weave-build---release-issue-224)). CI measured these sizes of WebAssembly on 2026-12-25, one run of each page. The limits did not change.
+
+| Pages | Before | After | Limit |
+|---|---|---|---|
+| `surface-showcase` `/console` | 370878 | 247345 (-33%) | 375808 |
+| `guide`, each page with an island | 317504 | 199738 (-37%) | 353280 |
+
+The performance score of `/console` was 95 in that run. It has no limit, and runs of `main` gave 85 to 100.
+
 ### Where the lost points come from
 
 None of the failed audits comes from the HTML that Weave writes by itself. The limits accept the present state. When one of these is fixed, raise the limit.

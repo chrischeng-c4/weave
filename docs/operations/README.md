@@ -71,6 +71,15 @@ A baseline for [ADR 0017](../adr/0017-hashed-browser-package.md), measured on 20
 
 `todos` has no island, so none of its pages loads its `.wasm` file: its two rows show only what `wasm-opt` does to a file. The file of `surface-showcase` is one that a page downloads.
 
+Since [issue 224](https://github.com/chrischeng-c4/weave/issues/224), `weave build --release` also builds the browser half for size. The file of `surface-showcase`, measured on 2026-12-25 with `wasm-opt` version 133. These are `gzip -6` and `brotli` of the file, not the bytes of a server.
+
+| `surface-showcase` | Raw | gzip | Brotli 4 |
+|---|---|---|---|
+| Defaults of Cargo ([ADR 0035](../adr/0035-wasm-size-and-splitting.md)) | 370,314 | 145,507 | 137,797 |
+| `weave build --release` | 247,998 (-33%) | 98,229 (-32%) | 95,179 (-31%) |
+
+With Brotli level 6, what the server sends for a static file ([ADR 0036](../adr/0036-compress-static-files-once.md)), the file has 90,032 bytes.
+
 ## Browser tests
 
 The tests that drive a browser are ignored by `cargo test`. Run them with a Chromium or a Google Chrome that is installed on the machine. One of them also needs `wasm-opt` of [binaryen](https://github.com/WebAssembly/binaryen) in `PATH`:
