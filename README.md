@@ -1172,6 +1172,7 @@ The reasons are in [ADR 0003](docs/adr/0003-firebase-crate.md).
 - [ADR 0034: a limit on the browsers of the tests, and their end](docs/adr/0034-browser-limit-and-cleanup.md)
 - [ADR 0035: the size of the WebAssembly file, and when to split it](docs/adr/0035-wasm-size-and-splitting.md)
 - [ADR 0036: a static file is compressed one time](docs/adr/0036-compress-static-files-once.md)
+- [ADR 0037: a small backend, for the web and for desktop apps (proposed, not built)](docs/adr/0037-small-backend.md)
 - [Contributing](CONTRIBUTING.md)
 
 ## License

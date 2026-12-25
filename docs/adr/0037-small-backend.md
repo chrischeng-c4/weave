@@ -254,7 +254,24 @@ The time from the call to a typed value in the caller. Each value is a list of r
 
 ### The size of the program
 
-@@SIZES@@
+`examples/desktop` with a release build and the default profile of Cargo, on Apple silicon. Each part does one real call, so that the linker keeps it. The columns are the growth against today; without symbols is after `strip`. Crates counts the packages in `cargo tree -e normal`, today 146.
+
+| Added to the app | File | Without symbols | Crates |
+|---|---|---|---|
+| Today | 61.2 MB | 58.7 MB | 146 |
+| `tokio`, one thread | +0.17 MB | +0.12 MB (0.2%) | 147 |
+| **In the app:** `tokio` and a `Router` with JSON | +0.58 MB | +0.43 MB (0.7%) | 165 |
+| **Socket, the side of the app:** `tokio` and the client of `hyper` | +0.69 MB | +0.52 MB (0.9%) | 160 |
+| Both | +1.04 MB | +0.77 MB (1.3%) | 173 |
+| `reqwest` without TLS, with `tokio` | +1.77 MB | +1.33 MB (2.3%) | |
+| **Remote:** `reqwest` with `native-tls` | +2.02 MB | +1.49 MB (2.5%) | |
+| **Remote:** `reqwest` with `rustls` and `ring` | +3.60 MB | +2.77 MB (4.7%) | |
+| **Remote:** `reqwest` with `rustls` and `aws-lc-rs`, its default | +5.13 MB | +4.21 MB (7.2%) | |
+| Both, and `reqwest` with `aws-lc-rs` | +5.51 MB | +4.48 MB (7.6%) | 219 |
+
+- The example is large already, so the shares are small. An app that is small feels the megabytes more.
+- TLS alone costs 0.2 MB with `native-tls`, 1.4 MB with `ring` and 2.9 MB with `aws-lc-rs`, without symbols.
+- **Threads:** one for the runtime. `reqwest` looks up a host name on one more, which `tokio` ends after 10 idle seconds. To start the runtime on its thread took 22 and 95 µs (medians of two runs of 200).
 
 ### What we checked at the edges
 
@@ -342,5 +359,5 @@ Each one is a release of its own. **1 can go out first and alone.** 2 is the bas
 
 1. **Which desktop cases are built now?** Recommended: the socket (3, 4), then events and remote (5, 6). `Backend::in_app` waits for an app that needs it. None of the three apps that we asked does: one works better with threads, and two have a process. The other way: build `in_app` first, because it is the smallest one and shows the idea.
 2. **Is a new variant `HttpError::Unreachable` acceptable?** Recommended: yes, now, before 1.0. Without it, "the service is not running" and "the connection broke in the middle" look the same, and an app must treat both as `Unknown`. The other way: only a text inside `Network`, which breaks no app and which no app can test.
-3. **@@TLSQ@@**
+3. **Which TLS for `Backend::remote`?** Recommended: `rustls` with `ring`, and the certificates of the system. It costs 2.8 MB without symbols, 1.4 MB less than the default of `reqwest`. The other ways: `native-tls`, which is 1.3 MB smaller again, but on macOS it uses Secure Transport, which Apple has deprecated; or `aws-lc-rs`, which `weave-firebase` uses already on servers, and is the largest.
 4. **Are routes only a `Router` that `App::api` takes, with no file scan?** Recommended: yes. It is the one value that works in each case. The other way: files below `src/routes/api/` for the web, and a second way to write routes for the desktop.
