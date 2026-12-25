@@ -8,25 +8,37 @@ A page with no island does not download the file at all.
 
 The numbers in this guide come from
 [ADR 0035](../adr/0035-wasm-size-and-splitting.md). They were measured on
-2026-12-25 with Rust 1.99.1, wasm-bindgen 0.2.130 and binaryen 133. They show
-the order of size of each effect. Your app gives other numbers, so measure it.
+2026-12-25 with Rust 1.99.1, wasm-bindgen 0.2.130 and binaryen 133. Most of them
+are from the "size profile" of that ADR: `opt-level = "z"` and
+`codegen-units = 1`. The [small build](#a-small-build) below uses `"s"`, which
+gives a somewhat larger file. So the numbers show the order of size of each
+effect. Your app gives other numbers, so measure it.
 
 ## Measure your file
 
-1. Install `wasm-opt` from binaryen. Without it, `weave build` keeps the file as
-   it is and only warns.
-2. Install `brotli`, for example with `brew install brotli`.
-3. Build the app:
+1. Install the `weave` command and the browser target, if you do not have them.
+   Use the tag of your `weave` dependency:
+
+   ```sh
+   cargo install --git https://github.com/chrischeng-c4/weave --tag v0.21.0 weave-cli --locked
+   rustup target add wasm32-unknown-unknown
+   ```
+
+2. Install `wasm-opt` of [binaryen](https://github.com/WebAssembly/binaryen) and
+   `brotli`, for example with `brew install binaryen brotli`. On Linux, take a
+   current release of binaryen: an old one can fail on the file. Without
+   `wasm-opt`, `weave build` keeps the file as it is and only warns.
+3. In the folder of the app, build it:
 
    ```sh
    weave build --release --wasm-opt require
    ```
 
-4. Read the folder that the command prints in the line `browser package:`. The
-   file is in the hash folder that `weave-manifest.json` names.
+4. The command prints a line `browser package:` with a folder. The file is in the
+   hash folder that `weave-manifest.json` of that folder names.
 
    ```sh
-   PKG=target/weave/my-app/pkg
+   PKG=target/weave/my-app/pkg   # the folder of the line "browser package:"
    HASH=$(sed -n 's/.*"hash":"\([0-9a-f]*\)".*/\1/p' "$PKG/weave-manifest.json")
    FILE="$PKG/$HASH/my_app_bg.wasm"
    wc -c < "$FILE"                   # raw
@@ -46,7 +58,7 @@ the file now.
 
 | Way | Measured effect | What it costs |
 |---|---|---|
-| [A small build](#a-small-build) | -85,308 bytes raw (-23%), -24,092 with Brotli, on one example page | A longer build |
+| [A small build](#a-small-build) | -85,308 bytes raw (-23%), -24,092 with Brotli, on one example page | A slower server; updates in the browser a little slower |
 | [Fewer or smaller dependencies](#the-cost-of-a-dependency) | up to 791 KB raw for one crate | The app loses the crate |
 | [Work on the server](#work-on-the-server) | the code that moves; not measured | A request for each use |
 | [APIs of the browser](#apis-of-the-browser-in-place-of-a-crate) | not measured | Code that runs only in the browser |
@@ -72,8 +84,10 @@ codegen-units = 1
   not apply it to the browser file
   ([issue 224](https://github.com/chrischeng-c4/weave/issues/224)). The builds of
   ADR 0035 named `lto` too.
-- `opt-level = "z"` gave a smaller file than `"s"` in ADR 0035, but issue 224
-  measured slower updates of a long list with it.
+- In issue 224, an update of a list with 1,000 rows in Chromium took about 7%
+  more script time with this profile than with the defaults (2% with layout).
+  With `opt-level = "z"` it took 24% more, so this guide does not use `"z"`,
+  although its file is smaller.
 
 [Issue 224](https://github.com/chrischeng-c4/weave/issues/224) makes a small
 browser file the default of `weave build --release`. Until then, set it
@@ -83,8 +97,9 @@ make `weave build` print the size.
 ## The cost of a dependency
 
 One crate can cost more than many screens. A screen of its own costs about 10 KB
-raw with a small build. The table is the cost of one crate in an island, from
-ADR 0035 (2026-12-25).
+raw. The table is the cost of one crate in an island. Both are from ADR 0035
+(2026-12-25), with its size profile. The crate numbers also hold one more small
+island.
 
 | Crate, features and what the island calls | Raw | gzip | Brotli |
 |---|---|---|---|
@@ -98,14 +113,14 @@ ADR 0035 (2026-12-25).
 
 So look at your dependencies first. Turn off the default features that you do not
 use, and measure again. Keep a crate that only the server needs behind your `ssr`
-feature:
+feature: make it optional, and add it to the list that `ssr` has already:
 
 ```toml
 [dependencies]
 pulldown-cmark = { version = "0.13", optional = true }
 
 [features]
-ssr = ["weave/ssr", "dep:pulldown-cmark"]
+ssr = ["weave/ssr", "dep:tokio", "dep:pulldown-cmark"]
 ```
 
 ## Work on the server
@@ -113,9 +128,12 @@ ssr = ["weave/ssr", "dep:pulldown-cmark"]
 The body of a [`#[server]`](../adr/0011-server-functions-and-progressive-forms.md)
 function is compiled only for the server. A crate that only this body uses is not
 in the browser file. The island pays one request for each use, and it sends and
-reads the types of the function.
+reads the types of the function. For example, in `src/api.rs`, with
+`pub mod api;` in `src/lib.rs`:
 
 ```rust
+use weave::{ServerFnError, server};
+
 #[server]
 pub async fn preview(markdown: String) -> Result<String, ServerFnError> {
     use pulldown_cmark::{Parser, html};
@@ -163,9 +181,9 @@ such a function after the island has started, for example in an event handler.
 ## Share row types
 
 The browser reads the props of an island and the answers of server functions from
-JSON. It has its own code to read each type. In ADR 0035, the reader of a `Vec`
-of rows is about 2.4 KB raw for each row type. Screens that have the same row
-type share this code.
+JSON. It has its own code to read each type. In ADR 0035, with its size profile,
+the reader of a `Vec` of rows is about 2.4 KB raw for each row type. Screens that
+have the same row type share this code.
 
 - Use one row type for lists with the same fields.
 - Put only the fields that the island shows in the type.
@@ -192,11 +210,25 @@ It has a price:
 
 - A move between the apps loads a new document. `shared_signal` does not reach
   from one app to the other.
-- The browser downloads the base of each app: with a small build, an app with one
-  island already has 160 to 230 KB raw.
+- The browser downloads the base of each app: in ADR 0035, with its size profile,
+  an app with one island already has 160 to 230 KB raw.
 - Both apps are **one origin**. A script in one app can act on the other, and
   each server gets the cookies of both. Use two hosts when the apps must not
   trust each other.
+
+Put the two app crates, and the server crate if you use one, in one Cargo
+workspace:
+
+```toml
+# Cargo.toml at the root
+[workspace]
+resolver = "3"
+members = ["shop", "admin", "server"]
+
+[profile.release]
+opt-level = "s"
+codegen-units = 1
+```
 
 Make each app a normal app crate. Give it its prefix as a constant, and a
 function that gives its `App` without a base path:
@@ -238,18 +270,34 @@ weave build --release --manifest-path shop/Cargo.toml
 weave build --release --manifest-path admin/Cargo.toml
 ```
 
-The packages are in `target/weave/shop/pkg` and `target/weave/admin/pkg`. Copy
-each whole folder, with its `weave-manifest.json`.
+The packages are in `target/weave/shop/pkg` and `target/weave/admin/pkg`, or
+below `CARGO_TARGET_DIR` when you set it. Copy each whole folder, with its
+`weave-manifest.json`, and the `public/` folder of each app. The examples below
+expect `/srv/shop/pkg`, `/srv/shop/public` and the same for `admin`.
 
 Then choose one of the two ways to run them.
 
 ### In one program
 
 A small server crate depends on both app crates, and on the same `weave` as they
-do. It also needs `axum` 0.8 and `tokio` (features `macros`, `net`,
-`rt-multi-thread`).
+do:
+
+```toml
+# server/Cargo.toml
+[dependencies]
+shop = { path = "../shop" }
+admin = { path = "../admin" }
+weave = { workspace = true, features = ["ssr"] } # as your apps name it
+axum = "0.8"
+tokio = { version = "1", features = ["macros", "net", "rt-multi-thread"] }
+```
+
+Each signing key is base64 of at least 32 bytes. Make one for each app with
+`openssl rand -base64 32`, and give them in `SHOP_KEY` and `ADMIN_KEY`
+([ADR 0020](../adr/0020-sessions-and-signed-cookies.md)).
 
 ```rust
+// server/src/main.rs
 use weave::{Sessions, SigningKey};
 
 #[tokio::main]
@@ -281,7 +329,13 @@ async fn main() -> std::io::Result<()> {
 - A path below neither prefix gets an empty 404 from axum. See
   [the files at the root](#files-at-the-root-of-the-host).
 - `weave::serve` is not used here, so `WEAVE_ADDR` and `WEAVE_STATIC_DIR` have
-  no effect. In development, run each app by itself with `weave dev`.
+  no effect.
+- In development, run each app by itself with `weave dev`. Give the second one
+  another address, or it cannot start:
+  `WEAVE_ADDR=127.0.0.1:3001 weave dev --manifest-path admin/Cargo.toml`. A move
+  to the other app works only through the server crate or a proxy.
+- For a public server, put a proxy with TLS in front. It ends TLS, keeps the
+  `host` header and limits slow requests. The session cookies need HTTPS.
 - Build it with `cargo build --release -p <the server crate>`.
 
 ### In two programs behind a proxy
@@ -305,8 +359,8 @@ What the proxy does with the prefix decides the call:
   `sec-fetch-site`, which passes. For other clients, keep the `host` header in
   the proxy, or set [`Site`](../adr/0004-seo.md) or `Security::trust_origin`.
 
-The tests of this repository put a small front of their own before the two apps.
-No proxy product was run.
+The tests of this repository send requests and form posts through a small front
+of their own. No proxy product was run.
 
 ## Rules for two apps on one origin
 
@@ -363,9 +417,11 @@ page of this app ([issue 234](https://github.com/chrischeng-c4/weave/issues/234)
 
 ### Files at the root of the host
 
-Each app serves `/shop/robots.txt` and `/shop/sitemap.xml`. Crawlers read
-`robots.txt` only at the root of a host. Serve one yourself, from the proxy or,
-in one program, with a route next to the apps:
+An app with [`App::site`](../adr/0004-seo.md) and its `sitemap` and `robots`
+serves them below its prefix: `/shop/sitemap.xml` and `/shop/robots.txt`.
+Crawlers read `robots.txt` only at the root of a host. Serve one yourself, from
+the proxy or, in one program, with a route next to the apps. Name a sitemap there
+only for an app that has one:
 
 ```rust
 let robots = "User-agent: *\n\
