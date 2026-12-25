@@ -56,7 +56,7 @@ If the build fails, the server that runs stays.
 `weave build` only builds, and prints the command that starts the server. With `--static` it also runs the server binary once, to write the pages as files: see [Static sites](#static-sites).
 
 `weave build` puts the browser package into a folder with a hash of its content, `/_weave/<hash>/`, and the server lets browsers keep those files for a year. `weave dev` uses plain names.
-With `--release`, `weave build` builds the browser half for size: `opt-level="s"`, `lto="fat"` and `codegen-units=1`. The server build keeps the settings of Cargo. A key that your app sets in `[profile.release]`, in `.cargo/config.toml` or in the environment wins, so this turns the small build off:
+With `--release`, `weave build` builds the browser half for size: `opt-level="s"`, `lto="fat"` and `codegen-units=1`. The server build keeps the settings of Cargo. A key that is set in `[profile.release]` of the `Cargo.toml` of your workspace, in `.cargo/config.toml` or in the environment wins. So this, in that `Cargo.toml`, turns the small build off:
 
 ```toml
 [profile.release]

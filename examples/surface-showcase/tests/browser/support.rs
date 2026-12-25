@@ -107,17 +107,11 @@ pub fn contains_inline_event_attr(html: &str) -> bool {
 }
 
 /// Builds the browser package once with `weave build --release`, so that the
-/// Chromium and Firefox tests hydrate the file that a deployment serves.
+/// browser tests hydrate the file that a deployment serves. It always builds:
+/// an older package would hide a change.
 pub fn build_wasm_pkg() -> &'static PathBuf {
     static PKG_DIR: OnceLock<PathBuf> = OnceLock::new();
     PKG_DIR.get_or_init(|| {
-        if let Ok(existing) = std::env::var("WEAVE_PKG_DIR") {
-            let dir = PathBuf::from(existing);
-            if dir.join("weave-manifest.json").exists() {
-                return dir;
-            }
-        }
-
         let cargo = std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
         let manifest = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("Cargo.toml");
         let status = Command::new(&cargo)

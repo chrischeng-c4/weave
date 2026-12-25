@@ -78,24 +78,25 @@ fn var<'a>(vars: &'a [(OsString, OsString)], name: &str) -> Option<&'a OsStr> {
         .map(|(_, value)| value.as_os_str())
 }
 
-/// `CARGO_HOME`, or `.cargo` in the home folder.
+/// `CARGO_HOME`, or `.cargo` in the home folder, as Cargo finds it: the
+/// variable of the system, else what `system` knows about the user.
 fn cargo_home(
     cwd: &Path,
     vars: &[(OsString, OsString)],
-    _system: Option<PathBuf>,
+    system: Option<PathBuf>,
 ) -> Option<PathBuf> {
     let set = |name| var(vars, name).filter(|value| !value.is_empty());
-    match set("CARGO_HOME") {
-        Some(home) => Some(cwd.join(home)),
-        None => set("HOME")
-            .or_else(|| set("USERPROFILE"))
-            .map(|home| Path::new(home).join(".cargo")),
+    if let Some(home) = set("CARGO_HOME") {
+        return Some(cwd.join(home));
     }
+    let variable = if cfg!(windows) { "USERPROFILE" } else { "HOME" };
+    let home = set(variable).map(PathBuf::from).or(system);
+    home.map(|home| home.join(".cargo"))
 }
 
 /// The config files of Cargo, the one that wins first.
 fn config_files(cwd: &Path, vars: &[(OsString, OsString)]) -> Result<Vec<Table>> {
-    let home = cargo_home(cwd, vars, None);
+    let home = cargo_home(cwd, vars, std::env::home_dir());
     let folders = cwd
         .ancestors()
         .map(|folder| folder.join(".cargo"))

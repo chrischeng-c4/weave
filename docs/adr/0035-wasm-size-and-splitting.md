@@ -126,7 +126,7 @@ No app of this repository has more than a few islands.
 | `opt-level="z"` alone | -91,830 (-25%) | -24,987 | measured | Speed | [#224](https://github.com/chrischeng-c4/weave/issues/224) |
 | `lto` and `codegen-units=1` alone | -29,953 (-8%) | -7,168 | measured | Build time | [#224](https://github.com/chrischeng-c4/weave/issues/224) |
 | Size profile: both | -103,621 (-28%) | -28,260 | measured | Speed; browser tests not run | [#224](https://github.com/chrischeng-c4/weave/issues/224) |
-| The same with `opt-level="s"` | -85,308 (-23%) | -24,092 | measured | Less speed risk than `"z"`, not measured | [#224](https://github.com/chrischeng-c4/weave/issues/224) |
+| The same with `opt-level="s"` | -85,308 (-23%) | -24,092 | measured | Less speed risk than `"z"`; measured in issue 224 | [#224](https://github.com/chrischeng-c4/weave/issues/224) |
 | Icon table of Surface | about -39,000 | about -9,000 | measured size of the table; the fix is not written | A change in the Surface API | a request to Surface |
 | `-Cpanic=immediate-abort`, on top of the size profile | -28,683 | -9,225 | measured with a nightly compiler of 2026-07-24 | Nightly and `-Zbuild-std`; no panic messages | none: Weave builds with stable Rust |
 | Fewer or smaller dependencies | see the table above | | measured for seven crates | The app loses the crate | [#226](https://github.com/chrischeng-c4/weave/issues/226) (guide) |
@@ -138,13 +138,13 @@ No app of this repository has more than a few islands.
 - The size profile is for the browser build only. `weave build` runs the build for the browser and the build for the server as two commands, so the server can keep its speed.
 - `immediate-abort` stays unstable ([tracking issue](https://github.com/rust-lang/rust/issues/147286)). It was built with `-Zbuild-std=std,panic_abort` and `RUSTFLAGS="-Zunstable-options -Cpanic=immediate-abort"`, and the nightly compiler itself can explain a part of the number.
 - **Build time:** a clean build of the 17 generated apps with their dependencies took 31 seconds today and 30 seconds with the size profile. One run each, on a shared machine. The build time of a large real app was not measured.
-- What `opt-level="z"` does to the speed of an island was not measured.
+- What `opt-level="z"` does to the speed of an island was not measured here. [Issue 224](#the-size-settings-of-weave-build---release-issue-224) measured it.
 
 ## The size settings of `weave build --release` (issue 224)
 
 Built after the decision above ([issue 224](https://github.com/chrischeng-c4/weave/issues/224)). The numbers of the measurement are in the issue, and the tool is in [pull request 233](https://github.com/chrischeng-c4/weave/pull/233).
 
-**A correction to the measurements above.** Cargo does not run LTO for a library that also builds an `rlib`, and it says nothing. An app of Weave has `crate-type = ["cdylib", "rlib"]`, so the "size profile" above ran without LTO. `weave build` therefore builds the browser half with `cargo rustc --lib --crate-type cdylib`.
+**A correction to the measurements above.** Cargo does not run LTO for a library that also builds an `rlib`, and it says nothing. An app of Weave has `crate-type = ["cdylib", "rlib"]`, so no build above ran LTO: the "size profile", the row "`lto` and `codegen-units=1` alone" (its savings come from `codegen-units=1`) and the build times. `weave build` therefore builds the browser half with `cargo rustc --lib --crate-type cdylib`.
 
 ### The settings
 

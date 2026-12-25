@@ -116,7 +116,7 @@ None of the failed audits comes from the HTML that Weave writes by itself. The l
 
 ### Sizes
 
-- **Weave.** A page without an island has no JavaScript and no WebAssembly. The first island brings about 34 KB of JavaScript and 320 KB of WebAssembly, about 130 KB together as transferred by the server of the app.
+- **Weave.** A page without an island has no JavaScript and no WebAssembly. In the first results, the first island brought about 34 KB of JavaScript and 320 KB of WebAssembly, about 130 KB together as transferred by the server of the app. Since issue 224 it is about 34 KB of JavaScript and 200 KB of WebAssembly ([A small browser file](#a-small-browser-file-issue-224)).
 - **Surface.** With Surface v0.1.139, every page of the showcase loaded one stylesheet of 220 KB (29 KB transferred), also the pages that use a few components. `/console` also loaded 109 KB of JavaScript of the Surface web components. Lighthouse gave these pages a performance of 100, so this is a fact about the size, not a failed audit.
 - **Not counted.** Inline scripts and inline styles are part of the HTML and are not in any size. The styles of a component of the app are inline. The HTML of `/console` is 100 KB.
 
