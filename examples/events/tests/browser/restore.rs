@@ -93,3 +93,24 @@ async fn a_page_left_because_the_browser_did_not_ask_is_not_shown_for_another_en
     address(page, &run, "/doc").await;
     heading(page, "Doc").await;
 }
+
+#[tokio::test]
+#[ignore = "needs Chromium or Firefox"]
+async fn a_second_back_without_a_frame_goes_to_the_entry_before() {
+    let run = open("/reports").await;
+    let page = &run.page;
+    go(page, "/doc").await;
+    heading(page, "Doc").await;
+    go(page, "/form").await;
+    heading(page, "Form").await;
+    page.eval("document.querySelector('main').removeAttribute('data-weave-frame')")
+        .await;
+    page.mark_window().await;
+    page.eval("history.back()").await;
+    loaded_again(page).await;
+    heading(page, "Doc").await;
+    address(page, &run, "/doc").await;
+    page.eval("history.back()").await;
+    address(page, &run, "/reports").await;
+    heading(page, "Reports").await;
+}
