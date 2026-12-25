@@ -588,7 +588,7 @@ pub async fn settle(page: &Page) {
 }
 
 /// Records the events of the swaps.
-const WATCH: &str = "window.swaps = []; for (const name of ['weave:before-swap', 'weave:after-swap']) \
+pub const WATCH: &str = "window.swaps = []; for (const name of ['weave:before-swap', 'weave:after-swap']) \
      document.addEventListener(name, e => swaps.push([name, location.pathname, document.title, \
      e.target.querySelector('h1')?.textContent]))";
 
@@ -715,7 +715,7 @@ async fn the_island_of_the_shell_goes_on_and_the_one_of_the_region_ends() {
 /// The scroll positions of the window and of the element around the region.
 const POSITIONS: &str = "[scrollY, document.getElementById('scroller').scrollTop]";
 
-async fn scroll_to(page: &Page, window: u32, inner: u32) {
+pub async fn scroll_to(page: &Page, window: u32, inner: u32) {
     page.eval(&format!(
         "scrollTo(0, {window}); document.getElementById('scroller').scrollTop = {inner}"
     ))
@@ -723,7 +723,7 @@ async fn scroll_to(page: &Page, window: u32, inner: u32) {
     positions(page, window, inner).await;
 }
 
-async fn positions(page: &Page, window: u32, inner: u32) {
+pub async fn positions(page: &Page, window: u32, inner: u32) {
     page.wait_for(
         &format!("the positions {window} and {inner}"),
         &format!("JSON.stringify({POSITIONS}) === '[{window},{inner}]'"),
@@ -732,7 +732,7 @@ async fn positions(page: &Page, window: u32, inner: u32) {
 }
 
 /// A click that does not scroll to the link first.
-async fn follow(page: &Page, id: &str) {
+pub async fn follow(page: &Page, id: &str) {
     page.eval(&format!("document.getElementById('{id}').click()"))
         .await;
 }
