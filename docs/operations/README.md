@@ -237,7 +237,7 @@ Check these points in a desktop app:
 
 - **The menu of `MenuController`, and a context menu that is made from menu entries** (`context_menu`, its typeahead forms, `ContextMenuState::render` and `render_with_width`), **are as high as their rows,** so a label that wraps makes its row higher. The menu is placed with that height, and in a low window it scrolls with a scrollbar that stays visible. At the compact and dense densities some of these menus are a little different in size. `context_menu_custom` and `render_custom` do not change.
 - **`MenuController::resolve_layout` is now only an estimate.** The drawn menu can be higher. A test reads the computed bounds of the node with the ID of the menu.
-- **A grid of cells keeps at most 32 MiB of shaped rows** for each renderer. Before, the limit was 4,096 rows. There is nothing to change.
+- **A grid of cells keeps at most 64 MiB of shaped rows** for each renderer. Before, the limit was 4,096 rows. There is nothing to change.
 
 The notes of Surface are in [`docs/consuming.md` of Surface v0.22.0](https://github.com/chrischeng-c4/surface/blob/v0.22.0/docs/consuming.md). They do not list the three desktop points above.
 
