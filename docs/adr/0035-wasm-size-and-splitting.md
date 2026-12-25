@@ -140,6 +140,58 @@ No app of this repository has more than a few islands.
 - **Build time:** a clean build of the 17 generated apps with their dependencies took 31 seconds today and 30 seconds with the size profile. One run each, on a shared machine. The build time of a large real app was not measured.
 - What `opt-level="z"` does to the speed of an island was not measured.
 
+## The size settings of `weave build --release` (issue 224)
+
+Built after the decision above ([issue 224](https://github.com/chrischeng-c4/weave/issues/224)). The numbers of the measurement are in the issue, and the tool is in [pull request 233](https://github.com/chrischeng-c4/weave/pull/233).
+
+**A correction to the measurements above.** Cargo does not run LTO for a library that also builds an `rlib`, and it says nothing. An app of Weave has `crate-type = ["cdylib", "rlib"]`, so the "size profile" above ran without LTO. `weave build` therefore builds the browser half with `cargo rustc --lib --crate-type cdylib`.
+
+### The settings
+
+A release build of the browser half, and only that build, gets these keys of the release profile:
+
+| Key | Value |
+|---|---|
+| `opt-level` | `"s"` |
+| `lto` | `"fat"` |
+| `codegen-units` | `1` |
+
+- `"s"` and not `"z"`: in headless Chromium, the script time to update a list of 1,000 rows was 24% more with `"z"` than with the defaults of Cargo, over the limit of 20% of the issue. With a forced layout it was 6% to 7% more. In Firefox the noise was larger than the difference. With `"s"` and LTO the update was 14% faster.
+- The server build and `weave dev` get no setting.
+
+### A setting of the app wins
+
+`weave build` sets a key only when nothing sets it. It looks where Cargo looks:
+
+1. The variables `CARGO_PROFILE_RELEASE_OPT_LEVEL`, `CARGO_PROFILE_RELEASE_LTO` and `CARGO_PROFILE_RELEASE_CODEGEN_UNITS`.
+2. `[profile.release]` of the files `.cargo/config.toml` (or `.cargo/config`) in the current folder and its parents, then in `CARGO_HOME`, with the files that they `include`.
+3. `[profile.release]` of the `Cargo.toml` of the workspace. Cargo ignores a profile in a member, and so does Weave.
+
+So an app turns the small build off with the defaults of Cargo in the `Cargo.toml` of its workspace:
+
+```toml
+[profile.release]
+opt-level = 3
+lto = false
+codegen-units = 16
+```
+
+With `lto = false` or `"off"`, the browser half is built with `cargo build`, as before.
+
+### When LTO is left out
+
+With `-C embed-bitcode=no` or `-C prefer-dynamic` in the rustflags, LTO makes the build fail. `weave build` looks for both in the variables whose name ends with `RUSTFLAGS` and in the `rustflags` of the config files. When it finds one, it builds with `cargo build`, adds no `lto` and says so.
+
+### What is not supported
+
+- A setting from `cargo --config`: `weave build` has no such option.
+- A custom profile. `weave build` uses `release`.
+- Settings of one package, such as `[profile.release.package.<name>]`, still win over the value for all packages, because Cargo does that. They do not stop `weave build` from setting the value for the other packages.
+- LTO fails when two dependencies export the same `#[no_mangle]` name. Set `lto = false`.
+- A build script that reads `OPT_LEVEL` as a number fails with `"s"`. Set `opt-level = 3`.
+- A build script that runs Cargo itself gives that run the variables that `weave build` added.
+- A library that has only `crate-type = ["rlib"]` now builds a browser file too.
+
 ## The designs
 
 ### A. A package for each route or island group
@@ -234,7 +286,7 @@ Later, when a real app passes 300 KB, a trial of lazy chunks on a branch that is
 
 ## Not checked
 
-- The speed of any build, and the time to compile and start the file.
+- The time to compile and start a file on a phone. The speed of a desktop browser is in [issue 224](https://github.com/chrischeng-c4/weave/issues/224).
 - Designs A and C: nothing was built. The effects come from the code and from the sources.
 - Two apps in one process.
-- The size profile on an app with a browser test.
+- The build time of a large app with LTO.
