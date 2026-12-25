@@ -302,11 +302,12 @@ The sizes are from a throwaway script with all decisions above for the browser, 
 | `popstate` on a click to a fragment | [HTML](https://html.spec.whatwg.org/multipage/browsing-the-web.html#scroll-to-fragid), and Chrome 159 |
 | A `fetch` hides the fragment of a redirect | [Fetch](https://fetch.spec.whatwg.org/#dom-response-url) |
 | `aria-busy` outside a live region | [MDN](https://developer.mozilla.org/en-US/docs/Web/Accessibility/ARIA/Reference/Attributes/aria-busy) |
+| Late parts, step 4: both fallbacks, each part with its island and styles, the scroll position after Back, a click and Back during the parts and what the server drops, a browser without `Response.body` | The browser tests in `examples/events/tests/browser/links_late.rs`, in Chromium and in Firefox |
 | A click, Back, Forward and Back after a reload with their scroll positions, an entry of a fragment and one of an island, a click and a fragment while Back waits, a fragment while a click waits, Back to a page that is gone and then Forward, a newer click, a fragment on another page, another frame, a redirect, a 404, a CSV, Meta and click, late parts, a `<style>` and a script in the region with and without a policy, `beforeunload` | Chrome 159, headless, with the throwaway script and a small server without Weave |
 
 Not checked:
 
-- Firefox and Safari, for all of this. The versions come from the MDN data.
+- Firefox and Safari, for the throwaway script. Safari also for the late parts. The versions come from the MDN data.
 - A real screen reader.
 - The throwaway script together with Weave: islands, an event stream, the base path and a form. The frame was a fixed text there. The issues below test them.
 - Whether Google Analytics counts a soft navigation as a page view.
@@ -336,6 +337,7 @@ Not checked:
 - When a user sends a post, clicks a slow link and sends another form before the link answers, both posts are on their way and both answers are shown. The first can arrive last and replace the second.
 - **The focus is chosen at the swap** (decision 18). An `<h1>`, a field with `aria-invalid` or `autofocus` that comes in a late part does not get it. When the focus is inside a fallback that a part replaces, the document has it again.
 - A click on a link aborts the late parts at once (decision 21). When that click then brings no other region, the fallbacks stay: a form that is sent before the answer is there and fails, or a download from a link without `download`. The same holds when the connection breaks. A link of the shell that comes after `<main>` or in a late part then keeps its `aria-current`.
+- When the answer is complete, the script reads `aria-current` (decision 12) also from the links of the parts of the region that are still in the answer. A link of the shell whose address is not in the shell of the answer can so take the one of a link there.
 - A drag of the scrollbar of the window fires no event in the page. After Back to a page with `<Suspense>`, the next late part then sets the saved position again (decision 17).
 - A drawer in the shell stays open. When it is a modal `<dialog>`, the region cannot take the focus. Close it at `weave:before-swap`.
 - A link that starts a download, or a GET with an effect, needs `download` or `data-weave-reload`, or the server can run it twice.
