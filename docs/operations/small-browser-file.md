@@ -6,6 +6,11 @@ island downloads the code of all of them.
 
 A page with no island does not download the file at all.
 
+This guide describes Weave 0.22.0 and later. v0.21.0 has no
+[shells](../adr/0031-soft-navigation.md) and gives the home page below a prefix
+another address. Until the tag `v0.22.0` is there, use a `rev` of `main` in place
+of the `tag` in the commands and files below.
+
 The numbers in this guide come from
 [ADR 0035](../adr/0035-wasm-size-and-splitting.md). They were measured on
 2026-12-25 with Rust 1.99.1, wasm-bindgen 0.2.130 and binaryen 133. Most of them
@@ -17,10 +22,10 @@ effect. Your app gives other numbers, so measure it.
 ## Measure your file
 
 1. Install the `weave` command and the browser target, if you do not have them.
-   Use the tag of your `weave` dependency:
+   Use the same `tag` or `rev` as your `weave` dependency:
 
    ```sh
-   cargo install --git https://github.com/chrischeng-c4/weave --tag v0.21.0 weave-cli --locked
+   cargo install --git https://github.com/chrischeng-c4/weave --tag v0.22.0 weave-cli --locked
    rustup target add wasm32-unknown-unknown
    ```
 
@@ -225,6 +230,11 @@ workspace:
 resolver = "3"
 members = ["shop", "admin", "server"]
 
+[workspace.dependencies]
+weave = { git = "https://github.com/chrischeng-c4/weave", tag = "v0.22.0" }
+weave-build = { git = "https://github.com/chrischeng-c4/weave", tag = "v0.22.0" }
+tokio = { version = "1", features = ["macros", "net", "rt-multi-thread"] }
+
 [profile.release]
 opt-level = "s"
 codegen-units = 1
@@ -287,9 +297,9 @@ do:
 [dependencies]
 shop = { path = "../shop" }
 admin = { path = "../admin" }
-weave = { workspace = true, features = ["ssr"] } # as your apps name it
+weave = { workspace = true, features = ["ssr"] }
 axum = "0.8"
-tokio = { version = "1", features = ["macros", "net", "rt-multi-thread"] }
+tokio = { workspace = true }
 ```
 
 Each signing key is base64 of at least 32 bytes. Make one for each app with
