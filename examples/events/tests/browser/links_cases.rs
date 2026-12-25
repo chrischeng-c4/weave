@@ -246,6 +246,9 @@ async fn the_answer_to_a_form_is_not_shown_after_back_without_a_frame() {
     run.site.switches.stay.store(true, Ordering::SeqCst);
     page.eval("history.back()").await;
     page.wait_for_requests("/doc", 2).await;
+    if firefox() {
+        the_load_ended_the_post(page).await;
+    }
     run.site.switches.send.notify_one();
     settle(page).await;
     heading(page, "Form").await;
@@ -594,6 +597,9 @@ async fn the_answer_to_a_form_is_not_shown_after_the_browser_leaves() {
     let page = &run.page;
     page.eval(LEAVE).await;
     page.wait_for_requests("/doc", 1).await;
+    if firefox() {
+        the_load_ended_the_post(page).await;
+    }
     run.site.switches.send.notify_one();
     settle(page).await;
     heading(page, "Form").await;

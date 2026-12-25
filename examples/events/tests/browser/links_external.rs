@@ -19,6 +19,7 @@ use super::hub::Hub;
 use super::links::{
     Base, Run, Site, feeds, heading as region_heading, open, open_with, settle, site,
 };
+use super::the_load_ended_the_post;
 
 const WRAPPER: &str = "<!doctype html><title>wrapper</title>\
     <iframe id=f src=/form sandbox=\"allow-scripts allow-same-origin allow-forms\"></iframe>";
@@ -150,6 +151,15 @@ async fn a_leave_after_a_link_to_a_program_drops_the_answer_to_a_form() {
     // The answer to this page load is 204, so the frame stays.
     click(page, "href=\"/nothing\" data-weave-reload").await;
     page.wait_for_requests("/nothing", 1).await;
+    // In Firefox the load ends the post (ADR 0029). The form is in the frame.
+    if firefox() {
+        page.wait_for(
+            "the error state of the post",
+            "document.getElementById('f').contentDocument.querySelector('main form')\
+             .getAttribute('data-weave-error') === 'network'",
+        )
+        .await;
+    }
     framed.site.switches.send.notify_one();
     settle(page).await;
     heading(page, "Form").await;
@@ -216,6 +226,9 @@ async fn a_form_for_a_program_keeps_the_answer() {
 async fn the_answer_is_dropped_after_running(run: &Run, script: &str, path: &str) {
     run.page.eval(script).await;
     run.page.wait_for_requests(path, 1).await;
+    if firefox() {
+        the_load_ended_the_post(&run.page).await;
+    }
     run.site.switches.send.notify_one();
     settle(&run.page).await;
     region_heading(&run.page, "Form").await;

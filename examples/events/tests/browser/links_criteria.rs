@@ -90,6 +90,9 @@ async fn a_link_outside_of_the_base_path_drops_the_answer() {
     // in a test. In Firefox the load ends the post too (ADR 0029).
     let requests = if firefox() { 1 } else { 2 };
     run.page.wait_for_requests("/favicon.ico", requests).await;
+    if firefox() {
+        the_load_ended_the_post(&run.page).await;
+    }
     run.site.switches.send.notify_one();
     settle(&run.page).await;
     heading(&run.page, "Form").await;
