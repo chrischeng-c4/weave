@@ -5,10 +5,12 @@ use std::sync::atomic::Ordering;
 
 use weave_browser_test::{Page, PostRule};
 
+use super::firefox;
 use super::links::{
     Base, Run, address, fetches, go, heading, loaded_again, not_found, open, open_at,
     same_document, settle,
 };
+use super::the_load_ended_the_post;
 
 /// Makes a link in the region and clicks it, after `set` has run on it as `a`.
 fn a_link(href: &str, set: &str) -> String {
@@ -58,7 +60,16 @@ async fn a_link_to_another_tab_keeps_the_answer() {
 #[tokio::test]
 #[ignore = "needs Chromium or Firefox"]
 async fn a_link_for_the_top_window_keeps_the_answer() {
-    the_answer_is_shown_after(&a_link("/nothing", "a.target='_top'")).await;
+    let script = a_link("/nothing", "a.target='_top'");
+    if !firefox() {
+        return the_answer_is_shown_after(&script).await;
+    }
+    let run = posted(Base::Root).await;
+    run.page.eval(&script).await;
+    the_load_ended_the_post(&run.page).await;
+    run.site.switches.send.notify_one();
+    settle(&run.page).await;
+    heading(&run.page, "Form").await;
 }
 
 #[tokio::test]
@@ -75,7 +86,10 @@ async fn a_link_outside_of_the_base_path_drops_the_answer() {
     let run = posted(Base::Stripped).await;
     // The answer to this address is 204, so the browser stays.
     run.page.eval(&a_link("/favicon.ico", "0")).await;
-    run.page.wait_for_requests("/favicon.ico", 2).await;
+    // Chromium also asks for the icon of the page by itself. Firefox does not
+    // in a test. In Firefox the load ends the post too (ADR 0029).
+    let requests = if firefox() { 1 } else { 2 };
+    run.page.wait_for_requests("/favicon.ico", requests).await;
     run.site.switches.send.notify_one();
     settle(&run.page).await;
     heading(&run.page, "Form").await;

@@ -15,6 +15,7 @@ use tokio::sync::{Notify, mpsc};
 use weave::{Csp, Security, view};
 use weave_browser_test::{Page, TestServer};
 
+use super::firefox;
 use super::http::{BOTH_WAYS, FAILED, broken, text_is};
 use super::{clean, document, island_ready, pkg_dir};
 
@@ -307,12 +308,23 @@ async fn an_answer_that_breaks_in_its_body_is_a_network_error() {
             let route = get(async move || (status, broken()));
             let (_server, page) = open("", route, progress).await;
             page.click("#download").await;
-            page.wait_for(
-                "a network error and no part of the answer",
-                "document.getElementById('error').textContent.startsWith('Some(Failed(Network(') \
-             && document.getElementById('value').textContent === ''",
-            )
-            .await;
+            // Firefox takes a cut-off body with a status of 400 or more as
+            // complete, with and without a driver: the app gets the part.
+            if firefox() && status == StatusCode::BAD_GATEWAY {
+                page.wait_for(
+                    "the status with the part of the body",
+                    "document.getElementById('error').textContent.startsWith(\
+                     'Some(Failed(Status { status: 502, body: \\\"[1\\\"')",
+                )
+                .await;
+            } else {
+                page.wait_for(
+                    "a network error and no part of the answer",
+                    "document.getElementById('error').textContent.startsWith('Some(Failed(Network(') \
+                     && document.getElementById('value').textContent === ''",
+                )
+                .await;
+            }
             clean(&page, &[FAILED]).await;
         }
     }

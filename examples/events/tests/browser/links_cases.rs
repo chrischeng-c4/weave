@@ -6,11 +6,13 @@ use std::sync::atomic::Ordering;
 use weave_browser_test::{Page, PostRule, TestServer};
 
 use super::clean;
+use super::firefox;
 use super::hub::Hub;
 use super::links::{
     Base, Run, Site, address, feeds, fetches, go, heading, loaded_again, open, open_at, open_with,
     same_document, serve, settle, site,
 };
+use super::the_load_ended_the_post;
 
 /// Waits for the `<h1>` of the marked `<main>`.
 async fn region_heading(page: &Page, text: &str) {
@@ -606,7 +608,12 @@ async fn the_answer_to_a_form_is_shown_when_a_handler_objects_to_leaving() {
     page.eval(LEAVE).await;
     page.wait_for_requests("/doc", 1).await;
     run.site.switches.send.notify_one();
-    heading(page, "Late answer").await;
+    if firefox() {
+        the_load_ended_the_post(page).await;
+        heading(page, "Form").await;
+    } else {
+        heading(page, "Late answer").await;
+    }
 }
 
 #[tokio::test]

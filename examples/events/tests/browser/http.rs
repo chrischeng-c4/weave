@@ -14,7 +14,7 @@ use futures_util::StreamExt;
 use weave::{Csp, Security, view};
 use weave_browser_test::{CLOCK, Page, PostRule, TestServer};
 
-use super::{clean, document, island_ready, pkg_dir};
+use super::{clean, document, firefox, island_ready, pkg_dir};
 
 /// Says what the server got.
 async fn echo(method: Method, uri: Uri, headers: HeaderMap, body: Bytes) -> impl IntoResponse {
@@ -252,6 +252,9 @@ async fn retry_after_as_a_date_counts_from_the_clock_of_the_browser() {
     }
 }
 
+/// The text of Firefox for a `fetch` without an answer.
+const FIREFOX_LOST: &str = "NetworkError when attempting to fetch resource.";
+
 #[tokio::test]
 #[ignore = "needs Chromium or Firefox"]
 async fn a_lost_connection_and_a_request_that_is_not_valid_are_network_errors() {
@@ -259,8 +262,11 @@ async fn a_lost_connection_and_a_request_that_is_not_valid_are_network_errors() 
         let (_server, page) = open("", "/api/echo", progress).await;
         page.on_post(PostRule::Fail);
         let error = error_after(&page, "post").await;
+        // Without progress the text is the one of the browser.
         let (lost, no_body) = if progress {
             ("the browser gives no reason", "a GET has no body")
+        } else if firefox() {
+            (FIREFOX_LOST, "HEAD or GET Request cannot have a body")
         } else {
             ("Failed to fetch", "GET/HEAD")
         };
@@ -270,7 +276,12 @@ async fn a_lost_connection_and_a_request_that_is_not_valid_are_network_errors() 
         page.on_post(PostRule::Send);
         page.click("#get").await;
         text_is(&page, "error", "None").await;
-        for (button, problem) in [("invalid", "Invalid name"), ("body", no_body)] {
+        let bad_name = if firefox() {
+            "invalid header name"
+        } else {
+            "Invalid name"
+        };
+        for (button, problem) in [("invalid", bad_name), ("body", no_body)] {
             let error = error_after(&page, button).await;
             assert!(error.starts_with("Some(Failed(Network("), "{error}");
             assert!(error.contains(problem), "{error}");
@@ -293,7 +304,12 @@ async fn a_server_function_says_why_there_is_no_answer() {
     let error = |status: u16, message: &str| {
         format!("None Some(Failed(ServerFnError {{ status: {status}, message: \"{message}\" }}))")
     };
-    let lost = error(500, "network error: Failed to fetch");
+    let reason = if firefox() {
+        FIREFOX_LOST
+    } else {
+        "Failed to fetch"
+    };
+    let lost = error(500, &format!("network error: {reason}"));
     text_is(&page, "doubled", &lost).await;
     // A proxy answers, and not the app.
     page.on_path(
@@ -340,6 +356,13 @@ async fn a_cancel_after_a_redirect_is_one_cancelled_request() {
         page.click("#get").await;
         page.wait_for_requests("/api/echo", 1).await;
         page.click("#cancel").await;
+        // Firefox keeps the request of a `fetch` that followed a redirect
+        // open when the page aborts it (ADR 0029). The island is done with it.
+        if firefox() && !progress {
+            text_is(&page, "running", "false").await;
+            assert!(page.cancelled().is_empty(), "{}", page.describe().await);
+            continue;
+        }
         page.wait_for_cancelled(1).await;
         let cancelled = page.cancelled();
         assert_eq!(cancelled.len(), 1);

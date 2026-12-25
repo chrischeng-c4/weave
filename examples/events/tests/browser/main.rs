@@ -137,6 +137,27 @@ async fn history(page: &Page, states: &str) {
     .await;
 }
 
+/// Whether the tests run in Firefox. Where the two browsers differ, a test
+/// asserts the known result of each one (ADR 0029, decision 11).
+fn firefox() -> bool {
+    std::env::var("WEAVE_BROWSER").is_ok_and(|browser| browser == "firefox")
+}
+
+/// The line that only Firefox writes for a stream that the server refuses, ends
+/// with 204 or answers with another content type.
+const REFUSED_STREAM: &str = "establish a connection to the server";
+
+/// Firefox ends a `fetch` that waits when a page load starts, also one that
+/// leaves the page where it is (204). So the form of the post says that there
+/// is no answer, and the late one is never shown.
+async fn the_load_ended_the_post(page: &Page) {
+    page.wait_for(
+        "the error state of the post",
+        "document.querySelector('main form').getAttribute('data-weave-error') === 'network'",
+    )
+    .await;
+}
+
 /// No violation of the policy, no error and no panic. `allowed` names lines of
 /// the console that the test expects.
 async fn clean(page: &Page, allowed: &[&str]) {
@@ -251,8 +272,12 @@ async fn gives_up(path: &'static str, status: StatusCode, kind: &'static str) {
     state(&page, "Closed").await;
     assert_eq!(hits.load(Ordering::SeqCst), 2);
     log(&page, "").await;
-    // Chromium writes its own line about the refused answer.
-    clean(&page, &["Failed to load resource", "EventSource"]).await;
+    // The browser writes its own line about the refused answer.
+    clean(
+        &page,
+        &["Failed to load resource", "EventSource", REFUSED_STREAM],
+    )
+    .await;
 }
 
 #[tokio::test]
@@ -499,15 +524,21 @@ async fn a_page_that_comes_back_connects_again() {
     page.eval("history.back()").await;
     let second = hub.nth(1).await;
     state(&page, "Open").await;
-    page.ensure(page.window_is_marked().await, "the kept page")
+    // Firefox does not keep a page with an open stream: it loads it again.
+    let (window, states, lines) = if firefox() {
+        (false, "Connecting;Open;", "message id= data=\"after\";")
+    } else {
+        (
+            true,
+            "Connecting;Open;Connecting;Open;",
+            "message id= data=\"before\";message id= data=\"after\";",
+        )
+    };
+    page.ensure(page.window_is_marked().await == window, "the known page")
         .await;
-    history(&page, "Connecting;Open;Connecting;Open;").await;
+    history(&page, states).await;
     second.send("data: after\n\n");
-    log(
-        &page,
-        "message id= data=\"before\";message id= data=\"after\";",
-    )
-    .await;
+    log(&page, lines).await;
     assert_eq!(hub.live(), 1);
     clean(&page, &[]).await;
 }
@@ -559,7 +590,11 @@ async fn a_refused_source_stays_closed_when_the_page_comes_back() {
         .await;
     state(&page, "Closed").await;
     assert_eq!(hits.load(Ordering::SeqCst), 1);
-    clean(&page, &["Failed to load resource", "EventSource"]).await;
+    clean(
+        &page,
+        &["Failed to load resource", "EventSource", REFUSED_STREAM],
+    )
+    .await;
 }
 
 /// The server does not answer: the source stays `Connecting`, and the unmount

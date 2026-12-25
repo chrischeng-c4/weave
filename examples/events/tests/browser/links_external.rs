@@ -14,6 +14,7 @@ use axum::response::{Html, Response};
 use axum::routing::get;
 use weave_browser_test::{Page, PostRule, TestServer};
 
+use super::firefox;
 use super::hub::Hub;
 use super::links::{
     Base, Run, Site, feeds, heading as region_heading, open, open_with, settle, site,
@@ -44,6 +45,10 @@ async fn click(page: &Page, attributes: &str) {
 
 /// Waits until the browser has refused `count` programs.
 async fn refused(page: &Page, count: usize) {
+    // Firefox writes no line when it does not start a program.
+    if firefox() {
+        return settle(page).await;
+    }
     for _ in 0..100 {
         if page
             .console()
