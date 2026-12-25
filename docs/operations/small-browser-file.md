@@ -342,6 +342,11 @@ apps would replace each other's cookie, and `base_path` does not change that.
   [shell](../adr/0031-soft-navigation.md), the script then asks for the page,
   sees another frame and loads it: the other app answers **two times**. Put
   `data-weave-reload` on such a link, or on an element around it.
+- Do this also for an app that you build by hand with `App::new()`. Without
+  `App::package`, both apps can have the same frame, and the script then puts the
+  content of the other app into this page
+  ([issue 234](https://github.com/chrischeng-c4/weave/issues/234)). An app of
+  `weave::app!()` has a package name.
 
 ### Forms
 
