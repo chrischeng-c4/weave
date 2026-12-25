@@ -103,7 +103,7 @@ The performance score of `/console` was 95 in that run. It has no limit, and run
 
 ### Weave v0.23.0 and Surface v0.23.0 (issue 244)
 
-The limits of the new sizes go down, so that the gain of the small browser file and of the icons of Surface stays. CI measured these sizes on 2026-12-25, one run of each page, with Surface at the candidate revision `43cac214`. The rule is the one of `--update-limits`: the size plus 10 %, rounded up to a whole KiB. No limit went up.
+The limits of the new sizes go down, so that the gain of the small browser file and of the icons of Surface stays. CI measured these sizes on 2026-12-25, one run of each page, with Surface at `43cac214`, a candidate for v0.23.0. The tag v0.23.0 has the same code: it differs in the version, in the first line of two style sheets and in docs. The rule is the one of `--update-limits`: the size plus 10 %, rounded up to a whole KiB. No limit went up.
 
 | Size | Pages | Measured | Limit before | Limit now |
 |---|---|---|---|---|

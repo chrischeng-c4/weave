@@ -212,15 +212,16 @@ The two faults that "Upgrading to v0.22.0" lists as known in Firefox are fixed (
 
 Surface moves from v0.22.0 to v0.23.0. An app that names Surface crates in its `Cargo.toml` must give each of them the same revision as Weave. `wasm-bindgen` stays `=0.2.130`. An app that names no Surface crate and uses neither `weave-surface` nor `weave-desktop` has nothing to do here.
 
-The full notes are in ["Changes after v0.22.0" of Surface](https://github.com/chrischeng-c4/surface/blob/43cac214b5ed3d52168e51206b75e2da03ff15cd/docs/consuming.md#changes-after-v0220).
+The full notes are in ["Upgrading to v0.23.0" of Surface](https://github.com/chrischeng-c4/surface/blob/2c171d7cc86a4f89ae4fb9ba5c48e40e9bffedba/docs/consuming.md#upgrading-to-v0230).
 
 **Icons can stop a build.** `weave_surface::MaterialSymbol` and `surface_material_tokens::MaterialSymbol` are no longer an enum. Each icon is an associated constant, so that the browser file holds only the icons that your code names. `MaterialSymbol::Add` and the HTML builders work as before. These can stop compiling:
 
 - `use MaterialSymbol::Add;` or `use MaterialSymbol::*;`. Write `MaterialSymbol::Add`.
 - A cast such as `symbol as usize`. Use `symbol.index()`.
-- A `match` or `matches!` on a `&MaterialSymbol` or an `Option<&MaterialSymbol>`. Match `*symbol`, or `found.copied()`.
-- A `match` or `matches!` on a symbol in a `const fn` or in a `const`. Compare `symbol.index()` with a constant.
-- `std::mem::discriminant` of a symbol.
+- A `match`, `matches!`, `if let` or `let else` on a `&MaterialSymbol` or an `Option<&MaterialSymbol>`. Match `*symbol`, or `found.copied()`.
+- A `match`, `matches!`, `if let` or `let else` on a symbol in a `const fn` or in the value of a `const`. Compare `symbol.index()` with a constant.
+- `std::mem::discriminant` of a symbol, which a lint that is deny by default refuses.
+- `std::mem::transmute` between a symbol and a small integer. Use `symbol.index()`, or `MaterialSymbol::ALL[index]` for the other way.
 
 `MaterialSymbol::ALL` and `MaterialSymbol::from_name` still work, but they bring the paths of all icons into your file. `weave_surface::desktop::MaterialSymbol`, the type of the desktop components, did not change.
 
@@ -237,6 +238,8 @@ The full notes are in ["Changes after v0.22.0" of Surface](https://github.com/ch
 - With a right-to-left direction, a `menu_at` menu (and so `context_menu_custom`) mirrors each row whose root node has the role `Role::MenuItem`. If you mirrored rows by hand, by the order of the children, remove that, or a row is mirrored two times.
 - The open button of the canvas FAB menu (`Theme::fab_menu`) keeps the name `open_label`. Before, it took `close_label`. A test that finds it by that name must use `open_label`.
 - In every area with a scrollbar that stays visible, the focus ring ends beside the bar.
+
+**A grid of cells** splits many rows with Han characters faster. The picture is the same, and there is nothing to change.
 
 ### Known limits
 
