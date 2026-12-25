@@ -153,6 +153,7 @@ main[aria-busy="true"] { opacity: .6; transition: opacity .2s .15s }
     - The script reads the body of the answer piece by piece. While the answer has a boundary that waits (`data-weave-id`), it parses all that it has so far with `DOMParser` after each piece. **A node is complete when another node follows it:** the region, a part, which its script follows, and a component style. The parser closes an element that is cut off, so the element alone says nothing.
     - **The first draft wrote the pieces into a document of `createHTMLDocument` with `document.write`.** The script reads each `<noscript>` of an answer as a `<template>` (decision 11), and a piece can end in the middle of that tag, or in a script that has its text. To handle that does not fit the size limit. Parsing again costs time for a large page with many pieces, and only a page that streams pays it.
     - A script that would run is taken out of a late part, as out of the region (decision 11).
+    - The `aria-current` of the shell (decision 12) is set at the swap, and again when the answer is complete: a link after `<main>` can come in a later piece than the region.
     - A late part can bring the first island. The script then loads the package, as after the swap.
     - A browser that cannot read the body of an answer piece by piece (`Response.body`) waits for the complete answer, and swaps one time.
     - When the connection breaks after the swap, the fallbacks stay, as on a whole page.
@@ -288,7 +289,7 @@ The sizes are from a throwaway script with all decisions above for the browser, 
 
 - The form script has 4,052 bytes since step 1, and each page without the attribute has it. The other two texts were measured before that step.
 - The script of step 3 had 9,438 bytes with forms and 7,056 without. The limit for the text with links was 9,216 bytes. What the reviews of step 3 found did not fit into it, so it is 9,728 bytes now, and a test holds it.
-- With step 4 the script has 9,721 bytes with forms and 7,454 without. The late parts need about 570 bytes, and shorter names and two small functions for calls of the DOM made room for them. The next change to this script has to find room first. The limit of 4,096 for the form script stays.
+- With step 4 the script has 9,721 bytes with forms and 7,462 without. The late parts need about 570 bytes, and shorter names and two small functions for calls of the DOM made room for them. The next change to this script has to find room first. The limit of 4,096 for the form script stays.
 - The answer to a click is the whole page, with its head, shell and script. Only the region is used.
 - The server hashes some short texts for each marked page, and checks the session cookie one more time.
 - How much time a soft navigation saves was not measured. It depends on the size of the WebAssembly and on the shell.

@@ -45,12 +45,12 @@ macro_rules! links {
             "emit=(e,n)=>e.dispatchEvent(new Event(n,{bubbles:1})),",
             "fresh=()=>({s:uid(),r:uid()}),",
             "sw=e=>emit(e,\"weave:before-swap\"),",
-            "isSelf=t=>[\"\",\"_self\"].includes(t),",
+            "me=t=>[\"\",\"_self\"].includes(t),",
             // This tab, by the `target` of a link or a form, or else by the one
             // of `<base>`.
-            "tab=t=>isSelf((t??at(Q(D,\"base[target]\"),\"target\")??\"\").toLowerCase()),",
+            "tab=t=>me((t??at(Q(D,\"base[target]\"),\"target\")??\"\").toLowerCase()),",
             "hd=(r,n)=>r.headers.get(n)||\"\",",
-            "isHtml=r=>/text\\/html/i.test(hd(r,\"content-type\")),",
+            "ht=r=>/text\\/html/i.test(hd(r,\"content-type\")),",
             // The field of the new region that asks for the focus.
             "wt=e=>Q(e,\"[aria-invalid=true],[autofocus]\"),",
             // The link of a click.
@@ -107,7 +107,7 @@ macro_rules! links {
             // `replace` and `assign` load nothing for another fragment alone.
             "hop=(t,how)=>{L[how](t);if(t.includes(\"#\")&&bare(t)===bare(here))L.reload()},",
             // For Back, the entry gets a document of its own: see the form script.
-            "whole=(t,back)=>{",
+            "wh=(t,back)=>{",
             "if(back){const u=bare(t);H.replaceState(H.state,\"\",u+(u.includes(\"?\")?\"&\":\"?\"));L.replace(t)}",
             "else hop(t,\"assign\")",
             "},",
@@ -119,9 +119,9 @@ macro_rules! links {
             "(m,s,e)=>s||\"<\"+e+\"template\"),\"text/html\"),",
             // A node is complete when a node follows it: the parser closes an
             // element that the answer has only in part.
-            "after=n=>{while(n&&!n.nextSibling)n=n.parentNode;return n},",
+            "nx=n=>{while(n&&!n.nextSibling)n=n.parentNode;return n},",
             // A script that would not run on a whole page.
-            "inert=e=>{for(const s of all(e,\"script\"))",
+            "nr=e=>{for(const s of all(e,\"script\"))",
             "if(/^$|module|map|rules|script/i.test((at(s,\"type\")||\"\").trim()))",
             "s.remove()},",
             // Under strict style attributes the page can lack the rule for these.
@@ -135,12 +135,12 @@ macro_rules! links {
             "fill=(doc,to,x)=>{",
             "let n;",
             "for(const s of all(doc,\"style[data-weave-css]\"))",
-            "if(x||after(s))css(s.dataset.weaveCss,s.textContent);",
+            "if(x||nx(s))css(s.dataset.weaveCss,s.textContent);",
             "for(const p of all(doc,\"weave-part\")){",
-            "if(!x&&!after(p))continue;",
+            "if(!x&&!nx(p))continue;",
             "for(const[i,t]of Object.entries(JSON.parse(p.dataset.weaveCss||\"{}\")))css(i,t);",
             "const s=Q(to,`[data-weave-id=\"${p.dataset.weaveId}\"]`);",
-            "if(s){n=1;inert(p);sw(s);R(s,\"data-weave-id\");R(s,B);",
+            "if(s){n=1;nr(p);sw(s);R(s,\"data-weave-id\");R(s,B);",
             "s.replaceChildren(...p.childNodes);to==doc||sh(s)}",
             "p.remove();",
             "}",
@@ -151,15 +151,10 @@ macro_rules! links {
             // The links of the shell, outside of the region and of the islands.
             "menu=d=>[...all(d,\"a[href]\")]",
             ".filter(a=>!a.closest(\"weave-island\")&&!a.closest(S)),",
-            "head=doc=>{",
-            "D.title=doc.title;",
-            "let want=metas(doc);",
-            "for(const o of metas(D)){",
-            "const i=want.findIndex(w=>w.isEqualNode(o));",
-            "if(i<0)o.remove();else want.splice(i,1);",
-            "}",
-            "for(const w of want)D.head.append(D.importNode(w,1));",
-            "want=menu(doc);",
+            // The `aria-current` of the links of the shell. It is set again when the
+            // answer is complete: a link after `<main>` can come in a later piece.
+            "cu=doc=>{",
+            "const want=menu(doc);",
             "for(const a of menu(D)){",
             "const i=want.findIndex(w=>at(w,\"href\")===at(a,\"href\"));",
             "if(i<0)continue;",
@@ -167,8 +162,18 @@ macro_rules! links {
             "v==null?R(a,\"aria-current\"):A(a,\"aria-current\",v);",
             "}",
             "},",
+            "head=doc=>{",
+            "D.title=doc.title;",
+            "const want=metas(doc);",
+            "for(const o of metas(D)){",
+            "const i=want.findIndex(w=>w.isEqualNode(o));",
+            "if(i<0)o.remove();else want.splice(i,1);",
+            "}",
+            "for(const w of want)D.head.append(D.importNode(w,1));",
+            "cu(doc);",
+            "},",
             "place=(from,to)=>{",
-            "inert(to);",
+            "nr(to);",
             "sw(from);",
             "const e=D.importNode(to,1);",
             "from.replaceWith(e);",
@@ -198,7 +203,7 @@ macro_rules! links {
             "stop();",
             "late?.abort();",
             "nav++;",
-            "if(!fm())return whole(url,back);",
+            "if(!fm())return wh(url,back);",
             "const c=late=new AbortController(),w=wait={c,back,n:nav-1},t=setTimeout(()=>c.abort(),60000);",
             "A(rg(),B,\"true\");",
             // `e` is the new region, when it is in the page.
@@ -206,10 +211,15 @@ macro_rules! links {
             // Takes what `doc` has of the answer. `x`: it is complete. False when
             // nothing of it can be taken.
             "const take=(doc,x)=>{",
-            "if(e){if(fill(doc,e,x)){boot();fix&&fix()}return 1}",
+            "if(e){",
+            "if(fill(doc,e,x)){boot();fix&&fix()}",
+            // Not when an answer to a form took the place of the region.
+            "x&&e.isConnected&&cu(doc);",
+            "return 1;",
+            "}",
             "if(wait!==w)return;",
             "const next=Q(doc,S);",
-            "if(!x&&!(next&&after(next)))return 1;",
+            "if(!x&&!(next&&nx(next)))return 1;",
             "if(!next||at(next,\"data-weave-frame\")!==F)return;",
             // The time limit is for the region, and not for the late parts.
             "wait=0;clearTimeout(t);",
@@ -247,7 +257,7 @@ macro_rules! links {
             // `fetch` does not show a fragment, so the one of the link stays.
             "if(res.redirected)to=res.url+new URL(url).hash;",
             // What a whole page would not show in the tab.
-            "if(isHtml(res)&&!/^(?!inline)./i.test(hd(res,\"content-disposition\"))",
+            "if(ht(res)&&!/^(?!inline)./i.test(hd(res,\"content-disposition\"))",
             "&&!/(^|[;,])\\s*sandbox/i.test(hd(res,\"content-security-policy\"))){",
             // While the page streams, each piece is read at once. A browser without
             // `body` gives all of it in one.
@@ -266,7 +276,7 @@ macro_rules! links {
             "wait=0;",
             "R(rg(),B);",
             // The request of an answer that is not taken goes no further.
-            "c.abort(),whole(to,back);",
+            "c.abort(),wh(to,back);",
             "};",
             // The browser leaves: the answer to a post is dropped, unless a
             // handler of the app objects. When in doubt, it is shown.
@@ -329,7 +339,7 @@ macro_rules! forms {
             "if(!(f instanceof HTMLFormElement)||e.defaultPrevented)return;",
             "const b=e.submitter,",
             "own=n=>b?.getAttribute(\"form\"+n)??f.getAttribute(n)??\"\",",
-            "self=isSelf(own(\"target\")),",
+            "self=me(own(\"target\")),",
             "enc=own(\"enctype\").toLowerCase(),",
             "multi=enc===\"multipart/form-data\",",
             "url=new URL(own(\"action\")||L.href,L.href);",
@@ -373,7 +383,7 @@ macro_rules! forms {
             "if(nav!==mine)return;",
             "if(!res.ok&&res.status!==422)",
             "return res.redirected?L.assign(res.url):fail(res.status);",
-            "if(!isHtml(res))return L.assign(res.url||url);",
+            "if(!ht(res))return L.assign(res.url||url);",
             "html=await res.text();",
             "}catch{return fail(0)}finally{clearTimeout(t);}",
             "if(nav!==mine)return;",
