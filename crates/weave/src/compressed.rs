@@ -49,6 +49,8 @@ pub(crate) struct Limits {
     pub(crate) file: usize,
     /// The files that are compressed at the same time.
     pub(crate) jobs: usize,
+    /// The plain bytes of the files that are compressed or wait for it.
+    pub(crate) waiting: usize,
 }
 
 impl Default for Limits {
@@ -58,6 +60,7 @@ impl Default for Limits {
             entries: 1024,
             file: 8 << 20,
             jobs: 2,
+            waiting: 32 << 20,
         }
     }
 }

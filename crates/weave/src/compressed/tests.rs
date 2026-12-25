@@ -184,6 +184,15 @@ async fn a_client_that_goes_away_does_not_stop_the_work() {
     }
     drop(first);
     drop(permits);
+    // The work ends without another request.
+    let kept = async {
+        while cache.kept().0 == 0 {
+            tokio::task::yield_now().await;
+        }
+    };
+    tokio::time::timeout(std::time::Duration::from_secs(60), kept)
+        .await
+        .expect("the file is kept");
     assert_eq!(br(&router, "/file").await.header(CONTENT_ENCODING), "br");
     assert_eq!(cache.encodes(), 1);
 }
@@ -200,7 +209,37 @@ async fn work_that_fails_leaves_the_file_plain_and_nothing_kept() {
         assert_eq!(answer.header(CONTENT_ENCODING), "");
         assert_eq!(answer.body, text(1));
     }
-    assert_eq!(cache.kept(), (0, 0));
+    assert!(cache.slots().map.is_empty());
+}
+
+#[tokio::test]
+async fn files_that_wait_for_their_turn_have_a_memory_limit() {
+    let limits = Limits {
+        waiting: text(1).len() * 3 / 2,
+        ..Limits::default()
+    };
+    let cache = Cache::new(String::new(), limits);
+    let first = cache.wrap(file(text(1)));
+    let second = cache.wrap(file(text(2)));
+    let permits = Arc::clone(&cache.permits)
+        .acquire_many_owned(2)
+        .await
+        .expect("the permits");
+    let mut waits = Box::pin(br(&first, "/file"));
+    let done =
+        std::future::poll_fn(|context| Poll::Ready(waits.as_mut().poll(context).is_ready())).await;
+    assert!(!done);
+    // There is no room for a second file: it does not wait.
+    let answer = tokio::time::timeout(std::time::Duration::from_secs(60), br(&second, "/file"))
+        .await
+        .expect("an answer at once");
+    assert_eq!(answer.header(CONTENT_ENCODING), "");
+    assert_eq!(answer.body, text(2));
+    drop(permits);
+    assert_eq!(waits.await.header(CONTENT_ENCODING), "br");
+    // The first file gave its room back.
+    assert_eq!(br(&second, "/file").await.header(CONTENT_ENCODING), "br");
+    assert_eq!(cache.kept().0, 2);
 }
 
 #[tokio::test]

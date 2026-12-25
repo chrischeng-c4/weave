@@ -221,6 +221,17 @@ async fn a_changed_file_is_never_an_old_copy() {
 }
 
 #[tokio::test]
+async fn the_development_mode_keeps_nothing() {
+    let temp = folder("dev");
+    let router = app(&temp).dev("1").into_router();
+    let br = [("accept-encoding", "br")];
+    let answer = ask(router, Method::GET, "/style.css", &br).await;
+    assert_eq!(answer.header("content-encoding"), "br");
+    assert_eq!(answer.header("content-length"), "");
+    assert_eq!(answer.plain(), text('a').into_bytes());
+}
+
+#[tokio::test]
 async fn without_compression_a_file_stays_plain() {
     let temp = folder("off");
     let router = app(&temp).compression(false).into_router();
