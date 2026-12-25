@@ -48,8 +48,8 @@ async fn deleted_in_the_middle() -> Run {
     run
 }
 
-/// Waits until the page of `/auto` is loaded, and is not the one of the test's
-/// first document.
+/// Waits until a new document of `/auto` is loaded. The page before it has the
+/// mark of `Page::mark_window`.
 async fn auto_is_loaded(page: &Page, run: &Run) {
     page.wait_for(
         "a new document",
@@ -68,6 +68,7 @@ async fn auto_is_loaded(page: &Page, run: &Run) {
 async fn back_to_the_first_entry_does_not_show_the_page_kept_for_the_last_one() {
     let run = deleted_in_the_middle().await;
     let page = &run.page;
+    page.mark_window().await;
     page.eval("history.forward()").await;
     auto_is_loaded(page, &run).await;
     page.eval("history.back()").await;
@@ -134,9 +135,13 @@ async fn forward_while_back_waits(run: &Run) {
     run.site.switches.deployed.store(true, Ordering::SeqCst);
     run.site.switches.hang.store(true, Ordering::SeqCst);
     // The page does it with a timer, because Chromium answers no `eval` while
-    // the page load waits.
-    page.eval("history.back(); setTimeout(() => history.forward(), 1000)")
-        .await;
+    // the page load waits. The script writes the `?` when it starts that load.
+    page.eval(
+        "history.back(); const timer = setInterval(() => { \
+         if (!location.href.endsWith('?')) return; \
+         clearInterval(timer); setTimeout(() => history.forward(), 500) }, 20); 0",
+    )
+    .await;
     // The click, the request of Back and the page load of it.
     page.wait_for_requests("/doc", 3).await;
 }
@@ -256,4 +261,29 @@ async fn forward_while_the_page_of_back_loads_ends_only_what_the_browser_ended()
         page.ensure(run.hub.count() == 1, "one connection of the shell")
             .await;
     }
+}
+
+/// The script loads a kept page again only when it is the wrong one.
+#[tokio::test]
+#[ignore = "needs Chromium or Firefox"]
+async fn a_kept_page_of_its_own_entry_is_not_loaded_again() {
+    let run = open_quiet().await;
+    let page = &run.page;
+    go(page, "/auto").await;
+    heading(page, "Auto").await;
+    page.mark_window().await;
+    page.type_into("#auto", "kept").await;
+    page.eval("location.assign('about:blank')").await;
+    page.wait_for("the other page", "location.href === 'about:blank'")
+        .await;
+    page.eval("history.back()").await;
+    heading(page, "Auto").await;
+    address(page, &run, "/auto").await;
+    settle(page).await;
+    same_document(page).await;
+    page.expect(
+        "the typed text",
+        "document.getElementById('auto').value === 'kept'",
+    )
+    .await;
 }

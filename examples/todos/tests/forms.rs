@@ -630,3 +630,62 @@ async fn forward_while_back_waits_ends_only_what_the_browser_ended() {
         .await;
     shows(&page, "/answer", "Answered", false).await;
 }
+
+/// The answer to the page load of Back is 204, so the page stays. A move inside
+/// the page ends nothing that started after that.
+#[tokio::test]
+#[ignore = "needs Chromium or Firefox"]
+async fn a_load_of_back_that_is_over_ends_no_later_request() {
+    let (_server, page) = start_long().await;
+    page.click(SEND).await;
+    shows(&page, "/answer", "Answered", false).await;
+    let empty = PostRule::Answer {
+        status: 204,
+        body: String::new(),
+    };
+    page.on_path("/long", empty);
+    page.eval("setTimeout(() => history.back())").await;
+    page.wait_for_requests("/long", 2).await;
+    page.wait_for(
+        "the page that stays",
+        "location.pathname === '/long' && document.querySelector('h1')?.textContent === 'Answered'",
+    )
+    .await;
+    page.eval("new Promise(done => setTimeout(done, 300))")
+        .await;
+    page.on_path("/once", PostRule::Hold);
+    page.eval(
+        "window.request = 'waits'; fetch('/once').then(() => request = 'answered', \
+         () => request = 'ended'); 0",
+    )
+    .await;
+    page.wait_for_requests("/once", 1).await;
+    page.click("#to-notes").await;
+    page.wait_for("the place in the page", "location.hash === '#notes'")
+        .await;
+    page.release_requests();
+    page.wait_for("the answer", "window.request === 'answered'")
+        .await;
+}
+
+/// The script loads a kept page again only when it is the wrong one.
+#[tokio::test]
+#[ignore = "needs Chromium or Firefox"]
+async fn a_kept_page_of_its_own_entry_is_not_loaded_again() {
+    let (_server, page) = start_long().await;
+    page.type_into(FIELD, "kept").await;
+    page.eval("location.assign('about:blank')").await;
+    page.wait_for("the other page", "location.href === 'about:blank'")
+        .await;
+    page.eval("history.back()").await;
+    shows(&page, "/long", "Long", false).await;
+    page.eval("new Promise(done => setTimeout(done, 300))")
+        .await;
+    page.ensure(page.window_is_marked().await, "the kept page")
+        .await;
+    page.expect(
+        "the typed text",
+        "document.querySelector('#form input').value === 'kept'",
+    )
+    .await;
+}
