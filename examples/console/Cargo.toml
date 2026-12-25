@@ -1,0 +1,51 @@
+[package]
+name = "console"
+description = "The example app of weave for soft navigation: a shell with a menu and an event stream, three pages and a sign-in page with sessions."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+publish = false
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[[bin]]
+name = "console"
+required-features = ["ssr"]
+
+[features]
+default = ["ssr"]
+# The server build.
+ssr = ["weave/ssr", "dep:axum", "dep:futures-util", "dep:tokio"]
+# The browser build: `--no-default-features --features hydrate --lib`, target wasm32.
+hydrate = ["weave/hydrate"]
+
+[dependencies]
+serde = { workspace = true }
+weave = { workspace = true }
+axum = { workspace = true, optional = true }
+futures-util = { workspace = true, optional = true }
+tokio = { workspace = true, optional = true }
+
+[[test]]
+name = "browser"
+path = "tests/browser/main.rs"
+required-features = ["ssr"]
+
+[[test]]
+name = "server"
+required-features = ["ssr"]
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["macros", "rt-multi-thread", "time"] }
+tower = { workspace = true }
+wasm-bindgen-cli-support = { workspace = true }
+weave-browser-test = { workspace = true }
+
+[build-dependencies]
+weave-build = { workspace = true }
+
+[lints]
+workspace = true

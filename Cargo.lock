@@ -650,6 +650,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "console"
+version = "0.21.0"
+dependencies = [
+ "axum",
+ "futures-util",
+ "serde",
+ "tokio",
+ "tower",
+ "wasm-bindgen-cli-support",
+ "weave",
+ "weave-browser-test",
+ "weave-build",
+]
+
+[[package]]
 name = "const-oid"
 version = "0.10.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
