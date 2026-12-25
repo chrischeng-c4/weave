@@ -26,7 +26,8 @@ pub(crate) const SCRIPT: &str = concat!(
     "(()=>{",
     "if(window.__weaveForms)return;window.__weaveForms=1;",
     adopt_css!(),
-    // `out` is the timer that starts the page load of Back.
+    // `out` is the timer that starts the page load of Back, or -1 when that
+    // load can be over. Either way the document was left.
     "let busy,here,out;",
     "const D=document,L=location,on=addEventListener,",
     // Short, because the text has a size limit.
@@ -41,9 +42,9 @@ pub(crate) const SCRIPT: &str = concat!(
     "seen();",
     "if(loader(D))window.__weaveLoader=1;",
     // An island can change the query, so a click reads the address again.
-    // The user did not leave after all: a load of Back that is over must not end
-    // what the page does now.
-    "on(\"click\",()=>{out=0;seen()});",
+    // The load of Back can be over, with no new page. It must not end what the
+    // page does now.
+    "on(\"click\",()=>{out&&=-1;seen()});",
     // A click on a link inside the page fires `popstate` too. Only another
     // path or query is another page. It gets a document of its own: after a
     // reload, a page without this script would not follow Forward. For that,
@@ -54,7 +55,7 @@ pub(crate) const SCRIPT: &str = concat!(
     // The user moves again while the page of the last Back still loads. Only
     // Firefox goes on with that load, and only Firefox has `InternalError`. In
     // another browser, `stop` would end the event streams of the page.
-    "if(out){clearTimeout(out);self.InternalError&&stop()}",
+    "if(out>0){clearTimeout(out);self.InternalError&&stop()}",
     "out=0;",
     "if(here!==u){",
     "history.replaceState(null,\"\",u+(u.includes(\"?\")?\"&\":\"?\"));",

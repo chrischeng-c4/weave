@@ -168,7 +168,7 @@ Both scripts of Weave that handle forms and links changed, so their hashes chang
 
 | Script | Hash in v0.24.0 |
 |---|---|
-| Enhanced forms, on a page without `<main data-weave-shell>` | `sha256-ZUTVl9byqe0TYG2fDcI/koNKYAsLcdE0Y8CyiJwvZT0=` |
+| Enhanced forms, on a page without `<main data-weave-shell>` | `sha256-A8rGlofmU54OE/XmNoHqqMhjze+LIX8Yx/aY2o9svAU=` |
 | Links and enhanced forms, on a marked page (the default) | `sha256-6DJisSO+9Dr9NLpzRkmpG3rOY4Gz0aYb+fdH5PeZqVA=` |
 | Links alone, on a marked page with `enhance_forms(false)` | `sha256-I+n5K/rdPN3ApMrCdOKyjTCEKIf4+/o5Vk46H63sNA4=` |
 

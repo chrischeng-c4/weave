@@ -267,7 +267,7 @@ Before it drops the answer, the script asks the app's `beforeunload` handlers, a
 
 - `stop()` also ends the event streams and the running requests of the page. In Chromium they go on after Forward, so the script must not call it there. No feature that a script can ask for says whether a browser drops the load, so the script asks for `InternalError`, a global that only Firefox has.
 - In Firefox `stop()` takes nothing more away: the page load that waits has ended the streams and the requests already when it started ([ADR 0029](0029-browser-qualification.md), decision 7), and the stream gets no `error` event. So after Forward the page and what the user typed are there, but an island of the shell has to open its stream again with `reopen()`. This is a known limit. A test holds the result of each browser.
-- A click on the page ends this, as it ends the mark of decision 19, because the script does not see that a load ended without a new page, for example with status 204. So `stop()` does not end what the page started after such a load. Two cases are accepted: when the user clicks while the load still waits, the page of Back can still arrive; and when the load ended without a new page and the user goes Back or Forward without a click before, `stop()` ends what the page started since.
+- A click on the page ends this, as it ends the mark of decision 19, because the script does not see that a load ended without a new page, for example with status 204. So `stop()` does not end what the page started after such a load. In the form script the click keeps the other part of the mark: a document that Back left and that is shown again is still loaded. Two cases are accepted: when the user clicks while the load still waits, the page of Back can still arrive; and when the load ended without a new page and the user goes Back or Forward without a click before, `stop()` ends what the page started since.
 - Back and Forward that swap the region start no page load, so they end nothing.
 - Safari was not tried.
 
@@ -298,10 +298,10 @@ The sizes are from a throwaway script with all decisions above for the browser, 
 | Forms and links | 8,002 | 3,328 |
 | Links alone, with `enhance_forms(false)` | 6,766 | 2,865 |
 
-- The form script had 4,052 bytes after step 1, and has 4,088 of its limit of 4,096 with the corrections for Firefox, and each page without the attribute has it. The other two texts were measured before that step.
+- The form script had 4,052 bytes after step 1, and has 4,093 of its limit of 4,096 with the corrections for Firefox, and each page without the attribute has it. The other two texts were measured before that step.
 - The script of step 3 had 9,438 bytes with forms and 7,056 without. The limit for the text with links was 9,216 bytes. What the reviews of step 3 found did not fit into it, so it is 9,728 bytes now, and a test holds it.
 - With step 4 the script has 9,721 bytes with forms and 7,462 without. The late parts need about 570 bytes, and shorter names and two small functions for calls of the DOM made room for them. The next change to this script has to find room first. The corrections for Firefox ([issue 182](https://github.com/chrischeng-c4/weave/issues/182)) found it in semicolons that JavaScript does not need: 9,728 bytes with forms and 7,469 without, so no byte was left. The limit of 4,096 for the form script stays.
-- For [issue 242](https://github.com/chrischeng-c4/weave/issues/242), shorter calls of the DOM in the part for forms made room first: 9,566 bytes with forms, with the same behavior. With the two corrections the script has 9,706 bytes with forms and 7,609 without. The form script went from 4,096 to 3,940 bytes, and has 4,088 now.
+- For [issue 242](https://github.com/chrischeng-c4/weave/issues/242), shorter calls of the DOM in the part for forms made room first: 9,566 bytes with forms, with the same behavior. With the two corrections the script has 9,706 bytes with forms and 7,609 without. The form script went from 4,096 to 3,940 bytes, and has 4,093 now.
 - The answer to a click is the whole page, with its head, shell and script. Only the region is used.
 - The server hashes some short texts for each marked page, and checks the session cookie one more time.
 - How much time a soft navigation saves was not measured. It depends on the size of the WebAssembly and on the shell.
