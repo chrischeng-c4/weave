@@ -714,6 +714,7 @@ With `<main data-weave-shell="name">`, a click, Back and Forward replace only `<
 **Sign-in and users**
 
 - Give the sign-in page a shell name of its own, for example `login`. With one name for both, the answer to the sign-in form can put the console into the sign-in page.
+- Send the sign-in page with `cache-control: no-store`, and give its name field `autocomplete="off"`. Without them, Back after a sign-out can show the form with the password or the name that was typed.
 - Redirect after a sign-in and a sign-out. The answer to a form without a redirect goes into the old shell, also when it has another name.
 - Check the session in each page, each action and each route of `App::merge`. The shell checks nothing, and a merged route has no check of its own.
 - A stream checks the session when it connects. A sign-out in one tab does not end the stream of another tab. End it on the server if that matters.

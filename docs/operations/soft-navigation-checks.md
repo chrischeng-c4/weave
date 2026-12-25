@@ -44,7 +44,7 @@ Write `pass`, or what you saw.
 | S9 | Press "Sign out". Press Back. | The sign-in page. Back does not show a page or a name of `ada`. | not done yet |
 | S10 | Sign in as `ben`. Press Back several times. | Nothing of `ada`. | not done yet |
 | S11 | Sign in. In a second tab, sign out. In the first tab, click a link. | The sign-in page loads as a whole page. | not done yet |
-| S12 | Turn JavaScript off (Settings, Security), and do S3, S8 and S9 again. | All works with whole page loads. The feed does not run. | not done yet |
+| S12 | Turn JavaScript off (Settings, Security), and do S3, S6, S8 and S9 again. | All works with whole page loads. The report shows at the end of the page ([ADR 0018](../adr/0018-streaming-suspense.md), decision 8). The feed does not run. | not done yet |
 
 ## Screen reader
 
