@@ -1,0 +1,355 @@
+# Keep the browser file small, and run two apps on one host
+
+This guide is for the person who builds an app with Weave. `weave build` puts all
+islands of an app into one WebAssembly file, `<app>_bg.wasm`. A page with one
+island downloads the code of all of them.
+
+A page with no island does not download the file at all.
+
+The numbers in this guide come from
+[ADR 0035](../adr/0035-wasm-size-and-splitting.md). They were measured on
+2026-12-25 with Rust 1.99.1, wasm-bindgen 0.2.130 and binaryen 133. They show
+the order of size of each effect. Your app gives other numbers, so measure it.
+
+## Measure your file
+
+1. Install `wasm-opt` from binaryen. Without it, `weave build` keeps the file as
+   it is and only warns.
+2. Install `brotli`, for example with `brew install brotli`.
+3. Build the app:
+
+   ```sh
+   weave build --release --wasm-opt require
+   ```
+
+4. Read the folder that the command prints in the line `browser package:`. The
+   file is in the hash folder that `weave-manifest.json` names.
+
+   ```sh
+   PKG=target/weave/my-app/pkg
+   HASH=$(sed -n 's/.*"hash":"\([0-9a-f]*\)".*/\1/p' "$PKG/weave-manifest.json")
+   FILE="$PKG/$HASH/my_app_bg.wasm"
+   wc -c < "$FILE"                   # raw
+   gzip -6 -c < "$FILE" | wc -c      # gzip
+   brotli -q 4 -c < "$FILE" | wc -c  # Brotli
+   ```
+
+   `my-app` is the name of the package in `Cargo.toml`. The file name has `_` in
+   place of `-`.
+
+Raw is what the browser compiles, and a compressed size is what it downloads.
+ADR 0035 measures with the two levels above. It looks at splitting the file again only when a real app
+passes **300 KB with Brotli** after the small build below. Weave does not split
+the file now.
+
+## What helps, at a glance
+
+| Way | Measured effect | What it costs |
+|---|---|---|
+| [A small build](#a-small-build) | -85,308 bytes raw (-23%), -24,092 with Brotli, on one example page | A longer build |
+| [Fewer or smaller dependencies](#the-cost-of-a-dependency) | up to 791 KB raw for one crate | The app loses the crate |
+| [Work on the server](#work-on-the-server) | the code that moves; not measured | A request for each use |
+| [APIs of the browser](#apis-of-the-browser-in-place-of-a-crate) | not measured | Code that runs only in the browser |
+| [Shared row types](#share-row-types) | about 2.4 KB raw for each type that goes (an estimate) | A rule for your types |
+| [Two apps](#two-apps-on-one-host) | each app has only its own screens | No shared state in the browser |
+
+## A small build
+
+A Weave app has the release defaults of Cargo. Set a smaller profile in the
+`Cargo.toml` at the root of your workspace:
+
+```toml
+[profile.release]
+opt-level = "s"
+codegen-units = 1
+```
+
+- On `/console` of the example `surface-showcase`, `opt-level = "s"` with fewer
+  code units made the file of 370,314 bytes 85,308 bytes smaller.
+- This profile applies to **the server too**. `weave build` compiles the browser
+  file and the server with the same settings. The server can get slower.
+- Do not add `lto` for this. With `crate-type = ["cdylib", "rlib"]`, Cargo does
+  not apply it to the browser file
+  ([issue 224](https://github.com/chrischeng-c4/weave/issues/224)). The builds of
+  ADR 0035 named `lto` too.
+- `opt-level = "z"` gave a smaller file than `"s"` in ADR 0035, but issue 224
+  measured slower updates of a long list with it.
+
+[Issue 224](https://github.com/chrischeng-c4/weave/issues/224) makes a small
+browser file the default of `weave build --release`. Until then, set it
+yourself. [Issue 225](https://github.com/chrischeng-c4/weave/issues/225) will
+make `weave build` print the size.
+
+## The cost of a dependency
+
+One crate can cost more than many screens. A screen of its own costs about 10 KB
+raw with a small build. The table is the cost of one crate in an island, from
+ADR 0035 (2026-12-25).
+
+| Crate, features and what the island calls | Raw | gzip | Brotli |
+|---|---|---|---|
+| `regex` 1, default features: compile and search | 791 KB | 279 KB | 249 KB |
+| `toml` 0.8, default features: read a table and write it | 194 KB | 84 KB | 82 KB |
+| `pulldown-cmark` 0.13, `html`: Markdown to HTML | 170 KB | 74 KB | 71 KB |
+| `url` 2, default features: parse and join | 169 KB | 72 KB | 73 KB |
+| `chrono` 0.4, `alloc`: parse and format a date | 30 KB | 11 KB | 11 KB |
+| `rust_decimal` 1, no default features: parse and multiply | 19 KB | 7 KB | 7 KB |
+| `semver` 1, default features: parse and print | 9 KB | 3 KB | 3 KB |
+
+So look at your dependencies first. Turn off the default features that you do not
+use, and measure again. Keep a crate that only the server needs behind your `ssr`
+feature:
+
+```toml
+[dependencies]
+pulldown-cmark = { version = "0.13", optional = true }
+
+[features]
+ssr = ["weave/ssr", "dep:pulldown-cmark"]
+```
+
+## Work on the server
+
+The body of a [`#[server]`](../adr/0011-server-functions-and-progressive-forms.md)
+function is compiled only for the server. A crate that only this body uses is not
+in the browser file. The island pays one request for each use, and it sends and
+reads the types of the function.
+
+```rust
+#[server]
+pub async fn preview(markdown: String) -> Result<String, ServerFnError> {
+    use pulldown_cmark::{Parser, html};
+    let mut text = String::new();
+    html::push_html(&mut text, Parser::new(&markdown));
+    Ok(text)
+}
+```
+
+Keep the `use` inside the body, as here. A `use` at the top of the file is also
+compiled for the browser.
+
+A page function and the props of an island move work to the server too. When the
+server knows a value, send it as text that is ready to show.
+
+## APIs of the browser in place of a crate
+
+The browser can format dates and numbers and can read a URL. Call it through
+`js-sys` and `web-sys`, for example `js_sys::Date`,
+`js_sys::Intl::NumberFormat` and `web_sys::Url`. These crates are only for the
+browser:
+
+```toml
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+js-sys = "0.3"
+web-sys = { version = "0.3", features = ["Url"] }
+```
+
+An island also renders on the server, where these crates are not there. Put the
+call behind `cfg(target_arch = "wasm32")` and give the server a value too:
+
+```rust
+fn host_of(address: &str) -> String {
+    #[cfg(target_arch = "wasm32")]
+    if let Ok(url) = web_sys::Url::new(address) {
+        return url.host();
+    }
+    address.to_owned()
+}
+```
+
+The first render in the browser must give the same HTML as the server. So call
+such a function after the island has started, for example in an event handler.
+
+## Share row types
+
+The browser reads the props of an island and the answers of server functions from
+JSON. It has its own code to read each type. In ADR 0035, the reader of a `Vec`
+of rows is about 2.4 KB raw for each row type. Screens that have the same row
+type share this code.
+
+- Use one row type for lists with the same fields.
+- Put only the fields that the island shows in the type.
+
+## An app that is one large island
+
+Some apps have one island that draws the whole page. A split by screen does
+nothing for them. Go through the ways in this order:
+
+1. The small build.
+2. The dependencies.
+3. Work on the server, and APIs of the browser.
+4. Fewer types in props and answers.
+5. Two apps, when two parts share no state in the browser.
+
+## Two apps on one host
+
+A very large product can be more than one Weave app: `/shop` and `/admin`, each
+with its own crate, its own `base_path`
+([ADR 0010](../adr/0010-base-path.md)) and its own browser package. This needs no
+new code in Weave.
+
+It has a price:
+
+- A move between the apps loads a new document. `shared_signal` does not reach
+  from one app to the other.
+- The browser downloads the base of each app: with a small build, an app with one
+  island already has 160 to 230 KB raw.
+- Both apps are **one origin**. A script in one app can act on the other, and
+  each server gets the cookies of both. Use two hosts when the apps must not
+  trust each other.
+
+Make each app a normal app crate with a function that gives its `App` without a
+base path:
+
+```rust
+pub fn server() -> weave::App {
+    crate::app() // and your settings: state, security, …
+}
+```
+
+The pages of both apps must write the addresses of their own links and files with
+`request.href(..)` and `asset(..)`, and each layout needs a `<head>`
+([ADR 0010](../adr/0010-base-path.md)).
+
+Build each app for itself. `weave build` builds one app each run:
+
+```sh
+weave build --release --manifest-path shop/Cargo.toml
+weave build --release --manifest-path admin/Cargo.toml
+```
+
+The packages are in `target/weave/shop/pkg` and `target/weave/admin/pkg`. Copy
+each whole folder, with its `weave-manifest.json`.
+
+Then choose one of the two ways to run them.
+
+### In one program
+
+A small server crate depends on both app crates, and on the same `weave` as they
+do. It also needs `axum` 0.8 and `tokio` (features `macros`, `net`,
+`rt-multi-thread`).
+
+```rust
+use weave::{Sessions, SigningKey};
+
+#[tokio::main]
+async fn main() -> std::io::Result<()> {
+    let shop_key = SigningKey::from_env("SHOP_KEY").map_err(std::io::Error::other)?;
+    let admin_key = SigningKey::from_env("ADMIN_KEY").map_err(std::io::Error::other)?;
+    let shop = shop::server()
+        .base_path_nested("/shop")
+        .package_dir("/srv/shop/pkg")
+        .public_dir("/srv/shop/public")
+        .sessions(Sessions::new(shop_key).name("shop"));
+    let admin = admin::server()
+        .base_path_nested("/admin")
+        .package_dir("/srv/admin/pkg")
+        .public_dir("/srv/admin/public")
+        .sessions(Sessions::new(admin_key).name("admin"));
+
+    let router = shop.into_router().merge(admin.into_router());
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:3000").await?;
+    axum::serve(listener, router).await
+}
+```
+
+- Use `base_path_nested` and `Router::merge`. Do not use `Router::nest`: it has
+  no route for `/shop/`, the address of the home page.
+- Call `package_dir` and `public_dir` for both apps. `WEAVE_PKG_DIR` and
+  `WEAVE_PUBLIC_DIR` hold one folder each, so they cannot serve two apps. With
+  the folder of the other app, the package of an app gives status 404.
+- A path below neither prefix gets an empty 404 from axum. See
+  [the files at the root](#files-at-the-root-of-the-host).
+- `weave::serve` is not used here, so `WEAVE_ADDR` and `WEAVE_STATIC_DIR` have
+  no effect. In development, run each app by itself with `weave dev`.
+- Build it with `cargo build --release -p <the server crate>`.
+
+### In two programs behind a proxy
+
+Each app keeps its own `main.rs` with `weave::serve`. Give each process its own
+`WEAVE_ADDR`, `WEAVE_PKG_DIR` and `WEAVE_PUBLIC_DIR`, and its own session name
+and key. The proxy sends each prefix to its program.
+
+What the proxy does with the prefix decides the call:
+
+| The proxy | The app uses | The program then sees |
+|---|---|---|
+| takes `/shop` away | `.base_path("/shop")` | `/`, `/cart` |
+| sends the path as it is | `.base_path_nested("/shop")` | `/shop/`, `/shop/cart` |
+
+- Route `/shop` and all paths below `/shop/`. A proxy that takes the prefix away
+  must send `/shop/` as `/`.
+- The wrong pair gives a 404 on every page.
+- A form post is checked against its origin. Current browsers send
+  `sec-fetch-site`, which passes. For other clients, keep the `host` header in
+  the proxy, or set [`Site`](../adr/0004-seo.md) or `Security::trust_origin`.
+
+The tests of this repository put a small front of their own before the two apps.
+No proxy product was run.
+
+## Rules for two apps on one origin
+
+### Sessions and cookies
+
+Each app has the session cookie `__Host-session` with `Path=/` at the start. Two
+apps would replace each other's cookie, and `base_path` does not change that.
+
+- Give each app its own name with `Sessions::name`, and its own key. With one
+  name and one key, each app **accepts the session of the other**.
+- `request.end_session()` in an app without `App::sessions` removes
+  `__Host-session`. Another name for both apps avoids this too.
+- Give your own cookies other names in each app, or set `.path("/shop")` when you
+  set and remove them. A `__Host-` cookie must have `Path=/`, so only its name
+  can separate it.
+- With `App::sessions`, a request with a signed cookie makes the pages of the app
+  `cache-control: no-store`. The session of the other app is such a cookie. So a
+  user who is signed in to `/admin` gets no cached pages in `/shop`, unless the
+  page sets `cache-control` itself.
+
+### Links and redirects
+
+`request.href` and `PageResult::Redirect` add the prefix of their own app. So in
+`/shop`, `Redirect("/admin/".into())` goes to `/shop/admin/`.
+
+- Write a link to the other app as it is: `<a href="/admin/">`.
+- Redirect to it with `PageResult::ExternalRedirect` and a complete URL, for
+  example `https://example.com/admin/`. Take the origin from your settings, not
+  from the request.
+- A link from `/shop` to `/admin/` loads a new document.
+- When one app is at the root (no `base_path`), its links to the other app are
+  inside its own paths. On a page with a
+  [shell](../adr/0031-soft-navigation.md), the script then asks for the page,
+  sees another frame and loads it: the other app answers **two times**. Put
+  `data-weave-reload` on such a link, or on an element around it.
+
+### Forms
+
+Put **`data-weave-reload`** on every form that posts to the other app, or whose
+answer redirects there:
+
+```html
+<form method="post" action="/admin/save" data-weave-reload="">
+```
+
+Without it, the script of the form puts the content of the other app into the
+page of this app ([issue 234](https://github.com/chrischeng-c4/weave/issues/234)).
+`App::enhance_forms(false)` turns the script off for all forms of an app.
+
+### Files at the root of the host
+
+Each app serves `/shop/robots.txt` and `/shop/sitemap.xml`. Crawlers read
+`robots.txt` only at the root of a host. Serve one yourself, from the proxy or,
+in one program, with a route next to the apps:
+
+```rust
+let robots = "User-agent: *\n\
+              Sitemap: https://example.com/shop/sitemap.xml\n\
+              Sitemap: https://example.com/admin/sitemap.xml\n";
+let router = axum::Router::new()
+    .route("/robots.txt", axum::routing::get(move || async move { robots }))
+    .merge(shop.into_router())
+    .merge(admin.into_router());
+```
+
+Write its rules with the prefixes, for example `Disallow: /admin/`. The same
+holds for `/favicon.ico` and `/.well-known/`.

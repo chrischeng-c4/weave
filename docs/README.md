@@ -35,3 +35,5 @@
 - [domain/](domain/): the rules of each part of the framework.
 - [operations/](operations/): how to build and run an app.
   [The cost of a page on the server](operations/render-cost.md) has the benchmark.
+  [Keep the browser file small](operations/small-browser-file.md) also tells how to
+  run two apps on one host.
