@@ -158,6 +158,93 @@ With one server, or when a short sign-out of some users is no problem, step 1 is
 
 **When the key leaked,** use `Sessions::new(new)` at once, without `also_accept`. All users are signed out.
 
+## Upgrading to v0.23.0
+
+No code change is needed in most apps. Install the `weave` command again, or nothing of the smaller browser file reaches you. An app has to act when it sets its own content security policy, when it sets `lto` in its release profile, or when it uses a part of Surface that changed: see [Surface v0.23.0](#surface-v0230). We found no public Rust item of the Weave crates that was removed or changed its signature. `weave_surface` re-exports items of Surface, and some of those changed.
+
+### Install the `weave` command again
+
+`weave build --release` now builds the browser file for size. The command does this, not the `weave` dependency of your app. Use the tag of your dependency:
+
+```sh
+cargo install --git https://github.com/chrischeng-c4/weave --tag v0.23.0 weave-cli --locked
+```
+
+It builds the browser half with `opt-level = "s"`, `lto = "fat"` and `codegen-units = 1`. The server build, `weave dev` and `weave build` without `--release` get no new setting. On the example `surface-showcase` the file went from 371,092 to 247,680 bytes, and a clean release build took about 2 seconds longer. Speed was measured only on one test app on one Mac. See [ADR 0035](../adr/0035-wasm-size-and-splitting.md) and [the guide](small-browser-file.md).
+
+Check these points:
+
+- **A key that you set wins,** key by key: in `[profile.release]` of the `Cargo.toml` at the root of your workspace, in the config files of Cargo, or in `CARGO_PROFILE_RELEASE_*`. A profile in a member of a workspace does not count, as in Cargo. `cargo --config` and custom profiles are not read.
+- **An `lto` that you set now runs for the browser file.** Before, Cargo left it out without a message.
+- **If you set `opt-level = "s"` and `codegen-units = 1` to make the file small,** you can remove them. Your server then gets the defaults of Cargo again.
+- **A release build can fail where it did not.** When two dependencies export the same `#[no_mangle]` name, set `lto = false`. A build script that reads `OPT_LEVEL` as a number needs `opt-level = 3`.
+- **To turn it off,** set all three keys in the `Cargo.toml` at the root of your workspace. They apply to the server too:
+
+  ```toml
+  [profile.release]
+  opt-level = 3
+  lto = false
+  codegen-units = 16
+  ```
+
+### Content security policy
+
+Both scripts of Weave that handle forms and links changed, so their hashes changed. The policy that Weave sets has the new ones. Act only when something else sets the policy: a page that sets `content-security-policy` or `-report-only` itself, a proxy, a middleware, or a recorded page of your tests.
+
+| Script | Hash in v0.23.0 |
+|---|---|
+| Enhanced forms, on a page without `<main data-weave-shell>` | `sha256-cNwPbQKw7jcs+8y3Z492cQbyBH2XxCYYyJVfmOnW6pw=` |
+| Links and enhanced forms, on a marked page (the default) | `sha256-68S8ujIC+9gE9mH5qlZsT6Urs/3HWLcNjzN//YJDQ/Q=` |
+| Links alone, on a marked page with `enhance_forms(false)` | `sha256-3vbsu/SgD90stdl04VBdqGIm1qO53AYXRVsJUwGSIdo=` |
+
+The scripts of `<Suspense>` did not change. These values change when a script changes, so take them from the release that you run.
+
+### Back and Forward in Firefox
+
+The two faults that "Upgrading to v0.22.0" lists as known in Firefox are fixed ([#182](https://github.com/chrischeng-c4/weave/issues/182)). After a Back that loaded a whole page, Forward and a second Back now show the right page. A `beforeunload` handler that objects adds no history entry. There is nothing to change in your code.
+
+### A guide and an example
+
+- [Keep the browser file small, and run two apps on one host](small-browser-file.md).
+- [`examples/console`](../../examples/console) shows soft navigation with a shell, sessions and an event stream. The section "Soft navigation" of the [README](../../README.md#soft-navigation) says what belongs into the shell and what an app has to watch.
+
+### Surface v0.23.0
+
+Surface moves from v0.22.0 to v0.23.0. An app that names Surface crates in its `Cargo.toml` must give each of them the same revision as Weave. `wasm-bindgen` stays `=0.2.130`. An app that names no Surface crate and uses neither `weave-surface` nor `weave-desktop` has nothing to do here.
+
+The full notes are in ["Changes after v0.22.0" of Surface](https://github.com/chrischeng-c4/surface/blob/43cac214b5ed3d52168e51206b75e2da03ff15cd/docs/consuming.md#changes-after-v0220).
+
+**Icons can stop a build.** `weave_surface::MaterialSymbol` and `surface_material_tokens::MaterialSymbol` are no longer an enum. Each icon is an associated constant, so that the browser file holds only the icons that your code names. `MaterialSymbol::Add` and the HTML builders work as before. These can stop compiling:
+
+- `use MaterialSymbol::Add;` or `use MaterialSymbol::*;`. Write `MaterialSymbol::Add`.
+- A cast such as `symbol as usize`. Use `symbol.index()`.
+- A `match` or `matches!` on a `&MaterialSymbol` or an `Option<&MaterialSymbol>`. Match `*symbol`, or `found.copied()`.
+- A `match` or `matches!` on a symbol in a `const fn` or in a `const`. Compare `symbol.index()` with a constant.
+- `std::mem::discriminant` of a symbol.
+
+`MaterialSymbol::ALL` and `MaterialSymbol::from_name` still work, but they bring the paths of all icons into your file. `weave_surface::desktop::MaterialSymbol`, the type of the desktop components, did not change.
+
+**The open button of a FAB menu is now a close button** (`weave_surface::fab_menu`).
+
+- The button keeps one name while the menu opens and closes. A screen reader hears the menu name and "expanded". `FabMenuOptions::close_label` is not read out any more. A test that finds the open button by that name must use the menu name and `aria-expanded="true"`.
+- The open button is a circle with another color and a smaller icon. Screenshot tests can change.
+- Take the style sheet and the script from the same revision, if you serve your own copies. The routes of `weave-surface` do this for you.
+- Render a server-open menu again, if you cache its markup. Markup of your own needs `aria-label` on the button.
+
+**Canvas menus follow Material 3 more closely,** in a desktop app. No public name of Surface was changed or removed. What can change:
+
+- `context_menu_custom` and `ContextMenuState::render_custom`, and the menus that you build with `Theme::menu_at`, `menu_item`, `menu_item_with`, the split button and the button group: background, row width, padding, icon color, text size, hover, focus and press layers, and the focus ring. Screenshot and layout tests can change. `context_menu`, `anchored_menu` and `MenuController` use the command menu, which this change does not restyle.
+- With a right-to-left direction, a `menu_at` menu (and so `context_menu_custom`) mirrors each row whose root is a `MenuItem`. If you mirrored rows by hand, by the order of the children, remove that, or a row is mirrored two times.
+- The open button of the canvas FAB menu (`Theme::fab_menu`) keeps the name `open_label`. Before, it took `close_label`. A test that finds it by that name must use `open_label`.
+- In every area with a scrollbar that stays visible, the focus ring ends beside the bar.
+
+### Known limits
+
+- **The checks of soft navigation by hand in Safari and with a screen reader are not done** ([the steps](soft-navigation-checks.md), [#205](https://github.com/chrischeng-c4/weave/issues/205)). Windows and a real proxy product were not tried.
+- **Firefox:** in two cases the page that shows at the end is not the one of the last step ([#242](https://github.com/chrischeng-c4/weave/issues/242)). Forward while Back still loads a page ends on the page of Back. And after Forward, a Back at once, while that page still loads again, can have no effect. The second case was seen in a test, and its cause is not proven.
+- **Firefox:** a post with a body far over `App::body_limit` shows a network error, not 413 ([#235](https://github.com/chrischeng-c4/weave/issues/235)). A page load that stays on the page, such as an answer with status 204, ends the post of an enhanced form, although the server got it ([#236](https://github.com/chrischeng-c4/weave/issues/236)).
+- **Two apps on one origin:** a form that posts to another Weave app puts its page into the old one. Put `data-weave-reload` on such a form ([#234](https://github.com/chrischeng-c4/weave/issues/234)).
+
 ## Upgrading to v0.22.0
 
 No code change is needed in most apps. An app has to act when it writes `<main data-weave-shell>`, when it calls `join_base_path(base, "/")`, or when it uses `weave-browser-test` from more than one thread in one test. For an app with `weave-surface`, and for a desktop app, read [Surface v0.22.0](#surface-v0220) too. We found no public Rust item of Weave that was removed or changed its signature.
