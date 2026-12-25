@@ -6,10 +6,9 @@ island downloads the code of all of them.
 
 A page with no island does not download the file at all.
 
-This guide describes Weave 0.22.0 and later. v0.21.0 has no
-[shells](../adr/0031-soft-navigation.md) and gives the home page below a prefix
-another address. One thing is newer: the [small build](#a-small-build) is the
-default only in the release after v0.22.0, and on `main` until that release.
+This guide describes Weave 0.23.0 and later. v0.22.0 has no
+[small build](#a-small-build) of its own:
+[Upgrading to v0.23.0](README.md#upgrading-to-v0230) says what changes.
 
 The numbers in this guide come from
 [ADR 0035](../adr/0035-wasm-size-and-splitting.md). They were measured on
@@ -24,7 +23,7 @@ are from the "size profile" of that ADR: `opt-level = "z"` and
    Use the same `tag` or `rev` as your `weave` dependency:
 
    ```sh
-   cargo install --git https://github.com/chrischeng-c4/weave --tag v0.22.0 weave-cli --locked
+   cargo install --git https://github.com/chrischeng-c4/weave --tag v0.23.0 weave-cli --locked
    rustup target add wasm32-unknown-unknown
    ```
 
@@ -65,7 +64,7 @@ the file now.
 
 | Way | Measured effect | What it costs |
 |---|---|---|
-| [A small build](#a-small-build), the default after v0.22.0 | -123,412 bytes raw (-33%), -40,278 with Brotli level 6, on one example page | A release build takes a little longer |
+| [A small build](#a-small-build), the default from v0.23.0 | -123,412 bytes raw (-33%), -40,278 with Brotli level 6, on one example page | A release build takes a little longer |
 | [Fewer or smaller dependencies](#the-cost-of-a-dependency) | up to 791 KB raw for one crate | The app loses the crate |
 | [Work on the server](#work-on-the-server) | the code that moves; not measured | A request for each use |
 | [APIs of the browser](#apis-of-the-browser-in-place-of-a-crate) | not measured | Code that runs only in the browser |
@@ -74,7 +73,7 @@ the file now.
 
 ## A small build
 
-After v0.22.0, `weave build --release` builds the browser file for size. You set
+From v0.23.0, `weave build --release` builds the browser file for size. You set
 nothing. It builds the browser half with these keys of the release profile:
 
 ```toml
@@ -88,9 +87,14 @@ So install the command again.
 
 - The **server** build gets none of these keys. `weave dev`, and `weave build`
   without `--release`, do not change either.
-- With the example `surface-showcase`, the file went from 371,092 to 247,680
-  bytes (-33%), and from 129,997 to 89,719 with Brotli level 6 (-31%). With
-  `hello` it went from 266,929 to 162,083 bytes (-39%).
+- With Weave v0.23.0 and Surface v0.23.0, the file of the example
+  `surface-showcase` has 207,176 bytes in CI. With Weave v0.22.0 and Surface
+  v0.22.0 it had 371,334. Surface v0.23.0 has a part in this: the file holds only
+  the icons that the code names.
+- The effect of the build settings alone, measured on 2026-12-25 before Surface
+  v0.23.0: `surface-showcase` went from 371,092 to 247,680 bytes (-33%), and from
+  129,997 to 89,719 with Brotli level 6 (-31%). `hello` went from 266,929 to
+  162,083 bytes (-39%).
 - A clean release build took 2 seconds longer (34 to 37 seconds for
   `surface-showcase`). After a change of one island it took 5.3 seconds in place
   of 3.6. Both are from one Apple silicon Mac on 2026-12-25.
@@ -126,7 +130,7 @@ a variable, reaches both builds.
 ### If you set `lto` before
 
 With `crate-type = ["cdylib", "rlib"]`, Cargo does not run LTO for the browser
-file, and it says nothing. v0.22.0 builds this way. After v0.22.0, `weave build`
+file, and it says nothing. v0.22.0 builds this way. From v0.23.0, `weave build`
 builds the library for the browser only as a `cdylib`, so an `lto` that you set
 now takes effect.
 
@@ -139,20 +143,8 @@ now takes effect.
 - A build script that reads `OPT_LEVEL` as a number fails with `"s"`. Set
   `opt-level = 3`.
 
-### With v0.22.0
-
-v0.22.0 has no small build of its own. Set this in the `Cargo.toml` at the root of
-your workspace. It applies to the server too, which can get slower:
-
-```toml
-[profile.release]
-opt-level = "s"
-codegen-units = 1
-```
-
-Remove it when you move to the next release, to give your server the defaults of
-Cargo again. [Issue 225](https://github.com/chrischeng-c4/weave/issues/225) will
-make `weave build` print the size of the file.
+[Issue 225](https://github.com/chrischeng-c4/weave/issues/225) will make
+`weave build` print the size of the file.
 
 ## The cost of a dependency
 
@@ -286,13 +278,10 @@ resolver = "3"
 members = ["shop", "admin", "server"]
 
 [workspace.dependencies]
-weave = { git = "https://github.com/chrischeng-c4/weave", tag = "v0.22.0" }
-weave-build = { git = "https://github.com/chrischeng-c4/weave", tag = "v0.22.0" }
+weave = { git = "https://github.com/chrischeng-c4/weave", tag = "v0.23.0" }
+weave-build = { git = "https://github.com/chrischeng-c4/weave", tag = "v0.23.0" }
 tokio = { version = "1", features = ["macros", "net", "rt-multi-thread"] }
 ```
-
-With v0.22.0, also add the [profile of that release](#with-v0220). Later releases
-of `weave build` need no profile.
 
 Make each app a normal app crate. Give it its prefix as a constant, and a
 function that gives its `App` without a base path:
