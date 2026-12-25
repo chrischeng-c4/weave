@@ -209,7 +209,9 @@ async fn work_that_fails_leaves_the_file_plain_and_nothing_kept() {
         assert_eq!(answer.header(CONTENT_ENCODING), "");
         assert_eq!(answer.body, text(1));
     }
-    assert!(cache.slots().map.is_empty());
+    let slots = cache.slots();
+    assert!(slots.map.is_empty());
+    assert_eq!(slots.waiting, 0);
 }
 
 #[tokio::test]
@@ -299,7 +301,9 @@ async fn a_compressed_file_over_the_byte_limit_is_sent_and_not_kept() {
     let answer = br(&router, "/file").await;
     assert_eq!(answer.header(CONTENT_ENCODING), "br");
     assert_eq!(answer.plain(), text(1));
-    assert_eq!(cache.kept(), (0, 0));
+    let slots = cache.slots();
+    assert!(slots.map.is_empty());
+    assert_eq!(slots.waiting, 0);
 }
 
 /// Asks two times and expects that the cache leaves the answer as it is.

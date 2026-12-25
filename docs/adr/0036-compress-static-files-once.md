@@ -18,7 +18,7 @@ One `CompressionLayer` of `tower-http` wraps the whole router. So the server com
 4. **The key is the SHA-256 of the plain bytes and the encoding.** The path, the time and the `etag` are not part of it. So the cache cannot give the bytes of an older file, and it cannot give the bytes of another answer. The server still reads a file for each request, as before.
 5. **`tower-http` still chooses the encoding and writes the headers.** The cache runs a `CompressionLayer` of its own on the bytes of the file, so `accept-encoding` with `q` values, `*`, the status 406, `vary` and the files that are not compressed work as before. `etag` and `cache-control` do not change.
 6. **Many first requests at the same time compress once.** One task compresses, the others wait for it. A client that goes away does not stop it. When it fails, the slot is removed and the request is compressed as before.
-7. **Compression runs on the blocking threads of Tokio,** at most two files at the same time. Another file waits for its turn. The files that are compressed or that wait hold at most 32 MiB of plain bytes. A file that does not fit is compressed for that request as before, and a later request tries again.
+7. **Compression runs on the blocking threads of Tokio,** at most two files at the same time. Another file waits for its turn. The tasks that compress or that wait hold at most 32 MiB of plain bytes. Each request that waits also holds the file that it read, as each request did before, until the compressed bytes are there. A file that does not fit is compressed for that request as before, and a later request tries again.
 8. **The memory has a limit:** 32 MiB of compressed bytes and 1024 entries. The entry that was used longest ago goes first. A file over 8 MiB is compressed for each request, as before.
 9. **The development mode and `App::compression(false)` have no cache.**
 
@@ -48,7 +48,7 @@ Sizes and CPU time of the `brotli` and `gzip` programs on 2026-12-25, on an Appl
 - A compressed static file has `content-length`, because its size is known. Before, it was sent in chunks. `HEAD` and 304 do not change.
 - A request for a file in the cache still reads the file and makes its SHA-256.
 - A new server process compresses again. There is nothing on disk.
-- A middleware of `App::middleware` that rewrites a static file, or that adds a cookie to it, turns the cache off for that answer. The answer is compressed for each request.
+- A middleware of `App::middleware` that rewrites a file of the package or of `public/` turns the cache off for that answer, and so does a cookie that it adds to any static file. The answer is compressed for each request. An answer below `/_surface/` has no such check: other bytes there are compressed and kept as another entry.
 
 ## Not in this work
 
