@@ -716,7 +716,13 @@ async fn forward_after_a_click_while_back_waited(on: &str, after: (&str, &str)) 
     page.eval("history.forward()").await;
     page.eval("new Promise(done => setTimeout(done, 300))")
         .await;
-    shows(&page, after.0, after.1, false).await;
+    // Without the scroll position: Firefox keeps the one of the click.
+    heading(&page, after.1).await;
+    page.expect(
+        "the address",
+        &format!("location.pathname === '{}'", after.0),
+    )
+    .await;
 }
 
 #[tokio::test]

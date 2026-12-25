@@ -29,12 +29,12 @@ const ANSWERS: [(&str, usize, &str); 5] = [
     (
         "suspense",
         18256,
-        "40f3ec1fcd1fe203d1ac9cd3ae897dd3bf635f29f83644a2627088404f849ef9",
+        "be65540d79d6597cebd57caf37fb1e7bf3512e88e6cc1b11aea3ac1c7cc43692",
     ),
     (
         "surface",
         41366,
-        "75f4e7bd47be9a649e913a9fb8702eeac2e70c7c3741f726b0652e78395510b4",
+        "8a30e784d3bdd32b1878120e9c1533c0f1c80aa3122c41622a0bad09a4afa354",
     ),
 ];
 

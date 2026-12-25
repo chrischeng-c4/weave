@@ -55,8 +55,7 @@ pub(crate) const SCRIPT: &str = concat!(
     // The user moves again while the page of the last Back still loads. Only
     // Firefox goes on with that load, and only Firefox has `InternalError`. In
     // another browser, `stop` would end the event streams of the page.
-    "if(out>0){clearTimeout(out);self.InternalError&&stop()}",
-    "out=0;",
+    "if(out>0){clearTimeout(out);self.InternalError&&stop();out=0}",
     "if(here!==u){",
     "history.replaceState(null,\"\",u+(u.includes(\"?\")?\"&\":\"?\"));",
     // In a task of its own: in the task of the `popstate`, Firefox can
