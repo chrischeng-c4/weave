@@ -129,7 +129,7 @@ jobs:
     # A fixed image, not `-latest`: the browser is the one of the image.
     runs-on: ubuntu-24.04
     # A test takes two to six times as long as in Chromium, so the whole set
-    # does not fit into the 30 minutes of the other jobs.
+    # does not fit into the 20 minutes of the Chromium job, nor into 30.
     timeout-minutes: 60
     env:
       WEAVE_FIREFOX: /usr/bin/firefox
