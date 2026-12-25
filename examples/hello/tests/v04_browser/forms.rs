@@ -59,7 +59,7 @@ fn plain_page(message: &'static str) -> View {
 }
 
 #[tokio::test]
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 async fn one_form_can_navigate_to_an_island_while_another_updates_in_place() {
     let app = App::new()
         .package("hello")
@@ -97,13 +97,13 @@ async fn one_form_can_navigate_to_an_island_while_another_updates_in_place() {
 }
 
 #[tokio::test]
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 async fn an_island_stays_interactive_after_validation_and_redirects() {
     check_submissions(true).await;
 }
 
 #[tokio::test]
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 async fn disabling_enhancement_keeps_navigation_and_consumes_each_flash_once() {
     check_submissions(false).await;
 }

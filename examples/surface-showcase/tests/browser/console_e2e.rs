@@ -66,7 +66,7 @@ fn the_release_wasm_file_is_small() {
 }
 
 #[tokio::test]
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 async fn console_light_dom_components_islands_and_md3_ux_under_base_path() {
     check_console(surface_showcase::server::server_with_base_path(
         "/demo-platform",
@@ -76,7 +76,7 @@ async fn console_light_dom_components_islands_and_md3_ux_under_base_path() {
 
 /// The Surface components need no `style` attribute.
 #[tokio::test]
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 async fn console_has_no_violation_with_strict_style_attributes() {
     let security = Security::new().csp(Csp::new().strict_style_attributes());
     let app = surface_showcase::server::server_with_base_path("/demo-platform").security(security);

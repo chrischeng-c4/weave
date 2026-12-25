@@ -36,7 +36,7 @@ let state = feed.state(); // ReadSignal<SourceState>
 10. **A handler may call `close()` and `reopen()` and may cause the unmount of its own island.** The closures that are running are freed after they return. A signal that belongs to the unmounted scope is gone then: do not write it later in the same handler.
 11. **After the cleanup the value does nothing.** `close()` and `reopen()` have no effect.
 12. **Outside a scope,** for example in an event listener, there is no cleanup. The connection stays until `close()`. The handlers stay also after `close()`, because `reopen()` needs them.
-13. **A page that the browser keeps holds no connection.** A browser keeps a page that the reader leaves, to show it again (the back/forward cache), and Chromium keeps its `EventSource` open there. With HTTP/1.1, after six such pages the next page did not load at all. So a source closes on `pagehide` when the browser keeps the page, and connects again on `pageshow`. It is a new connection, as with `reopen()`: it has no `Last-Event-ID`. A source that the app closed, or that the server refused, stays closed.
+13. **A page that the browser keeps holds no connection.** A browser keeps a page that the reader leaves, to show it again (the back/forward cache), and Chromium keeps its `EventSource` open there. With HTTP/1.1, after six such pages the next page did not load at all. So a source closes on `pagehide` when the browser keeps the page, and connects again on `pageshow`. It is a new connection, as with `reopen()`: it has no `Last-Event-ID`. A source that the app closed, or that the server refused, stays closed. Firefox does not keep a page with an open `EventSource`: it loads it again after "back" ([ADR 0029](0029-browser-qualification.md)).
 
 ### The URL
 
@@ -50,6 +50,7 @@ let state = feed.state(); // ReadSignal<SourceState>
 ## What an app must do
 
 - **Check who asks.** The route is an endpoint of its own. A stream lives longer than the check at its start: end it when the session ends.
+- **Send a first byte when the stream opens,** for example a comment. Firefox fires `open` only with the first byte of the body, so `state()` stays `Connecting` until then; Chromium fires it with the headers (measured on 2026-12-25 in Firefox 162).
 - **Use keep-alive comments,** and an `id` with `Last-Event-ID`, so that a new connection continues where the old one ended.
 - **End the streams at shutdown.** An app that serves itself with a graceful shutdown waits for each open event stream. End the streams when the shutdown starts.
 - **Count the connections.** With HTTP/1.1 a browser opens about six connections to one host, over all tabs. Use HTTP/2 at the proxy. Use one source for several islands: one island reads it and writes a `shared_signal`.

@@ -16,7 +16,7 @@ use weave_browser_test::{CLOCK, Page, TestServer};
 const WAITS: &str = "window.__clock.delays().filter(d => d !== 10000).length === 1";
 
 #[tokio::test]
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 async fn the_guide_shows_the_progress_of_a_job() {
     let app = guide::app()
         .package_dir(pkg::build("guide"))
@@ -40,7 +40,7 @@ async fn the_guide_shows_the_progress_of_a_job() {
 }
 
 #[tokio::test]
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 async fn the_guide_offers_to_load_a_new_version() {
     let app = guide::app()
         .package_dir(pkg::build("guide"))

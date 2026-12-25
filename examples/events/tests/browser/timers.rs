@@ -66,7 +66,7 @@ async fn advance(page: &Page, ms: u64) {
 }
 
 #[tokio::test]
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 async fn a_timeout_an_interval_and_a_pause_work_in_an_island() {
     let (_server, page) = open(timers_and_a_form).await;
     island_ready(&page, "timers").await;
@@ -98,7 +98,7 @@ async fn a_timeout_an_interval_and_a_pause_work_in_an_island() {
 }
 
 #[tokio::test]
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 async fn the_end_of_a_part_stops_its_timer() {
     let (_server, page) = open(timers_and_a_form).await;
     island_ready(&page, "timers").await;
@@ -112,7 +112,7 @@ async fn the_end_of_a_part_stops_its_timer() {
 }
 
 #[tokio::test]
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 async fn an_unmount_of_the_island_leaves_no_set_timeout() {
     let (_server, page) = open(timers_and_a_form).await;
     island_ready(&page, "timers").await;
@@ -130,7 +130,7 @@ async fn an_unmount_of_the_island_leaves_no_set_timeout() {
 }
 
 #[tokio::test]
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 async fn a_form_swap_leaves_no_set_timeout() {
     let (_server, page) = open(timers_and_a_form).await;
     island_ready(&page, "timers").await;
@@ -148,7 +148,7 @@ async fn a_form_swap_leaves_no_set_timeout() {
 }
 
 #[tokio::test]
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 async fn a_timer_of_zero_that_sets_itself_again_does_not_block_the_page() {
     let (_server, page) = open(|| view! { <Spin/> }).await;
     island_ready(&page, "spin").await;
@@ -176,7 +176,7 @@ async fn a_timer_of_zero_that_sets_itself_again_does_not_block_the_page() {
 }
 
 #[tokio::test]
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 async fn a_time_of_30_days_does_not_run_at_once() {
     let (_server, page) = open(|| view! { <Month/> }).await;
     island_ready(&page, "month").await;
@@ -195,7 +195,7 @@ async fn a_time_of_30_days_does_not_run_at_once() {
 }
 
 #[tokio::test]
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 async fn a_time_with_a_part_of_a_millisecond_is_rounded_up() {
     let (_server, page) = open(|| view! { <Short/> }).await;
     island_ready(&page, "short").await;

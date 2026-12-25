@@ -77,6 +77,7 @@ mod tests {
     }
 
     #[tokio::test]
+    // Only Chromium: it starts the browser through the launcher of the DevTools protocol.
     #[ignore = "needs Chromium"]
     async fn a_dropped_browser_leaves_no_process_and_no_profile() {
         let (browser, _address) = launch().await;

@@ -57,7 +57,7 @@ macro_rules! links {
             "an=e=>e.composedPath().find(a=>a instanceof HTMLAnchorElement&&a.hasAttribute(\"href\"));",
             "if([...all(D,\"script[type=module]\")]",
             ".some(s=>s.textContent.startsWith(\"import init from \")))",
-            "window.__weaveLoader=1;",
+            "self.__weaveLoader=1;",
             // `cur` is the mark of the entry that is shown: `s` for its scroll
             // position, `r` for its region. `here` is the address of the content.
             "let old=H.state?.weave,",
@@ -73,7 +73,8 @@ macro_rules! links {
             "nav=0,",
             // The count when the post that is on its way was sent.
             "busy,",
-            // `history.scrollRestoration` was set to `manual`.
+            // 1: `history.scrollRestoration` was set to `manual`. 2: also, Back left
+            // this document with a page load.
             "mn;",
             // A function of the window can be called without it.
             "const on=addEventListener,",
@@ -87,18 +88,19 @@ macro_rules! links {
             "scroll=p=>chain(rg()).forEach((e,i)=>",
             "e.scrollTo({left:p?.[i]?.[0]||0,top:p?.[i]?.[1]||0,behavior:\"instant\"})),",
             // The browser would scroll before the content is there.
-            "st=()=>{H.scrollRestoration=\"manual\";mn=1};",
+            "st=_=>{H.scrollRestoration=\"manual\";mn=1};",
             "mark();",
             // An entry with a mark was here before, for example before a reload.
-            "if(old){st();const p=saved();if(p)scroll(p);}",
+            "if(old){st();const p=saved();p&&scroll(p)}",
             "on(\"pagehide\",()=>{save();if(mn)H.scrollRestoration=\"auto\"});",
-            "on(\"pageshow\",()=>{if(mn)H.scrollRestoration=\"manual\"});",
+            // A document that Back left can be shown again: see the form script.
+            "on(\"pageshow\",e=>mn>1?e.persisted&&L.reload():mn&&st());",
             // A handler of `beforeunload` that objects, in each of its ways.
             "const ask=()=>{",
             "const e=D.createEvent(\"BeforeUnloadEvent\");",
             "e.initEvent(\"beforeunload\",0,1);",
             "dispatchEvent(e);",
-            "return e.defaultPrevented||!!e.returnValue;",
+            "return e.defaultPrevented||e.returnValue",
             "},",
             // A request that is aborted does not count: no region came of it.
             "stop=()=>{if(wait){wait.c.abort();R(rg(),B);nav=wait.n;wait=0}},",
@@ -108,7 +110,7 @@ macro_rules! links {
             "hop=(t,how)=>{L[how](t);if(t.includes(\"#\")&&bare(t)===bare(here))L.reload()},",
             // For Back, the entry gets a document of its own: see the form script.
             "wh=(t,back)=>{",
-            "if(back){const u=bare(t);H.replaceState(H.state,\"\",u+(u.includes(\"?\")?\"&\":\"?\"));L.replace(t)}",
+            "if(back){mn=2;const u=bare(t);H.replaceState(H.state,\"\",u+(/\\?/.test(u)?\"&\":\"?\"));setTimeout(_=>L.replace(t))}",
             "else hop(t,\"assign\")",
             "},",
             // As a `<noscript>` the parser of the answer would read its content,
@@ -127,7 +129,7 @@ macro_rules! links {
             // Under strict style attributes the page can lack the rule for these.
             "sh=e=>{",
             "for(const s of all(e,\"weave-suspense\"))s.style.display=\"contents\";",
-            "emit(e,\"weave:after-swap\");",
+            "emit(e,\"weave:after-swap\")",
             "},",
             // Component styles, and the late parts of `doc`, into the boundaries of
             // `to`. `x`: the answer is complete. In `doc` itself nothing is shown:
@@ -142,9 +144,9 @@ macro_rules! links {
             "const s=Q(to,`[data-weave-id=\"${p.dataset.weaveId}\"]`);",
             "if(s){n=1;nr(p);sw(s);R(s,\"data-weave-id\");R(s,B);",
             "s.replaceChildren(...p.childNodes);to==doc||sh(s)}",
-            "p.remove();",
+            "p.remove()",
             "}",
-            "return n;",
+            "return n",
             "},",
             "metas=d=>[...d.head.querySelectorAll(",
             "'meta[name]:not([name^=\"weave-\"],[http-equiv]),meta[property]:not([http-equiv]),link[rel=canonical]')],",
@@ -159,7 +161,7 @@ macro_rules! links {
             "const i=want.findIndex(w=>at(w,\"href\")===at(a,\"href\"));",
             "if(i<0)continue;",
             "const v=at(want.splice(i,1)[0],\"aria-current\");",
-            "v==null?R(a,\"aria-current\"):A(a,\"aria-current\",v);",
+            "v==null?R(a,\"aria-current\"):A(a,\"aria-current\",v)",
             "}",
             "},",
             "head=doc=>{",
@@ -167,10 +169,10 @@ macro_rules! links {
             "const want=metas(doc);",
             "for(const o of metas(D)){",
             "const i=want.findIndex(w=>w.isEqualNode(o));",
-            "if(i<0)o.remove();else want.splice(i,1);",
+            "if(i<0)o.remove();else want.splice(i,1)",
             "}",
             "for(const w of want)D.head.append(D.importNode(w,1));",
-            "cu(doc);",
+            "cu(doc)",
             "},",
             "place=(from,to)=>{",
             "nr(to);",
@@ -178,24 +180,24 @@ macro_rules! links {
             "const e=D.importNode(to,1);",
             "from.replaceWith(e);",
             "sh(e);",
-            "return e;",
+            "return e",
             "},",
             // The first island of the page came with this answer.
             "boot=()=>{",
-            "if(!window.__weaveLoader&&CODE&&Q(D,\"weave-island\")){",
+            "if(!self.__weaveLoader&&CODE&&Q(D,\"weave-island\")){",
             "D.body.append(Object.assign(D.createElement(\"script\"),{type:\"module\",textContent:CODE}));",
-            "window.__weaveLoader=1;",
+            "self.__weaveLoader=1",
             "}",
             "},",
             "focus=t=>{",
             "if(!t.matches(\"a[href],button,input,select,textarea,[tabindex]\"))A(t,\"tabindex\",\"-1\");",
-            "t.focus({preventScroll:1});",
+            "t.focus({preventScroll:1})",
             "},",
             // The element of the fragment of an address.
             "aim=u=>{",
             "let h=new URL(u).hash.slice(1);",
             "try{h=decodeURIComponent(h)}catch{}",
-            "return h?D.getElementById(h)||D.getElementsByName(h)[0]:null;",
+            "return h?D.getElementById(h)||D.getElementsByName(h)[0]:null",
             "};",
             // Loads the region of `url`, for a click on `link` or for Back.
             "const go=async(url,back,link)=>{",
@@ -216,7 +218,7 @@ macro_rules! links {
             // answer to a form took the place of the region.
             "x&&e.isConnected&&cu(doc);",
             "if(fill(doc,e,x)){boot();fix&&fix()}",
-            "return 1;",
+            "return 1",
             "}",
             "if(wait!==w)return;",
             "const next=Q(doc,S);",
@@ -227,13 +229,13 @@ macro_rules! links {
             "R(rg(),B);",
             "const a=D.activeElement,",
             "move=idle(a)||a===link||rg().contains(a);",
-            "if(back){cur=H.state?.weave||fresh();mark(to);}",
+            "if(back){cur=H.state?.weave||fresh();mark(to)}",
             "else{",
             "save();st();",
             // The link to the address that is shown adds no entry.
             "const same=to===L.href;",
             "cur={s:same?cur.s:uid(),r:uid()};",
-            "same?mark():push(to);",
+            "same?mark():push(to)",
             "}",
             "here=L.href;",
             "head(doc);",
@@ -250,7 +252,7 @@ macro_rules! links {
             "back||fix();",
             "if(move)focus(f||wt(e)",
             "||Q(e,\"h1\")||e);",
-            "return 1;",
+            "return 1",
             "};",
             "try{",
             "res=await fetch(url,{headers:{accept:\"text/html\"},signal:c.signal});",
@@ -266,7 +268,7 @@ macro_rules! links {
             "for(let h=\"\",v={};!v.done;){",
             "v=r?await r.read():{done:1,value:await res.arrayBuffer()};",
             "h+=d.decode(v.value,{stream:!v.done});",
-            "if((v.done||h.includes(\"data-weave-id\"))&&!take(parse(h),v.done))break;",
+            "if((v.done||h.includes(\"data-weave-id\"))&&!take(parse(h),v.done))break",
             "}",
             "}",
             "}",
@@ -277,16 +279,18 @@ macro_rules! links {
             "wait=0;",
             "R(rg(),B);",
             // The request of an answer that is not taken goes no further.
-            "c.abort(),wh(to,back);",
+            "c.abort(),wh(to,back)",
             "};",
             // The browser leaves: the answer to a post is dropped, unless a
             // handler of the app objects. When in doubt, it is shown.
             "const leave=()=>{if(busy===nav&&!ask())nav++};",
             // Before the handlers of the app.
             "on(\"click\",e=>{",
+            // A click here: the user did not leave after all.
+            "mn&&=1;",
             "if(an(e))end();",
             // An island can change the query.
-            "if(!wait?.back)here=L.href;",
+            "if(!wait?.back)here=L.href",
             "},1);",
             "on(\"submit\",end,1);",
             // After the handlers of the app.
@@ -305,7 +309,7 @@ macro_rules! links {
             "return stop(),leave();",
             "if(ask())return stop();",
             "e.preventDefault();",
-            "go(u.href,0,a);",
+            "go(u.href,0,a)",
             "});",
             // The user moved: the position stays where it is.
             "for(const t of[\"wheel\",\"keydown\",\"pointerdown\"])on(t,()=>fix=0,1);",
@@ -316,15 +320,19 @@ macro_rules! links {
             // A click on a fragment, or an entry of an island: nothing to load.
             "if(!m&&bare(t)===bare(here)){cur={s:uid(),r:cur.r};mark();here=t;return}",
             "stop();",
-            "if(m&&m.r===cur.r){cur=m;here=t;const p=saved();if(p)scroll(p);return}",
+            "if(m&&m.r===cur.r){cur=m;here=t;const p=saved();p&&scroll(p);return}",
             "if(ask()){",
             // The browser asks. The address and the content belong together when
             // the user stays.
             "push(here);",
-            "hop(t,\"replace\");",
-            "return;",
+            // Without a gesture the browser does not ask, and leaves.
+            "mn=2;",
+            // In a task of its own: in Firefox, a `replace` in the task of the
+            // `pushState` adds an entry.
+            "setTimeout(hop,0,t,\"replace\");",
+            "return",
             "}",
-            "go(t,1);",
+            "go(t,1)",
             "});",
         )
     };

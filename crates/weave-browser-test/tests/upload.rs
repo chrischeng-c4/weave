@@ -173,25 +173,25 @@ async fn many_files(javascript: bool) {
 }
 
 #[tokio::test]
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 async fn one_file_is_sent_with_javascript() {
     one_file(true).await;
 }
 
 #[tokio::test]
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 async fn one_file_is_sent_without_javascript() {
     one_file(false).await;
 }
 
 #[tokio::test]
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 async fn many_files_are_sent_with_javascript() {
     many_files(true).await;
 }
 
 #[tokio::test]
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 async fn many_files_are_sent_without_javascript() {
     many_files(false).await;
 }
@@ -222,7 +222,7 @@ async fn fill_large(page: &Page, size: usize) {
 }
 
 #[tokio::test]
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 async fn a_file_over_its_limit_keeps_the_input_with_javascript() {
     let (_server, page) = start(true).await;
     fill_large(&page, FILE_LIMIT + 1).await;
@@ -231,6 +231,8 @@ async fn a_file_over_its_limit_keeps_the_input_with_javascript() {
 }
 
 #[tokio::test]
+// Only Chromium until issue 235: Firefox gets a reset connection and no 413
+// when the server answers before it read a body this large.
 #[ignore = "needs Chromium"]
 async fn a_body_over_its_limit_keeps_the_input_with_javascript() {
     let (_server, page) = start(true).await;
@@ -240,7 +242,7 @@ async fn a_body_over_its_limit_keeps_the_input_with_javascript() {
 }
 
 #[tokio::test]
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 async fn a_refused_origin_keeps_the_input_with_javascript() {
     let (_server, page) = start(true).await;
     fill_large(&page, 1).await;
@@ -263,12 +265,14 @@ async fn too_large_without_javascript(size: usize) {
 }
 
 #[tokio::test]
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 async fn a_file_over_its_limit_is_413_without_javascript() {
     too_large_without_javascript(FILE_LIMIT + 1).await;
 }
 
 #[tokio::test]
+// Only Chromium until issue 235: Firefox gets a reset connection and no 413
+// when the server answers before it read a body this large.
 #[ignore = "needs Chromium"]
 async fn a_body_over_its_limit_is_413_without_javascript() {
     too_large_without_javascript(BODY_LIMIT * 20).await;
@@ -306,38 +310,38 @@ async fn both(form: &str, button: &str, rows: &str) {
 }
 
 #[tokio::test]
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 async fn an_enctype_of_any_case_sends_the_file() {
     both("multi", "plain", "/buttons|file one a b.txt 3").await;
 }
 
 #[tokio::test]
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 async fn the_formaction_of_a_button_wins() {
     both("multi", "action", "/other|file one a b.txt 3").await;
 }
 
 #[tokio::test]
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 async fn the_urlencoded_formenctype_of_a_button_wins() {
     both("multi", "urlencoded", "/buttons|text one [a b.txt]").await;
 }
 
 #[tokio::test]
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 async fn the_multipart_formenctype_of_a_button_wins() {
     both("url", "upload", "/other|file one a b.txt 3").await;
 }
 
 #[tokio::test]
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 async fn a_urlencoded_form_sends_the_names_of_files() {
     both("url", "names", "/buttons|text one [a b.txt]|text empty []").await;
 }
 
 /// The script leaves these to the browser.
 #[tokio::test]
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 async fn a_button_that_the_script_cannot_follow_is_not_caught() {
     let (server, page) = start(true).await;
     page.goto(&server.url("/buttons")).await;

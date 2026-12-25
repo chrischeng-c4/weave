@@ -97,7 +97,7 @@ fn documents(page: &Page) -> usize {
 }
 
 #[tokio::test]
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 async fn a_redirect_to_another_page_shows_it_and_focuses_its_heading() {
     let (_server, page) = start("/").await;
     let loaded = documents(&page);
@@ -118,7 +118,7 @@ async fn a_redirect_to_another_page_shows_it_and_focuses_its_heading() {
 }
 
 #[tokio::test]
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 async fn a_followed_redirect_to_an_error_page_is_opened() {
     let (_server, page) = start("/to-broken").await;
     page.mark_window().await;
@@ -134,7 +134,7 @@ async fn a_followed_redirect_to_an_error_page_is_opened() {
 }
 
 #[tokio::test]
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 async fn an_unexpected_status_keeps_the_text_and_marks_the_form() {
     let (_server, page) = start("/same").await;
     page.eval(
@@ -171,7 +171,7 @@ async fn an_unexpected_status_keeps_the_text_and_marks_the_form() {
 }
 
 #[tokio::test]
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 async fn the_error_state_is_removed_when_the_next_post_starts() {
     let (_server, page) = start("/same").await;
     page.on_post(PostRule::Fail);
@@ -196,7 +196,7 @@ async fn the_error_state_is_removed_when_the_next_post_starts() {
 }
 
 #[tokio::test]
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 async fn the_focus_stays_where_the_user_moved_it_outside_the_region() {
     let (_server, page) = start("/same").await;
     page.on_post(PostRule::Hold);
@@ -229,7 +229,7 @@ async fn the_focus_stays_where_the_user_moved_it_outside_the_region() {
 }
 
 #[tokio::test]
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 async fn a_post_without_an_answer_is_aborted_and_can_be_sent_again() {
     let (_server, page) = start("/hangs").await;
     // The limit of 60 seconds becomes a short one. Other timers stay.
@@ -367,7 +367,7 @@ async fn shows(page: &Page, address: &str, title: &str, notes: bool) {
 }
 
 #[tokio::test]
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 async fn a_link_inside_the_page_loads_nothing_and_neither_do_back_and_forward() {
     let (_server, page) = start_long().await;
     let loaded = documents(&page);
@@ -393,7 +393,7 @@ async fn a_link_inside_the_page_loads_nothing_and_neither_do_back_and_forward() 
 }
 
 #[tokio::test]
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 async fn a_link_inside_an_answer_loads_nothing_and_back_from_the_answer_loads_the_page() {
     let (_server, page) = start_long().await;
     let loaded = documents(&page);
@@ -417,7 +417,7 @@ async fn a_link_inside_an_answer_loads_nothing_and_back_from_the_answer_loads_th
 }
 
 #[tokio::test]
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 async fn back_from_an_answer_to_a_place_in_the_page_before_loads_that_page() {
     let (_server, page) = start_long().await;
     page.click("#to-notes").await;
@@ -434,7 +434,7 @@ async fn back_from_an_answer_to_a_place_in_the_page_before_loads_that_page() {
 }
 
 #[tokio::test]
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 async fn back_from_an_answer_with_the_same_path_keeps_the_answer() {
     let (_server, page) = start_long().await;
     let loaded = documents(&page);
@@ -462,7 +462,7 @@ async fn back_from_an_answer_with_the_same_path_keeps_the_answer() {
 
 /// The tests set the address as an island does.
 #[tokio::test]
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 async fn a_link_inside_the_page_loads_nothing_after_an_island_changed_the_query() {
     let (_server, page) = start_long().await;
     let loaded = documents(&page);
@@ -477,7 +477,7 @@ async fn a_link_inside_the_page_loads_nothing_after_an_island_changed_the_query(
 }
 
 #[tokio::test]
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 async fn back_from_a_query_that_an_island_added_at_a_click_loads_the_page() {
     let (_server, page) = start_long().await;
     page.eval(
@@ -493,7 +493,7 @@ async fn back_from_a_query_that_an_island_added_at_a_click_loads_the_page() {
 }
 
 #[tokio::test]
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 async fn forward_from_a_page_that_has_no_script_any_more_shows_the_right_page() {
     let (server, page) = start_long().await;
     page.goto(&server.url("/once")).await;
@@ -525,7 +525,7 @@ async fn back_then(page: &Page, next: &str) {
 }
 
 #[tokio::test]
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 async fn a_page_that_back_did_not_finish_stays_in_the_history() {
     let (server, page, held) = start_slow().await;
     page.goto(&server.url("/once")).await;
@@ -549,6 +549,8 @@ async fn a_page_that_back_did_not_finish_stays_in_the_history() {
 }
 
 #[tokio::test]
+// Only Chromium until issue 242: Firefox does not drop the load of Back when
+// the user goes Forward, so that page replaces the answer.
 #[ignore = "needs Chromium"]
 async fn forward_while_back_waits_keeps_the_answer_and_back_still_works() {
     let (_server, page, held) = start_slow().await;

@@ -78,7 +78,7 @@ async fn hydrates_and_reacts(prefix: &str) {
 }
 
 #[tokio::test]
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 async fn an_optimized_release_package_hydrates_at_the_root_and_under_a_base_path() {
     hydrates_and_reacts("").await;
     hydrates_and_reacts("/team").await;

@@ -27,26 +27,31 @@ pub(crate) const SCRIPT: &str = concat!(
     "if(window.__weaveForms)return;window.__weaveForms=1;",
     adopt_css!(),
     "let busy,here;",
-    "const D=document,L=location,",
+    "const D=document,L=location,on=addEventListener,",
     "loader=d=>[...d.querySelectorAll(\"script[type=module]\")]",
     ".find(s=>s.textContent.startsWith(\"import init from \")),",
-    "emit=(el,name)=>el.dispatchEvent(new Event(name,{bubbles:true})),",
+    "emit=(el,name)=>el.dispatchEvent(new Event(name,{bubbles:1})),",
     // Keeps the address of the content, without its fragment.
     "seen=()=>here=L.href.split(\"#\")[0];",
     "seen();",
     "if(loader(D))window.__weaveLoader=1;",
     // An island can change the query, so a click reads the address again.
-    "addEventListener(\"click\",seen);",
+    "on(\"click\",seen);",
     // A click on a link inside the page fires `popstate` too. Only another
     // path or query is another page. It gets a document of its own: after a
     // reload, a page without this script would not follow Forward. For that,
     // the entry needs another address before `replace`. It stays one of the
     // target, because the user can go on before the page is there.
-    "addEventListener(\"popstate\",()=>{",
+    "on(\"popstate\",()=>{",
     "const t=L.href,u=t.split(\"#\")[0];",
     "if(here!==u){",
+    // Firefox can keep the document that is left and show it again, with no
+    // `popstate`: then the content is not the one of the entry.
+    "on(\"pageshow\",e=>e.persisted&&L.reload());",
     "history.replaceState(null,\"\",u+(u.includes(\"?\")?\"&\":\"?\"));",
-    "L.replace(t);",
+    // In a task of its own: in the task of the `popstate`, Firefox can
+    // add an entry and keep the one with the `?`.
+    "setTimeout(()=>L.replace(t));",
     "}",
     "});",
     "D.addEventListener(\"submit\",async e=>{",
@@ -68,7 +73,7 @@ pub(crate) const SCRIPT: &str = concat!(
     "if(busy)return;busy=1;",
     "const fail=s=>{",
     "f.setAttribute(\"data-weave-error\",s||\"network\");",
-    "f.dispatchEvent(new CustomEvent(\"weave:error\",{bubbles:true,detail:{status:s}}));",
+    "f.dispatchEvent(new CustomEvent(\"weave:error\",{bubbles:1,detail:{status:s}}));",
     "};",
     "try{",
     "const fd=new FormData(f,b),",

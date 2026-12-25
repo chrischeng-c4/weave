@@ -7,7 +7,7 @@ use weave::{Csp, PageResult, Security, view};
 use super::{Hub, clean, document, island_ready, open, pkg_dir};
 
 #[tokio::test]
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 async fn the_scope_in_a_slot_ends_at_the_next_enter_at_clear_and_with_the_island() {
     let hub = Hub::new();
     let page_of = || {

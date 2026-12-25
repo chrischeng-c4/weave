@@ -106,7 +106,7 @@ async fn begin(app: App) -> (TestServer, Page) {
 }
 
 #[tokio::test]
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 async fn the_first_part_and_a_late_part_have_their_styles() {
     let gate = Arc::new(Notify::new());
     let (_server, page) = begin(streamed(Arc::clone(&gate), false)).await;
@@ -154,7 +154,7 @@ fn form(streams: bool, bare: bool) -> App {
 }
 
 #[tokio::test]
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 async fn the_answer_to_an_enhanced_form_has_its_styles() {
     let (_server, page) = open(form(false, false).into_router(), "/styles").await;
     page.wait_for("the first style", &colour("first", 10, 0, 0))
@@ -172,7 +172,7 @@ async fn the_answer_to_an_enhanced_form_has_its_styles() {
 }
 
 #[tokio::test]
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 async fn a_streamed_answer_to_an_enhanced_form_has_its_styles() {
     let (_server, page) = open(form(true, false).into_router(), "/styles").await;
     at_swap(&page, "slow").await;
@@ -185,7 +185,7 @@ async fn a_streamed_answer_to_an_enhanced_form_has_its_styles() {
 }
 
 #[tokio::test]
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 async fn an_island_brings_the_files_of_classes_that_appear_later() {
     let app = app().route("/styles", |_: PageRequest| async {
         document(view! { <script>{WATCH}</script><Styled/> })
@@ -213,7 +213,7 @@ async fn an_island_brings_the_files_of_classes_that_appear_later() {
 }
 
 #[tokio::test]
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 async fn hydration_of_a_styled_island_changes_no_node() {
     let app = app().route("/styles", |_: PageRequest| async {
         document(view! { <script>{WATCH}</script><Styled/> })
@@ -230,7 +230,7 @@ async fn hydration_of_a_styled_island_changes_no_node() {
 }
 
 #[tokio::test]
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 async fn a_late_part_arrives_also_without_constructable_sheets() {
     let gate = Arc::new(Notify::new());
     let (_server, page) = begin(streamed(Arc::clone(&gate), true)).await;
@@ -250,7 +250,7 @@ async fn a_late_part_arrives_also_without_constructable_sheets() {
 }
 
 #[tokio::test]
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 async fn a_form_answer_arrives_also_without_constructable_sheets() {
     let (_server, page) = open(form(true, true).into_router(), "/styles").await;
     page.mark_window().await;
@@ -269,7 +269,7 @@ async fn a_form_answer_arrives_also_without_constructable_sheets() {
 }
 
 #[tokio::test]
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 async fn an_island_runs_also_without_constructable_sheets() {
     let app = app().route("/styles", |_: PageRequest| async {
         document(view! { {without_sheets(true)}<Styled/> })
