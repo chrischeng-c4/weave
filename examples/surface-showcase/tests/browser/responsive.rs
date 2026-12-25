@@ -42,7 +42,9 @@ async fn compact_console() -> (TestServer, Page) {
 }
 
 #[tokio::test]
-#[ignore = "needs Chromium or Firefox"]
+// Only Chromium: it sets the width of the scrollbar with `::-webkit-scrollbar`,
+// which Firefox does not have.
+#[ignore = "needs Chromium"]
 async fn compact_console_fits_beside_a_vertical_scrollbar() {
     for gutter in [15, 21] {
         let (_server, page) = compact_console().await;
