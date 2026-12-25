@@ -212,9 +212,10 @@ macro_rules! links {
             // nothing of it can be taken.
             "const take=(doc,x)=>{",
             "if(e){",
-            "if(fill(doc,e,x)){boot();fix&&fix()}",
-            // Not when an answer to a form took the place of the region.
+            // Before `fill` takes the parts of the shell out of `doc`. Not when an
+            // answer to a form took the place of the region.
             "x&&e.isConnected&&cu(doc);",
+            "if(fill(doc,e,x)){boot();fix&&fix()}",
             "return 1;",
             "}",
             "if(wait!==w)return;",

@@ -335,7 +335,7 @@ Not checked:
 - A click that ends in a download or in status 204 drops the answer to a form that is on its way, although the page stays. CSS `:target` does not follow a soft navigation.
 - When a user sends a post, clicks a slow link and sends another form before the link answers, both posts are on their way and both answers are shown. The first can arrive last and replace the second.
 - **The focus is chosen at the swap** (decision 18). An `<h1>`, a field with `aria-invalid` or `autofocus` that comes in a late part does not get it. When the focus is inside a fallback that a part replaces, the document has it again.
-- A click on a link aborts the late parts at once (decision 21). When that click then brings no other region, the fallbacks stay: a form that is sent before the answer is there and fails, or a download from a link without `download`.
+- A click on a link aborts the late parts at once (decision 21). When that click then brings no other region, the fallbacks stay: a form that is sent before the answer is there and fails, or a download from a link without `download`. The same holds when the connection breaks. A link of the shell that comes after `<main>` or in a late part then keeps its `aria-current`.
 - A drag of the scrollbar of the window fires no event in the page. After Back to a page with `<Suspense>`, the next late part then sets the saved position again (decision 17).
 - A drawer in the shell stays open. When it is a modal `<dialog>`, the region cannot take the focus. Close it at `weave:before-swap`.
 - A link that starts a download, or a GET with an effect, needs `download` or `data-weave-reload`, or the server can run it twice.
