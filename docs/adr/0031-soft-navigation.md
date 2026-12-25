@@ -1,6 +1,6 @@
 # ADR 0031: soft navigation for links
 
-Status: accepted (2026-12-24, [issue 170](https://github.com/chrischeng-c4/weave/issues/170), epic [168](https://github.com/chrischeng-c4/weave/issues/168)). [Step 1](#1-a-link-inside-the-page-does-not-load-it-again) and [step 2](#2-the-frame) are built, the others are not. **No link is swapped yet:** the server writes the frame, and nothing reads it. The maintainer accepted the recommendation in each of the [four choices](#choices-of-the-maintainer).
+Status: accepted (2026-12-24, [issue 170](https://github.com/chrischeng-c4/weave/issues/170), epic [168](https://github.com/chrischeng-c4/weave/issues/168)). [Step 1](#1-a-link-inside-the-page-does-not-load-it-again), [step 2](#2-the-frame) and [step 3](#3-the-links) are built, the others are not. Until [step 4](#4-late-parts), a click waits for the complete answer. The maintainer accepted the recommendation in each of the [four choices](#choices-of-the-maintainer).
 
 ## Context
 
@@ -76,8 +76,9 @@ main[aria-busy="true"] { opacity: .6; transition: opacity .2s .15s }
 
 2. **`data-weave-reload` on a link, or on an element around it, leaves the click to the browser.** On a form it still counts only on the form itself.
 3. **The script takes a click when all of this is true.** Otherwise the browser does what it does today.
+   - A `<base target>` counts as the `target` of a link that has none.
    - It is the main button without Ctrl, Meta, Shift or Alt, and no handler called `preventDefault`. A handler of an island runs first.
-   - The element is an `<a href>`, with no `download` and with no `target`, or `_self`.
+   - The element is an `<a href>`, with no `download` and with no `target`, or `_self`. It is not in `contenteditable` text, where a click places the caret.
    - The address has the same origin and is inside the base path ([ADR 0010](0010-base-path.md)), which the script reads from `<meta name="weave-base-path">`.
    - It is not a link to a place in the same page. The browser scrolls there itself.
    - A link to the address that is shown now counts. It loads the region again and adds no entry.
@@ -98,7 +99,7 @@ main[aria-busy="true"] { opacity: .6; transition: opacity .2s .15s }
    - the value of the session, when the app has `App::sessions` and the request carries a valid one. It goes in as an HMAC with the signing key of `Sessions::new`, so that the hashes in the page cannot test a guess of the value. The expiry does not count, and neither does the key that signed the cookie, so a session that is renewed with the same value keeps the frame. "The same value" means the same bytes of its JSON: a value with a `HashMap` or a `HashSet` can be written in another order each time;
    - the text of the Weave script, the address of the browser package with its hash ([ADR 0017](0017-hashed-browser-package.md)), and the value of `App::version`, when there is one. In `weave dev`, which has no hash and no version, the build counts.
 
-   The order of the attributes of an element does not count. The order of the stylesheets, styles and scripts does. Until step 3, the text of the Weave script is the one of the form script, when `App::enhance_forms` is on.
+   The order of the attributes of an element does not count. The order of the stylesheets, styles and scripts does. The text of the Weave script is the one of the marked page: links with forms, or links alone with `enhance_forms(false)`.
 
    **All else in the shell can differ under one frame,** for example the text of the menu or the props of an island. The shell then stays as it is (decision 12).
 
@@ -119,7 +120,7 @@ main[aria-busy="true"] { opacity: .6; transition: opacity .2s .15s }
    - It sets its own `content-security-policy`, or the one with `-report-only`. The browser would go on with the policy of the page before. A page that answers `PageResult::NotFound` gives its headers to the 404 page, so that page has no frame then.
    - Its response changes the session: it starts a session with another value, for example at a sign-in, or ends the one of the request. The page was made for the session of the request, and the browser has another one after it. Weave reads the last `set-cookie` of the session and compares its value with the one of the request. So a session that is renewed with the same value (the same bytes, decision 5) keeps the frame, also on every page. A value that changes on each request, for example the time of the last visit, takes it away, and decision 5 would give another frame then in any case. The shell key of such a page has the HMAC of the new value too, or that there is none, so it is not the key of any page that leaves the session as it is. A form on it that leads through a redirect then loads a whole page (decision 22). When a page answers `PageResult::NotFound`, the 404 page can set a cookie of the session too. A change by either of the two counts, also when the cookie of the page, which the browser gets last, leaves the session as it is: that costs one whole page load. With the key of the request, a page that signs a user in would have the key of the signed-out pages, and the next sign-out could put one of them into this shell.
 
-7. **Everything else loads as a whole page:** an answer without a frame or with another one, an answer that is not HTML, no answer, and no complete region within 60 seconds. The limit is the one of an enhanced form, and it is longer than two times `App::timeout`. A shorter one would make the server do the work of a slow page twice.
+7. **Everything else loads as a whole page:** an answer without a frame or with another one, an answer that is not HTML, an answer to a click or Back that has a `content-disposition` other than `inline` or the CSP directive `sandbox`, no answer, and no complete region within 60 seconds. The limit is the one of an enhanced form, and it is longer than two times `App::timeout`. A shorter one would make the server do the work of a slow page twice.
    - After an answer, the browser loads the address where the answer came from, so a redirect that works only once is not asked again. Without an answer it loads the address of the link, and shows its own error page.
    - The server then sees two GET requests. A message that is shown only once can be lost.
 8. **The status does not matter.** A 404 page inside the same shell is swapped in, and the stream of the shell goes on. That is safe, because the frame says so. An error page of a proxy, and the built-in pages of Weave, have no frame.
@@ -143,7 +144,9 @@ main[aria-busy="true"] { opacity: .6; transition: opacity .2s .15s }
 ### The swap
 
 10. **The order.** The address changes, then `<title>` and the head, then the component styles, then `weave:before-swap`, the new `<main>`, `weave:after-swap`, the focus and the scroll position. So the islands see the new address when they start, as after a form.
-11. **The head.** `<title>`, each `<meta>` with a `name` or a `property`, and `<link rel="canonical">` become those of the answer. An element that is equal stays, and so do the ones of Weave, whose names start with `weave-`. So the address that a phone shares and the `theme-color` are right. All other elements of the head stay, and a stylesheet or a script cannot differ (decision 5). The styles of components are added and never removed: their class names do not collide. The names of `@keyframes` and custom properties can: see [Consequences](#consequences).
+    - **Only an answer of this origin is read.** `fetch` follows a redirect to another origin when that origin allows it with `access-control-allow-origin`. The script compares the origin of the address where the answer came from, and loads the address that it asked for when it differs. The browser then follows the redirect itself.
+    - **Nothing runs that a whole page would not run.** Before the region goes into the page, the script takes out each script that runs, and each `<noscript>` is read as an inert `<template>` (decision 11). A page with a frame has no such script, but an answer to a form can have one, and so can a late part. The parser of the answer reads a `<noscript>` as elements, so its images and styles would load although JavaScript is on. A script with data, such as `application/ld+json`, stays. An attribute such as `onclick` or `onerror` is not taken out: the policy of the page blocks it, and without a policy a whole page runs it too. The policy of the first page stays for the whole document.
+11. **The head.** `<title>`, each `<meta>` with a `name` or a `property`, and `<link rel="canonical">` become those of the answer. An element that is equal stays, and so do the ones of Weave, whose names start with `weave-`. So the address that a phone shares and the `theme-color` are right. All other elements of the head stay, and a stylesheet or a script cannot differ (decision 5). An answer to a form that has no `<title>` is a fragment: the head and `aria-current` stay, as with the form script of today. The script reads each `<noscript>` of an answer outside of its scripts as a `<template>`: its content then does nothing, and an image in it does not end the head for the parser. The styles of components are added and never removed: their class names do not collide. The names of `@keyframes` and custom properties can: see [Consequences](#consequences).
 12. **The shell stays as it is, with one exception: `aria-current` of its links.** For each link of the shell with the same `href` in the answer, the script takes the `aria-current` that the server wrote there. A link inside an island is left alone. Otherwise the menu would name the wrong page to a screen reader. All else that differs from page to page belongs into the region or into an island.
 13. **While the answer is on its way,** the region has `aria-busy="true"`, and the app styles it. The browser shows no progress of its own for a `fetch`. Weave shows nothing.
 14. **A page with `<Suspense>` shows its fallbacks at once.** The script swaps when it has the region and the frame, and does not wait for the end of the answer. Each late part then goes to its place with the two events, as on a page that streams ([ADR 0018](0018-streaming-suspense.md)). A part for a place in the shell is dropped.
@@ -158,8 +161,9 @@ main[aria-busy="true"] { opacity: .6; transition: opacity .2s .15s }
 ### Back, Forward and the scroll position
 
 15. **Back and Forward load the region again, with GET,** by the same rules as a click. An entry that a form made is the same.
-    - **When an answer does not fit, the page loads as a whole, with a document of its own.** The script first gives the entry the address of the region that is shown, and its mark, with `replaceState`, and then calls `location.replace` with the target. When the two addresses differ only in the fragment, that call would load nothing. The entry then first gets the address with another query, for example `/orders?weave`, which is gone when the page is there. A plain `location.reload()` is not enough. The entries of one document stay together, and when the new page has no script, for example the built-in 404 page, Forward would change the address and nothing else. Both were seen in Chrome 159.
-    - Step 1 found a gap in this for the form script: when the user goes Back or Forward again before the page is there, the target is gone from the history. The form script gives the entry the target with another query in each case ([ADR 0011](0011-server-functions-and-progressive-forms.md), decision 16). Step 3 needs a test for the same sequence.
+    - **When an answer does not fit, the page loads as a whole, with a document of its own.** The script first gives the entry the target with a `?` or a `&` at the end of its query, with `replaceState`, and then calls `location.replace` with the target, as the form script does ([ADR 0011](0011-server-functions-and-progressive-forms.md), decision 16). With the address of the target alone, that call would act as a reload, or load nothing when the address has a fragment. The mark stays on the entry. A plain `location.reload()` is not enough. The entries of one document stay together, and when the new page has no script, for example the built-in 404 page, Forward would change the address and nothing else. Both were seen in Chrome 159.
+    - The first draft gave the entry the address of the region that is shown. Step 1 found that the target is then gone from the history when the user goes Back or Forward again before the page is there. So the entry keeps the path and the query of the target, and a test holds that sequence. When the user stops the load, the entry keeps the `?` or the `&`.
+    - A page that is loaded so starts at its top: `location.replace` makes an entry without a mark, so the saved position is not found.
     - Nothing is kept in memory. A copy of the old region would show old data, and its islands are gone.
     - **Each entry has a mark in its `history.state`:** an ID for its scroll position, and the ID of the region that it belongs to. The script marks the entry of the page when it starts, and each entry that it makes.
     - **When the target belongs to the region that is shown, nothing is loaded.** That is an entry for a fragment, or one of an island. For any other mark the region is loaded.
@@ -201,7 +205,7 @@ It is the better base when Safari 27.3 is old enough. The change would not be vi
 
 19. **Work that is not saved is safe.** A soft navigation fires no `beforeunload`, so a page that warns the user would lose its warning. Before each one, the script sends a `beforeunload` event to the window itself. When a handler objects, it leaves the navigation to the browser, which asks the user as today. So an app writes nothing new.
     - The event is a real `BeforeUnloadEvent`, from `document.createEvent`. A handler can object in three ways: `preventDefault`, a `returnValue`, or a text that `onbeforeunload` returns. A plain `Event` would miss the last two. All three were seen in Chrome 159.
-    - At Back and Forward the address has changed already. The script first adds an entry with the address of the region that is shown, and then calls `location.replace` with the target, so the browser asks. When the two addresses differ only in the fragment, `location.reload()` follows, because `replace` alone loads nothing. When the user stays, the address and the content belong together. When the user leaves, the target is in the history two times. In both cases the entries after it are gone.
+    - At Back and Forward the address has changed already. The script first adds an entry with the address of the region that is shown, and then calls `location.replace` with the target, so the browser asks. When the target has a fragment and differs from that address only in it, `location.reload()` follows, because `replace` alone loads nothing. This also holds for a page whose frame is gone: the question comes before anything changes the address. When the user stays, the address and the content belong together. When the user leaves, the target is in the history two times. In both cases the entries after it are gone.
     - A `beforeunload` handler that does other work, for example closes a connection, would run too. [MDN](https://developer.mozilla.org/en-US/docs/Web/API/Window/beforeunload_event) says to use it only for this question.
 
 | Option | Why not, or why |
@@ -238,6 +242,17 @@ All of an island in the shell goes on: its state, stream, timers, loads and writ
 | A late part is on its way | clicks a link | The rest of that answer is aborted. |
 | The first page still streams | clicks a link | Its late parts find no place and are removed ([ADR 0018](0018-streaming-suspense.md), decision 7). The server goes on with them. |
 
+**Which leaves drop the answer to a post.** Only the ones that the script sees itself, in this tab:
+
+- a click on an `http` or `https` link that it leaves to the browser: `data-weave-reload`, another origin, outside of the base path, or a page without a frame,
+- a form that the browser sends to an `http` or `https` address.
+
+Before it drops the answer, the script asks the app's `beforeunload` handlers, as in decision 19. When one objects, the answer is kept, because the user can stay.
+
+**When in doubt, the answer is shown, and not dropped without a word:** the server did the post already. The script does not see a navigation that a script of the app starts, such as `location.href`, or a click whose propagation a handler stops. It does not see the browser's own navigations: the address bar, a reload, and Back or Forward to an entry of another document. It does not count a link or a form with a `target` other than `_self`, also `_top`. A link or a form without a `target` of its own has the one of `<base target>`. It does not count a link or a form for another program, such as `mailto:`. The answer then shows as with the form script of [ADR 0011](0011-server-functions-and-progressive-forms.md), and it can take the place of a page that is still loading.
+
+**A request that is aborted does not count.** When a click or Back is aborted and no other region is loaded, for example by Back to an entry of the region that is shown, the post is as before the click. An answer that arrived while the request still waited is dropped.
+
 **How a Back that waits ends.** The address is already the one of the target, and the old region is still there. So before a click or a form does anything, the script aborts the request and adds an entry with the address of the region that is shown. The address and the content belong together again, also when the post then fails or the user stays on the page. A relative link, `#notes` and a form without an `action` then mean the page that the user sees.
 
 22. **A form on a marked page.**
@@ -266,7 +281,7 @@ The sizes are from a throwaway script with all decisions above for the browser, 
 | Links alone, with `enhance_forms(false)` | 6,766 | 2,865 |
 
 - The form script has 4,052 bytes since step 1, and each page without the attribute has it. The other two texts were measured before that step.
-- The limit for the text with links is 9,216 bytes, and a test holds it. The rest of the way to the real script needs some room. The limit of 4,096 for the form script stays.
+- The real script of step 3 has 9,438 bytes with forms and 7,056 without. The limit for the text with links was 9,216 bytes. What the reviews of step 3 found did not fit into it, so it is 9,728 bytes now, and a test holds it. [Step 4](#4-late-parts) has about 300 bytes, and may have to ask for more. The limit of 4,096 for the form script stays.
 - The answer to a click is the whole page, with its head, shell and script. Only the region is used.
 - The server hashes some short texts for each marked page, and checks the session cookie one more time.
 - How much time a soft navigation saves was not measured. It depends on the size of the WebAssembly and on the shell.
@@ -308,7 +323,9 @@ Not checked:
 - A marked page that sets its own `content-security-policy` must allow the script itself, as for the form script today. Otherwise the browser blocks it and reports that, and links and forms work as without JavaScript.
 - Middleware sees `sec-fetch-mode: cors` and `sec-fetch-dest: empty` for a click, and not `navigate` and `document`.
 - When the user reloads a page that the server gives without the script by then, Back and Forward to the other entries of that document change only the address. This happens with the form script today too.
-- A fragment in the target of a redirect is lost, because `fetch` does not show it. CSS `:target` does not follow a soft navigation.
+- A fragment in the target of a redirect is lost, because `fetch` does not show it. After a redirect the script keeps the fragment of the link.
+- A click that ends in a download or in status 204 drops the answer to a form that is on its way, although the page stays. CSS `:target` does not follow a soft navigation.
+- When a user sends a post, clicks a slow link and sends another form before the link answers, both posts are on their way and both answers are shown. The first can arrive last and replace the second.
 - A drawer in the shell stays open. When it is a modal `<dialog>`, the region cannot take the focus. Close it at `weave:before-swap`.
 - A link that starts a download, or a GET with an effect, needs `download` or `data-weave-reload`, or the server can run it twice.
 - A script in a late part does not run after a soft navigation. A stylesheet, a `<style>` or a script in a late part is also not in the frame, and a late part does not take the frame away: the frame is sent before it. When the same content is ready at once, it counts. A fallback is the other way round: it is in the first part only when its boundary waits, so a stylesheet, a `<style>` or a script in it counts then, and not when the content is ready at once or `App::streaming` is off. In both cases the frame depends on the speed of the server. Put these elements into the layout.
