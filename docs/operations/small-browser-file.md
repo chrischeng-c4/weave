@@ -198,18 +198,38 @@ It has a price:
   each server gets the cookies of both. Use two hosts when the apps must not
   trust each other.
 
-Make each app a normal app crate with a function that gives its `App` without a
-base path:
+Make each app a normal app crate. Give it its prefix as a constant, and a
+function that gives its `App` without a base path:
 
 ```rust
+// shop/src/lib.rs
+weave::app!();
+
+pub const BASE: &str = "/shop";
+
+#[cfg(feature = "ssr")]
 pub fn server() -> weave::App {
-    crate::app() // and your settings: state, security, …
+    app() // and your settings: state, security, …
 }
 ```
 
-The pages of both apps must write the addresses of their own links and files with
-`request.href(..)` and `asset(..)`, and each layout needs a `<head>`
-([ADR 0010](../adr/0010-base-path.md)).
+```rust
+// shop/src/main.rs: the app by itself, also for `weave dev`
+#[tokio::main]
+async fn main() -> std::io::Result<()> {
+    weave::serve(shop::server().base_path_nested(shop::BASE)).await
+}
+```
+
+Weave does not add the prefix to a link that a view writes as text. So
+`<a href="/cart">` in `/shop` leaves the app. Write the addresses of the app so:
+
+- In a page, use `request.href("/cart")`.
+- In a layout, which has no request, use
+  `href=weave::join_base_path(crate::BASE, "/cart")`.
+- For a file of `public/`, use `asset("/style.css")`.
+
+Each layout also needs a `<head>` ([ADR 0010](../adr/0010-base-path.md)).
 
 Build each app for itself. `weave build` builds one app each run:
 
@@ -237,12 +257,12 @@ async fn main() -> std::io::Result<()> {
     let shop_key = SigningKey::from_env("SHOP_KEY").map_err(std::io::Error::other)?;
     let admin_key = SigningKey::from_env("ADMIN_KEY").map_err(std::io::Error::other)?;
     let shop = shop::server()
-        .base_path_nested("/shop")
+        .base_path_nested(shop::BASE)
         .package_dir("/srv/shop/pkg")
         .public_dir("/srv/shop/public")
         .sessions(Sessions::new(shop_key).name("shop"));
     let admin = admin::server()
-        .base_path_nested("/admin")
+        .base_path_nested(admin::BASE)
         .package_dir("/srv/admin/pkg")
         .public_dir("/srv/admin/public")
         .sessions(Sessions::new(admin_key).name("admin"));
@@ -266,7 +286,8 @@ async fn main() -> std::io::Result<()> {
 
 ### In two programs behind a proxy
 
-Each app keeps its own `main.rs` with `weave::serve`. Give each process its own
+Each app keeps its own `main.rs` with `weave::serve`, and calls `base_path` or
+`base_path_nested` there. Give each process its own
 `WEAVE_ADDR`, `WEAVE_PKG_DIR` and `WEAVE_PUBLIC_DIR`, and its own session name
 and key. The proxy sends each prefix to its program.
 
