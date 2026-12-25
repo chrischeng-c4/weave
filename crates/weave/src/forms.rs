@@ -41,7 +41,9 @@ pub(crate) const SCRIPT: &str = concat!(
     "seen();",
     "if(loader(D))window.__weaveLoader=1;",
     // An island can change the query, so a click reads the address again.
-    "on(\"click\",seen);",
+    // The user did not leave after all: a load of Back that is over must not end
+    // what the page does now.
+    "on(\"click\",()=>{out=0;seen()});",
     // A click on a link inside the page fires `popstate` too. Only another
     // path or query is another page. It gets a document of its own: after a
     // reload, a page without this script would not follow Forward. For that,
@@ -66,7 +68,7 @@ pub(crate) const SCRIPT: &str = concat!(
     // one document for all entries that one document made. Then the address of
     // the entry is not the one of the document (ADR 0031, decision 15).
     "on(\"pageshow\",e=>e.persisted&&(out||",
-    "self.navigation&&navigation.currentEntry?.url!==L.href)&&L.reload());",
+    "self.navigation&&self.navigation.currentEntry?.url!==L.href)&&L.reload());",
     "D.addEventListener(\"submit\",async e=>{",
     "const f=e.target;",
     "if(!(f instanceof HTMLFormElement)||e.defaultPrevented)return;",

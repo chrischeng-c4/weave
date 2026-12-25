@@ -168,9 +168,9 @@ Both scripts of Weave that handle forms and links changed, so their hashes chang
 
 | Script | Hash in v0.24.0 |
 |---|---|
-| Enhanced forms, on a page without `<main data-weave-shell>` | `sha256-lWOHpmdOD81YSV2hkv62CE+4h6zVs45iDgpMowBKrrM=` |
-| Links and enhanced forms, on a marked page (the default) | `sha256-8ui+SUZ+CKa3Lqi+pktbhApm28xcJa1goWShWUjJnUc=` |
-| Links alone, on a marked page with `enhance_forms(false)` | `sha256-QRwmRepcXK8L/6G7YZd54ISkq2RQttspXKfNkgehq8I=` |
+| Enhanced forms, on a page without `<main data-weave-shell>` | `sha256-ZUTVl9byqe0TYG2fDcI/koNKYAsLcdE0Y8CyiJwvZT0=` |
+| Links and enhanced forms, on a marked page (the default) | `sha256-6DJisSO+9Dr9NLpzRkmpG3rOY4Gz0aYb+fdH5PeZqVA=` |
+| Links alone, on a marked page with `enhance_forms(false)` | `sha256-I+n5K/rdPN3ApMrCdOKyjTCEKIf4+/o5Vk46H63sNA4=` |
 
 The scripts of `<Suspense>` did not change. These values change when a script changes, so take them from the release that you run.
 
@@ -187,6 +187,8 @@ What stays in Firefox:
 
 - A page load that starts ends the event streams and the running requests of the page, also when Forward drops that load. An island in the shell does not get an `error` event then. Call `reopen()` when the stream must go on. Chromium keeps the stream.
 - Firefox before version 147 has no Navigation API. There, the second case is not fixed.
+- A click on the page between Back and Forward, while the page of Back still loads, ends the correction of the first case.
+- When a page load of Back ends without a new page, for example with status 204, and the user goes Back or Forward without a click in between, the event streams and the requests that the page started since then end.
 
 ## Upgrading to v0.23.0
 

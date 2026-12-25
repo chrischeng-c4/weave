@@ -98,7 +98,7 @@ macro_rules! links {
             // A document that Back left can be shown again, and Firefox can show a
             // kept document at an entry of another page: see the form script.
             "on(\"pageshow\",e=>{if(e.persisted&&(out||",
-            "self.navigation&&navigation.currentEntry?.url!==L.href))L.reload();else mn&&st()});",
+            "self.navigation&&self.navigation.currentEntry?.url!==L.href))L.reload();else mn&&st()});",
             // A handler of `beforeunload` that objects, in each of its ways.
             "const ask=()=>{",
             "const e=D.createEvent(\"BeforeUnloadEvent\");",
