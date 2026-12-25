@@ -11,7 +11,7 @@ use crate::md3_ux::{
     verify_live_density_and_motion_controls, verify_menu_typeahead_roving_and_escape_restore,
     verify_segmented_button_roving_ux,
 };
-use crate::support::build_wasm_pkg;
+use crate::support::{build_wasm_pkg, wasm_size};
 
 const ALL_25_CUSTOM_ELEMENTS: &[&str] = &[
     "surface-button",
@@ -56,8 +56,17 @@ async fn verify_all_25_custom_elements_upgraded(page: &Page) {
     .await;
 }
 
+/// The limit of issue 224. It needs no browser: the marker keeps the release
+/// build in the jobs that have `wasm-opt`.
+#[test]
+#[ignore = "needs Chromium or Firefox"]
+fn the_release_wasm_file_is_small() {
+    let size = wasm_size();
+    assert!(size <= 290_000, "{size} bytes");
+}
+
 #[tokio::test]
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 async fn console_light_dom_components_islands_and_md3_ux_under_base_path() {
     check_console(surface_showcase::server::server_with_base_path(
         "/demo-platform",
@@ -67,7 +76,7 @@ async fn console_light_dom_components_islands_and_md3_ux_under_base_path() {
 
 /// The Surface components need no `style` attribute.
 #[tokio::test]
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 async fn console_has_no_violation_with_strict_style_attributes() {
     let security = Security::new().csp(Csp::new().strict_style_attributes());
     let app = surface_showcase::server::server_with_base_path("/demo-platform").security(security);

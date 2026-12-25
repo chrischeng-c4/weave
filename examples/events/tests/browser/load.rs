@@ -101,19 +101,19 @@ async fn hydration_keeps_the_nodes(mount: bool, running: &str) {
 }
 
 #[tokio::test]
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 async fn the_hydration_of_a_load_keeps_the_nodes() {
     hydration_keeps_the_nodes(false, "true").await;
 }
 
 #[tokio::test]
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 async fn the_hydration_keeps_the_nodes_when_on_mount_sets_the_key() {
     hydration_keeps_the_nodes(true, "false").await;
 }
 
 #[tokio::test]
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 async fn abort_signal_is_aborted_at_a_cancel() {
     let (_server, page) = ready().await;
     page.click("#next").await;
@@ -129,7 +129,7 @@ async fn abort_signal_is_aborted_at_a_cancel() {
 }
 
 #[tokio::test]
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 async fn the_time_limit_of_a_load_works_in_the_browser() {
     let (_server, page) = ready().await;
     page.eval("__clock.advance(29999)").await;
@@ -145,7 +145,7 @@ async fn the_time_limit_of_a_load_works_in_the_browser() {
 /// A click wakes the future from outside a run of the driver: it is polled in
 /// a microtask.
 #[tokio::test]
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 async fn a_future_that_is_woken_is_polled_in_a_microtask() {
     let (_server, page) = ready().await;
     let around = page
@@ -165,7 +165,7 @@ async fn a_future_that_is_woken_is_polled_in_a_microtask() {
 }
 
 #[tokio::test]
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 async fn the_unmount_of_the_island_cancels_its_load() {
     let (_server, page) = ready().await;
     // As the form script does before a swap.

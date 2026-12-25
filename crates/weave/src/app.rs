@@ -383,6 +383,12 @@ impl App {
     /// compressed), an event stream, a response below 32 bytes, or a response
     /// that already has `content-encoding`. Turn it off when a proxy in front
     /// of the server compresses.
+    ///
+    /// The browser package, the files of `public/` and the files of
+    /// `weave_surface::assets_router` are compressed one time, at the first
+    /// request. The server keeps at most 32 MiB of them in memory. A file over
+    /// 8 MiB is compressed for each request, and so is each file in the
+    /// development mode.
     #[must_use]
     pub fn compression(mut self, on: bool) -> Self {
         self.compression = on;

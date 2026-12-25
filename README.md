@@ -56,6 +56,17 @@ If the build fails, the server that runs stays.
 `weave build` only builds, and prints the command that starts the server. With `--static` it also runs the server binary once, to write the pages as files: see [Static sites](#static-sites).
 
 `weave build` puts the browser package into a folder with a hash of its content, `/_weave/<hash>/`, and the server lets browsers keep those files for a year. `weave dev` uses plain names.
+With `--release`, `weave build` builds the browser half for size: `opt-level="s"`, `lto="fat"` and `codegen-units=1`. The server build keeps the settings of Cargo. A key that is set in `[profile.release]` of the `Cargo.toml` of your workspace, in `.cargo/config.toml` or in the environment wins. So this, in that `Cargo.toml`, turns the small build off:
+
+```toml
+[profile.release]
+opt-level = 3
+lto = false
+codegen-units = 16
+```
+
+The rules and the cases that are not supported are in [ADR 0035](docs/adr/0035-wasm-size-and-splitting.md#the-size-settings-of-weave-build---release-issue-224).
+
 With `--release`, `weave build` also makes the WebAssembly file smaller with `wasm-opt` of [binaryen](https://github.com/WebAssembly/binaryen), when it is in `PATH`. `--wasm-opt require` makes it an error when it is not, and `--wasm-opt off` skips it. See [ADR 0017](docs/adr/0017-hashed-browser-package.md).
 
 ## An app
@@ -137,7 +148,7 @@ Rules of the routes:
 - A file in `public/` is served from the root of the site. A page has priority over a file. When a route with a parameter matches the path and its page returns `PageResult::NotFound`, the server sends the file. The server does not serve a file with a name that starts with `.`.
 - A static file and a file of the browser package have an `etag`. The tag comes from the size and the modification time of the file. A request with that tag in `if-none-match` gets the status 304 without a body.
 - Write `href=asset("/style.css")` to name a file of `public/` by its content: see [Cached static files](#cached-static-files).
-- The server compresses a response with Brotli or gzip when the request accepts it, and sends `vary: accept-encoding`. It does not compress an image, except SVG. Turn it off with `App::compression(false)`, for example when a proxy in front of the server compresses.
+- The server compresses a response with Brotli or gzip when the request accepts it, and sends `vary: accept-encoding`. It does not compress an image, except SVG. A static file of at most 8 MiB is compressed one time, at its first request (not in the development mode), and at most 32 MiB of compressed files stay in memory ([ADR 0036](docs/adr/0036-compress-static-files-once.md)). Turn it off with `App::compression(false)`, for example when a proxy in front of the server compresses.
 - Add your own axum routes with `App::merge(router)`. The compression applies to them. It does not apply to a route that you add after `App::into_router`.
 - Serve an app behind a subpath reverse proxy with `App::base_path("/prefix")` (routes stay at `/` while asset URLs, redirects, `<meta name="weave-base-path">`, `#[server]` calls and `request.href(...)` include the prefix), or use `App::base_path_nested("/prefix")` to nest the axum router under `/prefix` directly for local testing.
 
@@ -707,7 +718,7 @@ With `<main data-weave-shell="name">`, a click, Back and Forward replace only `<
 - What lives longer than one page: the menu, the name of the user, an island with an event stream or a timer. A click leaves it as it is.
 - Not what differs from page to page: a title, breadcrumbs, a `class="active"`, a count. Only `aria-current` of the links follows. So put these into `<main>`, and style `a[aria-current="page"]`.
 - Not props of a shell island that depend on the page. The island does not start again.
-- Stylesheets and scripts, in the `<head>` of the layout. Another set of them loads a whole page, and a script in `<main>` or in a late part does not run.
+- Stylesheets and scripts, in the `<head>` of the layout. Another set of them, or a `<style>` or a script that runs in `<main>`, loads a whole page. A script in a late part does not run after a click.
 
 **Where to write it.** A layout can write the shell when the shell needs nothing from the request. A layout gets only the page (`fn(View) -> View`), so it cannot add a base path to a link or write `aria-current`. Then write one function that takes the request, and call it from each page, as [`shell.rs`](examples/console/src/shell.rs) does. A page that does not call it has no shell and loads as a whole page. [Issue 239](https://github.com/chrischeng-c4/weave/issues/239) is about a layout that knows the request.
 
@@ -730,6 +741,8 @@ With `<main data-weave-shell="name">`, a click, Back and Forward replace only `<
 - **Two requests.** A click that ends in a whole page load can reach the server two times. Think of view counts, rate limits and messages that are shown one time.
 - **Content security policy.** The policy of Weave allows the script. A policy of a proxy or a middleware must allow it too, with `connect-src 'self'`, and in an app with islands the hash of the loader and `'wasm-unsafe-eval'`. A page that sets its own policy loads as a whole page.
 - **Focus.** Give each page an `<h1>`: it gets the focus after a navigation. Style `main[aria-busy="true"]`, because the browser shows no progress of its own.
+
+For two apps on one host, see [the guide](docs/operations/small-browser-file.md).
 
 The checks by hand in Safari and with a screen reader are [not done yet](docs/operations/soft-navigation-checks.md).
 
@@ -1153,6 +1166,9 @@ The reasons are in [ADR 0003](docs/adr/0003-firebase-crate.md).
 - [ADR 0031: soft navigation for links](docs/adr/0031-soft-navigation.md)
 - [ADR 0032: signals in Surface components](docs/adr/0032-signals-in-surface-components.md)
 - [ADR 0033: one locale for the server and the islands (accepted, not built)](docs/adr/0033-locales.md)
+- [ADR 0034: a limit on the browsers of the tests, and their end](docs/adr/0034-browser-limit-and-cleanup.md)
+- [ADR 0035: the size of the WebAssembly file, and when to split it](docs/adr/0035-wasm-size-and-splitting.md)
+- [ADR 0036: a static file is compressed one time](docs/adr/0036-compress-static-files-once.md)
 - [Contributing](CONTRIBUTING.md)
 
 ## License

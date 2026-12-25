@@ -9,7 +9,7 @@ const MESSAGE_INPUT: &str = "textarea[name=message]";
 const SUBMIT_BTN: &str = "button[type=submit]";
 
 #[tokio::test]
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 async fn feedback_acceptance_in_chromium_without_javascript() {
     let server = TestServer::start(app_router()).await;
     let page = Page::open().await;
@@ -118,7 +118,7 @@ async fn feedback_acceptance_in_chromium_without_javascript() {
 }
 
 #[tokio::test]
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 async fn feedback_csp_and_320px_responsive_layout_in_chromium() {
     let server = TestServer::start(app_router()).await;
     let page = Page::open().await;

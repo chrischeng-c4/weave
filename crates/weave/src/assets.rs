@@ -8,6 +8,7 @@ use std::sync::Arc;
 use std::time::UNIX_EPOCH;
 
 use axum::Router;
+use axum::body::Bytes;
 use axum::extract::Path as UrlPath;
 use axum::http::header::{CACHE_CONTROL, CONTENT_TYPE, ETAG, IF_NONE_MATCH};
 use axum::http::{HeaderMap, HeaderValue, StatusCode};
@@ -17,8 +18,10 @@ use percent_encoding::percent_decode_str;
 use serde::Deserialize;
 use sha2::{Digest as _, Sha256};
 
+use crate::compressed::StaticFile;
+
 /// For a file whose name has the hash of its content.
-const IMMUTABLE: &str = "public, max-age=31536000, immutable";
+pub(crate) const IMMUTABLE: &str = "public, max-age=31536000, immutable";
 
 /// The file of `weave build` that names the folder of the package (ADR 0017).
 const MANIFEST: &str = "weave-manifest.json";
@@ -206,7 +209,7 @@ async fn read_hashed(
         });
         StatusCode::NOT_MODIFIED.into_response()
     } else {
-        ([(CONTENT_TYPE, content_type(Path::new(plain)))], bytes).into_response()
+        file_response(content_type(Path::new(plain)), bytes.into())
     };
     let cache = if immutable { IMMUTABLE } else { "no-cache" };
     let headers = response.headers_mut();
@@ -250,12 +253,20 @@ async fn read(dir: &Path, file: &str, headers: &HeaderMap) -> Option<Response> {
         StatusCode::NOT_MODIFIED.into_response()
     } else {
         let bytes = tokio::fs::read(path).await.ok()?;
-        ([(CONTENT_TYPE, content_type(relative))], bytes).into_response()
+        file_response(content_type(relative), bytes.into())
     };
     if let Some(tag) = tag {
         response.headers_mut().insert(ETAG, tag);
     }
     Some(response)
+}
+
+/// The answer with the bytes of a static file. They can be compressed one
+/// time (ADR 0036).
+fn file_response(content_type: &'static str, bytes: Bytes) -> Response {
+    let mut response = ([(CONTENT_TYPE, content_type)], bytes.clone()).into_response();
+    response.extensions_mut().insert(StaticFile(bytes));
+    response
 }
 
 /// A weak tag from the size and the modification time of the file. It is

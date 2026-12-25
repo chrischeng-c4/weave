@@ -194,7 +194,7 @@ fn bundle_failures_name_the_output_folder_or_invalid_wasm() {
 const CARGO_WITH_FAILING_SERVER: &str = r#"#!/bin/sh
 case "$1" in
     metadata) /bin/cat metadata.json ;;
-    build)
+    build|rustc)
         case "$*" in
             *--lib*) ;;
             *) test ! -e fail-server || exit 1 ;;

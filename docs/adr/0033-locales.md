@@ -121,7 +121,7 @@ For search engines, one URL with a chosen language has no `hreflang`, and a craw
 
 The first version loads the page again (choice 2). A form posts the choice, the action sets the cookie and redirects, and the next request has the new language. The form has `data-weave-reload`: an enhanced form replaces only `<main>`, so the shell and the catalog would keep the old language.
 
-**One case stays open.** A user changes the language in one tab, and then sends an enhanced form in another, older tab. That page then shows two languages until its next whole load. A check in the form script does not fit: it has 4,052 of its limit of 4,096 bytes. When soft navigation is built, a marked page loads as a whole after a redirect to another language ([decision 22 of ADR 0031](0031-soft-navigation.md)).
+**One case stays open.** A user changes the language in one tab, and then sends an enhanced form in another, older tab. That page then shows two languages until its next whole load. A check in the form script does not fit: it has 4,096 of its limit of 4,096 bytes. When soft navigation is built, a marked page loads as a whole after a redirect to another language ([decision 22 of ADR 0031](0031-soft-navigation.md)).
 
 **A reload loses unsent text and chosen files.** An app that must keep them saves them first, for example the `File` objects in IndexedDB, and puts them back with `DataTransfer`. Weave does not do this.
 

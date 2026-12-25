@@ -19,6 +19,7 @@ mod live;
 mod load;
 #[path = "../common/pkg.rs"]
 mod pkg;
+mod restore;
 mod slot;
 mod styles;
 mod tasks;
@@ -137,6 +138,27 @@ async fn history(page: &Page, states: &str) {
     .await;
 }
 
+/// Whether the tests run in Firefox. Where the two browsers differ, a test
+/// asserts the known result of each one (ADR 0029, decision 11).
+fn firefox() -> bool {
+    std::env::var("WEAVE_BROWSER").is_ok_and(|browser| browser == "firefox")
+}
+
+/// The line that only Firefox writes for a stream that the server refuses, ends
+/// with 204 or answers with another content type.
+const REFUSED_STREAM: &str = "establish a connection to the server";
+
+/// Firefox ends a `fetch` that waits when a page load starts, also one that
+/// leaves the page where it is (204). So the form of the post says that there
+/// is no answer, and the late one is never shown.
+async fn the_load_ended_the_post(page: &Page) {
+    page.wait_for(
+        "the error state of the post",
+        "document.querySelector('main form').getAttribute('data-weave-error') === 'network'",
+    )
+    .await;
+}
+
 /// No violation of the policy, no error and no panic. `allowed` names lines of
 /// the console that the test expects.
 async fn clean(page: &Page, allowed: &[&str]) {
@@ -155,7 +177,7 @@ async fn clean(page: &Page, allowed: &[&str]) {
 }
 
 #[tokio::test]
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 async fn events_arrive_while_the_stream_is_open() {
     let (_server, page, hub) = start().await;
     let stream = hub.nth(0).await;
@@ -183,7 +205,7 @@ async fn events_arrive_while_the_stream_is_open() {
 }
 
 #[tokio::test]
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 async fn no_event_of_a_fast_stream_is_lost() {
     let (_server, page, hub) = start().await;
     let stream = hub.nth(0).await;
@@ -202,7 +224,7 @@ async fn no_event_of_a_fast_stream_is_lost() {
 }
 
 #[tokio::test]
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 async fn a_broken_connection_comes_back_with_last_event_id() {
     let (_server, page, hub) = start().await;
     let first = hub.nth(0).await;
@@ -251,12 +273,16 @@ async fn gives_up(path: &'static str, status: StatusCode, kind: &'static str) {
     state(&page, "Closed").await;
     assert_eq!(hits.load(Ordering::SeqCst), 2);
     log(&page, "").await;
-    // Chromium writes its own line about the refused answer.
-    clean(&page, &["Failed to load resource", "EventSource"]).await;
+    // The browser writes its own line about the refused answer.
+    clean(
+        &page,
+        &["Failed to load resource", "EventSource", REFUSED_STREAM],
+    )
+    .await;
 }
 
 #[tokio::test]
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 async fn status_500_closes_for_good() {
     gives_up(
         "/f500",
@@ -267,19 +293,19 @@ async fn status_500_closes_for_good() {
 }
 
 #[tokio::test]
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 async fn status_204_closes_for_good() {
     gives_up("/f204", StatusCode::NO_CONTENT, "text/event-stream").await;
 }
 
 #[tokio::test]
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 async fn another_content_type_closes_for_good() {
     gives_up("/ftext", StatusCode::OK, "text/plain").await;
 }
 
 #[tokio::test]
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 async fn close_and_reopen_keep_at_most_one_connection() {
     let (_server, page, hub) = start().await;
     let first = hub.nth(0).await;
@@ -314,7 +340,7 @@ async fn close_and_reopen_keep_at_most_one_connection() {
 }
 
 #[tokio::test]
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 async fn close_in_a_handler_stops_the_other_handlers_and_queued_events() {
     let (_server, page, hub) = start().await;
     let stream = hub.nth(0).await;
@@ -326,7 +352,7 @@ async fn close_in_a_handler_stops_the_other_handlers_and_queued_events() {
 }
 
 #[tokio::test]
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 async fn reopen_in_a_handler_leaves_the_old_events_behind() {
     let (_server, page, hub) = start().await;
     let first = hub.nth(0).await;
@@ -341,7 +367,7 @@ async fn reopen_in_a_handler_leaves_the_old_events_behind() {
 }
 
 #[tokio::test]
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 async fn a_handler_can_add_a_handler() {
     let (_server, page, hub) = start().await;
     let stream = hub.nth(0).await;
@@ -352,7 +378,7 @@ async fn a_handler_can_add_a_handler() {
 }
 
 #[tokio::test]
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 async fn a_handler_can_remove_the_part_that_owns_the_source() {
     let (_server, page, hub) = start().await;
     let first = hub.nth(0).await;
@@ -374,7 +400,7 @@ async fn a_handler_can_remove_the_part_that_owns_the_source() {
 }
 
 #[tokio::test]
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 async fn a_handler_can_unmount_its_island() {
     let (_server, page, hub) = start().await;
     let stream = hub.nth(0).await;
@@ -388,7 +414,7 @@ async fn a_handler_can_unmount_its_island() {
 }
 
 #[tokio::test]
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 async fn a_source_made_outside_a_scope_stays_open() {
     let (_server, page, hub) = start().await;
     hub.nth(0).await;
@@ -402,7 +428,7 @@ async fn a_source_made_outside_a_scope_stays_open() {
 }
 
 #[tokio::test]
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 async fn a_form_swap_closes_the_old_source_and_opens_a_new_one() {
     let hub = Hub::new();
     let page_of = || {
@@ -433,7 +459,7 @@ async fn a_form_swap_closes_the_old_source_and_opens_a_new_one() {
 }
 
 #[tokio::test]
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 async fn an_island_of_a_late_part_reads_its_stream() {
     let hub = Hub::new();
     let app = app("/feed", hub.router("/feed")).route("/stream", |_| async {
@@ -454,7 +480,7 @@ async fn an_island_of_a_late_part_reads_its_stream() {
 }
 
 #[tokio::test]
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 async fn a_reload_ends_the_connection() {
     let (_server, page, hub) = start().await;
     let first = hub.nth(0).await;
@@ -469,7 +495,7 @@ async fn a_reload_ends_the_connection() {
 /// The browser keeps a page that the reader leaves, to show it again. Its
 /// connections must not stay with it: with HTTP/1.1 there are about six.
 #[tokio::test]
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 async fn pages_that_the_browser_keeps_hold_no_connection() {
     let (server, page, hub) = start().await;
     for number in 1..10 {
@@ -485,7 +511,7 @@ async fn pages_that_the_browser_keeps_hold_no_connection() {
 }
 
 #[tokio::test]
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 async fn a_page_that_comes_back_connects_again() {
     let (_server, page, hub) = start().await;
     let first = hub.nth(0).await;
@@ -499,21 +525,27 @@ async fn a_page_that_comes_back_connects_again() {
     page.eval("history.back()").await;
     let second = hub.nth(1).await;
     state(&page, "Open").await;
-    page.ensure(page.window_is_marked().await, "the kept page")
+    // Firefox does not keep a page with an open stream: it loads it again.
+    let (window, states, lines) = if firefox() {
+        (false, "Connecting;Open;", "message id= data=\"after\";")
+    } else {
+        (
+            true,
+            "Connecting;Open;Connecting;Open;",
+            "message id= data=\"before\";message id= data=\"after\";",
+        )
+    };
+    page.ensure(page.window_is_marked().await == window, "the known page")
         .await;
-    history(&page, "Connecting;Open;Connecting;Open;").await;
+    history(&page, states).await;
     second.send("data: after\n\n");
-    log(
-        &page,
-        "message id= data=\"before\";message id= data=\"after\";",
-    )
-    .await;
+    log(&page, lines).await;
     assert_eq!(hub.live(), 1);
     clean(&page, &[]).await;
 }
 
 #[tokio::test]
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 async fn a_closed_source_stays_closed_when_the_page_comes_back() {
     let (_server, page, hub) = start().await;
     hub.nth(0).await;
@@ -535,7 +567,7 @@ async fn a_closed_source_stays_closed_when_the_page_comes_back() {
 }
 
 #[tokio::test]
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 async fn a_refused_source_stays_closed_when_the_page_comes_back() {
     let hits = Arc::new(AtomicUsize::new(0));
     let count = Arc::clone(&hits);
@@ -559,13 +591,17 @@ async fn a_refused_source_stays_closed_when_the_page_comes_back() {
         .await;
     state(&page, "Closed").await;
     assert_eq!(hits.load(Ordering::SeqCst), 1);
-    clean(&page, &["Failed to load resource", "EventSource"]).await;
+    clean(
+        &page,
+        &["Failed to load resource", "EventSource", REFUSED_STREAM],
+    )
+    .await;
 }
 
 /// The server does not answer: the source stays `Connecting`, and the unmount
 /// ends the request.
 #[tokio::test]
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 async fn a_source_that_never_opened_closes_with_its_part() {
     struct OnDrop(tokio::sync::mpsc::UnboundedSender<()>);
     impl Drop for OnDrop {
@@ -615,7 +651,7 @@ async fn under_a_prefix(router: Router, hub: &Hub) {
 }
 
 #[tokio::test]
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 async fn a_path_gets_the_base_path() {
     let hub = Hub::new();
     let app = app("/feed", hub.router("/feed")).base_path("/app");
@@ -625,7 +661,7 @@ async fn a_path_gets_the_base_path() {
 }
 
 #[tokio::test]
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 async fn a_path_gets_the_nested_base_path() {
     let hub = Hub::new();
     let app = app("/feed", hub.router("/feed")).base_path_nested("/app");
@@ -633,7 +669,7 @@ async fn a_path_gets_the_nested_base_path() {
 }
 
 #[tokio::test]
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 async fn a_state_that_does_not_change_runs_no_effect() {
     let (_server, page, hub) = start().await;
     hub.nth(0).await;
@@ -655,7 +691,7 @@ async fn start_with(body: fn() -> View) -> (TestServer, Page, Hub) {
 }
 
 #[tokio::test]
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 async fn an_effect_that_runs_again_replaces_its_source() {
     let (_server, page, hub) = start_with(|| view! { <Channels url="/feed".to_owned()/> }).await;
     let mut before = hub.with_query("channel=0").await;
@@ -671,7 +707,7 @@ async fn an_effect_that_runs_again_replaces_its_source() {
 }
 
 #[tokio::test]
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 async fn a_removed_item_closes_only_its_source() {
     let (_server, page, hub) = start_with(|| view! { <Rows url="/feed".to_owned()/> }).await;
     let first = hub.with_query("row=1").await;
@@ -699,7 +735,7 @@ const BAD_URL: &str = "http://[";
 /// The state is `Closed` in the end, and the hydration kept the nodes of the
 /// server, which wrote `Connecting`.
 #[tokio::test]
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 async fn a_url_that_the_browser_refuses_hydrates_and_then_is_closed() {
     let release = tokio::sync::watch::Sender::new(false);
     let gate = release.clone();
@@ -769,19 +805,19 @@ const CLOSED: &str = "document.getElementById('text')?.textContent === 'Closed' 
      && document.getElementById('gave-up')";
 
 #[tokio::test]
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 async fn a_refused_source_can_be_closed_at_once() {
     refused_and("close", CLOSED).await;
 }
 
 #[tokio::test]
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 async fn a_refused_source_can_be_opened_again_at_once() {
     refused_and("reopen", CLOSED).await;
 }
 
 #[tokio::test]
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 async fn a_refused_source_can_be_unmounted_at_once() {
     refused_and("unmount", "document.getElementById('hidden')").await;
 }

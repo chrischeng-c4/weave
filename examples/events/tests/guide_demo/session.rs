@@ -52,14 +52,14 @@ async fn sign_in_and_out(server: &TestServer, page: &Page) {
 }
 
 #[tokio::test]
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 async fn a_session_ends_also_for_the_back_button() {
     let (server, page) = start().await;
     sign_in_and_out(&server, &page).await;
 }
 
 #[tokio::test]
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 async fn a_session_works_without_javascript() {
     let (server, page) = start().await;
     page.disable_javascript().await;

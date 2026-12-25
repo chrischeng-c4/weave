@@ -63,7 +63,8 @@ def inventory(package, browser):
 
 def cargo_test(name, *arguments):
     return subprocess.run(
-        ["cargo", "test", "--locked", "-p", name, "--", *arguments],
+        # Each test program runs, also after one that failed.
+        ["cargo", "test", "--locked", "--no-fail-fast", "-p", name, "--", *arguments],
         stdout=subprocess.PIPE, text=True,
     )
 
@@ -78,10 +79,12 @@ def run(name, expected, browser):
         chosen = ["--ignored", "--exact", *paths]
     result = cargo_test(name, *chosen, "--test-threads=1", "--format=pretty")
     print(result.stdout, end="", flush=True)
-    result.check_returncode()
+    if result.returncode:
+        return False
     missing = expected - Counter(PASS.findall(result.stdout))
     if missing:
         raise SystemExit(f"{name} skipped tests of {browser}: {sorted(missing.elements())}")
+    return True
 
 
 def main(arguments=None):
@@ -92,11 +95,16 @@ def main(arguments=None):
     os.environ.pop("WEAVE_PKG_DIR", None)  # Test the current checkout's Wasm.
     os.environ["WEAVE_BROWSER"] = browser
     total = 0
+    failed = []
     # First every package, so that a wrong marker fails before a long run.
     for package, expected in [(p, inventory(p, browser)) for p in packages()]:
         if expected:
-            run(package["name"], expected, browser)
+            # A failure does not stop the run: the log names all of them.
+            if not run(package["name"], expected, browser):
+                failed.append(package["name"])
             total += sum(expected.values())
+    if failed:
+        raise SystemExit(f"Failed in {browser}: {', '.join(failed)}")
     if not total:
         raise SystemExit(f"No tests for {browser}")
     print(f"Verified {total} tests in {browser}")

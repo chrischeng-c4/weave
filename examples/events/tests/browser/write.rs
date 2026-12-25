@@ -43,7 +43,7 @@ async fn delays(page: &Page, expected: usize) {
 }
 
 #[tokio::test]
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 async fn a_card_that_leaves_the_list_does_not_stop_its_write() {
     let (_server, page) = ready().await;
     page.click("#run-1").await;
@@ -68,7 +68,7 @@ async fn a_card_that_leaves_the_list_does_not_stop_its_write() {
 }
 
 #[tokio::test]
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 async fn a_card_that_left_the_list_still_has_its_time_limit() {
     let (_server, page) = ready().await;
     page.click("#run-1").await;

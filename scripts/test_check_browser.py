@@ -115,6 +115,42 @@ class CheckBrowser(unittest.TestCase):
         with self.assertRaisesRegex(SystemExit, "same.*two markers"):
             self.run_script("firefox", source)
 
+    def test_a_failure_does_not_hide_the_other_tests(self):
+        """One run of CI names every test that fails, over all packages."""
+        ran = []
+
+        def cargo(command, **_):
+            package = command[command.index("-p") + 1]
+            if "--list" in command:
+                return subprocess.CompletedProcess(command, 0, stdout="two: test\n")
+            ran.append(command)
+            if package == "first":
+                return subprocess.CompletedProcess(command, 101, stdout="test two ... FAILED\n")
+            return subprocess.CompletedProcess(command, 0, stdout="test two ... ok\n")
+
+        with tempfile.TemporaryDirectory() as folder:
+            packages = []
+            for name in ("first", "second"):
+                tests = Path(folder) / name / "tests"
+                tests.mkdir(parents=True)
+                (tests / "all.rs").write_text(
+                    case("two", "needs Chromium or Firefox"), encoding="utf-8"
+                )
+                packages.append({"name": name, "manifest_path": f"{folder}/{name}/Cargo.toml"})
+            for browser in ("chromium", "firefox"):
+                ran.clear()
+                with (
+                    mock.patch.dict(check.os.environ),
+                    mock.patch.object(check, "packages", return_value=packages),
+                    mock.patch.object(check.subprocess, "run", side_effect=cargo),
+                    contextlib.redirect_stdout(io.StringIO()),
+                    self.assertRaisesRegex(SystemExit, "Failed in " + browser + ": first$"),
+                ):
+                    check.main(["--browser", browser])
+                self.assertEqual(len(ran), 2, "the second package ran too")
+                for command in ran:
+                    self.assertLess(command.index("--no-fail-fast"), command.index("--"))
+
     def test_an_unknown_browser_is_a_failure(self):
         with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
             self.run_script("safari", self.ALL)

@@ -90,6 +90,17 @@ Surface v0.18.0 has small copies of its two files, without comments and indentat
 | CSS bytes | all three | 262846 | 220172 | 281600 | 242688 |
 | JS bytes | `/console` | 215561 | 163239 | 220160 | 180224 |
 
+### A small browser file (issue 224)
+
+Since [issue 224](https://github.com/chrischeng-c4/weave/issues/224), `weave build --release` builds the browser half for size ([ADR 0035](../adr/0035-wasm-size-and-splitting.md#the-size-settings-of-weave-build---release-issue-224)). CI measured these sizes of WebAssembly on 2026-12-25, one run of each page. The limits did not change.
+
+| Pages | Before | After | Limit |
+|---|---|---|---|
+| `surface-showcase` `/console` | 370878 | 247345 (-33%) | 375808 |
+| `guide`, each page with an island | 317504 | 199738 (-37%) | 353280 |
+
+The performance score of `/console` was 95 in that run. It has no limit, and runs of `main` gave 85 to 100.
+
 ### Where the lost points come from
 
 None of the failed audits comes from the HTML that Weave writes by itself. The limits accept the present state. When one of these is fixed, raise the limit.
@@ -105,7 +116,7 @@ None of the failed audits comes from the HTML that Weave writes by itself. The l
 
 ### Sizes
 
-- **Weave.** A page without an island has no JavaScript and no WebAssembly. The first island brings about 34 KB of JavaScript and 320 KB of WebAssembly, about 130 KB together as transferred by the server of the app.
+- **Weave.** A page without an island has no JavaScript and no WebAssembly. In the first results, the first island brought about 34 KB of JavaScript and 320 KB of WebAssembly, about 130 KB together as transferred by the server of the app. Since issue 224 it is about 34 KB of JavaScript and 200 KB of WebAssembly ([A small browser file](#a-small-browser-file-issue-224)).
 - **Surface.** With Surface v0.1.139, every page of the showcase loaded one stylesheet of 220 KB (29 KB transferred), also the pages that use a few components. `/console` also loaded 109 KB of JavaScript of the Surface web components. Lighthouse gave these pages a performance of 100, so this is a fact about the size, not a failed audit.
 - **Not counted.** Inline scripts and inline styles are part of the HTML and are not in any size. The styles of a component of the app are inline. The HTML of `/console` is 100 KB.
 

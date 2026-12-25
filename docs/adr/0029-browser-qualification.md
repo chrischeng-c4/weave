@@ -1,6 +1,6 @@
 # ADR 0029: browser tests in Firefox and Safari, and the check on phones
 
-Status: accepted (2026-12-23, proposed 2026-12-22, [issue 174](https://github.com/chrischeng-c4/weave/issues/174), epic [168](https://github.com/chrischeng-c4/weave/issues/168)). Built so far: the driver below `Page` and `WEAVE_BROWSER` ([issue 179](https://github.com/chrischeng-c4/weave/issues/179)), and Firefox ([issue 180](https://github.com/chrischeng-c4/weave/issues/180) and [issue 181](https://github.com/chrischeng-c4/weave/issues/181)). The maintainer answered the [questions](#decisions-of-the-maintainer).
+Status: accepted (2026-12-23, proposed 2026-12-22, [issue 174](https://github.com/chrischeng-c4/weave/issues/174), epic [168](https://github.com/chrischeng-c4/weave/issues/168)). Built so far: the driver below `Page` and `WEAVE_BROWSER` ([issue 179](https://github.com/chrischeng-c4/weave/issues/179)), and Firefox ([issue 180](https://github.com/chrischeng-c4/weave/issues/180) and [issue 181](https://github.com/chrischeng-c4/weave/issues/181)), and the tests of the workspace in Firefox ([issue 182](https://github.com/chrischeng-c4/weave/issues/182)). The maintainer answered the [questions](#decisions-of-the-maintainer).
 
 ## Context
 
@@ -192,10 +192,18 @@ The facts about Safari and WebKit come from documents and source code, not from 
    | A manifest that the policy blocks | a violation | nothing: BiDi gives no message about it |
    | A `fetch` that is aborted in the same task | no request | a request that is cancelled: Firefox had already begun it |
    | A field after `reload` | empty | keeps its text, as for a person |
+   | The `open` of an `EventSource` whose server has sent no byte of the body | at the headers | with the first byte. This is the behavior of the browser, not of the driver (checked without it). |
+   | `location.replace` in the task of a `pushState` or a `replaceState`, inside `popstate` or after it | replaces the entry | adds an entry. The scripts of Weave call it in a task of its own. |
+   | A cut-off body of an answer with a status of 400 or more, for `fetch` and `XMLHttpRequest` | a network error | the part that arrived, without an error (checked without the driver) |
+   | A `fetch` that waits when a page load starts that leaves the page where it is (204) | goes on | ends with a `TypeError`. An enhanced form says `network` then ([issue 236](https://github.com/chrischeng-c4/weave/issues/236)). A download or a link for another program does not end it. |
+   | A 413 that the server sends before it read a body far over the limit | the page reads it | the connection is reset: `NS_ERROR_NET_RESET`, also without the driver ([issue 235](https://github.com/chrischeng-c4/weave/issues/235)) |
+   | Forward while a `location.replace` from `popstate` still loads | drops the load | does not drop it, so the page of Back replaces the one that is shown ([issue 242](https://github.com/chrischeng-c4/weave/issues/242), checked without the driver) |
+   | Forward to a document that a `location.replace` in `popstate` left | loads the page | shows the kept document, with no `popstate`. The scripts of Weave reload then ([ADR 0011](0011-server-functions-and-progressive-forms.md), decision 16). |
 
 ### Which tests run where
 
 8. **The marker says which browsers a test needs.** `#[ignore = "needs Chromium or Firefox"]` runs in these two. `#[ignore = "needs Chromium"]` stays for a test that only Chromium can run, with the reason in a comment. `#[ignore = "needs any browser"]` runs in Safari too.
+   - **The default is `needs Chromium or Firefox`.** A test keeps `needs Chromium` only when it needs a function that only Chromium has, and a comment above the marker names that function. The other case is a test of a large defect that has its own issue: the comment names the issue, and the test gets the default again with its fix (decision 10). A failure in Firefox alone is not a reason: first find out if it is a defect of Weave, a test that expects the behavior of Chromium, or a function that the driver does not have.
 9. **`scripts/check-browser.py` gets `--browser`.** It lists the tests of the markers for this browser, runs exactly these, and fails when one did not run or when there are none. It stays Python because it exists: this is not a new tool.
 10. **A test that shows a defect of Weave in Firefox stays red until the fix,** or gets its own issue and the marker `needs Chromium` with the number of that issue. It is not made weaker.
 11. **Where browsers differ, a test asserts the known result of each browser.** Example: after "back" to a page with an open stream, Chromium must have kept the page, and Firefox must have loaded it again. Only where the result is not known, as in Safari, the test accepts each right result and writes down which one it was. In every browser the stream is open and the island works. So the tests of [ADR 0019](0019-server-sent-events.md) stay as strict in Chromium as they are.
@@ -208,7 +216,7 @@ The facts about Safari and WebKit come from documents and source code, not from 
 
 ### CI
 
-15. **`test: browser (firefox)`** is a new job on `ubuntu-24.04`, beside the present one. The job of Chromium took 8 minutes on 2026-12-22. The Firefox job is expected to take about 8 to 12 minutes; nobody has measured that. It runs in parallel, so a pull request waits only for the difference.
+15. **`test: browser (firefox)`** is a new job on `ubuntu-24.04`, beside the present one. The job of Chromium took 8 minutes on 2026-12-22. The estimate for the Firefox job was 8 to 12 minutes. With all packages ([issue 182](https://github.com/chrischeng-c4/weave/issues/182)) it took 27 minutes on 2026-12-25, 14 of them in the browser tests of `events`. The job of Chromium took 16. Its time limit is 60 minutes. It runs in parallel, so a pull request waits only for the difference. Since [issue 182](https://github.com/chrischeng-c4/weave/issues/182) it runs the tests of all packages, so it also needs the `wasm32-unknown-unknown` target and the same `wasm-opt` as the job of Chromium.
 16. It first runs without being in `gate`. After two weeks without a failure that has no cause in the code, it goes into `gate` (sub-issue 9).
 17. **`test: browser (safari)`** runs on `macos-26` on a push to `main` and by hand, not on a pull request, and it is not in `gate`. A failure is an issue, not a blocked merge.
 18. The versions of the browsers come from the runner image, as today. The log shows them. `safaridriver --enable` runs first if the image has remote automation off.
@@ -279,7 +287,7 @@ On a Mac, do the same in Safari with the input method of the system.
 |---|---|
 | Firefox client | Estimate: 600 to 900 lines of Rust with the mock tests. The CDP client has about 1,500 lines without its tests in `tests/`. |
 | Safari client | Estimate: 300 to 400 lines, because it does less |
-| CI for a pull request | One more Linux job of 8 to 12 minutes, in parallel |
+| CI for a pull request | One more Linux job of about 27 minutes, in parallel |
 | CI for `main` | One macOS job. Estimate: 10 to 15 minutes, most of it the build. Standard runners are free for public repositories. In a private repository a macOS minute costs about 10 times a Linux minute. |
 | Upkeep | Two more browsers whose version changes with the runner image |
 
@@ -300,7 +308,7 @@ On 2026-12-23 the maintainer accepted the proposals.
 1. **Firefox gets an own BiDi client in Rust.** It adds no dependency and no Node or Python.
 2. **The Firefox tests may use the privileged scope of Firefox,** for the three things of decision 6: the focus, JavaScript off and the composition. The typed text came later, with [issue 180](https://github.com/chrischeng-c4/weave/issues/180), and the requests that were stopped with [issue 181](https://github.com/chrischeng-c4/weave/issues/181). Without it, JavaScript off needs a new browser start, and the composition and the focus are not tested.
 3. **CI uses a macOS runner for Safari,** only on `main` and by hand, and not as a required check.
-4. **The Firefox job blocks a merge after two weeks of stable runs.** It adds up to about 4 minutes of waiting to a pull request.
+4. **The Firefox job blocks a merge after two weeks of stable runs.** The decision assumed about 4 minutes more of waiting for a pull request. It was 11 minutes on 2026-12-25, so decide this again before the job joins `gate`.
 5. **The maintainer has an iPhone and an Android phone for the manual steps.** The app needs a host with HTTPS for the time of the check. Which one is open, and the automatic part does not wait for it.
 6. **The WebKit build of Playwright is not used now.** Look at it again if the macOS job finds defects that are slow to fix without a local run.
 7. **The checks get an example app of their own, `examples/qualify`.** `guide` shows how to write an app, and Lighthouse measures its pages.

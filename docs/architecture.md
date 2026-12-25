@@ -113,7 +113,7 @@ The examples are `examples/hello` (the smallest app), `examples/guide` (layouts 
 `weave build` runs the builds in this order:
 
 1. `cargo build --lib --target wasm32-unknown-unknown --no-default-features --features hydrate`
-2. `wasm-bindgen` (as a library), which writes `<app>.js` and `<app>_bg.wasm` to a staging folder below the package folder `$CARGO_TARGET_DIR/weave/<app>/pkg/`. With `--release`, `wasm-opt` then makes the `.wasm` file smaller.
+2. `wasm-bindgen` (as a library), which writes `<app>.js` and `<app>_bg.wasm` to a staging folder below the package folder `$CARGO_TARGET_DIR/weave/<app>/pkg/`. With `--release`, `wasm-opt` then makes the `.wasm` file smaller. A release build of the first step also sets the size settings of the release profile that the app does not set, with `cargo rustc --crate-type cdylib` so that LTO runs ([ADR 0035](adr/0035-wasm-size-and-splitting.md#the-size-settings-of-weave-build---release-issue-224)).
 3. `cargo build` for the server program
 4. The staging folder is renamed to the hash of its content. Last, `weave-manifest.json` names that folder ([ADR 0017](adr/0017-hashed-browser-package.md)).
 
@@ -179,6 +179,8 @@ For a site that is not indexable, a layer sets `x-robots-tag: noindex, nofollow`
 Another layer adds the security headers that a response does not have. It covers pages, files, the routes of `App::merge` and the 404 page.
 
 Another layer wraps the whole router: `tower_http::compression::CompressionLayer`. It compresses a response with Brotli or gzip when the request accepts it, and it sends `vary: accept-encoding`. It leaves images (not SVG), event streams and small responses as they are, so the event stream of the development mode is not compressed. `App::compression(false)` leaves the layer out.
+
+A static file is compressed one time ([ADR 0036](adr/0036-compress-static-files-once.md)). Inside that layer, a second one (`crates/weave/src/compressed.rs`) takes a `GET` answer that is a file of the browser package, a file of `public/` or a file of Surface below `/_surface/`. It compresses the bytes with level 6 at the first request and keeps them, by the SHA-256 of the plain bytes and the encoding: at most 32 MiB and 1024 entries, and no file over 8 MiB. Two files are compressed at the same time, and the tasks of the files in work or in line hold at most 32 MiB of plain bytes. The layer around it sees `content-encoding` and leaves the answer as it is. Pages, streams and an answer with a cookie, `private` or `no-store` pass through. The development mode has no cache.
 
 For "not found" from a page the server also looks for the file in the `public` folder, then the answer is the same 404 page. So `/style.css` reaches the file when a route such as `/{city}` matches it first.
 For an error the server writes the message to the standard error stream. The answer is `_error.rs` inside the root layout, or a built-in page, with the status 500. The message does not go to the browser.
@@ -339,7 +341,7 @@ The script of a part moves the nodes of `<weave-part>` into the `<weave-suspense
 
 `Page` holds the waits, the click rules and the failure texts. A driver below it speaks the protocol of one browser. There are two. The module `cdp` has the commands of the DevTools protocol, for Chromium. The module `bidi` has those of WebDriver BiDi, for Firefox. Both do the same, except for the manifest as the browser read it and the reasons against an installation: Firefox has no command for them. The levels of the console, the line for a load that failed, and the form of a violation are the same in both. The texts of an exception and of an error of the browser are those of the browser, so they differ. ADR 0029 lists the other differences that are known. The variable `WEAVE_BROWSER` chooses the browser. A method that a driver does not have panics with the name of the browser and the method, and never gives an empty answer ([ADR 0029](adr/0029-browser-qualification.md)). Each browser has a guard process that stops it when the test program ends, and only a few tests on a computer have a browser at the same time ([ADR 0034](adr/0034-browser-limit-and-cleanup.md)).
 
-A failed check shows the address and the HTML of the page, the fields, the requests, the console and the violations. A marker says which browsers a test needs: `#[ignore = "needs Chromium"]`, `#[ignore = "needs Chromium or Firefox"]` or `#[ignore = "needs any browser"]`, which is for Safari too. The browser job discovers every package with a marked test. It checks the test driver, the todos form,
+A failed check shows the address and the HTML of the page, the fields, the requests, the console and the violations. A marker says which browsers a test needs: `#[ignore = "needs Chromium"]`, `#[ignore = "needs Chromium or Firefox"]` or `#[ignore = "needs any browser"]`, which is for Safari too. The default is the second one: a test has `needs Chromium` only for a function that only Chromium has, or for a large defect with its own issue. The browser job discovers every package with a marked test. It checks the test driver, the todos form,
 the hello hydration and keyed updates, the static export of the guide from a plain file server, and the Surface showcase under a base path. [Operations](operations/README.md#browser-tests) says how to run them.
 
 ## Thread model
@@ -367,5 +369,6 @@ A desktop app does not render HTML. It keeps its state in Weave signals and draw
 Desktop apps that build their UI with Material Design 3 opt into `weave-surface` with `default-features = false, features = ["desktop"]` ([ADR 0014](adr/0014-weave-surface-dual-track-md3.md)). `weave_surface::desktop` sits above `weave-desktop` without adding Material dependencies to `weave-desktop` itself, providing `DesktopTheme` (reactive `Density`, `TargetMode::Auto`, `MotionScheme::Expressive`) and stateful reactive UX controllers (`MenuState` / `ContextMenuState` with viewport edge flip, 500ms typeahead, and focus restoration; `SegmentedControl`; `BannerView`; `TooltipState`; `SnackbarQueue`; and `SearchState`). `examples/desktop` exercises these controllers with Compact density.
 
 The trigger controller passes the original rectangle and viewport to Surface.
-Prediction and painting share `Theme::command_menu_layout` so a tall menu
-can scroll below its trigger. A context menu uses the pointer position.
+Surface places the menu after layout, with its real height, so a tall menu
+can scroll below its trigger. `resolve_layout` (`Theme::command_menu_layout`)
+is only an estimate from the item heights. A context menu uses the pointer position.
