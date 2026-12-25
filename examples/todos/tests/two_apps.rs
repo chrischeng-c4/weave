@@ -24,6 +24,10 @@ async fn shop_home(_: PageRequest) -> View {
         <form method="post" action="/admin/move" data-weave-reload="">
             <button id="move" type="submit">"Move"</button>
         </form>
+        // A form of the shop, so that the page has the script of forms.
+        <form method="post" action="/shop/">
+            <button type="submit">"Stay"</button>
+        </form>
         <a id="link" href="/admin/">"Admin"</a>
     }
 }
@@ -86,6 +90,7 @@ async fn two(shop: Layout, admin_layout: Layout) -> TestServer {
         .package("shop")
         .layout(shop)
         .route("/", shop_home)
+        .action("/", shop_home)
         .base_path_nested("/shop");
     let router = shop.into_router().merge(admin(admin_layout).into_router());
     TestServer::start(router).await
@@ -94,6 +99,8 @@ async fn two(shop: Layout, admin_layout: Layout) -> TestServer {
 /// Clicks on the page of the shop and expects a new document of the admin app.
 async fn moves_to_admin(page: &Page, server: &TestServer, target: &str, shown: &str) {
     page.goto(&server.url("/shop/")).await;
+    page.expect("the script of forms", "window.__weaveForms === 1")
+        .await;
     page.mark_window().await;
     page.click(target).await;
     page.wait_for("the admin app", &format!("{SHOWN} === '{shown}'"))

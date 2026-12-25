@@ -79,6 +79,12 @@ fn with_probes(app: App) -> App {
     .route("/leave", |_| async {
         PageResult::ExternalRedirect("https://example.com/admin/".into())
     })
+    .route("/send", |_| async {
+        view! { <p>"Form"</p> }
+    })
+    .action("/send", |_| async {
+        view! { <p>"Sent"</p> }
+    })
     .route("/links", |request: PageRequest| async move {
         let own = request.href("/admin/");
         view! { <a id="own" href=own>"own"</a> <a id="other" href="/admin/">"other"</a> }
@@ -292,7 +298,7 @@ async fn each_app_has_its_own_404_page() {
         assert!(admin.contains("There is no page at"), "{way:?}: {admin}");
         let (status, _, shop) = host.get("/shop/nothing").await;
         assert_eq!(status, StatusCode::NOT_FOUND, "{way:?}");
-        assert!(!shop.contains("There is no page at"), "{way:?}: {shop}");
+        assert!(shop.contains("404 Not found"), "{way:?}: {shop}");
     }
     let host = Host::new(Way::OneProgram, two.shop(), two.admin());
     let (status, _, body) = host.get("/nothing").await;
@@ -306,12 +312,11 @@ async fn the_package_folder_of_the_other_app_gives_no_package() {
     let two = Two::new("folder");
     let admin = two.shop.on(guide::app());
     let host = Host::new(Way::OneProgram, two.shop(), admin);
-    let file = format!("/admin/_weave/{SHOP_HASH}/guide_bg.wasm");
-    assert_eq!(host.get(&file).await.0, StatusCode::NOT_FOUND);
-    assert_eq!(
-        host.get("/admin/_weave/guide_bg.wasm").await.0,
-        StatusCode::NOT_FOUND
-    );
+    // The manifest names another package, so the page asks for the plain name.
+    let (_, _, body) = host.get("/admin/controls").await;
+    let file = "/admin/_weave/guide_bg.wasm";
+    assert!(body.contains(file), "{body}");
+    assert_eq!(host.get(file).await.0, StatusCode::NOT_FOUND);
 }
 
 /// The `name=value` pair that a sign-in sets, and its whole header.
@@ -448,6 +453,31 @@ async fn the_root_of_the_host_needs_its_own_robots_txt() {
     let (status, _, body) = host.get("/robots.txt").await;
     assert_eq!((status, body.as_str()), (StatusCode::OK, "User-agent: *\n"));
     assert_eq!(host.get("/shop/").await.0, StatusCode::OK);
+}
+
+/// A form post passes the origin check through each way, with the headers that
+/// the guide names.
+#[tokio::test]
+async fn a_form_post_passes_the_origin_check() {
+    let two = Two::new("post");
+    for way in WAYS {
+        let host = Host::new(way, two.shop(), two.admin());
+        let post = |headers: &'static [(&str, &str)]| {
+            let mut all = vec![("content-type", "application/x-www-form-urlencoded")];
+            all.extend_from_slice(headers);
+            let host = &host;
+            async move { host.ask(Method::POST, "/shop/send", &all).await.0 }
+        };
+        let browser = post(&[
+            ("origin", "https://example.com"),
+            ("sec-fetch-site", "same-origin"),
+        ]);
+        assert_eq!(browser.await, StatusCode::OK, "{way:?}");
+        let kept_host = post(&[("origin", "https://example.com"), ("host", "example.com")]);
+        assert_eq!(kept_host.await, StatusCode::OK, "{way:?}");
+        let other_host = post(&[("origin", "https://example.com"), ("host", "shop:3000")]);
+        assert_eq!(other_host.await, StatusCode::FORBIDDEN, "{way:?}");
+    }
 }
 
 /// The prefix of an app, for its layout: a layout has no request.
