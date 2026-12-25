@@ -192,6 +192,8 @@ The facts about Safari and WebKit come from documents and source code, not from 
    | A manifest that the policy blocks | a violation | nothing: BiDi gives no message about it |
    | A `fetch` that is aborted in the same task | no request | a request that is cancelled: Firefox had already begun it |
    | A field after `reload` | empty | keeps its text, as for a person |
+   | The `open` of an `EventSource` whose server has sent no byte of the body | at the headers | with the first byte. This is the behavior of the browser, not of the driver (checked without it). |
+   | Forward to a document that a `location.replace` in `popstate` left | loads the page | shows the kept document, with no `popstate`. The scripts of Weave reload then ([ADR 0011](0011-server-functions-and-progressive-forms.md), decision 16). |
 
 ### Which tests run where
 

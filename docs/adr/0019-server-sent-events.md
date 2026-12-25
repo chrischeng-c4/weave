@@ -50,6 +50,7 @@ let state = feed.state(); // ReadSignal<SourceState>
 ## What an app must do
 
 - **Check who asks.** The route is an endpoint of its own. A stream lives longer than the check at its start: end it when the session ends.
+- **Send a first byte when the stream opens,** for example a comment. Firefox fires `open` only with the first byte of the body, so `state()` stays `Connecting` until then; Chromium fires it with the headers (measured on 2026-12-25 in Firefox 162).
 - **Use keep-alive comments,** and an `id` with `Last-Event-ID`, so that a new connection continues where the old one ended.
 - **End the streams at shutdown.** An app that serves itself with a graceful shutdown waits for each open event stream. End the streams when the shutdown starts.
 - **Count the connections.** With HTTP/1.1 a browser opens about six connections to one host, over all tabs. Use HTTP/2 at the proxy. Use one source for several islands: one island reads it and writes a `shared_signal`.
