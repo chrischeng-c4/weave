@@ -9,6 +9,8 @@
 use weave::{App, PageRequest, PageResult, View, view};
 use weave_browser_test::{Page, TestServer};
 
+type Layout = fn(View) -> View;
+
 /// The header, the title of the page, and the path.
 const SHOWN: &str = "[document.querySelector('header').textContent, \
     document.querySelector('h1').textContent, location.pathname].join(' ')";
@@ -65,7 +67,7 @@ layout!(shop_shell, "Shop", data - weave - shell = "site");
 layout!(admin_plain, "Admin",);
 layout!(admin_shell, "Admin", data - weave - shell = "site");
 
-fn admin(layout: fn(View) -> View) -> App {
+fn admin(layout: Layout) -> App {
     App::new()
         .package("admin")
         .layout(layout)
@@ -79,7 +81,7 @@ fn admin(layout: fn(View) -> View) -> App {
 }
 
 /// Both apps in one program, `/shop` and `/admin`.
-async fn two(shop: fn(View) -> View, admin_layout: fn(View) -> View) -> TestServer {
+async fn two(shop: Layout, admin_layout: Layout) -> TestServer {
     let shop = App::new()
         .package("shop")
         .layout(shop)
@@ -103,8 +105,7 @@ async fn moves_to_admin(page: &Page, server: &TestServer, target: &str, shown: &
 #[tokio::test]
 #[ignore = "needs Chromium or Firefox"]
 async fn a_form_with_data_weave_reload_loads_the_other_app() {
-    let layouts: [(fn(View) -> View, fn(View) -> View); 2] =
-        [(shop_plain, admin_plain), (shop_shell, admin_shell)];
+    let layouts: [(Layout, Layout); 2] = [(shop_plain, admin_plain), (shop_shell, admin_shell)];
     let page = Page::open().await;
     for (shop, admin) in layouts {
         let server = two(shop, admin).await;
