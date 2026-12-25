@@ -696,7 +696,7 @@ A form whose action redirects to another origin needs `data-weave-reload`: `fetc
 
 **Opt out of the form script.** A form with `data-weave-reload` posts with a full page load, and the page gets no form script when none of its `<form method="post">` elements is enhanced. To turn it off for the whole app, call `App::enhance_forms(false)`. A page does not have its own switch: give each of its POST forms `data-weave-reload`.
 
-**Links that keep the shell.** Write `<main data-weave-shell="console">` in a layout. A click on a link between two pages with that name then replaces only `<main>`, so an island and an event stream around it go on. `data-weave-reload` on a link, or on an element around it, loads the whole page. A page with that attribute has the script for links, also with `enhance_forms(false)`. [ADR 0031](docs/adr/0031-soft-navigation.md) gives the rules and what an app must know, for example about a login page.
+**Links that keep the shell.** Write `<main data-weave-shell="console">` in a layout. A click on a link between two pages with that name then replaces only `<main>`, so an island and an event stream around it go on. A page with `<Suspense>` shows its fallbacks at once, and each part when it arrives, as on a whole page. `data-weave-reload` on a link, or on an element around it, loads the whole page. A page with that attribute has the script for links, also with `enhance_forms(false)`. [ADR 0031](docs/adr/0031-soft-navigation.md) gives the rules and what an app must know, for example about a login page.
 
 ## Streaming
 

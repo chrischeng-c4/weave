@@ -1,6 +1,6 @@
 # ADR 0031: soft navigation for links
 
-Status: accepted (2026-12-24, [issue 170](https://github.com/chrischeng-c4/weave/issues/170), epic [168](https://github.com/chrischeng-c4/weave/issues/168)). [Step 1](#1-a-link-inside-the-page-does-not-load-it-again), [step 2](#2-the-frame) and [step 3](#3-the-links) are built, the others are not. Until [step 4](#4-late-parts), a click waits for the complete answer. The maintainer accepted the recommendation in each of the [four choices](#choices-of-the-maintainer).
+Status: accepted (2026-12-24, [issue 170](https://github.com/chrischeng-c4/weave/issues/170), epic [168](https://github.com/chrischeng-c4/weave/issues/168)). [Step 1](#1-a-link-inside-the-page-does-not-load-it-again), [step 2](#2-the-frame), [step 3](#3-the-links) and [step 4](#4-late-parts) are built, [step 5](#5-an-example-and-the-guide) is not. The maintainer accepted the recommendation in each of the [four choices](#choices-of-the-maintainer).
 
 ## Context
 
@@ -120,7 +120,7 @@ main[aria-busy="true"] { opacity: .6; transition: opacity .2s .15s }
    - It sets its own `content-security-policy`, or the one with `-report-only`. The browser would go on with the policy of the page before. A page that answers `PageResult::NotFound` gives its headers to the 404 page, so that page has no frame then.
    - Its response changes the session: it starts a session with another value, for example at a sign-in, or ends the one of the request. The page was made for the session of the request, and the browser has another one after it. Weave reads the last `set-cookie` of the session and compares its value with the one of the request. So a session that is renewed with the same value (the same bytes, decision 5) keeps the frame, also on every page. A value that changes on each request, for example the time of the last visit, takes it away, and decision 5 would give another frame then in any case. The shell key of such a page has the HMAC of the new value too, or that there is none, so it is not the key of any page that leaves the session as it is. A form on it that leads through a redirect then loads a whole page (decision 22). When a page answers `PageResult::NotFound`, the 404 page can set a cookie of the session too. A change by either of the two counts, also when the cookie of the page, which the browser gets last, leaves the session as it is: that costs one whole page load. With the key of the request, a page that signs a user in would have the key of the signed-out pages, and the next sign-out could put one of them into this shell.
 
-7. **Everything else loads as a whole page:** an answer without a frame or with another one, an answer that is not HTML, an answer to a click or Back that has a `content-disposition` other than `inline` or the CSP directive `sandbox`, no answer, and no complete region within 60 seconds. The limit is the one of an enhanced form, and it is longer than two times `App::timeout`. A shorter one would make the server do the work of a slow page twice.
+7. **Everything else loads as a whole page:** an answer without a frame or with another one, an answer that is not HTML, an answer to a click or Back that has a `content-disposition` other than `inline` or the CSP directive `sandbox`, no answer, and no complete region within 60 seconds. The limit is the one of an enhanced form, and it is longer than two times `App::timeout`. A shorter one would make the server do the work of a slow page twice. The limit ends with the swap: late parts (decision 14) have only the limit of the server.
    - After an answer, the browser loads the address where the answer came from, so a redirect that works only once is not asked again. Without an answer it loads the address of the link, and shows its own error page.
    - The server then sees two GET requests. A message that is shown only once can be lost.
 8. **The status does not matter.** A 404 page inside the same shell is swapped in, and the stream of the shell goes on. That is safe, because the frame says so. An error page of a proxy, and the built-in pages of Weave, have no frame.
@@ -150,7 +150,12 @@ main[aria-busy="true"] { opacity: .6; transition: opacity .2s .15s }
 12. **The shell stays as it is, with one exception: `aria-current` of its links.** For each link of the shell with the same `href` in the answer, the script takes the `aria-current` that the server wrote there. A link inside an island is left alone. Otherwise the menu would name the wrong page to a screen reader. All else that differs from page to page belongs into the region or into an island.
 13. **While the answer is on its way,** the region has `aria-busy="true"`, and the app styles it. The browser shows no progress of its own for a `fetch`. Weave shows nothing.
 14. **A page with `<Suspense>` shows its fallbacks at once.** The script swaps when it has the region and the frame, and does not wait for the end of the answer. Each late part then goes to its place with the two events, as on a page that streams ([ADR 0018](0018-streaming-suspense.md)). A part for a place in the shell is dropped.
-    - The script writes the answer piece by piece into a document of its own (`createHTMLDocument` and `document.write`), so the parser of the browser finds the parts. In Chrome 159, a throwaway script swapped at once, and two parts came 0.6 and 1.2 seconds later in their places. Firefox and Safari were not tried.
+    - The script reads the body of the answer piece by piece. While the answer has a boundary that waits (`data-weave-id`), it parses all that it has so far with `DOMParser` after each piece. **A node is complete when another node follows it:** the region, a part, which its script follows, and a component style. The parser closes an element that is cut off, so the element alone says nothing.
+    - **The first draft wrote the pieces into a document of `createHTMLDocument` with `document.write`.** The script reads each `<noscript>` of an answer as a `<template>` (decision 11), and a piece can end in the middle of that tag, or in a script that has its text. To handle that does not fit the size limit. Parsing again costs time for a large page with many pieces, and only a page that streams pays it.
+    - A script that would run is taken out of a late part, as out of the region (decision 11).
+    - The `aria-current` of the shell (decision 12) is set at the swap, and again when the answer is complete: a link after `<main>` can come in a later piece than the region.
+    - A late part can bring the first island. The script then loads the package, as after the swap.
+    - A browser that cannot read the body of an answer piece by piece (`Response.body`) waits for the complete answer, and swaps one time.
     - When the connection breaks after the swap, the fallbacks stay, as on a whole page.
 
 | Option | Why not, or why |
@@ -186,7 +191,8 @@ It is the better base when Safari 27.3 is old enough. The change would not be vi
     - The script keeps the position of the region and of each element around it, because a console often scrolls in an inner element. It keeps them for each entry in `sessionStorage`, so they are there after a reload. Without the storage, the page starts at its top.
     - `history.scrollRestoration` belongs to one entry, and a new entry copies it. The script sets it to `manual` before it leaves an entry: the browser would scroll before the content is there. From then on the script also handles Back between two fragments of one region. When the page goes away it sets `auto`, so the browser restores a reload itself. When the page comes back from the back/forward cache, it sets `manual` again.
     - An entry that was made before the first soft navigation is still `auto`. The browser can then scroll the old region for a moment, before the new one is there.
-    - After Back to a page with `<Suspense>`, the region can be too short at first. The script sets the position again after each late part, until the user scrolls, clicks or presses a key.
+    - After Back to a page with `<Suspense>`, the region can be too short at first. The script sets the position again after each late part, until the user scrolls with a wheel, presses a key, or presses a button or a finger on the page.
+    - A fragment whose element comes in a late part scrolls to it when it is there, one time, unless the user did one of these before.
 
 ### Focus and screen readers
 
@@ -239,7 +245,8 @@ All of an island in the shell goes on: its state, stream, timers, loads and writ
 | Back or Forward waits | clicks any link, or sends any form | Back ends first, as described below. Then the click or the form does what it always does. |
 | An enhanced form is on its way | clicks a link, or goes Back, so that another region or page is loaded | The post is not aborted, so the server gets it. Its answer is not shown and does not change the address. The new page can send its forms. |
 | An enhanced form is on its way | clicks a link to a place in the page, goes Back inside the region, opens another tab, or starts a download | The post goes on, and its answer is shown. Its address follows [ADR 0011](0011-server-functions-and-progressive-forms.md), decision 15: an entry is added when it differs from the address of that moment. |
-| A late part is on its way | clicks a link | The rest of that answer is aborted. |
+| A late part is on its way | clicks a link to another region, or goes Back or Forward to one | The rest of that answer is aborted, and the server drops its futures. |
+| A late part is on its way | sends an enhanced form, clicks a link to a place in the page, or starts a download | The late parts go on. When the answer to the form is swapped in, the parts that still come find no place. |
 | The first page still streams | clicks a link | Its late parts find no place and are removed ([ADR 0018](0018-streaming-suspense.md), decision 7). The server goes on with them. |
 
 **Which leaves drop the answer to a post.** Only the ones that the script sees itself, in this tab:
@@ -281,7 +288,8 @@ The sizes are from a throwaway script with all decisions above for the browser, 
 | Links alone, with `enhance_forms(false)` | 6,766 | 2,865 |
 
 - The form script has 4,052 bytes since step 1, and each page without the attribute has it. The other two texts were measured before that step.
-- The real script of step 3 has 9,438 bytes with forms and 7,056 without. The limit for the text with links was 9,216 bytes. What the reviews of step 3 found did not fit into it, so it is 9,728 bytes now, and a test holds it. [Step 4](#4-late-parts) has about 300 bytes, and may have to ask for more. The limit of 4,096 for the form script stays.
+- The script of step 3 had 9,438 bytes with forms and 7,056 without. The limit for the text with links was 9,216 bytes. What the reviews of step 3 found did not fit into it, so it is 9,728 bytes now, and a test holds it.
+- With step 4 the script has 9,721 bytes with forms and 7,462 without. The late parts need about 570 bytes, and shorter names and two small functions for calls of the DOM made room for them. The next change to this script has to find room first. The limit of 4,096 for the form script stays.
 - The answer to a click is the whole page, with its head, shell and script. Only the region is used.
 - The server hashes some short texts for each marked page, and checks the session cookie one more time.
 - How much time a soft navigation saves was not measured. It depends on the size of the WebAssembly and on the shell.
@@ -294,11 +302,12 @@ The sizes are from a throwaway script with all decisions above for the browser, 
 | `popstate` on a click to a fragment | [HTML](https://html.spec.whatwg.org/multipage/browsing-the-web.html#scroll-to-fragid), and Chrome 159 |
 | A `fetch` hides the fragment of a redirect | [Fetch](https://fetch.spec.whatwg.org/#dom-response-url) |
 | `aria-busy` outside a live region | [MDN](https://developer.mozilla.org/en-US/docs/Web/Accessibility/ARIA/Reference/Attributes/aria-busy) |
+| Late parts, step 4: both fallbacks, each part with its island and styles, the scroll position after Back, a click and Back during the parts and what the server drops, a browser without `Response.body` | The browser tests in `examples/events/tests/browser/links_late.rs`, in Chromium and in Firefox |
 | A click, Back, Forward and Back after a reload with their scroll positions, an entry of a fragment and one of an island, a click and a fragment while Back waits, a fragment while a click waits, Back to a page that is gone and then Forward, a newer click, a fragment on another page, another frame, a redirect, a 404, a CSV, Meta and click, late parts, a `<style>` and a script in the region with and without a policy, `beforeunload` | Chrome 159, headless, with the throwaway script and a small server without Weave |
 
 Not checked:
 
-- Firefox and Safari, for all of this. The versions come from the MDN data.
+- Firefox and Safari, for the throwaway script. Safari also for the late parts. The versions come from the MDN data.
 - A real screen reader.
 - The throwaway script together with Weave: islands, an event stream, the base path and a form. The frame was a fixed text there. The issues below test them.
 - Whether Google Analytics counts a soft navigation as a page view.
@@ -326,6 +335,10 @@ Not checked:
 - A fragment in the target of a redirect is lost, because `fetch` does not show it. After a redirect the script keeps the fragment of the link.
 - A click that ends in a download or in status 204 drops the answer to a form that is on its way, although the page stays. CSS `:target` does not follow a soft navigation.
 - When a user sends a post, clicks a slow link and sends another form before the link answers, both posts are on their way and both answers are shown. The first can arrive last and replace the second.
+- **The focus is chosen at the swap** (decision 18). An `<h1>`, a field with `aria-invalid` or `autofocus` that comes in a late part does not get it. When the focus is inside a fallback that a part replaces, the document has it again.
+- A click on a link aborts the late parts at once (decision 21). When that click then brings no other region, the fallbacks stay: a form that is sent before the answer is there and fails, or a download from a link without `download`. The same holds when the connection breaks. A link of the shell that comes after `<main>` or in a late part then keeps its `aria-current`.
+- When the answer is complete, the script reads `aria-current` (decision 12) also from the links of the parts of the region that are still in the answer. A link of the shell whose address is not in the shell of the answer, or is there only in a late part that comes after one of the region, can so take the one of a link in the region.
+- A drag of the scrollbar of the window fires no event in the page. After Back to a page with `<Suspense>`, the next late part then sets the saved position again (decision 17).
 - A drawer in the shell stays open. When it is a modal `<dialog>`, the region cannot take the focus. Close it at `weave:before-swap`.
 - A link that starts a download, or a GET with an effect, needs `download` or `data-weave-reload`, or the server can run it twice.
 - A script in a late part does not run after a soft navigation. A stylesheet, a `<style>` or a script in a late part is also not in the frame, and a late part does not take the frame away: the frame is sent before it. When the same content is ready at once, it counts. A fallback is the other way round: it is in the first part only when its boundary waits, so a stylesheet, a `<style>` or a script in it counts then, and not when the content is ready at once or `App::streaming` is off. In both cases the frame depends on the speed of the server. Put these elements into the layout.
@@ -374,10 +387,12 @@ Built. It is only the server side: two attributes on the marked `<main>`, and th
 
 ### 4. Late parts
 
-- [ ] A click to a page with two slow boundaries shows both fallbacks at once, then each part, with its islands and styles.
-- [ ] Back to such a page ends at the saved scroll position, unless the user scrolled.
-- [ ] A click during the late parts aborts the answer, and the server drops the futures.
-- [ ] It works in Firefox. When a browser cannot do it, the script waits for the complete answer there.
+Built.
+
+- [x] A click to a page with two slow boundaries shows both fallbacks at once, then each part, with its islands and styles.
+- [x] Back to such a page ends at the saved scroll position, unless the user scrolled.
+- [x] A click during the late parts aborts the answer, and the server drops the futures.
+- [x] It works in Firefox. When a browser cannot do it, the script waits for the complete answer there.
 
 ### 5. An example and the guide
 
