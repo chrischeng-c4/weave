@@ -525,7 +525,9 @@ async fn back_then(page: &Page, next: &str) {
 }
 
 #[tokio::test]
-#[ignore = "needs Chromium or Firefox"]
+// Only Chromium until issue 242: Firefox has one history entry less after
+// Back twice while a page loads, so Forward does nothing.
+#[ignore = "needs Chromium"]
 async fn a_page_that_back_did_not_finish_stays_in_the_history() {
     let (server, page, held) = start_slow().await;
     page.goto(&server.url("/once")).await;
@@ -549,7 +551,9 @@ async fn a_page_that_back_did_not_finish_stays_in_the_history() {
 }
 
 #[tokio::test]
-#[ignore = "needs Chromium or Firefox"]
+// Only Chromium until issue 242: Firefox does not drop the load of Back when
+// the user goes Forward, so that page replaces the answer.
+#[ignore = "needs Chromium"]
 async fn forward_while_back_waits_keeps_the_answer_and_back_still_works() {
     let (_server, page, held) = start_slow().await;
     let loaded = documents(&page);
