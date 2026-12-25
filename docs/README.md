@@ -28,7 +28,7 @@
   - [ADR 0028](adr/0028-loading-and-timers.md): Data loading and timers in islands
   - [ADR 0029](adr/0029-browser-qualification.md): Browser tests in Firefox and Safari, and the check on phones
   - [ADR 0030](adr/0030-files-over-http.md): Files over HTTP in islands
-  - [ADR 0031](adr/0031-soft-navigation.md): Soft navigation for links (accepted; links and late parts are built, the example and the guide are not)
+  - [ADR 0031](adr/0031-soft-navigation.md): Soft navigation for links (accepted; steps 1 to 4 are built, the example is not)
   - [ADR 0032](adr/0032-signals-in-surface-components.md): Signals in Surface components
   - [ADR 0033](adr/0033-locales.md): One locale for the server and the islands (accepted, not built)
   - [ADR 0034](adr/0034-browser-limit-and-cleanup.md): A limit on the browsers of the tests, and their end

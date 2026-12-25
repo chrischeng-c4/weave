@@ -1129,6 +1129,9 @@ The reasons are in [ADR 0003](docs/adr/0003-firebase-crate.md).
 - [ADR 0031: soft navigation for links](docs/adr/0031-soft-navigation.md)
 - [ADR 0032: signals in Surface components](docs/adr/0032-signals-in-surface-components.md)
 - [ADR 0033: one locale for the server and the islands (accepted, not built)](docs/adr/0033-locales.md)
+- [ADR 0034: a limit on the browsers of the tests, and their end](docs/adr/0034-browser-limit-and-cleanup.md)
+- [ADR 0035: the size of the WebAssembly file, and when to split it](docs/adr/0035-wasm-size-and-splitting.md)
+- [ADR 0036: a static file is compressed one time](docs/adr/0036-compress-static-files-once.md)
 - [Contributing](CONTRIBUTING.md)
 
 ## License
