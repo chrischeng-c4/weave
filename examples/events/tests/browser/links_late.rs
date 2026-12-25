@@ -254,6 +254,7 @@ async fn open_with(site: Site, before: Option<&str>) -> Run {
     }
     page.goto(&server.url(&site.url("/"))).await;
     if !site.quiet {
+        opened(&hub).await;
         ready(&page).await;
     }
     Run {
@@ -263,6 +264,12 @@ async fn open_with(site: Site, before: Option<&str>) -> Run {
         site,
         gates,
     }
+}
+
+/// Sends a first line. Firefox says that a stream is open only when some of it
+/// is there.
+async fn opened(hub: &Hub) {
+    hub.nth(0).await.send(": open\n\n");
 }
 
 async fn open() -> Run {
@@ -337,6 +344,7 @@ async fn fallbacks_then_parts(base: Base) {
         "getComputedStyle(document.getElementById('one')).color === 'rgb(20, 0, 0)'",
     )
     .await;
+    opened(&run.page_hub).await;
     page.wait_for(
         "the island of the part",
         "document.querySelector('#status #text')?.textContent === 'Open'",
@@ -381,6 +389,7 @@ async fn a_late_part_brings_the_first_island_of_the_page() {
         .await;
     run.gates.open();
     both_parts(page).await;
+    opened(&run.page_hub).await;
     page.wait_for(
         "the island of the part",
         "document.querySelector('#status #text')?.textContent === 'Open'",
