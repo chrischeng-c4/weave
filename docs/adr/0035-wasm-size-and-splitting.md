@@ -12,7 +12,7 @@ Status: accepted (2026-12-25, [issue 172](https://github.com/chrischeng-c4/weave
 
 1. **Weave does not split the WebAssembly file now.**
 2. **First, make the one file smaller.** The measurements below show savings that need no split: a size profile for the browser build (-28%, [issue 224](https://github.com/chrischeng-c4/weave/issues/224)), and the icon table of Surface (about -40 KB on `/console`), by a request to Surface.
-3. **Weave looks at splitting again when a real app has a browser file over 300 KB with Brotli** (level 4, what the server of Weave sends), measured after the size profile. `weave build` will print the size, so that an app sees it ([issue 225](https://github.com/chrischeng-c4/weave/issues/225)).
+3. **Weave looks at splitting again when a real app has a browser file over 300 KB with Brotli** (level 4, what the server of Weave sends), measured after the size profile. Since [ADR 0036](0036-compress-static-files-once.md), the server sends a static file with level 6. The limit of 300 KB does not change: it is of the size that the server really sends. `weave build` will print the size, so that an app sees it ([issue 225](https://github.com/chrischeng-c4/weave/issues/225)).
 4. **The design to try then is one core file and lazy chunks that share one memory.** It is the only design of the four that keeps `shared_signal` and also helps an app that is one large island.
 5. **Until then, the boundary for a very large app is more than one Weave app,** each on its own `base_path`. It needs no new code in the framework.
 
@@ -24,7 +24,7 @@ Measured on 2026-12-25 on an Apple silicon Mac, commit 41c69bd, Rust 1.99.1, was
 
 - Each build is the browser half of `weave build --release`: `cargo build --release --lib --target wasm32-unknown-unknown --no-default-features --features hydrate`, then `wasm-bindgen --target web --no-typescript`, then `wasm-opt -Oz` with the feature flags of `crates/weave-cli/src/optimize.rs`.
 - Another profile is set with environment variables, for example `CARGO_PROFILE_RELEASE_OPT_LEVEL=z`, so no file changes.
-- **Raw** is the size of the file. **gzip** is `gzip -6`, and **Brotli** is `brotli -q 4`. These are the levels of the compression of `tower-http`, which the server of Weave uses. The server uses other encoders, so its bytes can differ a little.
+- **Raw** is the size of the file. **gzip** is `gzip -6`, and **Brotli** is `brotli -q 4`. These are the levels of the compression of `tower-http`, which the server of Weave uses. The server uses other encoders, so its bytes can differ a little. Since [ADR 0036](0036-compress-static-files-once.md), the server uses level 6 for static files; the numbers here are of level 4.
 - The groups of functions come from the name section (`wasm-opt -g`), without the crate hashes. The first group that fits takes a function: the app, Surface, `serde`, `weave`, `wasm-bindgen`, `fmt` and panic, the allocator, then the rest. So a generic function counts for the app when its name has a type of the app.
 - The local file of `surface-showcase` has 370,314 bytes. CI reported 371,591 for the same page ([ADR 0032](0032-signals-in-surface-components.md)). The cause of the difference of 1,277 bytes was not looked for.
 

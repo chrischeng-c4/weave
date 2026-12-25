@@ -180,6 +180,8 @@ Another layer adds the security headers that a response does not have. It covers
 
 Another layer wraps the whole router: `tower_http::compression::CompressionLayer`. It compresses a response with Brotli or gzip when the request accepts it, and it sends `vary: accept-encoding`. It leaves images (not SVG), event streams and small responses as they are, so the event stream of the development mode is not compressed. `App::compression(false)` leaves the layer out.
 
+A static file is compressed one time ([ADR 0036](adr/0036-compress-static-files-once.md)). Inside that layer, a second one (`crates/weave/src/compressed.rs`) takes a `GET` answer that is a file of the browser package, a file of `public/` or a file of Surface below `/_surface/`. It compresses the bytes with level 6 at the first request and keeps them, by the SHA-256 of the plain bytes and the encoding: at most 32 MiB and 1024 entries, and no file over 8 MiB. Two files are compressed at the same time, and the tasks of the files in work or in line hold at most 32 MiB of plain bytes. The layer around it sees `content-encoding` and leaves the answer as it is. Pages, streams and an answer with a cookie, `private` or `no-store` pass through. The development mode has no cache.
+
 For "not found" from a page the server also looks for the file in the `public` folder, then the answer is the same 404 page. So `/style.css` reaches the file when a route such as `/{city}` matches it first.
 For an error the server writes the message to the standard error stream. The answer is `_error.rs` inside the root layout, or a built-in page, with the status 500. The message does not go to the browser.
 
@@ -303,7 +305,7 @@ On a page with `<main data-weave-shell="name">`, a click on a link replaces only
 3. Before the region goes into the page, the script takes out each script that runs, and it reads each `<noscript>` as an inert `<template>`.
 4. The two swap events fire as for a form, so the islands follow in the same way.
 5. Each history entry has a mark in `history.state.weave`: an ID for its scroll position and the ID of its region. The positions are in `sessionStorage`.
-6. An answer with late parts is read to its end before the swap. Showing the fallbacks at once is a later step.
+6. A page that streams is swapped as soon as its `<main>` is complete, with the fallbacks. The script reads the body piece by piece, and moves each part that is complete into its boundary, with the two swap events. A click or Back to another region aborts the request, so the server drops the futures.
 
 ## The frame of a page
 
