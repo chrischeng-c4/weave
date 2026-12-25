@@ -287,7 +287,7 @@ The sizes are from a throwaway script with all decisions above for the browser, 
 | Forms and links | 8,002 | 3,328 |
 | Links alone, with `enhance_forms(false)` | 6,766 | 2,865 |
 
-- The form script had 4,052 bytes after step 1, and has 4,090 with the corrections for Firefox, and each page without the attribute has it. The other two texts were measured before that step.
+- The form script had 4,052 bytes after step 1, and has 4,096 of its limit of 4,096 with the corrections for Firefox, and each page without the attribute has it. The other two texts were measured before that step.
 - The script of step 3 had 9,438 bytes with forms and 7,056 without. The limit for the text with links was 9,216 bytes. What the reviews of step 3 found did not fit into it, so it is 9,728 bytes now, and a test holds it.
 - With step 4 the script has 9,721 bytes with forms and 7,462 without. The late parts need about 570 bytes, and shorter names and two small functions for calls of the DOM made room for them. The next change to this script has to find room first. The corrections for Firefox ([issue 182](https://github.com/chrischeng-c4/weave/issues/182)) found it in semicolons that JavaScript does not need: 9,728 bytes with forms and 7,469 without, so no byte is left. The limit of 4,096 for the form script stays.
 - The answer to a click is the whole page, with its head, shell and script. Only the region is used.
