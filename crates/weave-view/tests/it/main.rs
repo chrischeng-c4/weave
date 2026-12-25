@@ -34,6 +34,35 @@ fn text_and_attribute_values_are_escaped() {
     );
 }
 
+/// Special characters at the start, at the end, two in a row and beside a
+/// character of more than one byte.
+#[test]
+fn escapes_at_the_edges_and_beside_characters_of_many_bytes() {
+    let text = "<é&&中>\"'";
+    let view = el("p").attr("title", text).child(text);
+    assert_eq!(
+        html(view),
+        "<p title=\"&lt;é&amp;&amp;中&gt;&quot;&#39;\">&lt;é&amp;&amp;中&gt;\"'</p>"
+    );
+    assert_eq!(
+        html(el("p").attr("title", "").child("")),
+        "<p title=\"\"></p>"
+    );
+}
+
+#[test]
+fn a_name_that_is_not_safe_is_not_written() {
+    let view = el("p")
+        .attr("data-a_b:c.d@e1", "1")
+        .attr("", "2")
+        .attr("a b", "3")
+        .attr("é", "4")
+        .attr("a\"", "5")
+        .child(el("x y").child("gone"))
+        .child(el("ü"));
+    assert_eq!(html(view), "<p data-a_b:c.d@e1=\"1\"></p>");
+}
+
 #[test]
 fn void_element_has_no_end_tag() {
     let view = el("div")

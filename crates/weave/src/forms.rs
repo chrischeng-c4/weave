@@ -280,6 +280,16 @@ mod tests {
     }
 
     #[test]
+    fn finds_a_form_among_other_tags_and_text() {
+        assert!(has_post_form("<p>é中<</p><FoRm MeThOd=PoSt>"));
+        assert!(has_post_form("<<form method=post>"));
+        assert!(has_post_form("<for<form method=post>"));
+        assert!(!has_post_form("<p>form method=post</p><"));
+        assert!(!has_post_form("<fo"));
+        assert!(!has_post_form("<forḿ method=post>"));
+    }
+
+    #[test]
     fn the_method_must_be_an_attribute_of_a_complete_form_tag() {
         assert!(!has_post_form("<form method=post"));
         assert!(!has_post_form("<form data-method=post></form>"));

@@ -66,7 +66,8 @@ impl AttrValue {
     /// For the attributes that need the text `true` or `false`: the value of
     /// a boolean becomes that text instead of a present or absent attribute.
     fn text_for(self, name: &str) -> Self {
-        if !wants_text(name) {
+        // Only a boolean changes. The check of the name makes a copy of it.
+        if !matches!(self, AttrValue::Flag(_) | AttrValue::DynamicFlag(_)) || !wants_text(name) {
             return self;
         }
         match self {
