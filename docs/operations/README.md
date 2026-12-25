@@ -82,6 +82,8 @@ CARGO_TARGET_DIR=/tmp/cargo-target/weave python3 scripts/check-browser.py
 
 The test program looks for `chromium` or `google-chrome` in `PATH`, then for the application on macOS. Set `WEAVE_CHROMIUM` to use another program. Each test starts its own browser with a new, empty profile. It does not use your profile. No browser is downloaded.
 
+At most `WEAVE_BROWSER_LIMIT` tests on the computer have a browser at the same time, over all test programs. Without the variable it is a quarter of the cores, and at least 2. The others wait, and the wait is not part of their time limits. A browser ends with its test program, also after Ctrl-C, `timeout` or `kill -9`, and its profile is removed ([ADR 0034](../adr/0034-browser-limit-and-cleanup.md)).
+
 To run the tests that also support Firefox in Firefox:
 
 ```bash
@@ -720,6 +722,7 @@ server rendering it includes the response status, body and headers.
 | `WEAVE_BROWSER` | Only for the browser tests: which browser runs them, `chromium` or `firefox`. Another value is an error. | `chromium` |
 | `WEAVE_CHROMIUM` | Only for the browser tests: the browser program. | an installed Chromium or Google Chrome |
 | `WEAVE_FIREFOX` | Only for the browser tests: the program of Firefox. | an installed Firefox |
+| `WEAVE_BROWSER_LIMIT` | Only for the browser tests: how many tests on the computer can have a browser at the same time. | a quarter of the cores, at least 2 |
 | `WEAVE_STATIC_DIR` | `weave::serve` writes the static files into this folder and returns. `weave build --static` sets it. | not set |
 | `WEAVE_STATIC_START_SECS` | How long `weave build --static` waits for the export to start. | `60` |
 | `WEAVE_STATIC_END_SECS` | How long `weave build --static` waits for the server to end after the export. | `30` |
