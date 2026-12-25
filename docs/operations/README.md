@@ -167,7 +167,8 @@ With the attribute, soft navigation is now on, with no change of your code. A cl
 **Sign-in and users.**
 
 - Give the login page a shell name of its own, for example `data-weave-shell="login"`.
-- With `App::sessions`, a change of the session value loads a whole page. An app with a login of its own must do the same itself: write the user and the role on the document, for example `<Head><html data-user=key/></Head>`. Without that, a click can put the content of one user into the shell of another.
+- With `App::sessions`, after the session value changed, a click loads a whole page, and so does a form that leads through a redirect. **The answer to a form without a redirect is still put into the old shell,** even when it has another shell name. Redirect after a sign-in and a sign-out, or put `data-weave-reload` on those forms.
+- An app with a login of its own must do the same itself: write the user and the role on the document, for example `<Head><html data-user=key/></Head>`. Without that, a click can put the content of one user into the shell of another.
 - Do not mark a page that sets a public `cache-control` itself and is also sent to users with a session.
 
 **Content security policy.** A marked page now has the script for links, in the place of the form script, also without a form. The hashes in v0.22.0 are:
@@ -179,13 +180,13 @@ With the attribute, soft navigation is now on, with no change of your code. A cl
 
 The policy that Weave sets has the right one. Act only when something else sets the policy. These values change when the script changes, so take them from the release that you run.
 
-- A page that sets `content-security-policy` or `-report-only` itself gets no frame, so its links load whole pages. It still has the script, which does its forms. Allow the script in your policy. Without that, the browser blocks it, and the page works as without JavaScript.
+- A page that sets `content-security-policy` or `-report-only` itself gets no frame, so its links load whole pages. It still has the script, which also does its forms when enhanced forms are on. Allow the script in your policy. Without that, the browser blocks it, and the page works as without JavaScript.
 - A policy of a proxy or a middleware is not seen by Weave, so links are swapped there. It must allow the script and let `fetch` reach the site itself (`connect-src 'self'`). In an app with islands, a marked page needs the hash of the loader and `'wasm-unsafe-eval'` too, also without an island.
 
 **Code that expects a whole page load.** The document now lives on from page to page.
 
 - `DOMContentLoaded` and `load` do not fire again, and the scripts of the shell do not run again. A listener on an element inside `<main>` is lost with the element. Listen on `document`, or start again at the event `weave:after-swap`. `weave:before-swap` fires before the old `<main>` goes.
-- An inline script that counts page views runs one time. Count at `weave:after-swap`. That event also fires after an enhanced form.
+- An inline script that counts page views runs one time. Count at `weave:after-swap`, and only when the address changed: the event also fires after an enhanced form, also one with errors, and for each late part of a page that streams.
 - A `beforeunload` handler now runs before each soft navigation too. Use it only to ask the user: a handler that closes a connection would close it at a click, while the page stays.
 - Of the head, only `<title>`, `<meta name>`, `<meta property>` and the canonical link follow the new page. Icons, `alternate` links and JSON-LD in the head stay those of the first page.
 - The shell stays as it is: the text of the menu, a `class="active"` and the props of its islands. Only `aria-current` of its links follows.
@@ -193,14 +194,16 @@ The policy that Weave sets has the right one. Act only when something else sets 
 - `history.state` is not `null` any more, and the script takes over the scroll position of Back and Forward. An island that adds a history entry keeps the mark of Weave: `pushState({...history.state, tab: 2}, "", url)`.
 - Back and Forward load the region again. A half-filled form is empty after that.
 - After a navigation, the focus goes to the target of the fragment, to the first invalid or `autofocus` field, to the `<h1>`, or to `<main>`. Give each page an `<h1>`. A modal `<dialog>` in the shell keeps the focus: close it at `weave:before-swap`.
+- When the user follows a link while a post is on its way, the server gets the post, but its answer is not shown: no message, no errors and no event. This is also so for a click that only ends in a download.
 - While the answer is on its way, `<main>` has `aria-busy="true"`. The browser shows no progress of its own, so style it, for example `main[aria-busy="true"] { opacity: .6 }`.
 
 **The server.**
 
-- A link that starts a download, or a `GET` that changes something, needs `download` or `data-weave-reload`. Otherwise the server can get the request two times: first from the script, then from the browser. A link that redirects to another origin, such as a start of OAuth, needs `data-weave-reload` for the same reason.
+- **A click that ends in a whole page load can reach the server two times:** first from the script, then from the browser. This is so also for a plain link to a page of another shell or without the attribute. Think of rate limits, view counts and messages that are shown one time. `data-weave-reload` on the link avoids it.
+- So a link that starts a download, or a `GET` that changes something, needs `download` or `data-weave-reload`. A link that redirects to another origin, such as a start of OAuth, needs `data-weave-reload` too.
 - A middleware sees a click as `sec-fetch-mode: cors` and `sec-fetch-dest: empty`, not as `navigate` and `document`.
-- A page whose `<main>` has a `<style>` or a script that runs loads as a whole page. So does a page with other attributes on `<html>` or `<body>`, or other stylesheets or scripts outside `<main>`, than the page before. A `nonce` that differs for each request makes every click load a whole page.
-- A form that leads through a redirect to another shell, or to a page without the attribute, now loads that page as a whole. A message that is shown only one time can be lost there.
+- A page whose `<main>` has a `<style>` or a script that runs loads as a whole page. So does a page with other attributes on `<html>` or `<body>`, another `<base>` or `<meta http-equiv>`, or other stylesheets, styles or scripts outside `<main>`, than the page before. A `nonce` that differs for each request makes every click load a whole page.
+- A form that leads through a redirect to another shell, to another session, to other attributes on `<html>` or `<body>`, or to a page without the attribute, now loads that page as a whole. A message that is shown only one time can be lost there.
 
 **Not done yet, and not tested.** After a click, `<Suspense>` shows no fallback: the old page stays until the whole answer is there ([#204](https://github.com/chrischeng-c4/weave/issues/204)). The browser tests of soft navigation ran only in Chromium. Firefox, Safari, a screen reader, a real `beforeunload` dialog and the count of page views in an analytics product were not tried.
 
@@ -210,7 +213,7 @@ This matters only to tests that use this crate.
 
 - **At most `WEAVE_BROWSER_LIMIT` tests on the computer have a browser at the same time,** over all test programs. Without the variable it is a quarter of the cores, and at least 2. A value that is not a whole number of at least 1 stops the test.
 - **A test that waits for a place says so** on the standard error stream after 5 seconds. The wait is not part of the time limits of `Page`, but a limit of your CI job still counts it.
-- **Pages of one thread share one place.** A test that opens pages from several threads takes one place for each, and can wait forever.
+- **Pages of one thread share one place.** A test that opens pages from several threads, also through a multi-thread runtime, takes one place for each, and can wait forever.
 - **A browser ends with its test program** on Linux and macOS, also after `kill -9`, and its profile is removed. There, `/bin/sh` must exist, and `/tmp/weave-browser-slots` must be writable. On macOS a browser can still survive a `kill -9` in one rare case. See [ADR 0034](../adr/0034-browser-limit-and-cleanup.md).
 
 ### Other changes
@@ -225,14 +228,14 @@ Surface moves from v0.21.0 to v0.22.0. An app that names Surface crates in its `
 Check these points when you use `weave-surface`:
 
 - **Take the style sheet and the script from the same revision,** if you serve your own copies. The routes of `weave-surface` do this for you.
-- **A close control closes only its own layer.** In a dialog, sheet or drawer inside another one of the same kind, a close button, close link or scrim closes only the inner one. Before, both closed, and an outer dialog got the same `returnValue`. If your page relied on that, close the outer one in your code. A close link in a modal drawer inside a standard drawer now navigates.
+- **A close control closes only its own layer.** In a dialog, sheet or drawer inside another one of the same kind, a close button, close link or scrim closes only the inner one. Before, both closed, and an outer dialog got the same `returnValue`. If your page relied on that, close the outer one in your code. A close link in a modal drawer inside a standard drawer now navigates. A button beside an open overlay in its host closes that overlay alone.
 - **Four sizes follow Google's values.** The gap between icon and label of a small extended FAB is 8 (before 12). The weekday names of the date picker use Body Large (before Body Small), so their row is higher. The value bubble of a slider uses Label Large (before Label Medium). The gap between the destinations of a navigation rail is 4 (before 12). Screenshot and layout tests can change. There is no custom property for these: to keep an old look, add your own CSS rule.
 - **Three states can be seen now:** a selected row of a segmented list, a selected item of a connected button group that is a link or is in a group without a selection, and a disabled mixed checkbox in forced colors without the script. A rule of your own inside the CSS layer `surface-material`, with the specificity of one class, now competes with the two rules for the list and the group by source order.
 - **Code that reads these constants** of `surface_material_tokens::components` gets a new number: `fab::EXTENDED_GAP`, `date_picker::WEEKDAY_TYPE_ROLE`, `slider::VALUE_TYPE_ROLE`, `nav_rail::ITEM_GAP` and `app_bar::ACTION_GAP`.
 
 Check these points in a desktop app:
 
-- **A context menu and the menu of `MenuController` are as high as their rows,** so a label that wraps makes its row higher. The menu is placed with that height, and in a low window it scrolls with a scrollbar that stays visible. At the compact and dense densities some of these menus are a little different in size.
+- **The menu of `MenuController`, and a context menu that is made from menu entries** (`context_menu`, its typeahead forms, `ContextMenuState::render` and `render_with_width`), **are as high as their rows,** so a label that wraps makes its row higher. The menu is placed with that height, and in a low window it scrolls with a scrollbar that stays visible. At the compact and dense densities some of these menus are a little different in size. `context_menu_custom` and `render_custom` do not change.
 - **`MenuController::resolve_layout` is now only an estimate.** The drawn menu can be higher. A test reads the computed bounds of the node with the ID of the menu.
 - **A grid of cells keeps at most 32 MiB of shaped rows** for each renderer. Before, the limit was 4,096 rows. There is nothing to change.
 
