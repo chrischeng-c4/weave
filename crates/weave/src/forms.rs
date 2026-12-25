@@ -26,7 +26,8 @@ pub(crate) const SCRIPT: &str = concat!(
     "(()=>{",
     "if(window.__weaveForms)return;window.__weaveForms=1;",
     adopt_css!(),
-    "let busy,here;",
+    // `out` is the timer that starts the page load of Back.
+    "let busy,here,out;",
     "const D=document,L=location,on=addEventListener,",
     // Short, because the text has a size limit.
     "all=(e,s)=>e.querySelectorAll(s),",
@@ -48,16 +49,24 @@ pub(crate) const SCRIPT: &str = concat!(
     // target, because the user can go on before the page is there.
     "on(\"popstate\",()=>{",
     "const t=L.href,u=t.split(\"#\")[0];",
+    // The user moves again while the page of the last Back still loads. Only
+    // Firefox goes on with that load, and only Firefox has `InternalError`. In
+    // another browser, `stop` would end the event streams of the page.
+    "if(out){clearTimeout(out);self.InternalError&&stop()}",
+    "out=0;",
     "if(here!==u){",
-    // Firefox can keep the document that is left and show it again, with no
-    // `popstate`: then the content is not the one of the entry.
-    "on(\"pageshow\",e=>e.persisted&&L.reload());",
     "history.replaceState(null,\"\",u+(u.includes(\"?\")?\"&\":\"?\"));",
     // In a task of its own: in the task of the `popstate`, Firefox can
     // add an entry and keep the one with the `?`.
-    "setTimeout(()=>L.replace(t));",
+    "out=setTimeout(()=>L.replace(t))",
     "}",
     "});",
+    // Firefox can keep the document that is left and show it again, with no
+    // `popstate`: then the content is not the one of the entry. It also keeps
+    // one document for all entries that one document made. Then the address of
+    // the entry is not the one of the document (ADR 0031, decision 15).
+    "on(\"pageshow\",e=>e.persisted&&(out||",
+    "self.navigation&&navigation.currentEntry?.url!==L.href)&&L.reload());",
     "D.addEventListener(\"submit\",async e=>{",
     "const f=e.target;",
     "if(!(f instanceof HTMLFormElement)||e.defaultPrevented)return;",
