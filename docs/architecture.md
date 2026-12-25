@@ -367,5 +367,6 @@ A desktop app does not render HTML. It keeps its state in Weave signals and draw
 Desktop apps that build their UI with Material Design 3 opt into `weave-surface` with `default-features = false, features = ["desktop"]` ([ADR 0014](adr/0014-weave-surface-dual-track-md3.md)). `weave_surface::desktop` sits above `weave-desktop` without adding Material dependencies to `weave-desktop` itself, providing `DesktopTheme` (reactive `Density`, `TargetMode::Auto`, `MotionScheme::Expressive`) and stateful reactive UX controllers (`MenuState` / `ContextMenuState` with viewport edge flip, 500ms typeahead, and focus restoration; `SegmentedControl`; `BannerView`; `TooltipState`; `SnackbarQueue`; and `SearchState`). `examples/desktop` exercises these controllers with Compact density.
 
 The trigger controller passes the original rectangle and viewport to Surface.
-Prediction and painting share `Theme::command_menu_layout` so a tall menu
-can scroll below its trigger. A context menu uses the pointer position.
+Surface places the menu after layout, with its real height, so a tall menu
+can scroll below its trigger. `resolve_layout` (`Theme::command_menu_layout`)
+is only an estimate from the item heights. A context menu uses the pointer position.

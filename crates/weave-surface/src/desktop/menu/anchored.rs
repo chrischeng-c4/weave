@@ -24,11 +24,11 @@ type NonReactive<T> = ReadSignal<T>;
 /// Reactive state controller for a trigger-anchored desktop menu.
 ///
 /// Feed trigger bounds from [`weave_desktop::Setup::node_geometry_changed`]
-/// into [`Self::update_from_geometry`]; when open, [`Self::render`] places the
-/// menu via [`Theme::command_menu_layout`] with automatic `Below <-> Above` and
-/// `Trailing <-> Leading` viewport collision flipping, viewport height clamping
-/// with scrolling, live 500 ms multi-character typeahead, and focus restoration
-/// back to `trigger_id`.
+/// into [`Self::update_from_geometry`]; when open, [`Self::render`] lets Surface
+/// place the menu after layout, with its real height, with automatic
+/// `Below <-> Above` and `Trailing <-> Leading` viewport collision flipping,
+/// viewport height clamping with scrolling, live 500 ms multi-character
+/// typeahead, and focus restoration back to `trigger_id`.
 #[derive(Clone, Copy)]
 pub struct MenuController {
     open: (ReadSignal<bool>, WriteSignal<bool>),
@@ -148,6 +148,9 @@ impl MenuController {
     /// Compute the resolved [`MenuLayout`] (`Below`, `Above`, `Trailing`, or
     /// `Leading`) for `entries` against the current trigger anchor using the
     /// effective [`Density`].
+    ///
+    /// This is an estimate from the item heights. The drawn menu can be higher,
+    /// for example when a label wraps: read the computed bounds of its node.
     pub fn resolve_layout<'a>(
         &self,
         theme: &Theme,
