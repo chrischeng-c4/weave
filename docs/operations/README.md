@@ -217,6 +217,11 @@ The policy that Weave sets has the right one. Act only when something else sets 
 
 **Not done yet, and not tested.** The example app and the guide are not there ([#205](https://github.com/chrischeng-c4/weave/issues/205)). The browser tests of late parts also ran in Firefox. The other browser tests of soft navigation ran only in Chromium. Safari, a screen reader, a real `beforeunload` dialog and the count of page views in an analytics product were not tried.
 
+**A known fault in Firefox** ([#182](https://github.com/chrischeng-c4/weave/issues/182), seen in Firefox 162):
+
+- After a Back or Forward that loaded a whole page, a step the other way, for example Forward after such a Back, can show the page that was left just as it was then, with its old content and address. A page with the script of the enhanced forms had this already in v0.21.0.
+- On a marked page, when a `beforeunload` handler objects to a Back or Forward and the page is left all the same, the history can get one entry more.
+
 ### Browser tests with `weave-browser-test`
 
 This matters only to tests that use this crate.
@@ -229,6 +234,11 @@ This matters only to tests that use this crate.
 ### Other changes
 
 - A page costs the server less CPU time. The HTML is the same, and there is nothing to change. See [the cost of a page on the server](render-cost.md).
+- **A static file is compressed one time,** at its first request, and the compressed bytes stay in the memory of the server. This is for the browser package, the files of `public/` and the files of `weave_surface::assets_router`. An app usually has nothing to change. See [ADR 0036](../adr/0036-compress-static-files-once.md).
+  - Brotli has level 6 for these files. With Brotli, the first request of a file costs more CPU than before, and each new server process compresses again.
+  - The server keeps at most 32 MiB of compressed bytes, and 1,024 entries. A file over 8 MiB is not kept: it is compressed for each request, as before.
+  - A compressed file that comes from this memory has `content-length`. Before, it was sent in chunks.
+  - It is not used in the development mode, with `App::compression(false)`, or for an answer to which a middleware adds a cookie, or which it marks `private`, `no-store`, `vary: cookie` or `vary: *`. It is also not used when a middleware changes the bytes of a file of the package or of `public/`.
 - [ADR 0033](../adr/0033-locales.md) (one locale for the server and the islands) and [ADR 0035](../adr/0035-wasm-size-and-splitting.md) (the size of the WebAssembly file) are decisions. Nothing of them is built.
 
 ### Surface v0.22.0
