@@ -100,7 +100,7 @@ macro_rules! links {
             "const e=D.createEvent(\"BeforeUnloadEvent\");",
             "e.initEvent(\"beforeunload\",0,1);",
             "dispatchEvent(e);",
-            "return e.defaultPrevented||!!e.returnValue",
+            "return e.defaultPrevented||e.returnValue",
             "},",
             // A request that is aborted does not count: no region came of it.
             "stop=()=>{if(wait){wait.c.abort();R(rg(),B);nav=wait.n;wait=0}},",
@@ -286,6 +286,8 @@ macro_rules! links {
             "const leave=()=>{if(busy===nav&&!ask())nav++};",
             // Before the handlers of the app.
             "on(\"click\",e=>{",
+            // A click here: the user did not leave after all.
+            "mn&&=1;",
             "if(an(e))end();",
             // An island can change the query.
             "if(!wait?.back)here=L.href",
