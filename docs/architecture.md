@@ -303,7 +303,7 @@ On a page with `<main data-weave-shell="name">`, a click on a link replaces only
 3. Before the region goes into the page, the script takes out each script that runs, and it reads each `<noscript>` as an inert `<template>`.
 4. The two swap events fire as for a form, so the islands follow in the same way.
 5. Each history entry has a mark in `history.state.weave`: an ID for its scroll position and the ID of its region. The positions are in `sessionStorage`.
-6. An answer with late parts is read to its end before the swap. Showing the fallbacks at once is a later step.
+6. A page that streams is swapped as soon as its `<main>` is complete, with the fallbacks. The script reads the body piece by piece, and moves each part that is complete into its boundary, with the two swap events. A click or Back to another region aborts the request, so the server drops the futures.
 
 ## The frame of a page
 
