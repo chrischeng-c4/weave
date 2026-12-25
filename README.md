@@ -137,7 +137,7 @@ Rules of the routes:
 - A file in `public/` is served from the root of the site. A page has priority over a file. When a route with a parameter matches the path and its page returns `PageResult::NotFound`, the server sends the file. The server does not serve a file with a name that starts with `.`.
 - A static file and a file of the browser package have an `etag`. The tag comes from the size and the modification time of the file. A request with that tag in `if-none-match` gets the status 304 without a body.
 - Write `href=asset("/style.css")` to name a file of `public/` by its content: see [Cached static files](#cached-static-files).
-- The server compresses a response with Brotli or gzip when the request accepts it, and sends `vary: accept-encoding`. It does not compress an image, except SVG. Turn it off with `App::compression(false)`, for example when a proxy in front of the server compresses.
+- The server compresses a response with Brotli or gzip when the request accepts it, and sends `vary: accept-encoding`. It does not compress an image, except SVG. A static file of at most 8 MiB is compressed one time, at its first request (not in the development mode), and at most 32 MiB of compressed files stay in memory ([ADR 0036](docs/adr/0036-compress-static-files-once.md)). Turn it off with `App::compression(false)`, for example when a proxy in front of the server compresses.
 - Add your own axum routes with `App::merge(router)`. The compression applies to them. It does not apply to a route that you add after `App::into_router`.
 - Serve an app behind a subpath reverse proxy with `App::base_path("/prefix")` (routes stay at `/` while asset URLs, redirects, `<meta name="weave-base-path">`, `#[server]` calls and `request.href(...)` include the prefix), or use `App::base_path_nested("/prefix")` to nest the axum router under `/prefix` directly for local testing.
 
@@ -1118,6 +1118,9 @@ The reasons are in [ADR 0003](docs/adr/0003-firebase-crate.md).
 - [ADR 0031: soft navigation for links](docs/adr/0031-soft-navigation.md)
 - [ADR 0032: signals in Surface components](docs/adr/0032-signals-in-surface-components.md)
 - [ADR 0033: one locale for the server and the islands (accepted, not built)](docs/adr/0033-locales.md)
+- [ADR 0034: a limit on the browsers of the tests, and their end](docs/adr/0034-browser-limit-and-cleanup.md)
+- [ADR 0035: the size of the WebAssembly file, and when to split it](docs/adr/0035-wasm-size-and-splitting.md)
+- [ADR 0036: a static file is compressed one time](docs/adr/0036-compress-static-files-once.md)
 - [Contributing](CONTRIBUTING.md)
 
 ## License

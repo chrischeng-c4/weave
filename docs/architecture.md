@@ -180,6 +180,8 @@ Another layer adds the security headers that a response does not have. It covers
 
 Another layer wraps the whole router: `tower_http::compression::CompressionLayer`. It compresses a response with Brotli or gzip when the request accepts it, and it sends `vary: accept-encoding`. It leaves images (not SVG), event streams and small responses as they are, so the event stream of the development mode is not compressed. `App::compression(false)` leaves the layer out.
 
+A static file is compressed one time ([ADR 0036](adr/0036-compress-static-files-once.md)). Inside that layer, a second one (`crates/weave/src/compressed.rs`) takes a `GET` answer that is a file of the browser package, a file of `public/` or a file of Surface below `/_surface/`. It compresses the bytes with level 6 at the first request and keeps them, by the SHA-256 of the plain bytes and the encoding: at most 32 MiB and 1024 entries, and no file over 8 MiB. Two files are compressed at the same time, and the tasks of the files in work or in line hold at most 32 MiB of plain bytes. The layer around it sees `content-encoding` and leaves the answer as it is. Pages, streams and an answer with a cookie, `private` or `no-store` pass through. The development mode has no cache.
+
 For "not found" from a page the server also looks for the file in the `public` folder, then the answer is the same 404 page. So `/style.css` reaches the file when a route such as `/{city}` matches it first.
 For an error the server writes the message to the standard error stream. The answer is `_error.rs` inside the root layout, or a built-in page, with the status 500. The message does not go to the browser.
 
@@ -367,5 +369,6 @@ A desktop app does not render HTML. It keeps its state in Weave signals and draw
 Desktop apps that build their UI with Material Design 3 opt into `weave-surface` with `default-features = false, features = ["desktop"]` ([ADR 0014](adr/0014-weave-surface-dual-track-md3.md)). `weave_surface::desktop` sits above `weave-desktop` without adding Material dependencies to `weave-desktop` itself, providing `DesktopTheme` (reactive `Density`, `TargetMode::Auto`, `MotionScheme::Expressive`) and stateful reactive UX controllers (`MenuState` / `ContextMenuState` with viewport edge flip, 500ms typeahead, and focus restoration; `SegmentedControl`; `BannerView`; `TooltipState`; `SnackbarQueue`; and `SearchState`). `examples/desktop` exercises these controllers with Compact density.
 
 The trigger controller passes the original rectangle and viewport to Surface.
-Prediction and painting share `Theme::command_menu_layout` so a tall menu
-can scroll below its trigger. A context menu uses the pointer position.
+Surface places the menu after layout, with its real height, so a tall menu
+can scroll below its trigger. `resolve_layout` (`Theme::command_menu_layout`)
+is only an estimate from the item heights. A context menu uses the pointer position.

@@ -28,10 +28,13 @@
   - [ADR 0028](adr/0028-loading-and-timers.md): Data loading and timers in islands
   - [ADR 0029](adr/0029-browser-qualification.md): Browser tests in Firefox and Safari, and the check on phones
   - [ADR 0030](adr/0030-files-over-http.md): Files over HTTP in islands
-  - [ADR 0031](adr/0031-soft-navigation.md): Soft navigation for links (accepted; the frame is built, no link is swapped yet)
+  - [ADR 0031](adr/0031-soft-navigation.md): Soft navigation for links (accepted; steps 1 to 4 are built, the example is not)
   - [ADR 0032](adr/0032-signals-in-surface-components.md): Signals in Surface components
   - [ADR 0033](adr/0033-locales.md): One locale for the server and the islands (accepted, not built)
+  - [ADR 0034](adr/0034-browser-limit-and-cleanup.md): A limit on the browsers of the tests, and their end
   - [ADR 0035](adr/0035-wasm-size-and-splitting.md): The size of the WebAssembly file, and when to split it (accepted)
+  - [ADR 0036](adr/0036-compress-static-files-once.md): A static file is compressed one time (accepted)
 - [domain/](domain/): the rules of each part of the framework.
 - [operations/](operations/): how to build and run an app.
   [The cost of a page on the server](operations/render-cost.md) has the benchmark.
+  - [Static file cost](operations/static-cost.md): How to measure the cost of a compressed static file.
