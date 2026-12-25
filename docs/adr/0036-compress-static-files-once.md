@@ -1,6 +1,6 @@
 # ADR 0036: a static file is compressed one time
 
-Status: proposed (2026-12-25, [issue 229](https://github.com/chrischeng-c4/weave/issues/229), epic [168](https://github.com/chrischeng-c4/weave/issues/168))
+Status: accepted (2026-12-25, [issue 229](https://github.com/chrischeng-c4/weave/issues/229), epic [168](https://github.com/chrischeng-c4/weave/issues/168))
 
 ## Context
 
@@ -64,4 +64,4 @@ The WebAssembly file of `surface-showcase` with Brotli, medians of 7 runs under 
 
 ## Not in this work
 
-Compressed files of `weave build`, levels for pages, zstd, a cache for the other routes of `App::merge`, and `cache-control` for plain names.
+Compressed files of `weave build` ([issue 240](https://github.com/chrischeng-c4/weave/issues/240)), levels for pages, zstd, a cache for the other routes of `App::merge`, and `cache-control` for plain names.
