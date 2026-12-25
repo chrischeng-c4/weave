@@ -18,6 +18,7 @@ mod live;
 mod load;
 #[path = "../common/pkg.rs"]
 mod pkg;
+mod restore;
 mod slot;
 mod styles;
 mod tasks;
