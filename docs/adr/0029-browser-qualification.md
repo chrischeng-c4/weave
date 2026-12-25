@@ -193,6 +193,9 @@ The facts about Safari and WebKit come from documents and source code, not from 
    | A `fetch` that is aborted in the same task | no request | a request that is cancelled: Firefox had already begun it |
    | A field after `reload` | empty | keeps its text, as for a person |
    | The `open` of an `EventSource` whose server has sent no byte of the body | at the headers | with the first byte. This is the behavior of the browser, not of the driver (checked without it). |
+   | `location.replace` in the task of a `pushState`, inside `popstate` | replaces the entry | adds an entry. The scripts of Weave call it in a task of its own. |
+   | A cut-off body of an answer with a status of 400 or more, for `fetch` and `XMLHttpRequest` | a network error | the part that arrived, without an error (checked without the driver) |
+   | A `fetch` that waits when a page load starts that leaves the page where it is (204) | goes on | ends with a `TypeError`. An enhanced form says `network` then. A download or a link for another program does not end it. |
    | Forward to a document that a `location.replace` in `popstate` left | loads the page | shows the kept document, with no `popstate`. The scripts of Weave reload then ([ADR 0011](0011-server-functions-and-progressive-forms.md), decision 16). |
 
 ### Which tests run where
