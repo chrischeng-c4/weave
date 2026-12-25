@@ -57,9 +57,9 @@ async fn verify_all_25_custom_elements_upgraded(page: &Page) {
 }
 
 /// The limit of issue 224. It needs no browser: the marker keeps the release
-/// build in the job that has `wasm-opt`.
+/// build in the jobs that have `wasm-opt`.
 #[test]
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 fn the_release_wasm_file_is_small() {
     let size = wasm_size();
     assert!(size <= 290_000, "{size} bytes");

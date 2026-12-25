@@ -161,16 +161,18 @@ fn the_settings_of_the_workspace_turn_the_small_build_off() {
     assert!(!builds[0][0].contains("--crate-type"), "{builds:?}");
 }
 
-/// The real Cargo, because a stub cannot show that LTO runs: Cargo leaves it
-/// out without a word when the library also builds an `rlib`.
-#[test]
-fn cargo_runs_lto_and_the_small_level_for_the_browser_only() {
-    let temp = Temp::new("real");
+/// The last `rustc` line of the browser and of the server of a release build of
+/// a small app with the real Cargo. `profile` is its `[profile.release]`.
+fn rustc_lines(case: &str, profile: &str) -> (String, String) {
+    let temp = Temp::new(case);
     temp.write(
         "Cargo.toml",
-        "[package]\nname = \"demo\"\nversion = \"0.0.0\"\nedition = \"2024\"\n\
-         [lib]\ncrate-type = [\"cdylib\", \"rlib\"]\n\
-         [features]\ndefault = [\"ssr\"]\nssr = []\nhydrate = []\n[workspace]\n",
+        &format!(
+            "[package]\nname = \"demo\"\nversion = \"0.0.0\"\nedition = \"2024\"\n\
+             [lib]\ncrate-type = [\"cdylib\", \"rlib\"]\n\
+             [features]\ndefault = [\"ssr\"]\nssr = []\nhydrate = []\n\
+             [profile.release]\n{profile}[workspace]\n"
+        ),
     );
     temp.write(
         "src/lib.rs",
@@ -186,17 +188,51 @@ fn cargo_runs_lto_and_the_small_level_for_the_browser_only() {
         .unwrap();
     let log = String::from_utf8_lossy(&out.stderr);
     assert!(out.status.success(), "{log}");
-    let line = |wanted: &dyn Fn(&str) -> bool| {
+    let line = |wanted: &str| {
         log.lines()
-            .find(|line| line.contains("--crate-name demo ") && wanted(line))
-            .unwrap_or_else(|| panic!("{log}"))
+            .find(|line| line.contains("--crate-name demo ") && line.contains(wanted))
+            .unwrap_or_else(|| panic!("no line with `{wanted}`:\n{log}"))
+            .to_owned()
     };
-    let browser = line(&|line| line.contains("--target wasm32-unknown-unknown"));
+    (
+        line("--target wasm32-unknown-unknown"),
+        line("--crate-type bin"),
+    )
+}
+
+/// The real Cargo, because a stub cannot show that LTO runs: Cargo leaves it
+/// out without a word when the library also builds an `rlib`.
+#[test]
+fn cargo_runs_lto_and_the_small_level_for_the_browser_only() {
+    let (browser, server) = rustc_lines("real", "");
     for flag in ["-C lto=fat", "-C opt-level=s", "-C codegen-units=1"] {
         assert!(browser.contains(flag), "{flag}: {browser}");
     }
-    let server = line(&|line| line.contains("--crate-type bin"));
     assert!(server.contains("-C opt-level=3"), "{server}");
     assert!(!server.contains("lto=fat"), "{server}");
     assert!(!server.contains("codegen-units"), "{server}");
+}
+
+#[test]
+fn a_profile_of_the_app_wins_key_by_key() {
+    let (browser, server) = rustc_lines("own", "opt-level = \"z\"\nlto = \"thin\"\n");
+    for flag in ["-C opt-level=z", "-C lto=thin", "-C codegen-units=1"] {
+        assert!(browser.contains(flag), "{flag}: {browser}");
+    }
+    // Cargo gives the profile of the app to the server too.
+    assert!(server.contains("-C opt-level=z"), "{server}");
+    assert!(!server.contains("codegen-units"), "{server}");
+}
+
+#[test]
+fn the_defaults_of_cargo_turn_the_small_build_off() {
+    let (browser, _) = rustc_lines(
+        "cargo-defaults",
+        "opt-level = 3\nlto = false\ncodegen-units = 16\n",
+    );
+    assert!(browser.contains("-C opt-level=3"), "{browser}");
+    assert!(browser.contains("-C codegen-units=16"), "{browser}");
+    assert!(!browser.contains("lto=fat"), "{browser}");
+    // The library is built as the app declares it, as without these settings.
+    assert!(browser.contains("--crate-type rlib"), "{browser}");
 }
