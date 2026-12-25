@@ -87,9 +87,14 @@ So install the command again.
 
 - The **server** build gets none of these keys. `weave dev`, and `weave build`
   without `--release`, do not change either.
-- With the example `surface-showcase`, the file went from 371,092 to 247,680
-  bytes (-33%), and from 129,997 to 89,719 with Brotli level 6 (-31%). With
-  `hello` it went from 266,929 to 162,083 bytes (-39%).
+- With Weave v0.23.0 and Surface v0.23.0, the file of the example
+  `surface-showcase` has 206,621 bytes in CI. With Weave v0.22.0 and Surface
+  v0.22.0 it had 371,334. Surface v0.23.0 has a part in this: the file holds only
+  the icons that the code names.
+- The effect of the build settings alone, measured on 2026-12-25 before Surface
+  v0.23.0: `surface-showcase` went from 371,092 to 247,680 bytes (-33%), and from
+  129,997 to 89,719 with Brotli level 6 (-31%). `hello` went from 266,929 to
+  162,083 bytes (-39%).
 - A clean release build took 2 seconds longer (34 to 37 seconds for
   `surface-showcase`). After a change of one island it took 5.3 seconds in place
   of 3.6. Both are from one Apple silicon Mac on 2026-12-25.

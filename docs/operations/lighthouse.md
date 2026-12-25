@@ -101,6 +101,18 @@ Since [issue 224](https://github.com/chrischeng-c4/weave/issues/224), `weave bui
 
 The performance score of `/console` was 95 in that run. It has no limit, and runs of `main` gave 85 to 100.
 
+### Weave v0.23.0 and Surface v0.23.0 (issue 244)
+
+The limits of the new sizes go down, so that the gain of the small browser file and of the icons of Surface stays. CI measured these sizes on 2026-12-25, one run of each page, with Surface at the candidate revision `43cac214`. The rule is the one of `--update-limits`: the size plus 10 %, rounded up to a whole KiB. No limit went up.
+
+| Size | Pages | Measured | Limit before | Limit now |
+|---|---|---|---|---|
+| Wasm bytes | `surface-showcase` `/console` | 206621 | 375808 | 227328 (222 KiB) |
+| JS bytes | `surface-showcase` `/console` | 147018 | 180224 | 161792 (158 KiB) |
+| Wasm bytes | `guide`, each page with an island | 199738 | 353280 | 220160 (215 KiB) |
+
+The other limits of size did not change. By the rule, the CSS of `surface-showcase` (225513 bytes) would get 248832, which is more than the limit of 242688. The JavaScript of `guide` (34128 bytes) gets the limit that it has.
+
 ### Where the lost points come from
 
 None of the failed audits comes from the HTML that Weave writes by itself. The limits accept the present state. When one of these is fixed, raise the limit.
