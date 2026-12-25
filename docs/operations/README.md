@@ -259,7 +259,7 @@ Check these points in a desktop app:
 - **`MenuController::resolve_layout` is now only an estimate.** The drawn menu can be higher. A test reads the computed bounds of the node with the ID of the menu.
 - **A grid of cells keeps at most 64 MiB of shaped rows** for each renderer. Before, the limit was 4,096 rows. There is nothing to change.
 
-The notes of Surface are in [`docs/consuming.md` of Surface v0.22.0](https://github.com/chrischeng-c4/surface/blob/v0.22.0/docs/consuming.md). They do not list the three desktop points above.
+The full list is in ["Upgrading to v0.22.0" of Surface](https://github.com/chrischeng-c4/surface/blob/v0.22.0/docs/consuming.md#upgrading-to-v0220).
 
 ## Upgrading to v0.21.0
 
