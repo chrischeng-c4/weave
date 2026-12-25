@@ -1,14 +1,39 @@
 //! A static file is compressed one time, and the compressed bytes stay in
 //! memory (ADR 0036).
 
-use std::sync::{Arc, Mutex};
+use std::collections::HashMap;
+use std::convert::Infallible;
+use std::future::ready;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use axum::Router;
-use axum::body::Bytes;
-use tokio::sync::Semaphore;
+use axum::body::{Body, Bytes, HttpBody as _, to_bytes};
+use axum::extract::Request;
+use axum::http::header::{
+    ACCEPT_ENCODING, CACHE_CONTROL, CONTENT_ENCODING, CONTENT_LENGTH, CONTENT_RANGE, SET_COOKIE,
+    VARY,
+};
+use axum::http::{HeaderMap, HeaderValue, Method, StatusCode};
+use axum::middleware::{Next, from_fn};
+use axum::response::{IntoResponse as _, Response};
+use sha2::{Digest as _, Sha256};
+use tokio::runtime::Handle;
+use tokio::sync::{Semaphore, watch};
+use tower::{Layer as _, ServiceExt as _, service_fn};
+use tower_http::CompressionLevel;
+use tower_http::compression::CompressionLayer;
+
+use crate::assets::IMMUTABLE;
 
 #[cfg(test)]
 mod tests;
+
+/// The level of Brotli and of gzip. A file is compressed one time, so it can
+/// cost more than the level of a page.
+const LEVEL: CompressionLevel = CompressionLevel::Precise(9);
+
+/// A larger file gets its SHA-256 away from the threads that answer requests.
+const HASH_HERE: usize = 64 << 10;
 
 /// The bytes of a static file that Weave read, on the answer that sends them.
 #[derive(Clone)]
@@ -37,14 +62,75 @@ impl Default for Limits {
     }
 }
 
+/// The SHA-256 of the plain bytes, and the encoding.
+type Key = ([u8; 32], HeaderValue);
+
+enum Slot {
+    /// One task compresses the file.
+    Pending(watch::Receiver<Option<Bytes>>),
+    Ready {
+        bytes: Bytes,
+        used: u64,
+    },
+}
+
+#[derive(Default)]
+struct Slots {
+    map: HashMap<Key, Slot>,
+    /// Counts the uses, to find the entry that was used longest ago.
+    uses: u64,
+}
+
+impl Slots {
+    /// The number and the compressed bytes of the files that are kept.
+    fn kept(&self) -> (usize, usize) {
+        self.map
+            .values()
+            .fold((0, 0), |(count, total), slot| match slot {
+                Slot::Ready { bytes, .. } => (count + 1, total + bytes.len()),
+                Slot::Pending(_) => (count, total),
+            })
+    }
+
+    /// Removes the file that was used longest ago.
+    fn evict(&mut self) {
+        let oldest = self
+            .map
+            .iter()
+            .filter_map(|(key, slot)| match slot {
+                Slot::Ready { used, .. } => Some((*used, key)),
+                Slot::Pending(_) => None,
+            })
+            .min_by_key(|(used, _)| *used)
+            .map(|(_, key)| key.clone());
+        if let Some(key) = oldest {
+            self.map.remove(&key);
+        }
+    }
+}
+
+/// Removes the slot of a task that ends without its bytes: it failed, or its
+/// runtime stopped. A later request tries again.
+struct Unfinished {
+    cache: Arc<Cache>,
+    key: Option<Key>,
+}
+
+impl Drop for Unfinished {
+    fn drop(&mut self) {
+        if let Some(key) = self.key.take() {
+            self.cache.slots().map.remove(&key);
+        }
+    }
+}
+
 /// The compressed static files of one router.
 pub(crate) struct Cache {
     /// The prefix that the router is nested under, or nothing.
     nest: String,
     limits: Limits,
     permits: Arc<Semaphore>,
-    /// The compressed length of each file that is kept.
-    kept: Mutex<Vec<usize>>,
+    slots: Mutex<Slots>,
     #[cfg(test)]
     encodes: std::sync::atomic::AtomicUsize,
 }
@@ -55,15 +141,133 @@ impl Cache {
             nest,
             limits,
             permits: Arc::new(Semaphore::new(limits.jobs)),
-            kept: Mutex::default(),
+            slots: Mutex::default(),
             #[cfg(test)]
             encodes: std::sync::atomic::AtomicUsize::new(0),
         })
     }
 
-    /// Puts the cache around `router`.
+    /// Puts the cache around `router`. The compression layer of the app goes
+    /// around the cache: it leaves an answer with `content-encoding` as it is.
     pub(crate) fn wrap(self: &Arc<Self>, router: Router) -> Router {
-        router
+        let cache = Arc::clone(self);
+        router.layer(from_fn(move |request: Request, next: Next| {
+            Arc::clone(&cache).answer(request, next)
+        }))
+    }
+
+    /// The answer of `next`, compressed from the cache when it is a public
+    /// static file.
+    async fn answer(self: Arc<Self>, request: Request, next: Next) -> Response {
+        let accepted: Vec<HeaderValue> = request
+            .headers()
+            .get_all(ACCEPT_ENCODING)
+            .iter()
+            .cloned()
+            .collect();
+        if request.method() != Method::GET || accepted.is_empty() {
+            return next.run(request).await;
+        }
+        let surface = request
+            .uri()
+            .path()
+            .strip_prefix(&self.nest)
+            .is_some_and(|path| path.starts_with("/_surface/"));
+        let mut response = next.run(request).await;
+        let file = response.extensions_mut().remove::<StaticFile>();
+        let immutable = response
+            .headers()
+            .get(CACHE_CONTROL)
+            .is_some_and(|value| value == IMMUTABLE);
+        let fits = response
+            .body()
+            .size_hint()
+            .exact()
+            .is_some_and(|length| length <= self.limits.file as u64);
+        let wanted = file.is_some() || (surface && immutable);
+        if !(wanted && fits && is_public(&response)) {
+            return response;
+        }
+        let (parts, body) = response.into_parts();
+        let Ok(plain) = to_bytes(body, self.limits.file).await else {
+            return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+        };
+        // A middleware can write other bytes: they can be those of one reader.
+        if file.is_some_and(|file| file.0 != plain) {
+            return Response::from_parts(parts, Body::from(plain));
+        }
+        let (mut head, body) = negotiate(&parts.headers, &plain, &accepted)
+            .await
+            .into_parts();
+        head.extensions = parts.extensions.clone();
+        let Some(encoding) = head.headers.get(CONTENT_ENCODING).cloned() else {
+            // Not to be compressed: an image, a small file, or no encoding
+            // that the client accepts.
+            return Response::from_parts(head, body);
+        };
+        let Some(hash) = sha256(plain.clone()).await else {
+            return Response::from_parts(parts, Body::from(plain));
+        };
+        match self.compressed((hash, encoding), body).await {
+            Some(bytes) => {
+                head.headers
+                    .insert(CONTENT_LENGTH, HeaderValue::from(bytes.len()));
+                Response::from_parts(head, Body::from(bytes))
+            }
+            None => Response::from_parts(parts, Body::from(plain)),
+        }
+    }
+
+    /// The kept bytes of `key`, or those of `body`, which one task reads for
+    /// all requests that want them. `None` when that task fails.
+    async fn compressed(self: &Arc<Self>, key: Key, body: Body) -> Option<Bytes> {
+        let mut ready = {
+            let mut slots = self.slots();
+            slots.uses += 1;
+            let now = slots.uses;
+            match slots.map.get_mut(&key) {
+                Some(Slot::Ready { bytes, used }) => {
+                    *used = now;
+                    return Some(bytes.clone());
+                }
+                Some(Slot::Pending(ready)) => ready.clone(),
+                None => {
+                    let (done, ready) = watch::channel(None);
+                    slots.map.insert(key.clone(), Slot::Pending(ready.clone()));
+                    let unfinished = Unfinished {
+                        cache: Arc::clone(self),
+                        key: Some(key),
+                    };
+                    // A task of its own: a client that goes away does not
+                    // stop it.
+                    tokio::spawn(compress(unfinished, body, done));
+                    ready
+                }
+            }
+        };
+        ready.wait_for(Option::is_some).await.ok()?.clone()
+    }
+
+    fn keep(&self, key: Key, bytes: Bytes) {
+        let mut slots = self.slots();
+        if bytes.len() > self.limits.bytes {
+            slots.map.remove(&key);
+            return;
+        }
+        slots.uses += 1;
+        let used = slots.uses;
+        slots.map.insert(key, Slot::Ready { bytes, used });
+        loop {
+            let (count, total) = slots.kept();
+            if count <= self.limits.entries && total <= self.limits.bytes {
+                return;
+            }
+            slots.evict();
+        }
+    }
+
+    fn slots(&self) -> MutexGuard<'_, Slots> {
+        self.slots.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     /// How many files were compressed.
@@ -75,7 +279,87 @@ impl Cache {
     /// The number and the compressed bytes of the files that are kept.
     #[cfg(test)]
     fn kept(&self) -> (usize, usize) {
-        let kept = self.kept.lock().expect("the lock");
-        (kept.len(), kept.iter().sum())
+        self.slots().kept()
+    }
+}
+
+/// Reads the compressed `body` on a blocking thread, keeps the bytes and gives
+/// them to the requests that wait.
+async fn compress(mut unfinished: Unfinished, body: Body, done: watch::Sender<Option<Bytes>>) {
+    let cache = Arc::clone(&unfinished.cache);
+    let Ok(_permit) = cache.permits.acquire().await else {
+        return;
+    };
+    let runtime = Handle::current();
+    // The encoder works while the body is read.
+    let read = tokio::task::spawn_blocking(move || runtime.block_on(to_bytes(body, usize::MAX)));
+    let Ok(Ok(bytes)) = read.await else {
+        return;
+    };
+    #[cfg(test)]
+    cache
+        .encodes
+        .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    if let Some(key) = unfinished.key.take() {
+        cache.keep(key, bytes.clone());
+    }
+    // No receiver: each client went away.
+    let _ = done.send(Some(bytes));
+}
+
+/// What the compression of `tower-http` answers for `plain` with these
+/// headers: it chooses the encoding and writes the headers. Its body does the
+/// work only when somebody reads it.
+async fn negotiate(headers: &HeaderMap, plain: &Bytes, accepted: &[HeaderValue]) -> Response {
+    let mut request = axum::http::Request::new(());
+    for value in accepted {
+        request.headers_mut().append(ACCEPT_ENCODING, value.clone());
+    }
+    let service = service_fn(|_: axum::http::Request<()>| {
+        let mut response = Response::new(Body::from(plain.clone()));
+        *response.headers_mut() = headers.clone();
+        ready(Ok::<_, Infallible>(response))
+    });
+    match CompressionLayer::new()
+        .quality(LEVEL)
+        .layer(service)
+        .oneshot(request)
+        .await
+    {
+        Ok(response) => response.map(Body::new),
+        Err(never) => match never {},
+    }
+}
+
+/// Whether the answer is the same for each reader.
+fn is_public(response: &Response) -> bool {
+    let headers = response.headers();
+    // Whether no part of the header `name` is one of `words`.
+    let without = |name, words: [&str; 2]| {
+        headers.get_all(name).iter().all(|value| {
+            value.to_str().is_ok_and(|value| {
+                value.split(',').all(|part| {
+                    let part = part.split('=').next().unwrap_or_default().trim();
+                    !words.iter().any(|word| part.eq_ignore_ascii_case(word))
+                })
+            })
+        })
+    };
+    response.status() == StatusCode::OK
+        && ![SET_COOKIE, CONTENT_ENCODING, CONTENT_RANGE]
+            .iter()
+            .any(|name| headers.contains_key(name))
+        && without(CACHE_CONTROL, ["private", "no-store"])
+        && without(VARY, ["cookie", "*"])
+}
+
+/// `None` when the task that makes the hash fails.
+async fn sha256(bytes: Bytes) -> Option<[u8; 32]> {
+    let length = bytes.len();
+    let hash = move || <[u8; 32]>::from(Sha256::digest(&bytes));
+    if length <= HASH_HERE {
+        Some(hash())
+    } else {
+        tokio::task::spawn_blocking(hash).await.ok()
     }
 }

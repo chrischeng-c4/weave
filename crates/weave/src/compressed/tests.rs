@@ -8,10 +8,8 @@ use std::task::Poll;
 use axum::body::Body;
 use axum::http::header::{ACCEPT_ENCODING, CONTENT_ENCODING, CONTENT_LENGTH, CONTENT_TYPE, VARY};
 use axum::http::{HeaderMap, Method, Request, StatusCode};
-use axum::response::IntoResponse as _;
 use axum::routing::get;
 use http_body_util::BodyExt as _;
-use tower::ServiceExt as _;
 
 use super::*;
 

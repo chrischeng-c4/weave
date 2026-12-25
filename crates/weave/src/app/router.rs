@@ -15,6 +15,7 @@ use super::request::{accept, page_request, params_of, respond_server_fn};
 use super::response::{Asked, NOT_FOUND_PAGE, not_found, respond};
 use super::{App, Layout, Route, Shared, deadline, export};
 use crate::asset_url::{Assets, Log, Scope};
+use crate::compressed::{Cache, Limits};
 use crate::frame::Reported;
 use crate::page::Form;
 use crate::server_fn::ServerFnRoute;
@@ -58,6 +59,12 @@ impl App {
             Arc::new(checked)
         });
         let security = Arc::new(self.security);
+        let development = self.dev.is_some();
+        let nest = if self.nest_base_path {
+            self.base_path.clone()
+        } else {
+            String::new()
+        };
         // The development mode uses the plain names.
         let hash = match (&self.dev, &self.package) {
             (None, Some(package)) => assets::hash_folder(&self.package_dir, package),
@@ -303,6 +310,10 @@ impl App {
             }
         }));
         if self.compression {
+            // The development mode builds again and again: it keeps nothing.
+            if !development {
+                router = Cache::new(nest, Limits::default()).wrap(router);
+            }
             router.layer(CompressionLayer::new())
         } else {
             router
