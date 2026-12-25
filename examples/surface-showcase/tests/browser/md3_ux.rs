@@ -140,9 +140,10 @@ pub async fn verify_dialog_tooltip_escape_layer_isolation(page: &Page) {
     )
     .await;
 
-    // Move keyboard focus with trusted CDP Tab onto the inner tooltip trigger
-    // so `:focus-visible` opens the inner <surface-tooltip>.
-    page.eval("document.getElementById('dialog-confirm-btn').focus()")
+    // Move keyboard focus with a trusted Tab onto the inner tooltip trigger
+    // so `:focus-visible` opens the inner <surface-tooltip>. It starts at the
+    // dialog: a Tab past the last button leaves the page in Firefox.
+    page.eval("document.getElementById('console-dialog').focus()")
         .await;
     for _ in 0..4 {
         press_key(page, "Tab").await;
