@@ -16,6 +16,8 @@ mod asset_url;
 mod assets;
 mod base_path;
 #[cfg(feature = "ssr")]
+mod compressed;
+#[cfg(feature = "ssr")]
 mod cookie;
 #[cfg(feature = "ssr")]
 mod dev;

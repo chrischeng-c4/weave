@@ -55,7 +55,10 @@ effect. Your app gives other numbers, so measure it.
    place of `-`.
 
 Raw is what the browser compiles, and a compressed size is what it downloads.
-ADR 0035 measures with the two levels above. It looks at splitting the file again only when a real app
+ADR 0035 measures with the two levels above. The server of Weave compresses this
+file with Brotli level 6
+([ADR 0036](../adr/0036-compress-static-files-once.md)), so it sends a little
+less than the number at level 4. ADR 0035 looks at splitting the file again only when a real app
 passes **300 KB with Brotli** after the small build below. Weave does not split
 the file now.
 

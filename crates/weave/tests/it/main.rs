@@ -7,6 +7,7 @@
 
 mod assets;
 mod base_path;
+mod compressed;
 mod events;
 mod frame;
 mod links;
