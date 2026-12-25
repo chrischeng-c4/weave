@@ -45,10 +45,14 @@ async fn send(router: &Router, method: Method, path: &str, cookie: &str, form: &
     if !cookie.is_empty() {
         request = request.header(header::COOKIE, cookie);
     }
-    if !form.is_empty() {
+    // A browser names the type of a form also when the form is empty.
+    let posted = request.method_ref() == Some(&Method::POST);
+    if posted {
         request = request.header(header::CONTENT_TYPE, "application/x-www-form-urlencoded");
     }
-    let request = request.body(Body::from(form.to_owned())).expect("a request");
+    let request = request
+        .body(Body::from(form.to_owned()))
+        .expect("a request");
     let response = router.clone().oneshot(request).await.expect("an answer");
     let (parts, body) = response.into_parts();
     let bytes = to_bytes(body, 1 << 20).await.expect("a body");
@@ -283,4 +287,12 @@ async fn below_a_base_path_each_link_and_redirect_has_the_prefix() {
     assert!(home.text.contains("action=\"/team/login\""));
     let login = get(&router, "/team/login", "").await;
     assert_eq!(of_main(&login.text, "data-weave-shell"), Some("login"));
+}
+
+#[tokio::test]
+async fn the_browser_does_not_keep_the_sign_in_page() {
+    // Back after a sign-out must not bring the typed name and password.
+    let router = router();
+    let page = get(&router, "/login", "").await;
+    assert_eq!(page.header(header::CACHE_CONTROL), "no-store");
 }

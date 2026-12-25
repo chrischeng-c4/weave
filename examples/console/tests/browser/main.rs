@@ -176,13 +176,23 @@ async fn marked(page: &Page, name: &str) {
     .await;
 }
 
-/// Nothing of this user is in what the page shows.
-async fn no_trace(page: &Page, user: &str) {
-    let seen = "[document.title, document.body?.innerText ?? '', \
-                ...[...document.querySelectorAll('input')].map(input => input.value)].join(' ')";
-    page.expect(
-        &format!("nothing of {user}"),
-        &format!("!{seen}.includes('{user}') && !{seen}.includes('tangerine')"),
+/// Nothing of this user is in what the page shows. The sign-in page names both
+/// accounts in its hint, so this looks for what belongs to a user. `when` says
+/// which step this is, for the message of a failure.
+async fn no_trace(page: &Page, user: &str, when: &str) {
+    let found = page
+        .eval(&format!(
+            "(() => {{ const shown = document.body?.innerText ?? ''; \
+             const typed = [...document.querySelectorAll('input')].map(input => input.value); \
+             return ['Signed in as {user}', '{user}: update', 'Report of {user}', 'tangerine']\
+             .filter(text => shown.includes(text)) \
+             .concat(typed.filter(value => value === '{user}' || value === 'tangerine')) \
+             .join(', '); }})()"
+        ))
+        .await;
+    page.ensure(
+        found == "",
+        &format!("nothing of {user} {when}, but there is: {found}"),
     )
     .await;
 }
@@ -253,8 +263,11 @@ async fn the_shell_stays(base: Base) {
         "window.kept === document.getElementById('feed')",
     )
     .await;
-    page.expect("the help stays open", "document.getElementById('help').open")
-        .await;
+    page.expect(
+        "the help stays open",
+        "document.getElementById('help').open",
+    )
+    .await;
     page.wait_for(
         "more events",
         &format!("Number(window.kept.textContent.split('update ')[1]) > {first}"),
@@ -345,20 +358,20 @@ async fn signing_out_leaves_nothing(base: Base) {
     page.ensure(!page.window_is_marked().await, "a whole page load")
         .await;
     no_shell(page).await;
-    no_trace(page, "ada").await;
-    for _ in 0..4 {
+    no_trace(page, "ada", "after the sign-out").await;
+    for step in 1..=4 {
         back(page).await;
         no_shell(page).await;
-        no_trace(page, "ada").await;
+        no_trace(page, "ada", &format!("after Back number {step}")).await;
     }
 
     page.goto(&run.url("/login")).await;
     run.sign_in("ben").await;
     live(page, "ben").await;
-    no_trace(page, "ada").await;
-    for _ in 0..8 {
+    no_trace(page, "ada", "when ben is signed in").await;
+    for step in 1..=8 {
         back(page).await;
-        no_trace(page, "ada").await;
+        no_trace(page, "ada", &format!("after Back number {step} of ben")).await;
     }
 }
 
@@ -403,7 +416,7 @@ async fn after_a_sign_out_in_another_tab_a_click_loads_the_sign_in_page() {
     page.ensure(!page.window_is_marked().await, "a whole page load")
         .await;
     no_shell(page).await;
-    no_trace(page, "ada").await;
+    no_trace(page, "ada", "at the end").await;
 }
 
 #[tokio::test]
@@ -423,7 +436,7 @@ async fn after_another_user_signs_in_in_another_tab_a_click_loads_a_new_shell() 
     .await;
     page.ensure(!page.window_is_marked().await, "a whole page load")
         .await;
-    no_trace(page, "ada").await;
+    no_trace(page, "ada", "at the end").await;
 }
 
 async fn works_without_javascript(base: Base) {
@@ -435,10 +448,12 @@ async fn works_without_javascript(base: Base) {
     page.click(REPORTS).await;
     run.shows("/reports", "Reports").await;
     marked(page, "Reports").await;
+    // Without JavaScript a late part stays at the end of the page, and a style
+    // hides the fallback (ADR 0018, decision 8).
     page.wait_for(
         "the report is shown, and the fallback is not",
-        "document.querySelector('main').innerText.includes('Report of ada') \
-         && !document.querySelector('main').innerText.includes('Loading')",
+        "document.body.innerText.includes('Report of ada') \
+         && !document.body.innerText.includes('Loading the report')",
     )
     .await;
     page.click(SETTINGS).await;
@@ -458,10 +473,10 @@ async fn works_without_javascript(base: Base) {
     page.click("#sign-out").await;
     run.shows("/login", "Sign in").await;
     no_shell(page).await;
-    no_trace(page, "ada").await;
+    no_trace(page, "ada", "at the end").await;
     for _ in 0..4 {
         back(page).await;
-        no_trace(page, "ada").await;
+        no_trace(page, "ada", "at the end").await;
     }
     page.ensure(run.feeds() == 0, "no stream without JavaScript")
         .await;
