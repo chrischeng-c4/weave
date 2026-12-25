@@ -170,7 +170,7 @@ No code change is needed in most apps. Install the `weave` command again: withou
 cargo install --git https://github.com/chrischeng-c4/weave --tag v0.23.0 weave-cli --locked
 ```
 
-It builds the browser half with `opt-level = "s"`, `lto = "fat"` and `codegen-units = 1`. The server build, `weave dev` and `weave build` without `--release` get no new setting. The file of the example `surface-showcase` had 371,334 bytes in CI with v0.22.0, and has 206,621 with v0.23.0. The icons of Surface v0.23.0 have a part in this. A clean release build took about 2 seconds longer. Speed was measured only on one test app on one Mac. See [ADR 0035](../adr/0035-wasm-size-and-splitting.md) and [the guide](small-browser-file.md).
+It builds the browser half with `opt-level = "s"`, `lto = "fat"` and `codegen-units = 1`. The server build, `weave dev` and `weave build` without `--release` get no new setting. The file of the example `surface-showcase` had 371,334 bytes in CI with v0.22.0, and has 207,176 with v0.23.0. The icons of Surface v0.23.0 have a part in this. A clean release build took about 2 seconds longer. Speed was measured only on one test app on one Mac. See [ADR 0035](../adr/0035-wasm-size-and-splitting.md) and [the guide](small-browser-file.md).
 
 Check these points:
 

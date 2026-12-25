@@ -88,7 +88,7 @@ So install the command again.
 - The **server** build gets none of these keys. `weave dev`, and `weave build`
   without `--release`, do not change either.
 - With Weave v0.23.0 and Surface v0.23.0, the file of the example
-  `surface-showcase` has 206,621 bytes in CI. With Weave v0.22.0 and Surface
+  `surface-showcase` has 207,176 bytes in CI. With Weave v0.22.0 and Surface
   v0.22.0 it had 371,334. Surface v0.23.0 has a part in this: the file holds only
   the icons that the code names.
 - The effect of the build settings alone, measured on 2026-12-25 before Surface
