@@ -8,16 +8,15 @@ A page with no island does not download the file at all.
 
 This guide describes Weave 0.22.0 and later. v0.21.0 has no
 [shells](../adr/0031-soft-navigation.md) and gives the home page below a prefix
-another address. Until the tag `v0.22.0` is there, use a `rev` of `main` in place
-of the `tag` in the commands and files below.
+another address. One thing is newer: the [small build](#a-small-build) is the
+default only in the release after v0.22.0, and on `main` until that release.
 
 The numbers in this guide come from
 [ADR 0035](../adr/0035-wasm-size-and-splitting.md). They were measured on
 2026-12-25 with Rust 1.99.1, wasm-bindgen 0.2.130 and binaryen 133. Most of them
 are from the "size profile" of that ADR: `opt-level = "z"` and
-`codegen-units = 1`. The [small build](#a-small-build) below uses `"s"`, which
-gives a somewhat larger file. So the numbers show the order of size of each
-effect. Your app gives other numbers, so measure it.
+`codegen-units = 1`, without LTO. The [small build](#a-small-build) below uses
+`"s"` with LTO. So the numbers show the order of size of each effect. Your app gives other numbers, so measure it.
 
 ## Measure your file
 
@@ -66,7 +65,7 @@ the file now.
 
 | Way | Measured effect | What it costs |
 |---|---|---|
-| [A small build](#a-small-build) | -85,308 bytes raw (-23%), -24,092 with Brotli, on one example page | A slower server; updates in the browser a little slower |
+| [A small build](#a-small-build), the default after v0.22.0 | -123,412 bytes raw (-33%), -40,278 with Brotli level 6, on one example page | A release build takes a little longer |
 | [Fewer or smaller dependencies](#the-cost-of-a-dependency) | up to 791 KB raw for one crate | The app loses the crate |
 | [Work on the server](#work-on-the-server) | the code that moves; not measured | A request for each use |
 | [APIs of the browser](#apis-of-the-browser-in-place-of-a-crate) | not measured | Code that runs only in the browser |
@@ -75,8 +74,75 @@ the file now.
 
 ## A small build
 
-A Weave app has the release defaults of Cargo. Set a smaller profile in the
-`Cargo.toml` at the root of your workspace:
+After v0.22.0, `weave build --release` builds the browser file for size. You set
+nothing. It builds the browser half with these keys of the release profile:
+
+```toml
+opt-level = "s"
+lto = "fat"
+codegen-units = 1
+```
+
+It is the `weave` command that does this, not the `weave` dependency of the app.
+So install the command again.
+
+- The **server** build gets none of these keys. `weave dev`, and `weave build`
+  without `--release`, do not change either.
+- With the example `surface-showcase`, the file went from 371,092 to 247,680
+  bytes (-33%), and from 129,997 to 89,719 with Brotli level 6 (-31%). With
+  `hello` it went from 266,929 to 162,083 bytes (-39%).
+- A clean release build took 2 seconds longer (34 to 37 seconds for
+  `surface-showcase`). After a change of one island it took 5.3 seconds in place
+  of 3.6. Both are from one Apple silicon Mac on 2026-12-25.
+- In Chromium, an update of a list with 1,000 rows took 14% less script time than
+  with the defaults of Cargo
+  ([issue 224](https://github.com/chrischeng-c4/weave/issues/224)). With
+  `opt-level = "z"` it took 24% more, so Weave does not use `"z"`, although its
+  file is smaller.
+
+### A key that you set wins
+
+`weave build` adds a key only when nothing sets it. It looks at
+`[profile.release]` of the `Cargo.toml` at the **root of your workspace**, at the
+config files of Cargo and at the `CARGO_PROFILE_RELEASE_*` variables. Cargo
+ignores a profile in a member of a workspace, and so does Weave.
+
+Each key counts for itself. With only `opt-level = 3`, the browser file still gets
+`lto = "fat"` and `codegen-units = 1`. A key that you set in `[profile.release]`
+applies to the server too, because Cargo does that.
+
+To turn the small build off, set all three keys to the defaults of Cargo:
+
+```toml
+[profile.release]
+opt-level = 3
+lto = false
+codegen-units = 16
+```
+
+There is no key for the browser build alone. A value that you set, in a file or in
+a variable, reaches both builds.
+
+### If you set `lto` before
+
+With `crate-type = ["cdylib", "rlib"]`, Cargo does not run LTO for the browser
+file, and it says nothing. v0.22.0 builds this way. After v0.22.0, `weave build`
+builds the library for the browser only as a `cdylib`, so an `lto` that you set
+now takes effect.
+
+### When the build fails
+
+- With `-C embed-bitcode=no` or `-C prefer-dynamic` in the rustflags, `weave
+  build` leaves LTO out by itself and says so.
+- When two dependencies export the same `#[no_mangle]` name, LTO fails. Set
+  `lto = false`.
+- A build script that reads `OPT_LEVEL` as a number fails with `"s"`. Set
+  `opt-level = 3`.
+
+### With v0.22.0
+
+v0.22.0 has no small build of its own. Set this in the `Cargo.toml` at the root of
+your workspace. It applies to the server too, which can get slower:
 
 ```toml
 [profile.release]
@@ -84,23 +150,9 @@ opt-level = "s"
 codegen-units = 1
 ```
 
-- On `/console` of the example `surface-showcase`, `opt-level = "s"` with fewer
-  code units made the file of 370,314 bytes 85,308 bytes smaller.
-- This profile applies to **the server too**. `weave build` compiles the browser
-  file and the server with the same settings. The server can get slower.
-- Do not add `lto` for this. With `crate-type = ["cdylib", "rlib"]`, Cargo does
-  not apply it to the browser file
-  ([issue 224](https://github.com/chrischeng-c4/weave/issues/224)). The builds of
-  ADR 0035 named `lto` too.
-- In issue 224, an update of a list with 1,000 rows in Chromium took about 7%
-  more script time with this profile than with the defaults (2% with layout).
-  With `opt-level = "z"` it took 24% more, so this guide does not use `"z"`,
-  although its file is smaller.
-
-[Issue 224](https://github.com/chrischeng-c4/weave/issues/224) makes a small
-browser file the default of `weave build --release`. Until then, set it
-yourself. [Issue 225](https://github.com/chrischeng-c4/weave/issues/225) will
-make `weave build` print the size.
+Remove it when you move to the next release, to give your server the defaults of
+Cargo again. [Issue 225](https://github.com/chrischeng-c4/weave/issues/225) will
+make `weave build` print the size of the file.
 
 ## The cost of a dependency
 
@@ -201,7 +253,7 @@ have the same row type share this code.
 Some apps have one island that draws the whole page. A split by screen does
 nothing for them. Go through the ways in this order:
 
-1. The small build.
+1. The [small build](#a-small-build), if the app turned it off.
 2. The dependencies.
 3. Work on the server, and APIs of the browser.
 4. Fewer types in props and answers.
@@ -237,11 +289,10 @@ members = ["shop", "admin", "server"]
 weave = { git = "https://github.com/chrischeng-c4/weave", tag = "v0.22.0" }
 weave-build = { git = "https://github.com/chrischeng-c4/weave", tag = "v0.22.0" }
 tokio = { version = "1", features = ["macros", "net", "rt-multi-thread"] }
-
-[profile.release]
-opt-level = "s"
-codegen-units = 1
 ```
+
+With v0.22.0, also add the [profile of that release](#with-v0220). Later releases
+of `weave build` need no profile.
 
 Make each app a normal app crate. Give it its prefix as a constant, and a
 function that gives its `App` without a base path:

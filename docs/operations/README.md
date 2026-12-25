@@ -71,14 +71,17 @@ A baseline for [ADR 0017](../adr/0017-hashed-browser-package.md), measured on 20
 
 `todos` has no island, so none of its pages loads its `.wasm` file: its two rows show only what `wasm-opt` does to a file. The file of `surface-showcase` is one that a page downloads.
 
-Since [issue 224](https://github.com/chrischeng-c4/weave/issues/224), `weave build --release` also builds the browser half for size. The file of `surface-showcase`, measured on 2026-12-25 with `wasm-opt` version 133. These are `gzip -6` and `brotli` of the file, not the bytes of a server.
+Since [issue 224](https://github.com/chrischeng-c4/weave/issues/224), `weave build --release` also builds the browser half for size. Measured on 2026-12-25 with Rust 1.99.1 and `wasm-opt` version 133, both columns at the same commit; "before" is with the three keys set to the defaults of Cargo. gzip is `gzip -6` and Brotli is `brotli -q 6` of the file, the level of the server ([ADR 0036](../adr/0036-compress-static-files-once.md)).
 
-| `surface-showcase` | Raw | gzip | Brotli 4 |
-|---|---|---|---|
-| Defaults of Cargo ([ADR 0035](../adr/0035-wasm-size-and-splitting.md)) | 370,314 | 145,507 | 137,797 |
-| `weave build --release` | 247,998 (-33%) | 98,229 (-32%) | 95,179 (-31%) |
+| File | Raw: before | after | gzip: before | after | Brotli: before | after |
+|---|---|---|---|---|---|---|
+| `surface-showcase` | 371,092 | 247,680 (-33%) | 145,597 | 97,897 (-33%) | 129,997 | 89,719 (-31%) |
+| `hello` | 266,929 | 162,083 (-39%) | 110,372 | 68,115 (-38%) | 97,935 | 62,546 (-36%) |
 
-With Brotli level 6, what the server sends for a static file ([ADR 0036](../adr/0036-compress-static-files-once.md)), the file has 90,032 bytes.
+| `weave build --release`, two runs each | Clean: before | after | After a change of one island: before | after |
+|---|---|---|---|---|
+| `surface-showcase` | 34.4 s, 34.1 s | 36.6 s, 36.6 s | 3.6 s, 3.6 s | 5.3 s, 5.3 s |
+| `hello` | 28.8 s, 28.0 s | 30.5 s, 30.3 s | 3.1 s, 3.0 s | 4.5 s, 4.5 s |
 
 ## Browser tests
 
