@@ -9,7 +9,7 @@ One `CompressionLayer` of `tower-http` wraps the whole router. So the server com
 ## Decisions
 
 1. **The compressed bytes are made at the first request for them and stay in memory.** Each router has its own cache.
-2. **Brotli and gzip have level 9 for these files.** The work is done one time, so it can cost more: see the table below. Pages and all other responses keep the levels of `tower-http` (Brotli 4, gzip 6).
+2. **Brotli has level 6 for these files, and gzip keeps its level 6.** The work is done one time, so it can cost more. Level 9 was measured in the server and not taken: compressing one file took a peak of about 35 to 41 MB in place of 5 to 8 MB, for a WebAssembly file that is 0.7% smaller and a stylesheet that is 5% smaller. Pages and all other responses keep the levels of `tower-http` (Brotli 4, gzip 6).
 3. **What is kept:** a `GET` answer with status 200 that has `accept-encoding`, and that is either
    - a file that Weave read: the browser package or a file of `public/`, also under a hashed name, with a body that is still the bytes of the file, or
    - an answer below `/_surface/` with `cache-control: public, max-age=31536000, immutable`: the files of `weave_surface::assets_router`.
@@ -28,20 +28,32 @@ No new public API and no new dependency.
 
 Sizes and CPU time of the `brotli` and `gzip` programs on 2026-12-25, on an Apple silicon Mac under high load. The time includes the start of the program.
 
-| File | Brotli 4 (before) | Brotli 9 | Brotli 11 | gzip 6 (before) | gzip 9 |
-|---|---|---|---|---|---|
-| WebAssembly, 370,930 bytes | 138,053; 12 ms | 128,992; 24 ms | 115,477; 651 ms | 145,581; 19 ms | 145,136; 23 ms |
-| Its JavaScript, 34,120 bytes | 6,653; 5 ms | 6,116; 6 ms | 5,520; 38 ms | 6,586; 3 ms | 6,492; 4 ms |
-| Surface CSS, 224,022 bytes | 29,086; 6 ms | 23,463; 11 ms | 21,514; 256 ms | 26,714; 6 ms | 26,398; 7 ms |
-| Surface JavaScript, 112,769 bytes | 30,351; 6 ms | 27,508; 12 ms | 25,821; 127 ms | 29,631; 5 ms | 29,443; 6 ms |
+| File | Brotli 4 (before) | Brotli 6 (chosen) | Brotli 9 | Brotli 11 | gzip 6 | gzip 9 |
+|---|---|---|---|---|---|---|
+| WebAssembly, 370,930 bytes | 138,053; 12 ms | 129,835; 13 ms | 128,992; 24 ms | 115,477; 651 ms | 145,581; 19 ms | 145,136; 23 ms |
+| Its JavaScript, 34,120 bytes | 6,653; 5 ms | 6,176; 4 ms | 6,116; 6 ms | 5,520; 38 ms | 6,586; 3 ms | 6,492; 4 ms |
+| Surface CSS, 224,022 bytes | 29,086; 6 ms | 24,589; 6 ms | 23,463; 11 ms | 21,514; 256 ms | 26,714; 6 ms | 26,398; 7 ms |
+| Surface JavaScript, 112,769 bytes | 30,351; 6 ms | 27,924; 7 ms | 27,508; 12 ms | 25,821; 127 ms | 29,631; 5 ms | 29,443; 6 ms |
 
 | Way | For | Against |
 |---|---|---|
-| **At the first request** (chosen) | No work at the start. Only files that somebody asks for. Works for each file, also for those of another build or of `App::merge` (Surface). | The first request of each file waits for level 9: about 24 ms of CPU for the WebAssembly file in place of 12 ms. |
+| **At the first request** (chosen) | No work at the start. Only files that somebody asks for. Works for each file, also for those of another build or of `App::merge` (Surface). | The first request of each file waits for level 6: in the server, about 14 ms of CPU for the WebAssembly file with Brotli in place of 6 ms. |
 | At the start | No request waits. | A host that scales to zero pays it at each cold start, also for files that nobody asks for, before or beside the first page. The server would have to walk `public/`, which has no size limit, and it does not know the routes of `App::merge`. |
-| By `weave build` | No CPU on the server. Level 11 makes the WebAssembly file 10% smaller than level 9. | Level 11 is too slow for the two ways above. A file of `public/` can change after the build, so the server must check that a `.br` file belongs to its file. The files of Surface are not files of the build. It changes `weave-cli`. |
+| By `weave build` | No CPU on the server. Level 11 makes the WebAssembly file 11% smaller than level 6. | Level 11 is too slow for the two ways above. A file of `public/` can change after the build, so the server must check that a `.br` file belongs to its file. The files of Surface are not files of the build. It changes `weave-cli`. |
 
 `weave build` can add files with level 11 later. The server then takes such a file when it belongs to the present bytes, and it keeps this cache for all other files. That needs its own design and issue.
+
+## Measured in the server
+
+The WebAssembly file of `surface-showcase` with Brotli, medians of 7 runs under high load. All files, gzip and the ranges are in [pull request 230](https://github.com/chrischeng-c4/weave/pull/230).
+
+| | Before | After |
+|---|---|---|
+| CPU of the first request | 6.3 ms | 13.5 ms |
+| CPU of each further request | 6.1 ms | 0.38 ms |
+| CPU of 50 first requests at the same time | 297 ms | 36 ms |
+| Largest memory, one request | 7.6 MB | 9.5 MB |
+| Largest memory, 50 requests at the same time | 74 MB | 39 MB |
 
 ## Consequences
 

@@ -29,8 +29,9 @@ use crate::assets::IMMUTABLE;
 mod tests;
 
 /// The level of Brotli and of gzip. A file is compressed one time, so it can
-/// cost more than the level of a page.
-const LEVEL: CompressionLevel = CompressionLevel::Precise(9);
+/// cost more than the level of a page. Brotli 9 is little smaller and takes
+/// about 30 MB more memory (ADR 0036).
+const LEVEL: CompressionLevel = CompressionLevel::Precise(6);
 
 /// A larger file gets its SHA-256 away from the threads that answer requests.
 const HASH_HERE: usize = 64 << 10;
