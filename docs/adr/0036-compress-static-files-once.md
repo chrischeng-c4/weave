@@ -18,7 +18,7 @@ One `CompressionLayer` of `tower-http` wraps the whole router. So the server com
 4. **The key is the SHA-256 of the plain bytes and the encoding.** The path, the time and the `etag` are not part of it. So the cache cannot give the bytes of an older file, and it cannot give the bytes of another answer. The server still reads a file for each request, as before.
 5. **`tower-http` still chooses the encoding and writes the headers.** The cache runs a `CompressionLayer` of its own on the bytes of the file, so `accept-encoding` with `q` values, `*`, the status 406, `vary` and the files that are not compressed work as before. `etag` and `cache-control` do not change.
 6. **Many first requests at the same time compress once.** One task compresses, the others wait for it. A client that goes away does not stop it. When it fails, the slot is removed and the request is compressed as before.
-7. **Compression runs on the blocking threads of Tokio,** at most two files at the same time.
+7. **Compression runs on the blocking threads of Tokio,** at most two files at the same time. Another file waits for its turn. The files that are compressed or that wait hold at most 32 MiB of plain bytes. A file that does not fit is compressed for that request as before, and a later request tries again.
 8. **The memory has a limit:** 32 MiB of compressed bytes and 1024 entries. The entry that was used longest ago goes first. A file over 8 MiB is compressed for each request, as before.
 9. **The development mode and `App::compression(false)` have no cache.**
 

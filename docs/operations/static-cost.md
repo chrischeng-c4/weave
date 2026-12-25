@@ -38,3 +38,7 @@ The CPU time is the user and system time of the process. A busy machine changes
 it less than the time on a clock. To compare two versions, build each one, copy
 its program from the build folder, and run the two in turn several times. Each
 run measures one file and one encoding, so `max_rss_mb` is of that case.
+
+`max_rss_mb` is one peak for the whole run, so with the defaults it is that of
+the `--together` requests. For the memory of one request, run with
+`--requests 0 --together 0`.

@@ -82,6 +82,8 @@ struct Slots {
     map: HashMap<Key, Slot>,
     /// Counts the uses, to find the entry that was used longest ago.
     uses: u64,
+    /// The plain bytes of the files of the pending slots.
+    waiting: usize,
 }
 
 impl Slots {
@@ -112,17 +114,21 @@ impl Slots {
     }
 }
 
-/// Removes the slot of a task that ends without its bytes: it failed, or its
-/// runtime stopped. A later request tries again.
+/// The room of one task. When the task ends without its bytes (it failed, or
+/// its runtime stopped), the slot goes too, and a later request tries again.
 struct Unfinished {
     cache: Arc<Cache>,
     key: Option<Key>,
+    /// The plain bytes that the task holds.
+    length: usize,
 }
 
 impl Drop for Unfinished {
     fn drop(&mut self) {
+        let mut slots = self.cache.slots();
+        slots.waiting -= self.length;
         if let Some(key) = self.key.take() {
-            self.cache.slots().map.remove(&key);
+            slots.map.remove(&key);
         }
     }
 }
@@ -211,7 +217,7 @@ impl Cache {
         let Some(hash) = sha256(plain.clone()).await else {
             return Response::from_parts(parts, Body::from(plain));
         };
-        match self.compressed((hash, encoding), body).await {
+        match self.compressed((hash, encoding), plain.len(), body).await {
             Some(bytes) => {
                 head.headers
                     .insert(CONTENT_LENGTH, HeaderValue::from(bytes.len()));
@@ -222,9 +228,10 @@ impl Cache {
     }
 
     /// The kept bytes of `key`, or those of `body`, which one task reads for
-    /// all requests that want them. `None` when that task fails.
-    async fn compressed(self: &Arc<Self>, key: Key, body: Body) -> Option<Bytes> {
-        let mut ready = {
+    /// all requests that want them. `None` when that task fails, or when too
+    /// many bytes wait already: then the request is compressed on its own.
+    async fn compressed(self: &Arc<Self>, key: Key, length: usize, body: Body) -> Option<Bytes> {
+        let (mut ready, task) = {
             let mut slots = self.slots();
             slots.uses += 1;
             let now = slots.uses;
@@ -233,21 +240,29 @@ impl Cache {
                     *used = now;
                     return Some(bytes.clone());
                 }
-                Some(Slot::Pending(ready)) => ready.clone(),
+                Some(Slot::Pending(ready)) => (ready.clone(), None),
                 None => {
+                    if slots.waiting.saturating_add(length) > self.limits.waiting {
+                        return None;
+                    }
+                    slots.waiting += length;
                     let (done, ready) = watch::channel(None);
                     slots.map.insert(key.clone(), Slot::Pending(ready.clone()));
                     let unfinished = Unfinished {
                         cache: Arc::clone(self),
                         key: Some(key),
+                        length,
                     };
-                    // A task of its own: a client that goes away does not
-                    // stop it.
-                    tokio::spawn(compress(unfinished, body, done));
-                    ready
+                    (ready, Some(compress(unfinished, body, done)))
                 }
             }
         };
+        // A task of its own: a client that goes away does not stop it. It is
+        // spawned without the lock: a runtime that stops drops it at once,
+        // and that takes the lock.
+        if let Some(task) = task {
+            tokio::spawn(task);
+        }
         ready.wait_for(Option::is_some).await.ok()?.clone()
     }
 
@@ -306,6 +321,8 @@ async fn compress(mut unfinished: Unfinished, body: Body, done: watch::Sender<Op
     if let Some(key) = unfinished.key.take() {
         cache.keep(key, bytes.clone());
     }
+    // The room is free before a request that waits goes on.
+    drop(unfinished);
     // No receiver: each client went away.
     let _ = done.send(Some(bytes));
 }
