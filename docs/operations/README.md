@@ -82,7 +82,7 @@ With Brotli level 6, what the server sends for a static file ([ADR 0036](../adr/
 
 ## Browser tests
 
-The tests that drive a browser are ignored by `cargo test`. Run them with a Chromium or a Google Chrome that is installed on the machine. One of them also needs `wasm-opt` of [binaryen](https://github.com/WebAssembly/binaryen) in `PATH`:
+The tests that drive a browser are ignored by `cargo test`. Run them with a Chromium or a Google Chrome that is installed on the machine. Some of them also need `wasm-opt` of [binaryen](https://github.com/WebAssembly/binaryen) in `PATH`, for example those of `surface-showcase` that load its browser package:
 
 ```bash
 rustup target add wasm32-unknown-unknown
