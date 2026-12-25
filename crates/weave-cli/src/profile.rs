@@ -78,15 +78,24 @@ fn var<'a>(vars: &'a [(OsString, OsString)], name: &str) -> Option<&'a OsStr> {
         .map(|(_, value)| value.as_os_str())
 }
 
-/// The config files of Cargo, the one that wins first.
-fn config_files(cwd: &Path, vars: &[(OsString, OsString)]) -> Result<Vec<Table>> {
+/// `CARGO_HOME`, or `.cargo` in the home folder.
+fn cargo_home(
+    cwd: &Path,
+    vars: &[(OsString, OsString)],
+    _system: Option<PathBuf>,
+) -> Option<PathBuf> {
     let set = |name| var(vars, name).filter(|value| !value.is_empty());
-    let home = match set("CARGO_HOME") {
+    match set("CARGO_HOME") {
         Some(home) => Some(cwd.join(home)),
         None => set("HOME")
             .or_else(|| set("USERPROFILE"))
             .map(|home| Path::new(home).join(".cargo")),
-    };
+    }
+}
+
+/// The config files of Cargo, the one that wins first.
+fn config_files(cwd: &Path, vars: &[(OsString, OsString)]) -> Result<Vec<Table>> {
+    let home = cargo_home(cwd, vars, None);
     let folders = cwd
         .ancestors()
         .map(|folder| folder.join(".cargo"))
@@ -204,7 +213,7 @@ mod tests {
     use std::fs;
     use std::path::PathBuf;
 
-    use super::{Settings, settings};
+    use super::{Settings, cargo_home, settings};
 
     const OPT: (&str, &str) = ("CARGO_PROFILE_RELEASE_OPT_LEVEL", "s");
     const LTO: (&str, &str) = ("CARGO_PROFILE_RELEASE_LTO", "fat");
@@ -435,6 +444,28 @@ mod tests {
             vars.extend(empty);
             assert_eq!(settings(&root, &cwd, &vars).unwrap().env, [OPT, LTO]);
         }
+    }
+
+    #[test]
+    fn without_home_variables_the_home_of_the_user_counts() {
+        // Cargo then asks the system, for example the passwd entry.
+        let system = Some(PathBuf::from("/users/me"));
+        let cwd = PathBuf::from("/work");
+        assert_eq!(
+            cargo_home(&cwd, &[], system.clone()),
+            Some(PathBuf::from("/users/me/.cargo"))
+        );
+        let empty = [(OsString::from("CARGO_HOME"), OsString::new())];
+        assert_eq!(
+            cargo_home(&cwd, &empty, system.clone()),
+            Some(PathBuf::from("/users/me/.cargo"))
+        );
+        let named = [(OsString::from("CARGO_HOME"), OsString::from("own"))];
+        assert_eq!(
+            cargo_home(&cwd, &named, system),
+            Some(PathBuf::from("/work/own"))
+        );
+        assert_eq!(cargo_home(&cwd, &[], None), None);
     }
 
     #[test]
