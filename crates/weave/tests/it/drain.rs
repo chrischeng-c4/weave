@@ -300,6 +300,39 @@ async fn a_body_far_over_the_bound_does_not_keep_the_server_reading() {
     }
 }
 
+/// Without a declared length, only the reading itself can find the bound.
+#[tokio::test]
+async fn a_chunked_body_far_over_the_bound_does_not_keep_the_server_reading() {
+    let address = serve(app()).await;
+    for (path, kind) in PATHS {
+        in_time(async {
+            let mut stream = TcpStream::connect(address).await.expect("a connection");
+            let head = format!(
+                "POST {path} HTTP/1.1\r\nhost: localhost\r\ncontent-type: {kind}\r\n\
+                 transfer-encoding: chunked\r\n\r\n"
+            );
+            stream.write_all(head.as_bytes()).await.expect("the head");
+            let chunk = chunk();
+            let size = 1000 * LARGE;
+            let mut sent = 0;
+            while sent < size && stream.write_all(&chunk).await.is_ok() {
+                sent += chunk.len();
+            }
+            // The bound, and what the buffers of the two sockets hold.
+            assert!(sent < BOUND + 32 * 1024 * 1024, "{path}: {sent} went out");
+        })
+        .await;
+    }
+}
+
+/// One chunk of 64 KiB.
+fn chunk() -> Vec<u8> {
+    let mut chunk = format!("{:x}\r\n", 64 * 1024).into_bytes();
+    chunk.extend_from_slice(&[b'x'; 64 * 1024]);
+    chunk.extend_from_slice(b"\r\n");
+    chunk
+}
+
 #[tokio::test]
 async fn a_client_that_asks_first_is_not_told_to_send() {
     let address = serve(app()).await;
@@ -563,9 +596,7 @@ async fn a_chunked_body_gets_its_413_and_keeps_the_connection() {
                  transfer-encoding: chunked\r\n\r\n"
             );
             stream.write_all(head.as_bytes()).await.expect("the head");
-            let mut chunk = format!("{:x}\r\n", 64 * 1024).into_bytes();
-            chunk.extend_from_slice(&[b'x'; 64 * 1024]);
-            chunk.extend_from_slice(b"\r\n");
+            let chunk = chunk();
             for _ in 0..30 {
                 stream.write_all(&chunk).await.expect("a chunk");
             }
