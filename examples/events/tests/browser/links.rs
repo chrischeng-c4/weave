@@ -63,6 +63,8 @@ pub struct Switches {
     /// A page load of `/reports` or `/doc` gets the status 204, so the browser
     /// stays on its page, as after a `beforeunload` that the user refused.
     pub stay: Arc<AtomicBool>,
+    /// While it is true, a page load of `/auto` gets no answer.
+    pub hold: Arc<AtomicBool>,
     /// The posts that the server got.
     pub posts: Arc<AtomicUsize>,
     /// The answer to a post waits for this, when the post asks for it.
@@ -441,6 +443,9 @@ async fn alter(State(switches): State<Switches>, request: Request, next: Next) -
     let page = doc || path.ends_with("/reports") || path.ends_with("/notes");
     if document && page && switches.stay.load(Ordering::SeqCst) {
         return StatusCode::NO_CONTENT.into_response();
+    }
+    while document && path.ends_with("/auto") && switches.hold.load(Ordering::SeqCst) {
+        tokio::time::sleep(Duration::from_millis(20)).await;
     }
     if let Some(target) = read(&switches.abroad).filter(|_| doc) {
         return Redirect::temporary(&target).into_response();

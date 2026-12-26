@@ -73,9 +73,11 @@ macro_rules! links {
             "nav=0,",
             // The count when the post that is on its way was sent.
             "busy,",
-            // 1: `history.scrollRestoration` was set to `manual`. 2: also, Back left
-            // this document with a page load.
-            "mn;",
+            // `history.scrollRestoration` was set to `manual`.
+            "mn,",
+            // Back left this document with a page load: the timer that starts it,
+            // or -1 when the browser can ask the user first.
+            "out;",
             // A function of the window can be called without it.
             "const on=addEventListener,",
             "mark=u=>H.replaceState({...H.state,weave:cur},\"\",u),",
@@ -93,8 +95,10 @@ macro_rules! links {
             // An entry with a mark was here before, for example before a reload.
             "if(old){st();const p=saved();p&&scroll(p)}",
             "on(\"pagehide\",()=>{save();if(mn)H.scrollRestoration=\"auto\"});",
-            // A document that Back left can be shown again: see the form script.
-            "on(\"pageshow\",e=>mn>1?e.persisted&&L.reload():mn&&st());",
+            // A document that Back left can be shown again, and Firefox can show a
+            // kept document at an entry of another page: see the form script.
+            "on(\"pageshow\",e=>{if(e.persisted&&(out||",
+            "self.navigation&&self.navigation.currentEntry?.url!==L.href))L.reload();else mn&&st()});",
             // A handler of `beforeunload` that objects, in each of its ways.
             "const ask=()=>{",
             "const e=D.createEvent(\"BeforeUnloadEvent\");",
@@ -110,7 +114,7 @@ macro_rules! links {
             "hop=(t,how)=>{L[how](t);if(t.includes(\"#\")&&bare(t)===bare(here))L.reload()},",
             // For Back, the entry gets a document of its own: see the form script.
             "wh=(t,back)=>{",
-            "if(back){mn=2;const u=bare(t);H.replaceState(H.state,\"\",u+(/\\?/.test(u)?\"&\":\"?\"));setTimeout(_=>L.replace(t))}",
+            "if(back){const u=bare(t);H.replaceState(H.state,\"\",u+(/\\?/.test(u)?\"&\":\"?\"));out=setTimeout(_=>L.replace(t))}",
             "else hop(t,\"assign\")",
             "},",
             // As a `<noscript>` the parser of the answer would read its content,
@@ -287,7 +291,7 @@ macro_rules! links {
             // Before the handlers of the app.
             "on(\"click\",e=>{",
             // A click here: the user did not leave after all.
-            "mn&&=1;",
+            "out=0;",
             "if(an(e))end();",
             // An island can change the query.
             "if(!wait?.back)here=L.href",
@@ -314,7 +318,10 @@ macro_rules! links {
             // The user moved: the position stays where it is.
             "for(const t of[\"wheel\",\"keydown\",\"pointerdown\"])on(t,()=>fix=0,1);",
             "on(\"popstate\",()=>{",
-            "fix=0;",
+            // The page load of the last Back: see the form script. The own `stop`
+            // hides the one of the window.
+            "if(out>0){clearTimeout(out);self.InternalError&&self.stop()}",
+            "out=fix=0;",
             "const t=L.href,m=H.state?.weave;",
             "save();",
             // A click on a fragment, or an entry of an island: nothing to load.
@@ -326,7 +333,7 @@ macro_rules! links {
             // the user stays.
             "push(here);",
             // Without a gesture the browser does not ask, and leaves.
-            "mn=2;",
+            "out=-1;",
             // In a task of its own: in Firefox, a `replace` in the task of the
             // `pushState` adds an entry.
             "setTimeout(hop,0,t,\"replace\");",
@@ -347,22 +354,22 @@ macro_rules! forms {
             "const f=e.target;",
             "if(!(f instanceof HTMLFormElement)||e.defaultPrevented)return;",
             "const b=e.submitter,",
-            "own=n=>b?.getAttribute(\"form\"+n)??f.getAttribute(n)??\"\",",
-            "self=me(own(\"target\")),",
+            "own=n=>at(b,\"form\"+n)??at(f,n)??\"\",",
+            "m=own(\"method\").toLowerCase(),",
             "enc=own(\"enctype\").toLowerCase(),",
             "multi=enc===\"multipart/form-data\",",
             "url=new URL(own(\"action\")||L.href,L.href);",
-            "if(own(\"method\").toLowerCase()!==\"post\"",
-            "||f.hasAttribute(\"data-weave-reload\")||!self",
+            "if(m!==\"post\"",
+            "||f.hasAttribute(\"data-weave-reload\")||!me(own(\"target\"))",
             "||enc&&!multi&&enc!==\"application/x-www-form-urlencoded\"",
             "||url.origin!==O){",
             // The browser loads the page in this tab.
-            "if(tab(b?.getAttribute(\"formtarget\")??at(f,\"target\"))",
-            "&&own(\"method\").toLowerCase()!==\"dialog\"){",
+            "if(tab(at(b,\"formtarget\")??at(f,\"target\"))",
+            "&&m!==\"dialog\"){",
             "stop();",
-            "if(/^https?:$/.test(url.protocol))leave();",
+            "if(/^https?:$/.test(url.protocol))leave()",
             "}",
-            "return;",
+            "return",
             "}",
             "e.preventDefault();",
             "if(busy===nav||f.hasAttribute(B))return;",
@@ -371,15 +378,15 @@ macro_rules! forms {
             "const mine=busy=nav;",
             "const fail=s=>{",
             "A(f,\"data-weave-error\",s||\"network\");",
-            "f.dispatchEvent(new CustomEvent(\"weave:error\",{bubbles:1,detail:{status:s}}));",
+            "f.dispatchEvent(new CustomEvent(\"weave:error\",{bubbles:1,detail:{status:s}}))",
             "};",
             "try{",
             "const fd=new FormData(f,b),",
             "body=new URLSearchParams();",
-            "if(!multi)for(const[k,v]of fd)body.append(k,typeof v===\"string\"?v:v.name);",
+            "if(!multi)for(const[k,v]of fd)body.append(k,v.name??v);",
             "R(f,\"data-weave-error\");",
             "A(f,B,\"true\");",
-            "b?.setAttribute(\"aria-disabled\",\"true\");",
+            "b&&A(b,\"aria-disabled\",\"true\");",
             "let res,html;",
             "const c=new AbortController(),t=setTimeout(()=>c.abort(),60000);",
             "try{",
@@ -394,7 +401,7 @@ macro_rules! forms {
             "return res.redirected?L.assign(res.url):fail(res.status);",
             "if(!ht(res))return L.assign(res.url||url);",
             "html=await res.text();",
-            "}catch{return fail(0)}finally{clearTimeout(t);}",
+            "}catch{return fail(0)}finally{clearTimeout(t)}",
             "if(nav!==mine)return;",
             "const next=res.redirected?new URL(res.url):url;",
             "if(next.origin!==O)return L.assign(next);",
@@ -406,37 +413,36 @@ macro_rules! forms {
             "return L.assign(next);",
             "const same=next.pathname===L.pathname;",
             "save();",
-            "const added=next.href!==L.href;",
-            "if(added){st();cur=fresh();push(next);}",
-            "else{cur={s:cur.s,r:uid()};mark();}",
+            "if(next.href!==L.href){st();cur=fresh();push(next)}",
+            "else{cur={s:cur.s,r:uid()};mark()}",
             "here=L.href;",
             "const cm=rg()||Q(D,\"main\"),",
             "main=nm&&cm,from=main?cm:D.body,",
             "a=D.activeElement,",
             "move=from.contains(f)&&(idle(a)||from.contains(a)),",
-            "index=[...all(from,\"form\")].indexOf(f);",
+            "i=[...all(from,\"form\")].indexOf(f);",
             // An answer without a title is a fragment.
             "if(doc.title)head(doc);",
             "fill(doc,doc,1);",
-            "let e2=from;",
-            "if(main)e2=place(cm,nm);",
+            "let x=from;",
+            "if(main)x=place(cm,nm);",
             "else{",
             "sw(from);",
             "for(const s of all(doc.body,\"script\"))s.remove();",
             "from.replaceChildren(...doc.body.childNodes);",
-            "sh(from);",
+            "sh(from)",
             "}",
             "if(move){",
-            "let to=wt(e2);",
-            "if(!to&&same)to=e2.querySelectorAll(\"form\")[index]",
+            "let to=wt(x);",
+            "if(!to&&same)to=all(x,\"form\")[i]",
             "?.querySelector(\"input:not([type=hidden]),textarea,select\");",
-            "focus(to||Q(e2,\"h1\")||e2);",
+            "focus(to||Q(x,\"h1\")||x)",
             "}",
-            "boot();",
+            "boot()",
             "}finally{",
             "if(busy===mine)busy=-1;",
             "R(f,B);",
-            "b?.removeAttribute(\"aria-disabled\");",
+            "R(b,\"aria-disabled\")",
             "}",
             "});",
         )
