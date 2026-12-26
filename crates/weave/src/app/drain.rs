@@ -80,9 +80,15 @@ fn asks_first(version: Version, headers: &HeaderMap) -> bool {
 }
 
 /// Reads the rest of a refused body and keeps none of it: at most 20 times
-/// `limit` plus 64 KiB, until `deadline`. Gives whether the body ended.
+/// `limit` plus 64 KiB, until `deadline`. A rest that is declared larger is not
+/// read at all: it would not end, and the answer would only come later. Gives
+/// whether the body ended.
 async fn rest(body: &mut Body, limit: usize, deadline: Option<Instant>) -> bool {
     let mut left = limit.saturating_mul(20).saturating_add(64 * 1024);
+    // With a declared length, the lower bound is what is left of it.
+    if body.size_hint().lower() > left as u64 {
+        return false;
+    }
     let read = async {
         while let Some(frame) = body.frame().await {
             let Ok(frame) = frame else {
