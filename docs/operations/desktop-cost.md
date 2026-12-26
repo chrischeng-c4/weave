@@ -63,7 +63,7 @@ before.
 | wake | `Application::wake` of the `WeaveApp` itself, with no runtime: the queue, the receiver, the batch of `weave-reactive` and the title. |
 | view function | The view function of the app alone, from inside `Application::view`. |
 | weave-desktop | `Application::view` minus the view function: the scope of the view, the end of the old one and the lifetime. |
-| elements | `Runtime::flush` minus `Application::view`: Surface makes its tree and its bindings from the view and drops the old ones. |
+| elements | `Runtime::flush`, after a frame, minus the view function of the same call and the median of `weave-desktop`: Surface makes its tree and its bindings from the view and drops the old ones and the old layout. |
 | layout | `Runtime::render_extended`: the layout and the list of what to paint. |
 
 A real `Runtime::wake` is wake, view function, weave-desktop and elements
@@ -111,3 +111,152 @@ so each table says which it is.
 
 No check depends on how fast the machine is. The check of the rest waits for a
 fixed time and expects that nothing comes; a slow machine cannot make it fail.
+
+## Results
+
+Measured on 2026-12-27 at the commit that added the benchmark, with Surface
+`19224ac` and Rust 1.99.1, on an Apple M1 Max (10 cores, 64 GB). Other work ran
+on the machine: the load average was about 29 on the 10 cores. The window is
+1440 by 900 and the grid 150 by 46.
+
+The table is the second of two runs. The medians of the first run were within
+about 10% of it, and some 99th percentiles were several times larger. The clock
+reads cost less than the step of the clock.
+
+In the tables, `spread 27` means 27 tabs shared between the workspaces (4 show)
+and `one 100` means 100 tabs that are all in the row of one workspace, which cuts off
+those that do not fit.
+
+### Time
+
+Microseconds, median / 99th percentile of 1,000 samples. The last column but one
+is a whole `Runtime::wake`: the four before it, measured again together.
+
+| Tabs | Change | wake | view function | weave-desktop | elements | `Runtime::wake` | layout |
+|---|---|---|---|---|---|---|---|
+| spread 27 | nothing | 0.4 / 4.8 | 49 / 144 | 0.5 / 3.8 | 103 / 344 | 150 / 425 | 81 / 301 |
+| spread 27 | hidden title | 0.5 / 6.0 | 49 / 98 | 0.5 / 3.1 | 105 / 230 | 152 / 372 | 83 / 157 |
+| spread 27 | shown title | 0.5 / 3.0 | 49 / 76 | 0.5 / 1.8 | 104 / 170 | 151 / 223 | 251 / 367 |
+| spread 27 | grid | 14 / 22 | 49 / 72 | 0.5 / 2.3 | 104 / 171 | 166 / 239 | 82 / 127 |
+| spread 100 | nothing | 0.5 / 4.2 | 60 / 167 | 0.5 / 4.0 | 137 / 493 | 194 / 631 | 105 / 330 |
+| spread 100 | hidden title | 0.5 / 3.2 | 58 / 83 | 0.5 / 2.0 | 132 / 196 | 189 / 281 | 103 / 166 |
+| spread 100 | shown title | 0.5 / 4.2 | 59 / 82 | 0.5 / 2.6 | 134 / 211 | 191 / 304 | 274 / 395 |
+| spread 100 | grid | 13 / 24 | 58 / 82 | 0.5 / 2.8 | 132 / 236 | 203 / 310 | 103 / 200 |
+| one 27 | nothing | 0.5 / 3.7 | 72 / 129 | 0.6 / 2.7 | 187 / 305 | 256 / 413 | 135 / 240 |
+| one 27 | hidden title | 0.6 / 4.6 | 71 / 113 | 0.5 / 2.6 | 186 / 287 | 253 / 378 | 297 / 429 |
+| one 27 | shown title | 0.6 / 5.1 | 71 / 127 | 0.5 / 2.9 | 185 / 427 | 252 / 537 | 296 / 1032 |
+| one 27 | grid | 14 / 46 | 71 / 112 | 0.6 / 3.3 | 183 / 445 | 266 / 474 | 134 / 241 |
+| one 100 | nothing | 1.2 / 4.8 | 152 / 233 | 0.9 / 3.4 | 486 / 739 | 617 / 972 | 322 / 488 |
+| one 100 | hidden title | 1.5 / 6.9 | 157 / 277 | 0.9 / 3.6 | 494 / 832 | 626 / 962 | 527 / 930 |
+| one 100 | shown title | 1.4 / 9.3 | 160 / 502 | 0.9 / 5.7 | 497 / 1688 | 628 / 1593 | 533 / 1590 |
+| one 100 | grid | 16 / 42 | 154 / 299 | 0.9 / 3.8 | 480 / 917 | 639 / 911 | 325 / 486 |
+
+### Allocations
+
+Allocations, and in parentheses the KiB that they ask for, of one change in a
+release build. The test build gave the same numbers for the wakes that the test
+counts. A change that is not named gives the numbers of "nothing".
+
+| Tabs | Change | wake | view function | weave-desktop | elements | `Runtime::wake` | layout |
+|---|---|---|---|---|---|---|---|
+| spread 27 | nothing | 2 (0.1) | 418 (332) | 3 (0.7) | 367 (879) | 790 (1211) | 870 (334) |
+| spread 27 | shown title | 3 (0.1) | 418 (332) | 3 (0.7) | 367 (879) | 791 (1211) | 1850 (805) |
+| spread 100 | nothing | 2 (0.1) | 517 (507) | 3 (0.7) | 464 (971) | 986 (1478) | 1077 (418) |
+| spread 100 | shown title | 3 (0.1) | 517 (507) | 3 (0.7) | 464 (971) | 987 (1478) | 2063 (905) |
+| spread 100 | grid | 5 (431) | 517 (507) | 3 (0.7) | 464 (971) | 989 (1909) | 1077 (418) |
+| one 27 | nothing | 2 (0.1) | 642 (766) | 3 (0.7) | 600 (1622) | 1247 (2388) | 1332 (531) |
+| one 100 | nothing | 2 (0.1) | 1445 (2186) | 3 (0.7) | 1392 (3476) | 2842 (5662) | 2938 (1209) |
+| one 100 | shown title | 3 (0.1) | 1445 (2186) | 3 (0.7) | 1392 (3476) | 2843 (5662) | 3753 (1762) |
+
+A `View<Action>` is 1,520 bytes and a `surface::Node` is 1,024, so a build asks
+for about 1 MiB and more. The 431 KiB of a new grid are the app's: it makes a
+list of cells and then copies it into the `Arc` of the grid.
+
+### What is made again
+
+| Tabs | Change | elements made | of them unchanged | names, IDs, texts | of them unchanged |
+|---|---|---|---|---|---|
+| spread 100 | nothing | 249 | 249 | 252 | 252 |
+| spread 100 | shown title | 249 | 247 | 252 | 249 |
+| spread 100 | grid | 249 | 248 | 252 | 251 |
+| one 100 | nothing | 759 | 759 | 762 | 762 |
+| one 100 | shown title | 759 | 757 | 762 | 759 |
+
+The count of unchanged elements compares the name, the ID, the text and the
+letters of the grid, not the style.
+
+## What the numbers say
+
+**Is the view built again when nothing changed? Yes.** `Runtime::wake` of Surface
+always flushes, and a flush always builds. A wake that writes no signal costs the
+same as one that changes a title: with 100 spread tabs, 194 µs and 986
+allocations, of which `Application::wake` is 0.5 µs and 2. All 249 elements are
+made again as they were. The layout runs too (105 µs), but Surface keeps its
+layout engine and only marks the changed nodes, so it is cheaper when no text
+changed.
+
+**How does the cost grow from 27 to 100 tabs?** Mostly with the tabs in the row,
+also with those that the row cuts off. The other tabs add little: they only count
+in the sidebar and the title bar.
+
+| With 27 → 100 tabs, nothing changed | `Runtime::wake` | layout |
+|---|---|---|
+| spread (4 → 13 tabs in the row) | 150 → 194 µs (1.3 times) | 81 → 105 µs |
+| one (27 → 100 tabs in the row) | 256 → 617 µs (2.4 times) | 135 → 322 µs |
+
+One more tab in the row costs about 4.9 µs in the wake, 2.6 µs in the layout,
+6 elements and 22 allocations. A new title of a tab that the row cuts off costs
+the same layout as one that shows (297 and 296 µs with 27 tabs).
+
+**Where the time of a build goes** (spread 100): the view function of the app
+60 µs, `weave-desktop` 0.5 µs, the elements of Surface 137 µs.
+
+**An app at rest is not woken:** not with no timer, not with a timer that is an
+hour away, and not after a `load` that ended. The tests show it.
+
+## Compared with Rusterm
+
+[Rusterm measured its own window](https://github.com/chrischeng-c4/rusterm/issues/329#issuecomment-8056786382)
+with 100 tabs, at 1440 by 900. Divided by its wakes, one wake is about:
+
+| Part | Rusterm | This app, spread 100, new grid |
+|---|---|---|
+| `wake` | 200 µs | 13 µs |
+| build | 700 µs | 190 µs |
+| layout | 300 µs | 103 µs |
+
+The build and the layout here are 3 to 4 times smaller. These are the likely
+reasons. None of them was measured one by one.
+
+- The made-up app is smaller. It has no inspector, no system meters, no menus,
+  no banners and no icons drawn from paths. Its row shows 13 tabs.
+- Its letters are a fixed cell. Rusterm shapes real text in its layout.
+- Its receiver only makes a grid. That of Rusterm reads the state of its tabs and
+  the screen, so its `wake` does much more.
+- Rusterm measured with a load of 111 to 139 on its machine, this page with about
+  29. Rusterm has the processor time of its thread as a mean over the wakes, this
+  page has the median of the time on the clock.
+
+The shares are the useful part: in both, the build is the largest of the three.
+
+## What could change
+
+For one wake of the made-up app with 100 spread tabs, about 200 µs of wake and
+build and 105 µs of layout. "At most" assumes that the whole part goes away.
+Rusterm counted 11.8 wakes in a second with its tab in view at work: there, 100 µs
+for each wake is 0.12% of a core.
+
+| Change | Where | Saves at most, each wake | Worth it |
+|---|---|---|---|
+| No build and no layout after a wake that changed nothing | Surface, and `weave-desktop` must say that nothing changed | 300 µs, only for such a wake (940 µs with 100 tabs in the row) | Only if an app has many such wakes. Rusterm found [at most 2 in a second worth a number](https://github.com/chrischeng-c4/rusterm/issues/329#issuecomment-8056786382): about 0.06% of a core at the sizes of this page. No. |
+| Keep the parts of a view whose signals did not change, their elements too | Surface and `weave-desktop` | 196 µs (the view function and the elements), 640 µs with 100 tabs in the row | Not now. A `View` cannot be cloned or kept, so Surface has to take a kept part first. |
+| Lay out less after a change of text | Surface | 170 µs (274 → 105 µs, when a shown title changes) | A question for Surface. |
+| Make the elements cheaper (smaller `View` and `Node`, fewer allocations for each element) | Surface | 137 µs, 486 µs with 100 tabs in the row | The largest part of the build. A question for Surface, not for Weave. |
+| Build only the tabs that fit in the row | The app | About 7 µs for each tab that is cut off, wake and layout | Only for a row with many more tabs than fit. |
+| Build the view function alone faster, or keep its parts in Weave only | The app, `weave-desktop` | 60 µs | No. Without Surface, the elements of a kept part are still made again. |
+| Fewer allocations in the scope of a view | `weave-desktop`, `weave-reactive` | 0.5 µs and 3 allocations | No. |
+| Less work in `Application::wake` | `weave-desktop`, `weave-reactive` | 0.5 µs and 2 allocations | No. |
+
+**So nothing in `weave-desktop` or `weave-reactive` is worth a change for time.**
+Their own part of a wake and a build is about 1 µs of 200. What is large is the
+work of Surface for each element and the view function of the app.

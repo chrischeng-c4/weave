@@ -14,5 +14,9 @@ surface-app = { workspace = true }
 weave-async = { workspace = true }
 weave-reactive = { workspace = true }
 
+[[bench]]
+name = "desktop_cost"
+harness = false
+
 [lints]
 workspace = true
