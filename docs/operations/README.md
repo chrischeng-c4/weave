@@ -164,17 +164,17 @@ No code change is needed. An app that does not call `App::api` behaves as before
 
 ### A small backend
 
-`App::api(router)` is new. It adds the axum routes of a small backend below `/api/*`, with the rules of Weave around them: the check of the origin, `App::timeout`, `App::body_limit`, `App::state` and `App::sessions` as extensions, and errors as JSON. [The guide](small-backend.md) says how to use it, and when an app needs a backend of its own.
+`App::api(router)` is new. It adds the axum routes of a small backend below `/api/*`, with the rules of Weave around them: the check of the origin, `App::timeout`, `App::body_limit`, `App::state` and `App::sessions` as extensions, and its own errors (403, 404, 405, 413, 500) as JSON. [The guide](small-backend.md) says how to use it, and when an app needs a backend of its own.
 
 `App::merge` does not change. **To move routes from `App::merge` to `App::api`,** check these points first:
 
-- A change (each method but GET, HEAD and OPTIONS) from another site now gets 403. Leave a webhook, and a route that a page of another site calls, in `App::merge`. Behind a proxy that changes `Host`, call `Security::trust_origin` with the public origin.
-- A handler that does not answer within `App::timeout` (30 seconds at the start) gives 500, and it stops at its next `.await`.
-- The limit for the body is `App::body_limit` (1 MiB at the start), and no longer the 2 MB of axum. One route can set another with a layer `DefaultBodyLimit` of its own. One in `App::middleware` has no effect on these routes.
+- A change (each method but GET, HEAD and OPTIONS) from another origin, also a sibling subdomain, now gets 403. Leave a webhook, and a route that a page of another origin calls, in `App::merge`. Behind a proxy that changes `Host`, call `Security::trust_origin` with the public origin.
+- A handler that is still waiting at an `.await` when `App::timeout` (30 seconds at the start) ends gives 500, and it stops there.
+- The limit for the body is `App::body_limit` (1 MiB at the start) for extractors that read the whole body, and no longer the 2 MB of axum. A handler that takes the raw `Body` or `Request` has no limit. One route can set another with a layer `DefaultBodyLimit` of its own. One in `App::middleware` has no effect on these routes.
 - The answers have `cache-control: no-store`, unless the route sets another.
 - A `.fallback()` of the router is no longer used. An unknown path below `/api/` gives 404 as JSON in place of the 404 page, also for a path beside the routes that stay in `App::merge`.
 - A path cannot be in both when `App::merge` has it with `any(…)` or a `.fallback()`: axum panics at the start of the server.
-- A 405 has a JSON body, and so has a 413 that was a plain text.
+- A 405 has a JSON body, unless the router has its own `method_not_allowed_fallback`; so has a 413 that was a plain text.
 
 `Cookie` can now be a part of the answer of an axum handler, also in `App::merge`: `(cookie, StatusCode::NO_CONTENT)`.
 
