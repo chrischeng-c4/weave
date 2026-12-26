@@ -181,7 +181,7 @@ With one server, or when a short sign-out of some users is no problem, step 1 is
 
 `weave build` now builds an app whose `[lib] name` differs from its package name: it finds the WebAssembly file under the name that Cargo gives it. An app without `[lib] name` needs no change: its files, URLs and server stay the same.
 
-A body over `App::body_limit` now gets its 413 in Firefox too ([#235](https://github.com/chrischeng-c4/weave/issues/235)). Before the 413 of a form action, a server function or a route of `App::api`, the server reads and throws away the rest of the body, at most 20 times the limit plus 64 KiB and until `App::timeout`. No code change is needed. Such a request can now use more incoming traffic and lasts until the client has sent the body. A larger body can still show a network error. See [ADR 0038](../adr/0038-refused-request-bodies.md).
+A body over `App::body_limit` now gets its 413 in Firefox too ([#235](https://github.com/chrischeng-c4/weave/issues/235)). Before the 413 of a form action, a server function or a route of `App::api`, the server reads and throws away the rest of the body, at most 20 times the limit plus 64 KiB and until `App::timeout`. No code change is needed. Such a request can now use more incoming traffic and lasts until the client has sent the body. When the declared length has more left than that bound, the server reads none of it and answers at once, as before; Firefox then shows a network error. See [ADR 0038](../adr/0038-refused-request-bodies.md).
 
 ## Upgrading to v0.25.0
 

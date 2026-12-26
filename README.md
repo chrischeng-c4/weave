@@ -593,7 +593,7 @@ pub async fn action(request: PageRequest) -> PageResult {
 
 - `weave build` finds a top-level `pub async fn action` and `pub use … action`. An `action` with `#[cfg]` is an error.
 - `request.form(name)` is the first value of a field. `request.form_all(name)` has all of them.
-- The body must be `application/x-www-form-urlencoded` or `multipart/form-data` (see **File uploads**). Another type gets 415. A body over `App::body_limit` (1 MiB at the start) gets 413, after the server has read and thrown away the rest, at most 20 times the limit plus 64 KiB ([ADR 0038](docs/adr/0038-refused-request-bodies.md)). A body that takes longer than `App::timeout` gets 408.
+- The body must be `application/x-www-form-urlencoded` or `multipart/form-data` (see **File uploads**). Another type gets 415. A body over `App::body_limit` (1 MiB at the start) gets 413, after the server has read and thrown away the rest, at most 20 times the limit plus 64 KiB. A body that is declared larger than that is not read: the 413 goes out at once ([ADR 0038](docs/adr/0038-refused-request-bodies.md)). A body that takes longer than `App::timeout` gets 408.
 - A redirect of an action is always 303, so the browser loads the next page with GET. `.permanent()` does not apply.
 - A view of an action has `cache-control: no-store` unless it sets its own value. `PageResult::status(code)` gives a view another status. A code that makes no sense (1xx, 204, 205, 3xx, 600 and more) is an error.
 - `PageResult::NotFound` from an action shows the 404 page. It never sends a static file.
@@ -617,7 +617,7 @@ pub async fn action(request: PageRequest) -> PageResult {
 - The whole body is in memory and counts against `App::body_limit` (1 MiB at the start). `App::file_limit(bytes)` limits one file (no extra limit at the start). `App::part_limit(parts)` limits the files and fields of one form (1000 at the start). Over a limit gives 413. A body that cannot be read, or a part with a header over 16 KiB, gets 400.
 - A urlencoded form has at most 10,000 fields. More give 413.
 - Measured for bodies of 1 MiB to 64 MiB: a request uses up to 3.4 times the size of the body in memory, and up to 7 times for a urlencoded body with raw bytes that are not UTF-8. Weave does not limit the requests at a time.
-- A body more than about 20 times over `body_limit` can show a network error in place of the 413 ([ADR 0038](docs/adr/0038-refused-request-bodies.md)).
+- A body more than about 20 times over `body_limit` gets its 413 at once, and Firefox shows a network error in place of it ([ADR 0038](docs/adr/0038-refused-request-bodies.md)).
 - For large files, raise `body_limit` and `App::timeout`. The form script gives up after 60 seconds: for a longer upload, add `data-weave-reload` to the form.
 - [ADR 0016](docs/adr/0016-file-uploads.md) gives the rules.
 
