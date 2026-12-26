@@ -219,6 +219,7 @@ The full notes are in ["Changes after v0.23.0" of Surface](https://github.com/ch
 - **Not tried:** the small build on Windows, and two apps or soft navigation behind a real proxy product.
 - **Firefox:** a post with a body far over `App::body_limit` shows a network error, not 413 ([#235](https://github.com/chrischeng-c4/weave/issues/235)). A page load that stays on the page, such as an answer with status 204, ends the post of an enhanced form, although the server got it ([#236](https://github.com/chrischeng-c4/weave/issues/236)).
 - **Two apps on one origin:** a form that posts to another Weave app puts its page into the old one. Put `data-weave-reload` on such a form ([#234](https://github.com/chrischeng-c4/weave/issues/234)).
+- **A library name of its own:** `weave build` fails when the `[lib] name` of the app differs from its package name ([#243](https://github.com/chrischeng-c4/weave/issues/243)).
 - The cases of Back and Forward that stay in Firefox are in [the section above](#back-and-forward-in-firefox).
 
 ## Upgrading to v0.23.0
