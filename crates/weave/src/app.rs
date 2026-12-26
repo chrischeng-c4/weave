@@ -411,7 +411,7 @@ impl App {
     ///
     /// These errors are JSON with the fields of [`crate::ServerFnError`]. Each 413
     /// that is a plain text is written again so. Any other error stays as the
-    /// handler or the extractor made it.
+    /// handler, the extractor or a `method_not_allowed_fallback` made it.
     ///
     /// A fallback of the router is not used. A second call adds more routes. Two
     /// routes with the same path and method are an error: axum panics in

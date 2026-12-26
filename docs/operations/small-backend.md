@@ -65,7 +65,7 @@ weave::serve(my_app::app().sessions(sessions).api(routes(store))).await
 - Each value of `App::state` is there as `Extension<T>`, and the `Sessions` of `App::sessions` as `Extension<Sessions>`. When `App::middleware` puts a value of the same type into the request, the handler gets that one.
 - Each request gets a clone of each value of `App::state`. Put large data into an `Arc`.
 - An answer sets a [`Cookie`](../../README.md#forms-and-data): `(cookie, Json(value))`, or `(cookie, StatusCode::NO_CONTENT)`. `sessions.start(&login)?` and `sessions.end()` give the cookies of a login. A cookie that cannot be sent gives 500, and the reason goes to the standard error stream.
-- Call `App::api` again to add another router. Two routes with the same path and method are an error: axum panics in `App::into_router`.
+- Call `App::api` again to add another router. Two routes with the same path and method are an error: axum panics at the start of the server. So does a path of `App::api` that `App::merge` has too with `any(…)` or a `.fallback()`.
 - With a [base path](../adr/0010-base-path.md) the routes keep their paths, as the pages do. `weave::http::Request` and `event_source` add the base path.
 
 ## What `App::api` does
@@ -80,7 +80,7 @@ weave::serve(my_app::app().sessions(sessions).api(routes(store))).await
 | A panic is caught. Its text goes only to the standard error stream | 500 |
 | `cache-control: no-store`, unless the route sets another | |
 | A path below `/api/` that nothing serves | 404 |
-| A method that a path of this router does not have, with the header `allow` | 405 |
+| A method that a path of this router does not have, with the header `allow`. A `method_not_allowed_fallback` of the router keeps its own answer | 405 |
 
 These errors are JSON with the fields of `ServerFnError`:
 
@@ -90,11 +90,11 @@ These errors are JSON with the fields of `ServerFnError`:
 
 In an island, `error.json::<ServerFnError>()` of an `HttpError` reads it.
 
-- **Any other error stays as it is.** The 422 of `Json` is a text of axum. A `StatusCode` has no body. What a handler writes into an error reaches the client, so do not put the text of an internal error there.
+- **Any other error stays as it is.** The 422 of `Json` is a text of axum. A `StatusCode` has no body. What a handler writes into an error reaches the client, so do not put the text of an internal error there. When an `Extension<T>` is missing, for example `Extension<Sessions>` without `App::sessions`, axum answers 500 with the name of the Rust type. Call each route in a test, so that this does not reach a user.
 - Weave writes each 413 that is a plain text again, because it cannot see whether an extractor or the handler made it. Answer with JSON to keep the text of your own.
 - One route can have another limit for the body: `post(upload).layer(DefaultBodyLimit::max(bytes))`.
 - **A handler that takes the raw `Body` or `Request` has no limit for the size.** It counts the bytes itself.
-- A `.fallback()` of the router is not used, also not one of a nested router: Weave answers an unknown path. A file of `public/api/` and a page such as `src/routes/[...path].rs` are not unknown, so they answer first.
+- A `.fallback()` of the router is not used, also not one of a router in `.nest(…)`: Weave answers an unknown path. What `.nest_service(…)` gets answers all paths below it itself. A file of `public/api/` and a page such as `src/routes/[...path].rs` are not unknown, so they answer first.
 - The time limit can stop a handler only at an `.await`. The work of a handler that is stopped can be half done: use one transaction.
 - The routes are inside `App::middleware`, the security headers and the compression.
 - A static export has no such routes, and says so.
@@ -103,6 +103,7 @@ In an island, `error.json::<ServerFnError>()` of an `HttpError` reads it.
 
 - **Check who asks, in each route.** The check of the origin is no login. A client that is not a browser sends no `Origin` and no `Sec-Fetch-Site`, and passes. It has no cookie that somebody else could misuse.
 - **A GET must not change data.** It has no check, and `SameSite=Lax` sends the login cookie with a link from another site.
+- **Do not add a WebSocket route here.** It starts with a GET, so it has no check, and a page of a sibling subdomain can open it with the login cookie.
 - Weave sends no CORS headers, so a script of another site cannot read an answer. A layer of yours that adds them changes that.
 - Behind a proxy that changes `Host`, call `Security::trust_origin` with the public origin, as for a form action.
 - `Security::no_origin_check` turns the check off for these routes too.

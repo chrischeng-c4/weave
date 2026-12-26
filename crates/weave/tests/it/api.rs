@@ -524,6 +524,30 @@ async fn each_kind_of_route_has_the_check() {
     }
 }
 
+/// The answer 405 is behind the check too, also one of the router itself.
+#[tokio::test]
+async fn a_wrong_method_from_another_origin_gets_403() {
+    let calls = Arc::new(AtomicUsize::new(0));
+    let own = {
+        let calls = Arc::clone(&calls);
+        move || {
+            calls.fetch_add(1, Ordering::SeqCst);
+            async { (StatusCode::METHOD_NOT_ALLOWED, "own") }
+        }
+    };
+    let router = || Router::new().route("/api/x", get(async || "x"));
+    let evil = [("origin", "https://evil.example")];
+    let plain = App::new().api(router());
+    ask(plain, "PUT", "/api/x", &evil, "").await.error(403);
+
+    let app = || App::new().api(router().method_not_allowed_fallback(own.clone()));
+    ask(app(), "PUT", "/api/x", &evil, "").await.error(403);
+    assert_eq!(calls.load(Ordering::SeqCst), 0);
+    // For this site, the answer of the router stays.
+    let answer = ask(app(), "PUT", "/api/x", &[], "").await;
+    assert_eq!((answer.status.as_u16(), answer.body.as_str()), (405, "own"));
+}
+
 // The third criterion: the errors, the limits and the event stream.
 
 #[tokio::test]
@@ -721,6 +745,10 @@ async fn one_route_can_have_another_limit() {
     ask(app(), "POST", "/api/small", &[], body).await.error(413);
     let answer = ask(app(), "POST", "/api/large", &[], "x".repeat(51)).await;
     answer.error(413);
+    // The middleware is outside, so it does not lift the limit.
+    let app = app().middleware(|router| router.layer(DefaultBodyLimit::disable()));
+    let answer = ask(app, "POST", "/api/small", &[], "x".repeat(11)).await;
+    answer.error(413);
 }
 
 #[tokio::test]
@@ -739,7 +767,15 @@ async fn an_error_of_a_handler_or_an_extractor_stays_as_it_is() {
         let json = [(CONTENT_TYPE, "application/json")];
         (StatusCode::PAYLOAD_TOO_LARGE, json, r#"{"free":3}"#)
     };
-    let tagged = async || (StatusCode::PAYLOAD_TOO_LARGE, [("x-kept", "yes")], "full");
+    let tagged = async || {
+        let headers = [
+            ("x-kept", "yes"),
+            // They describe the text that weave takes away.
+            ("content-length", "4"),
+            ("content-encoding", "identity"),
+        ];
+        (StatusCode::PAYLOAD_TOO_LARGE, headers, "full")
+    };
     let app = || {
         App::new().api(
             readers()
@@ -773,6 +809,7 @@ async fn an_error_of_a_handler_or_an_extractor_stays_as_it_is() {
     // A text cannot be told from the one of an extractor. The headers stay.
     let answer = ask(app(), "POST", "/api/tagged", &[], "").await;
     answer.error(413);
+    assert_eq!(text(&answer.headers, CONTENT_ENCODING), "");
     assert_eq!(
         text(&answer.headers, HeaderName::from_static("x-kept")),
         "yes"
