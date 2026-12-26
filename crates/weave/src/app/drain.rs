@@ -54,6 +54,18 @@ pub(super) async fn read(
     }
 }
 
+/// Reads a body that nobody wants, by the bounds of a refused one, and keeps
+/// none of it. Gives whether the body ended.
+pub(super) async fn discard(
+    parts: &Parts,
+    mut body: Body,
+    limit: usize,
+    deadline: Option<Instant>,
+) -> bool {
+    body.is_end_stream()
+        || !asks_first(parts.version, &parts.headers) && rest(&mut body, limit, deadline).await
+}
+
 /// Whether the error of the body reader is a size limit. The limit can be a
 /// cause of the error, not the error itself.
 fn too_large(error: &(dyn std::error::Error + 'static)) -> bool {

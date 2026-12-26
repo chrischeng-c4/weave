@@ -182,6 +182,7 @@ async fn html(
     let framed = frame::mark(&mut rendered, &shell, asked.refused, asked.changed, || {
         let (package, folder) = (shared.package.as_deref(), &shared.package_folder);
         frame::Server {
+            base_path: &shared.base_path,
             session: shared
                 .sessions
                 .as_ref()

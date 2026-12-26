@@ -11,6 +11,8 @@ use crate::assets::content_hash;
 
 /// What the server adds to the frame, beside the page.
 pub(crate) struct Server<'a> {
+    /// It says which app on the origin the page is of.
+    pub(crate) base_path: &'a str,
     /// The HMAC of the session of the request.
     pub(crate) session: Option<[u8; 32]>,
     /// The text of the script of weave.
@@ -46,7 +48,12 @@ pub(crate) fn mark<'a>(
         return Ok(());
     };
     let server = server();
-    let of = (&region.name, &server.session, parts(&shell.document));
+    let of = (
+        &region.name,
+        server.base_path,
+        &server.session,
+        parts(&shell.document),
+    );
     // A response that changes the session has a key that no other page has.
     let key = match changed {
         None => hash(of),
