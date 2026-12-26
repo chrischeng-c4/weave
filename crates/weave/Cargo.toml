@@ -17,6 +17,7 @@ ssr = [
     "dep:futures-util",
     "dep:getrandom",
     "dep:hmac",
+    "dep:http-body",
     "dep:http-body-util",
     "dep:matchit",
     "dep:memchr",
@@ -44,6 +45,7 @@ form_urlencoded = { workspace = true, optional = true }
 futures-util = { workspace = true, optional = true }
 getrandom = { workspace = true, optional = true }
 hmac = { workspace = true, optional = true }
+http-body = { workspace = true, optional = true }
 http-body-util = { workspace = true, optional = true }
 matchit = { workspace = true, optional = true }
 memchr = { workspace = true, optional = true }

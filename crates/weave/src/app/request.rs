@@ -1,11 +1,11 @@
 //! Parse request data and enforce origin, deadline and body limits for POST.
 
+use super::drain::{self, Unread};
 use super::{Shared, deadline, multipart};
 use crate::asset_url::{Log, Scope};
 use crate::page::{Form, PageRequest};
 use crate::server_fn::{ServerFnError, ServerFnHandler};
 use crate::site::Site;
-use axum::body::to_bytes;
 use axum::extract::{RawPathParams, Request};
 use axum::http::header::{CACHE_CONTROL, CONTENT_TYPE};
 use axum::http::{Extensions, HeaderMap, HeaderValue, StatusCode, Uri};
@@ -65,19 +65,6 @@ pub(super) fn from_this_site(shared: &Shared, headers: &HeaderMap, uri: &Uri, wh
 /// A plain answer for a post that the server does not pass to the action.
 fn refuse(status: StatusCode, text: &'static str) -> Box<Response> {
     Box::new((status, text).into_response())
-}
-
-/// Whether the error of the body reader is the size limit. The limit is a
-/// cause of the error, not the error itself.
-fn too_large(error: &axum::Error) -> bool {
-    let mut source: Option<&(dyn std::error::Error + 'static)> = Some(error);
-    while let Some(error) = source {
-        if error.is::<http_body_util::LengthLimitError>() {
-            return true;
-        }
-        source = error.source();
-    }
-    false
 }
 
 /// The most fields of a urlencoded form.
@@ -159,24 +146,18 @@ pub(super) async fn respond_server_fn(
         ));
     }
     let (parts, body) = request.into_parts();
-    let read = to_bytes(body, shared.body_limit);
-    let bytes = match deadline {
-        Some(deadline) => match tokio::time::timeout_at(deadline, read).await {
-            Ok(result) => result,
-            Err(_) => {
-                return json_error(ServerFnError::with_status(408, "the body came too slowly"));
-            }
-        },
-        None => read.await,
-    };
-    let bytes = match bytes {
+    let bytes = match drain::read(&parts, body, shared.body_limit, deadline).await {
         Ok(bytes) => bytes,
-        Err(error) => {
-            return if too_large(&error) {
-                json_error(ServerFnError::with_status(413, "the body is too large"))
-            } else {
-                json_error(ServerFnError::bad_request("the body cannot be read"))
-            };
+        Err(Unread::Slow) => {
+            return json_error(ServerFnError::with_status(408, "the body came too slowly"));
+        }
+        Err(Unread::TooLarge { ended }) => {
+            let mut response = json_error(ServerFnError::with_status(413, "the body is too large"));
+            drain::close_unless(ended, parts.version, &mut response);
+            return response;
+        }
+        Err(Unread::Broken) => {
+            return json_error(ServerFnError::bad_request("the body cannot be read"));
         }
     };
     let page_req = page_request(
@@ -255,26 +236,23 @@ pub(super) async fn accept(
         Encoding::Multipart(value) => Some(multipart::boundary(value).map_err(refuse_form)?),
     };
     let (parts, body) = request.into_parts();
-    let read = to_bytes(body, shared.body_limit);
-    let bytes = match deadline {
-        Some(deadline) => tokio::time::timeout_at(deadline, read).await.map_err(|_| {
-            refuse(
+    let bytes = drain::read(&parts, body, shared.body_limit, deadline)
+        .await
+        .map_err(|unread| match unread {
+            Unread::Slow => refuse(
                 StatusCode::REQUEST_TIMEOUT,
                 "408: the body came too slowly\n",
-            )
-        })?,
-        None => read.await,
-    };
-    let bytes = bytes.map_err(|error| {
-        if too_large(&error) {
-            refuse(
-                StatusCode::PAYLOAD_TOO_LARGE,
-                "413: the body is too large\n",
-            )
-        } else {
-            refuse(StatusCode::BAD_REQUEST, "400: the body cannot be read\n")
-        }
-    })?;
+            ),
+            Unread::TooLarge { ended } => {
+                let mut response = refuse(
+                    StatusCode::PAYLOAD_TOO_LARGE,
+                    "413: the body is too large\n",
+                );
+                drain::close_unless(ended, parts.version, &mut response);
+                response
+            }
+            Unread::Broken => refuse(StatusCode::BAD_REQUEST, "400: the body cannot be read\n"),
+        })?;
     let form = match boundary {
         None => {
             if too_many_fields(&bytes) {

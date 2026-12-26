@@ -4670,6 +4670,7 @@ dependencies = [
  "guide",
  "hello",
  "hmac",
+ "http-body",
  "http-body-util",
  "js-sys",
  "libc",

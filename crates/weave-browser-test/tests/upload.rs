@@ -231,9 +231,7 @@ async fn a_file_over_its_limit_keeps_the_input_with_javascript() {
 }
 
 #[tokio::test]
-// Only Chromium until issue 235: Firefox gets a reset connection and no 413
-// when the server answers before it read a body this large.
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 async fn a_body_over_its_limit_keeps_the_input_with_javascript() {
     let (_server, page) = start(true).await;
     fill_large(&page, BODY_LIMIT * 20).await;
@@ -271,9 +269,7 @@ async fn a_file_over_its_limit_is_413_without_javascript() {
 }
 
 #[tokio::test]
-// Only Chromium until issue 235: Firefox gets a reset connection and no 413
-// when the server answers before it read a body this large.
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 async fn a_body_over_its_limit_is_413_without_javascript() {
     too_large_without_javascript(BODY_LIMIT * 20).await;
 }

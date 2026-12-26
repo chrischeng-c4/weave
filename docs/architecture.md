@@ -165,7 +165,7 @@ The routes of `App::api` are axum routes of the app below `/api/`, for a small b
 1. For each method but GET, HEAD and OPTIONS, the server checks where it comes from, with the check of a form action (`Security::check_origin`). A refused request gets 403.
 2. The request gets the values of `App::state` and the `Sessions` as extensions. A value of the same type that the request has already stays. Then it gets the limit of `App::body_limit`, which only a layer inside the router of `App::api` can change.
 3. The handler runs with the deadline of `App::timeout`, and a panic is caught. Both give 500. The deadline ends with the answer, so it does not end an event stream.
-4. The answer gets `cache-control: no-store`, unless it has its own. A 413 that is a plain text is written again as JSON.
+4. The answer gets `cache-control: no-store`, unless it has its own. A 413 that is a plain text is written again as JSON. Before a 413 goes out, the rest of the body is read to a bound and thrown away, unless it is declared larger than the bound (`crates/weave/src/app/drain.rs`, [ADR 0038](adr/0038-refused-request-bodies.md)).
 
 A wrong method on such a path gives 405. A path below `/api/` that nothing serves reaches the fallback of the app, after the files of `public/`, and gives 404. All errors that Weave makes here are JSON with the fields of `ServerFnError`. An app without `App::api` has none of this: such a path gives the 404 page.
 
@@ -175,7 +175,7 @@ A page that has an `action` also answers POST. The generated `app()` calls `App:
 
 1. The server checks where the post comes from (`Security::check_origin`). A refused post gets 403.
 2. The `content-type` must be `application/x-www-form-urlencoded` or `multipart/form-data`, or the answer is 415.
-3. The server reads the body with the limit of `App::body_limit` and the deadline of the request, and it parses the fields and the files. A urlencoded body has at most 10,000 fields. `App::file_limit`, `App::part_limit` and a limit of 16 KiB for the header block of a part also apply to a multipart body. `PageRequest::form` reads a field, `PageRequest::file` a file ([ADR 0016](adr/0016-file-uploads.md)).
+3. The server reads the body with the limit of `App::body_limit` and the deadline of the request, and it parses the fields and the files. A body over the limit is read to a bound and thrown away before the 413, also for a server function; one that is declared larger than the bound is not read ([ADR 0038](adr/0038-refused-request-bodies.md)). A urlencoded body has at most 10,000 fields. `App::file_limit`, `App::part_limit` and a limit of 16 KiB for the header block of a part also apply to a multipart body. `PageRequest::form` reads a field, `PageRequest::file` a file ([ADR 0016](adr/0016-file-uploads.md)).
 4. The action runs like a page function and has the same layouts. A redirect is 303. A view has `cache-control: no-store` and may have a status from `PageResult::status`. "Not found" gives the 404 page and never a static file.
 
 With `App::sessions`, a `PageRequest` can read a signed session from its cookie and make the cookie that starts or ends one. When the request carries the session cookie or a signed cookie (a value `v1.<digits>.…`), or the response sets one, the response of a page (also a redirect, the 404 page, the error page and a streamed page) has `cache-control: no-store`, unless a page function set `cache-control` ([ADR 0020](adr/0020-sessions-and-signed-cookies.md)). Static files and the browser package do not change.

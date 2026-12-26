@@ -1,6 +1,7 @@
 //! Configure the application, its routes and shared request state.
 
 mod api;
+mod drain;
 mod export;
 mod multipart;
 mod request;
@@ -277,6 +278,12 @@ impl App {
     /// 1 MiB at the start. A larger body gives status 413. It is also the
     /// `DefaultBodyLimit` of the routes of [`App::api`]. The limit does not
     /// apply to the routes of [`App::merge`].
+    ///
+    /// Before the 413, the server reads and throws away the rest of the body,
+    /// at most 20 times the limit plus 64 KiB and until [`App::timeout`], so
+    /// that a browser that still sends gets the answer. When the declared
+    /// length has more left than that, the server reads none of it and
+    /// answers at once. Some browsers then show a network error.
     ///
     /// The body is read into memory. Measured for bodies of 1 MiB to 64 MiB,
     /// a request used up to 3.4 times the size of the body while it was read
