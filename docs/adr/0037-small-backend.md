@@ -1,6 +1,6 @@
 # ADR 0037: a small backend, for the web and for desktop apps
 
-Status: proposed ([issue 245](https://github.com/chrischeng-c4/weave/issues/245), epic [168](https://github.com/chrischeng-c4/weave/issues/168)). Nothing of it is built.
+Status: accepted (2026-12-26, proposed 2026-12-26, [issue 245](https://github.com/chrischeng-c4/weave/issues/245), epic [168](https://github.com/chrischeng-c4/weave/issues/168)). Nothing of it is built. The maintainer answered the [questions](#decisions-of-the-maintainer) on 2026-12-26: only the first item, `App::api`, is to be built now.
 
 > **The built-in backend is for small apps.** Give a large or complex product a backend of its own, and let Weave call it. This is about the backend only: the pages and islands of Weave are meant for large consoles too ([issue 168](https://github.com/chrischeng-c4/weave/issues/168)). [When to move, and how](#when-the-backend-gets-too-large) is below.
 
@@ -106,7 +106,7 @@ On the web:
 
 2. **A handler is a normal axum handler.** `Path`, `Query`, `Json` and `State` are those of axum. Weave adds two values to the extensions of a request: each value of `App::state`, as `Extension<T>`, and the `Sessions` of the app. So a handler reads the login with `sessions.read::<Login>(&headers)`, as [ADR 0020](0020-sessions-and-signed-cookies.md) says. State for a router that also runs on the desktop goes into `with_state`, because there is no `App`.
    - A clone of `App::state` goes into each request, so put large data into an `Arc`.
-   - A `Cookie` of Weave has no public way into an answer of axum today. The issue adds one (`IntoResponseParts`).
+   - A `Cookie` of Weave has no public way into an answer of axum today. The first item of [the order](#the-issues-in-order) adds one (`IntoResponseParts`).
 3. **What `App::api` puts around the routes,** and `App::merge` does not:
 
 | Rule | Answer |
@@ -154,7 +154,7 @@ On the web:
 | `HttpError::Status` 400 to 499: refused | NotDone | yes | yes | yes | yes |
 | `HttpError::Status` 300 to 399: a redirect that is not followed | Unknown | never | yes | yes | yes |
 | `HttpError::Status` 500 to 599: the handler began, or a proxy lost it | Unknown | yes | yes, also for a panic | yes | yes |
-| **`HttpError::Unreachable`, new:** no connection, or another version. No byte of the request was sent | NotDone | never: a browser does not say | when the backend ended | yes | yes |
+| **`HttpError::Unreachable`, added with the desktop part (item 2):** no connection, or another version. No byte of the request was sent | NotDone | never: a browser does not say | when the backend ended | yes | yes |
 | `HttpError::Network`: the connection ended before the answer was complete, or `idle_limit` passed | Unknown | yes | only by `idle_limit`, or a stream that breaks | yes | yes |
 | `HttpError::Decode`: the answer is not the expected JSON, or the request could not be written | Unknown, because one variant has both | yes | yes | yes | yes |
 | `Failure::TimedOut` | **Unknown** | yes | yes | yes | yes |
@@ -300,7 +300,7 @@ Not checked: a second user of the computer, because that needs another account. 
 
 ## When the backend gets too large
 
-This text goes near the start of the README, of the guide and of `weave llm`, together with the first part that is built. Not before: they describe what exists.
+This text goes near the start of the README, of the guide and of `weave llm`, together with the first item of [the order](#the-issues-in-order), which is the first part that is built. Not before: they describe what exists.
 
 > **The built-in backend is for small apps.** For a large or complex product, use a backend of its own, and let Weave call it. The pages and islands are still meant for large consoles.
 
@@ -323,7 +323,7 @@ A database or an ORM, accounts, a queue, scheduled work, work after the answer, 
 
 ## The issues, in order
 
-Each one is a release of its own. **1 can go out first and alone.** 2 is the base of 3 to 7.
+**Now only 1 is made.** It is a release of its own, and it goes out alone. Items 2 to 7 are accepted as designed, but nothing waits for them, so each one is built when an app needs it (decision 1 of the maintainer). The numbers show the order of the dependencies, not a plan: 2 is the base of 3 to 7, and no order of the desktop cases is advised.
 
 1. **`App::api`.** No desktop part.
    - [ ] A route reads the session, `App::state` and a JSON body, and answers JSON and a cookie, with and without a base path.
@@ -349,20 +349,22 @@ Each one is a release of its own. **1 can go out first and alone.** 2 is the bas
 6. **`Backend::remote` and `remote_from`.**
    - [ ] Against a test server with TLS: a good certificate, a wrong one, a redirect to another host that is not followed, a proxy in the environment that a request to `127.0.0.1` does not use, no network.
    - [ ] The token is in no `Debug` text and no error text. A child server in another language works with `remote_from`.
-7. **`Backend::in_app`,** when an app asks for it: see question 1.
+7. **`Backend::in_app`,** when an app asks for it (see [the decisions of the maintainer](#decisions-of-the-maintainer)).
    - [ ] The routes of an example run on the web and in a `Harness`. The end of the app leaves no thread, unless a `spawn_blocking` still runs.
 
 ## Consequences
 
 - An app writes its calls and routes one time. The start decides where they run.
-- `HttpError` gets a variant, so a `match` without `_` does not compile until the app adds it.
+- With item 2, `HttpError` gets a variant, so a `match` without `_` does not compile until the app adds it. Item 1 does not change `HttpError`.
 - Weave has a second place with rules for a request, `App::api` beside `App::merge`. The table above says which one to use.
 - `docs/architecture.md`, and the README sections "Desktop" and "Not in the MVP", change with the issue that builds each part.
-- [ADR 0028](0028-loading-and-timers.md) says that Weave does not include the backend, and brings no HTTP client for the desktop. This ADR changes both when it is accepted and built.
+- [ADR 0028](0028-loading-and-timers.md) says that Weave does not include the backend, and brings no HTTP client for the desktop. This ADR changes both as its parts are built.
 
-## Questions for the maintainer
+## Decisions of the maintainer
 
-1. **Which desktop cases are built now?** Recommended: the socket (3, 4), then events and remote (5, 6). `Backend::in_app` waits for an app that needs it. None of the three apps that we asked does: one works better with threads, and two have a process. The other way: build `in_app` first, because it is the smallest one and shows the idea.
-2. **Is a new variant `HttpError::Unreachable` acceptable?** Recommended: yes, now, before 1.0. Without it, "the service is not running" and "the connection broke in the middle" look the same, and an app must treat both as `Unknown`. The other way: only a text inside `Network`, which breaks no app and which no app can test.
-3. **Which TLS for `Backend::remote`?** Recommended: `rustls` with `ring`, and the certificates of the system. It costs 2.8 MB without symbols, 1.4 MB less than the default of `reqwest`. The other ways: `native-tls`, which is 1.3 MB smaller again, but on macOS it uses Secure Transport, which Apple has deprecated; or `aws-lc-rs`, which `weave-firebase` uses already on servers, and is the largest.
-4. **Are routes only a `Router` that `App::api` takes, with no file scan?** Recommended: yes. It is the one value that works in each case. The other way: files below `src/routes/api/` for the web, and a second way to write routes for the desktop.
+The maintainer answered these four questions on 2026-12-26, also on [issue 245](https://github.com/chrischeng-c4/weave/issues/245).
+
+1. **Only the web is built now: `App::api`, the first item of [the order](#the-issues-in-order).** The desktop items 2 to 7 are accepted as designed, and each one is built when an app needs it. None of the three desktop apps that we asked is waiting for one. Not chosen for now: the socket first, as recommended, and `Backend::in_app` first, as the smallest one.
+2. **A new variant `HttpError::Unreachable` is added,** with the desktop part (item 2), before 1.0. Without it, "the service is not running" and "the connection broke in the middle" look the same, and an app must treat both as `Unknown`. Not chosen: only a text inside `Network`, which no app can test.
+3. **TLS for `Backend::remote` is `rustls` with `ring`, and the certificates of the system.** It costs 2.8 MB without symbols, 1.4 MB less than the default of `reqwest`. Not chosen: `native-tls`, because on macOS it uses Secure Transport, which Apple has deprecated; `aws-lc-rs`, the largest.
+4. **Routes are only an axum `Router` that `App::api` takes, with no file scan.** It is the one value that works in each case: the web, the desktop, and a process. Not chosen: files below `src/routes/api/`, and a second way to write routes for the desktop.

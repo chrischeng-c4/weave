@@ -15,7 +15,7 @@ The same needs exist in a desktop app. So the core must not depend on a browser.
 
 Weave does not include the backend and does no authentication. The app gives an async function. Weave decides when it runs, how long it can take, whether its answer still counts, and when to stop it.
 
-(Note of 2026-12-26: this was the position when this ADR was written. [ADR 0037](0037-small-backend.md), which is proposed, gives small apps a backend, and a way to call it from the desktop.)
+(Note of 2026-12-26: this was the position when this ADR was written. [ADR 0037](0037-small-backend.md), which is accepted, not built, gives small apps a backend, and a way to call it from the desktop.)
 
 ## What an app writes
 
