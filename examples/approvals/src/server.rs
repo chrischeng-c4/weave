@@ -118,6 +118,7 @@ async fn note(
     Ok(StatusCode::NO_CONTENT)
 }
 
+/// The small backend of the app. `App::api` checks where a change comes from.
 fn api() -> Router {
     Router::new()
         .route("/api/items", get(items))
@@ -132,5 +133,5 @@ pub fn server() -> App {
     crate::app()
         .security(Security::new().csp(Csp::new()))
         .public_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/public"))
-        .merge(api())
+        .api(api())
 }
