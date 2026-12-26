@@ -160,7 +160,7 @@ With one server, or when a short sign-out of some users is no problem, step 1 is
 
 ## Upgrading to v0.24.0
 
-No code change is needed in most apps. An app has to act when something other than Weave sets its content security policy, or when it paints or measures the canvas of Surface with code of its own: see [Surface v0.24.0](#surface-v0240). We found no public Rust item of the Weave crates that was removed or changed its signature.
+No code change is needed in most apps. An app has to act when something other than Weave sets its content security policy, or when it uses the canvas tabs of Surface, or paints or measures the canvas with code of its own: see [Surface v0.24.0](#surface-v0240). We found no public Rust item of the Weave crates that was removed or changed its signature.
 
 ### Content security policy
 
@@ -187,6 +187,7 @@ What stays in Firefox:
 
 - A page load that starts ends the event streams and the running requests of the page, also when Forward drops that load. An island in the shell does not get an `error` event then. Call `reopen()` when the stream must go on. Chromium keeps the stream.
 - Firefox before version 147 has no Navigation API. There, the second case is not fixed.
+- When two entries of the history differ only in the fragment, a step from another page to one of them can load the page again, although its content was right. Text typed there is then gone.
 - A click on the page between Back and Forward, while the page of Back still loads, ends the correction of the first case.
 - When a page load of Back ends without a new page, for example with status 204, and the user goes Back or Forward without a click in between, the event streams and the requests that the page started since then end.
 
@@ -210,7 +211,7 @@ The full notes are in ["Changes after v0.23.0" of Surface](https://github.com/ch
 **Code of your own that paints or measures the canvas:**
 
 - A wrapped node paints as the new `ExtendedPaintOp::WrappedText`. A painter that reads the extended paint list and ignores the operations that it does not know now misses the tab labels. Handle the new operation. A test that looks for a tab label in the paint list must look for it too.
-- `TextMeasurer` has a new method, `measure_wrapped`, with a default. A measurer that does not override it, as the one of `weave_desktop::testing::Harness`, sizes the box for the line limit but does not know the painted lines.
+- `TextMeasurer` has a new method, `measure_wrapped`, with a default. A measurer that does not override it only limits the height to the line limit and reports no cut. The one of `weave_desktop::testing::Harness` also ignores the width, so it measures each label as one line.
 
 ### Known limits
 
