@@ -476,4 +476,99 @@ printf '%s|%s' "$WEAVE_DEV_BUILD" "$WEAVE_PUBLIC_DIR" > launch
             fs::write(&wasm, b"invalid").unwrap();
         }
     }
+
+    /// Writes the output of `cargo metadata` of the app in `dir`. Its library
+    /// has the crate type `kind`.
+    #[cfg(unix)]
+    fn write_metadata(dir: &std::path::Path, kind: &str) {
+        let metadata = serde_json::json!({
+            "target_directory": dir.join("target"),
+            "workspace_root": dir,
+            "packages": [{
+                "name": "app",
+                "manifest_path": dir.join("Cargo.toml"),
+                "targets": [{ "name": "app", "kind": [kind], "crate_types": [kind] }],
+            }],
+        });
+        std::fs::write(dir.join("metadata.json"), metadata.to_string()).unwrap();
+    }
+
+    /// `weave dev` reads `Cargo.toml` again at each rebuild (issue 243). When
+    /// the library becomes a `cdylib`, the next rebuild builds and starts the
+    /// server, without a restart of `weave dev`.
+    #[cfg(unix)]
+    #[test]
+    fn a_change_of_cargo_toml_is_read_at_the_next_rebuild() {
+        use std::fs;
+        use std::os::unix::fs::PermissionsExt as _;
+        use std::process::Command;
+
+        // The mock Cargo command reads the metadata of this test. The test runs
+        // in a child process, so its environment does not reach other tests.
+        const CHILD: &str = "WEAVE_WATCH_LIB_CHILD";
+        if std::env::var_os(CHILD).is_none() {
+            let dir = std::env::temp_dir().join(format!("weave-watch-lib-{}", std::process::id()));
+            let _ = fs::remove_dir_all(&dir);
+            fs::create_dir(&dir).unwrap();
+            let dir = dir.canonicalize().unwrap();
+            fs::write(dir.join("Cargo.toml"), "[package]\nname = \"app\"\n").unwrap();
+            let cargo = dir.join("cargo");
+            fs::write(
+                &cargo,
+                format!(
+                    "#!/bin/sh\necho \"$@\" >> '{d}/calls'\ncase \"$1\" in\n    metadata) cat '{d}/metadata.json' ;;\n    build|rustc) ;;\n    *) exit 64 ;;\nesac\n",
+                    d = dir.display()
+                ),
+            )
+            .unwrap();
+            fs::set_permissions(&cargo, fs::Permissions::from_mode(0o755)).unwrap();
+            write_metadata(&dir, "rlib");
+            let out = Command::new(std::env::current_exe().unwrap())
+                .current_dir(&dir)
+                .env(CHILD, "1")
+                .env("CARGO", &cargo)
+                .args([
+                    "--exact",
+                    "watch::tests::a_change_of_cargo_toml_is_read_at_the_next_rebuild",
+                ])
+                .output()
+                .unwrap();
+            let _ = fs::remove_dir_all(&dir);
+            assert!(out.status.success(), "{out:?}");
+            assert!(String::from_utf8_lossy(&out.stdout).contains("1 passed"));
+            return;
+        }
+        let root = std::env::current_dir().unwrap();
+        let args = crate::cli::BuildArgs {
+            manifest_path: root.join("Cargo.toml"),
+            release: false,
+            locked: false,
+        };
+        // The library is an rlib when `weave dev` starts. Cargo writes no
+        // WebAssembly file for it, so the rebuild stops before Cargo.
+        let project = super::Project::load(&args).unwrap();
+        let mut server = super::Server {
+            project: &project,
+            child: None,
+            build: 0,
+        };
+        let manifest_change = [root.join("Cargo.toml")];
+        server.on_changes(Some(&manifest_change));
+        assert_eq!(server.build, 0);
+        assert!(server.child.is_none());
+
+        // The developer makes the library a cdylib. The next rebuild must read
+        // the new `Cargo.toml`, not the copy from the start of `weave dev`.
+        write_metadata(&root, "cdylib");
+        let wasm = project.wasm_file();
+        fs::create_dir_all(wasm.parent().unwrap()).unwrap();
+        fs::write(&wasm, b"\0asm\x01\0\0\0").unwrap();
+        let bin = project.server_binary();
+        fs::create_dir_all(bin.parent().unwrap()).unwrap();
+        fs::write(&bin, "#!/bin/sh\nexec sleep 30\n").unwrap();
+        fs::set_permissions(&bin, fs::Permissions::from_mode(0o700)).unwrap();
+        server.on_changes(Some(&manifest_change));
+        assert_eq!(server.build, 1, "the rebuild must read the new Cargo.toml");
+        assert!(server.child.is_some());
+    }
 }
