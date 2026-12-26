@@ -56,7 +56,7 @@ async fn respond(shared: &Shared, mut request: Request, next: Next) -> Response 
     DefaultBodyLimit::max(shared.body_limit).apply(&mut request);
     let version = request.version();
     let (parts, body) = request.into_parts();
-    let (body, loan) = drain::lend(&parts.headers, body);
+    let (body, loan) = drain::lend(&parts, body);
     let request = Request::from_parts(parts, body);
 
     let path = request.uri().path().to_owned();
@@ -72,7 +72,10 @@ async fn respond(shared: &Shared, mut request: Request, next: Next) -> Response 
             // It is after the time limit of the handler, so that a body that
             // is still on its way does not turn the 413 into a 500.
             if response.status() == StatusCode::PAYLOAD_TOO_LARGE {
-                let ended = loan.rest(shared.body_limit, deadline).await;
+                let ended = match loan {
+                    Some(loan) => loan.rest(shared.body_limit, deadline).await,
+                    None => true,
+                };
                 drain::close_unless(ended, version, &mut response);
             }
             response

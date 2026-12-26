@@ -34,7 +34,8 @@ pub(super) async fn read(
 ) -> Result<Bytes, Unread> {
     // The declared length says it before a byte is read.
     if body.size_hint().lower() > limit as u64 {
-        let ended = !asks_first(&parts.headers) && rest(&mut body, limit, deadline).await;
+        let ended =
+            !asks_first(parts.version, &parts.headers) && rest(&mut body, limit, deadline).await;
         return Err(Unread::TooLarge { ended });
     }
     let read = Limited::new(&mut body, limit).collect();
@@ -67,11 +68,15 @@ fn too_large(error: &(dyn std::error::Error + 'static)) -> bool {
 }
 
 /// Whether the client waits for `100 Continue` before it sends the body. The
-/// server sends that when it reads the body for the first time.
-fn asks_first(headers: &HeaderMap) -> bool {
-    headers
-        .get(EXPECT)
-        .is_some_and(|value| value.as_bytes().eq_ignore_ascii_case(b"100-continue"))
+/// server sends that when it reads the body for the first time. As hyper: not
+/// for HTTP/1.0, and the last `expect` counts.
+fn asks_first(version: Version, headers: &HeaderMap) -> bool {
+    version > Version::HTTP_10
+        && headers
+            .get_all(EXPECT)
+            .iter()
+            .next_back()
+            .is_some_and(|value| value.as_bytes().eq_ignore_ascii_case(b"100-continue"))
 }
 
 /// Reads the rest of a refused body and keeps none of it: at most 20 times
@@ -155,19 +160,23 @@ pub(super) struct Loan {
     asks_first: bool,
 }
 
-/// Gives `body` to a handler and keeps a way to get it back.
-pub(super) fn lend(headers: &HeaderMap, body: Body) -> (Body, Loan) {
+/// Gives `body` to a handler and keeps a way to get it back. A request
+/// without a body needs none.
+pub(super) fn lend(parts: &Parts, body: Body) -> (Body, Option<Loan>) {
+    if body.is_end_stream() {
+        return (body, None);
+    }
     let back = Slot::default();
     let loan = Loan {
         back: Arc::clone(&back),
-        asks_first: asks_first(headers),
+        asks_first: asks_first(parts.version, &parts.headers),
     };
     let lent = Lent {
         body,
         read: false,
         back,
     };
-    (Body::new(lent), loan)
+    (Body::new(lent), Some(loan))
 }
 
 impl Loan {
