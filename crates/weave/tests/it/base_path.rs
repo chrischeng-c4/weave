@@ -118,3 +118,18 @@ fn join_base_path_keeps_the_slash_of_the_home_page() {
         }
     }
 }
+
+/// The scripts compare it with the path of an address, which a browser encodes.
+#[tokio::test]
+async fn the_base_path_in_the_page_is_written_as_in_an_address() {
+    for (prefix, written) in [("/café", "/caf%C3%A9"), ("/caf%C3%A9", "/caf%C3%A9")] {
+        let app = App::new()
+            .base_path(prefix)
+            .route("/", |_: PageRequest| async {
+                view! { <html><head></head><body></body></html> }
+            });
+        let (_, body) = get_from(app, "/").await;
+        let meta = format!("<meta name=\"weave-base-path\" content=\"{written}\">");
+        assert!(body.contains(&meta), "{body}");
+    }
+}

@@ -182,7 +182,7 @@ async fn an_app_at_the_root_refuses_no_page() {
     }
 }
 
-/// A browser that follows a redirect can keep the headers.
+/// A link or a redirect that leads here is a GET, also when it has the headers.
 #[tokio::test]
 async fn only_a_post_is_refused() {
     let ran = Ran::default();

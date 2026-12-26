@@ -506,6 +506,123 @@ async fn a_route_that_the_other_app_merged_runs_one_time() {
     assert_eq!(two.admin.take(), ["word=ada"]);
 }
 
+/// A redirect with 307 sends the post on. The other app refuses that one, and
+/// the action before it must not run again.
+#[tokio::test]
+#[ignore = "needs Chromium or Firefox"]
+async fn a_post_that_a_redirect_sends_on_runs_each_action_one_time() {
+    for (shop_base, admin_base) in [("", "/admin"), ("/shop", "/admin")] {
+        for layouts in [
+            (shop_plain as Layout, admin_plain as Layout),
+            (shop_shell, admin_shell),
+        ] {
+            let (shop, admin) = (Runs::default(), Runs::default());
+            let on = |to: String, runs: Runs| {
+                post(move |body: String| async move {
+                    runs.add(body);
+                    Redirect::temporary(&to)
+                })
+            };
+            let merged = Router::new()
+                .route("/away", on(format!("{admin_base}/save"), shop.clone()))
+                .route("/inside", on(format!("{shop_base}/own"), shop.clone()));
+            let one = app(shop_base, admin_base, layouts.0, &shop).merge(merged);
+            let two = app(admin_base, shop_base, layouts.1, &admin);
+            let two = Two {
+                server: TestServer::start(one.into_router().merge(two.into_router())).await,
+                page: Page::open().await,
+                shop,
+                admin,
+            };
+            let press = |path: &str| {
+                format!(
+                    "document.getElementById('save').setAttribute('formaction', '{shop_base}{path}')"
+                )
+            };
+            two.open(&home(shop_base)).await;
+            two.page.eval(&press("/away")).await;
+            two.page.click("#save").await;
+            two.loads(&format!("Admin Saved {admin_base}/save")).await;
+            assert_eq!(two.shop.take().len(), 1, "{shop_base}");
+            let runs = two.admin.take();
+            assert_eq!(runs.len(), 1, "{shop_base}");
+            assert!(runs[0].contains("word=\"ada\""), "{runs:?}");
+
+            two.open(&home(shop_base)).await;
+            two.page.eval(&press("/inside")).await;
+            two.page.click("#save").await;
+            two.shows(&format!("Shop Own {shop_base}/own")).await;
+            two.page
+                .ensure(two.page.window_is_marked().await, "the same document")
+                .await;
+            assert_eq!(two.shop.take().len(), 2, "{shop_base}");
+        }
+    }
+}
+
+/// The browser sends the second request. Until its answer is there, the form is
+/// busy, as before the refusal.
+#[tokio::test]
+#[ignore = "needs Chromium or Firefox"]
+async fn a_second_press_while_the_other_app_works_is_ignored() {
+    for layouts in [
+        (shop_plain as Layout, admin_plain as Layout),
+        (shop_shell, admin_shell),
+    ] {
+        let (shop, admin) = (Runs::default(), Runs::default());
+        let slow = admin.clone();
+        let merged = Router::new().route(
+            "/raw",
+            post(move |body: String| async move {
+                slow.add(body);
+                tokio::time::sleep(std::time::Duration::from_secs(3)).await;
+                Html("<header>Admin</header><h1>Raw</h1>")
+            }),
+        );
+        let one = app("", "/admin", layouts.0, &shop);
+        let two = app("/admin", "", layouts.1, &admin).merge(merged);
+        let two = Two {
+            server: TestServer::start(one.into_router().merge(two.into_router())).await,
+            page: Page::open().await,
+            shop,
+            admin,
+        };
+        two.open("/").await;
+        two.page
+            .eval("document.getElementById('raw').click()")
+            .await;
+        two.page.wait_for_posts(2).await;
+        two.page
+            .expect("a busy form", "document.querySelector('form[aria-busy]')")
+            .await;
+        two.page
+            .eval("document.getElementById('raw').click()")
+            .await;
+        two.loads("Admin Raw /admin/raw").await;
+        assert_eq!(two.admin.take(), ["word=ada"]);
+    }
+}
+
+/// The typing error is not an `enctype`, so the browser sends the form, without
+/// the content of the file.
+#[tokio::test]
+#[ignore = "needs Chromium or Firefox"]
+async fn a_wrong_enctype_is_left_to_the_browser() {
+    for layouts in [
+        (shop_plain as Layout, admin_plain as Layout),
+        (shop_shell, admin_shell),
+    ] {
+        let two = Two::new(("/shop", "/admin"), layouts).await;
+        two.open("/shop/").await;
+        two.page
+            .eval("document.querySelectorAll('form')[1].setAttribute('enctype', 'multipart-form-data')")
+            .await;
+        two.page.click("#own").await;
+        two.loads("Shop Own /shop/own").await;
+        assert_eq!(two.shop.take().len(), 1);
+    }
+}
+
 /// An older Weave does not refuse. Its action has run when the answer comes, so
 /// a page is put into this document, as before. A redirect loads the page.
 #[tokio::test]
