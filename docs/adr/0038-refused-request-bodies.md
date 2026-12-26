@@ -16,7 +16,7 @@ hyper has no setting for this. It reads a body only while the service holds it a
 2. **This is in the request code of Weave,** not in an accept loop or a setting of hyper. It works with `weave::serve` and with `App::into_router` below another server.
 3. **Two bounds.**
    - **Bytes:** after the refusal, Weave reads at most `20 × App::body_limit + 64 KiB` more. The 64 KiB is for the boundaries and the other fields of a form beside a file of 20 times the limit. There is no setting.
-   - **Time:** the deadline of the request, `App::timeout` from its start. It is the time that a client already has to send a body below the limit. At the deadline, Weave stops and answers 413.
+   - **Time:** the deadline of the request, `App::timeout` from its start. It is the time that a client already has to send a body below the limit. At the deadline, Weave stops and answers 413. An app that sets no time limit (`timeout(None)`) has only the bound of the bytes.
 4. **After a bound, the answer has `connection: close`** (HTTP/1.x). hyper closes the connection. A browser that still sends can show a network error, as before.
 5. **Which answers.**
    - The 413 of a form action and of a server function for the size of the body.
@@ -33,12 +33,24 @@ For a request that nobody signed in for, with `L` as `App::body_limit`:
 |---|---|---|
 | Traffic | about `21 × L + 64 KiB`, and one piece of hyper past each bound | about 21 MiB |
 | Time | `App::timeout` | 30 s |
-| Memory, while the rest is read | one piece of hyper, about 400 KiB | the same |
+| Memory, while the rest is read | one piece of hyper, about 500 KiB | the same |
 
 - The client pays each byte of the traffic with a byte that it sends. The server only reads and frees it.
 - A client could already hold a connection for `App::timeout`, with a body below the limit that it sends slowly. So the time is not new.
 - What is new: a request far over the limit no longer ends at once. It can use up to 20 times more incoming traffic than before. Weave does not limit the requests at a time ([ADR 0016](0016-file-uploads.md)); limit them, and the rate, in a proxy.
 - The bound grows with `L`. An app with a limit of 20 MiB reads up to about 420 MiB of a refused body, if it arrives within `App::timeout`.
+
+## Measurements
+
+On 2026-12-27, on one Mac, over loopback.
+
+| What | Before | After |
+|---|---|---|
+| Firefox, 2 MB with a limit of 100,000 bytes | network error | 413, with and without JavaScript |
+| Chromium, the same | 413 | 413 |
+| Read by the server of a body of 2 MB, limit 100,000 bytes (in memory) | 100,352 bytes | all of it |
+
+With the default limit of 1 MiB, a client sent a body of 20 times the limit plus 500 bytes and read the answer, five times for each route, in a release build: 12 to 53 ms. The largest piece that hyper gave a handler was 507,904 bytes. A native test holds that at most two pieces are in memory while the rest is read. The memory of the whole process was not measured.
 
 ## Alternatives
 

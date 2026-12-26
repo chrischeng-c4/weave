@@ -1,7 +1,7 @@
 //! The rules around the routes of `App::api` (ADR 0037, section A).
 
 use super::request::{from_this_site, json_error};
-use super::{Shared, deadline};
+use super::{Shared, deadline, drain};
 use crate::server_fn::ServerFnError;
 use axum::Router;
 use axum::extract::{DefaultBodyLimit, Request};
@@ -54,6 +54,10 @@ async fn respond(shared: &Shared, mut request: Request, next: Next) -> Response 
     extensions.extend(std::mem::take(request.extensions_mut()));
     *request.extensions_mut() = extensions;
     DefaultBodyLimit::max(shared.body_limit).apply(&mut request);
+    let version = request.version();
+    let (parts, body) = request.into_parts();
+    let (body, loan) = drain::lend(&parts.headers, body);
+    let request = Request::from_parts(parts, body);
 
     let path = request.uri().path().to_owned();
     // The call itself can panic too, so it is inside the future.
@@ -63,7 +67,16 @@ async fn respond(shared: &Shared, mut request: Request, next: Next) -> Response 
         None => Ok(answer.await),
     };
     match done {
-        Ok(Ok(response)) => finish(response),
+        Ok(Ok(response)) => {
+            let mut response = finish(response);
+            // It is after the time limit of the handler, so that a body that
+            // is still on its way does not turn the 413 into a 500.
+            if response.status() == StatusCode::PAYLOAD_TOO_LARGE {
+                let ended = loan.rest(shared.body_limit, deadline).await;
+                drain::close_unless(ended, version, &mut response);
+            }
+            response
+        }
         Ok(Err(_)) => {
             eprintln!("weave: {path}: the handler panicked");
             json_error(ServerFnError::new("internal server error"))

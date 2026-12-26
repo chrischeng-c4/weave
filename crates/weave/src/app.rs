@@ -1,6 +1,7 @@
 //! Configure the application, its routes and shared request state.
 
 mod api;
+mod drain;
 mod export;
 mod multipart;
 mod request;
