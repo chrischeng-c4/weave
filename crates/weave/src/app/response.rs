@@ -13,6 +13,7 @@ use axum::http::header::{
 use axum::http::{HeaderMap, HeaderValue, StatusCode};
 use axum::response::{Html, IntoResponse, Response};
 use futures_util::FutureExt;
+use percent_encoding::{AsciiSet, CONTROLS, utf8_percent_encode};
 use std::panic::AssertUnwindSafe;
 use std::sync::Arc;
 use tokio::time::Instant;
@@ -38,6 +39,16 @@ async fn run(handler: &Handler, request: PageRequest, deadline: Option<Instant>)
             "the page function for {path} did not finish in time"
         )),
     }
+}
+
+/// What a browser encodes in a path, of the characters that
+/// `normalize_base_path` takes. It keeps a `%`.
+const PATH: &AsciiSet = &CONTROLS.add(b'^').add(b'`').add(b'{').add(b'}');
+
+/// The base path as a browser writes it in the path of an address: the scripts
+/// compare the two.
+fn in_address(base_path: &str) -> String {
+    utf8_percent_encode(base_path, PATH).to_string()
 }
 
 /// The names of the special pages in a message.
@@ -147,7 +158,7 @@ async fn html(
         head.push(
             el("meta")
                 .attr("name", "weave-base-path")
-                .attr("content", shared.base_path.clone())
+                .attr("content", in_address(&shared.base_path))
                 .into(),
         );
     }
@@ -182,6 +193,7 @@ async fn html(
     let framed = frame::mark(&mut rendered, &shell, asked.refused, asked.changed, || {
         let (package, folder) = (shared.package.as_deref(), &shared.package_folder);
         frame::Server {
+            base_path: &shared.base_path,
             session: shared
                 .sessions
                 .as_ref()

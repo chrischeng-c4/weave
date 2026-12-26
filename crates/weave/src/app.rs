@@ -3,6 +3,7 @@
 mod api;
 mod drain;
 mod export;
+mod foreign;
 mod multipart;
 mod request;
 mod response;

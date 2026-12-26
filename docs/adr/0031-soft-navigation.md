@@ -96,6 +96,7 @@ main[aria-busy="true"] { opacity: .6; transition: opacity .2s .15s }
 
 5. **The server says which pages fit together.** It writes a **frame** on the marked `<main>`, as `data-weave-frame`: a hash of the things below, which a swap does not change and which can make the page of the answer wrong. The script swaps an answer only when its frame is equal to the one of the page. The frame covers:
    - the name of the shell;
+   - the [base path](0010-base-path.md) of the app (since 2026-12-27, [issue 234](https://github.com/chrischeng-c4/weave/issues/234)). Without it, two apps on one origin without a package name had the same frame, and a click in the one at the root put the region of the other into its shell. It is in the shell key too;
    - the attributes of `<html>` and `<body>`, for example the language, each `<base>` and each `<meta http-equiv>`, also one in the region;
    - each stylesheet, each `<style>` and each script that runs, when the app wrote it outside the region;
    - the value of the session, when the app has `App::sessions` and the request carries a valid one. It goes in as an HMAC with the signing key of `Sessions::new`, so that the hashes in the page cannot test a guess of the value. The expiry does not count, and neither does the key that signed the cookie, so a session that is renewed with the same value keeps the frame. "The same value" means the same bytes of its JSON: a value with a `HashMap` or a `HashSet` can be written in another order each time;
@@ -113,7 +114,7 @@ main[aria-busy="true"] { opacity: .6; transition: opacity .2s .15s }
 
    **The session counts because another tab can change the user.** Without it, a click would put the content of the new user into the shell of the old one. An app with a login of its own must do the same. A layout does not get the request, but a page does, and its `Head` can set an attribute of the document: `<Head><html data-user=key/></Head>`. The value is a text that differs for each user and role, and that everybody who sees the page may read.
 
-   **A part of the frame is also a text of its own, the shell key:** a hash of the name, the HMAC of the session and the attributes of `<html>` and `<body>`, and for a response that changes the session also of the new value (decision 6). The server writes it on the marked `<main>`, as `data-weave-shell-key`, also when the page has no frame. Forms use it (decision 22). The script reads the key of the page one time, when it starts, because a swap replaces `<main>` and not the shell.
+   **A part of the frame is also a text of its own, the shell key:** a hash of the name, the base path, the HMAC of the session and the attributes of `<html>` and `<body>`, and for a response that changes the session also of the new value (decision 6). The server writes it on the marked `<main>`, as `data-weave-shell-key`, also when the page has no frame. Forms use it (decision 22). The script reads the key of the page one time, when it starts, because a swap replaces `<main>` and not the shell.
 
    **The frame is on `<main>`.** The first draft of this ADR had it on the script. The script comes at the end of the page, but with step 4 the script needs the frame together with the region. On `<main>` the frame is also there on a page without a form, before step 3 brings the script.
 
@@ -255,7 +256,7 @@ All of an island in the shell goes on: its state, stream, timers, loads and writ
 **Which leaves drop the answer to a post.** Only the ones that the script sees itself, in this tab:
 
 - a click on an `http` or `https` link that it leaves to the browser: `data-weave-reload`, another origin, outside of the base path, or a page without a frame,
-- a form that the browser sends to an `http` or `https` address.
+- a form that the browser sends to an `http` or `https` address, also one outside of the base path.
 
 Before it drops the answer, the script asks the app's `beforeunload` handlers, as in decision 19. When one objects, the answer is kept, because the user can stay.
 
@@ -278,6 +279,7 @@ Before it drops the answer, the script asks the app's `beforeunload` handlers, a
     - **When a post leads through a redirect to a page with another shell key, or with none, that page loads as a whole.** Examples are the page after a login, the login page after the session ended, and a page for another user or role. Today the script puts it into the old shell.
     - Only the shell key counts here, and not the whole frame. A page after a new deployment is swapped as today, and the next click loads the whole page. The reason is the one of [ADR 0011](0011-server-functions-and-progressive-forms.md), decision 9, and [ADR 0017](0017-hashed-browser-package.md): the answer was read already, and to load it again loses a message that is shown one time. For another shell key this ADR accepts that loss, because the page would be wrong. `data-weave-reload` on the form avoids it.
     - An answer without a redirect is swapped as today, because the post cannot be sent again.
+    - **A form that goes to another app on the same origin follows [ADR 0011](0011-server-functions-and-progressive-forms.md), decision 17** (since 2026-12-27, [issue 234](https://github.com/chrischeng-c4/weave/issues/234)). An address outside of the base path is left to the browser, like a link. A post that the other app refuses is sent one time through the browser. After a redirect, the shell key says that it is another app, because the base path is in it. When the user has gone to another region before the refusal came, the script sends the post with `fetch` in place of the browser and does not show the answer: decision 21 promises that the server gets the post, and the page that the user went to stays. When the user has left the document by then, the post is not sent.
     - On a page without `data-weave-shell`, the form script stays as it is, apart from the fix of step 1.
 
 ### Without this feature
@@ -298,10 +300,11 @@ The sizes are from a throwaway script with all decisions above for the browser, 
 | Forms and links | 8,002 | 3,328 |
 | Links alone, with `enhance_forms(false)` | 6,766 | 2,865 |
 
-- The form script had 4,052 bytes after step 1, and has 4,093 of its limit of 4,096 with the corrections for Firefox, and each page without the attribute has it. The other two texts were measured before that step.
+- The form script had 4,052 bytes after step 1, and 4,093 of its limit of 4,096 with the corrections for Firefox, and each page without the attribute has it. The other two texts were measured before that step.
 - The script of step 3 had 9,438 bytes with forms and 7,056 without. The limit for the text with links was 9,216 bytes. What the reviews of step 3 found did not fit into it, so it is 9,728 bytes now, and a test holds it.
 - With step 4 the script has 9,721 bytes with forms and 7,462 without. The late parts need about 570 bytes, and shorter names and two small functions for calls of the DOM made room for them. The next change to this script has to find room first. The corrections for Firefox ([issue 182](https://github.com/chrischeng-c4/weave/issues/182)) found it in semicolons that JavaScript does not need: 9,728 bytes with forms and 7,469 without, so no byte was left. The limit of 4,096 for the form script stays.
-- For [issue 242](https://github.com/chrischeng-c4/weave/issues/242), shorter calls of the DOM in the part for forms made room first: 9,566 bytes with forms, with the same behavior. With the two corrections the script has 9,706 bytes with forms and 7,609 without. The form script went from 4,096 to 3,940 bytes, and has 4,093 now.
+- For [issue 242](https://github.com/chrischeng-c4/weave/issues/242), shorter calls of the DOM in the part for forms made room first: 9,566 bytes with forms, with the same behavior. With the two corrections the script has 9,706 bytes with forms and 7,609 without. The form script went from 4,096 to 3,940 bytes, and had 4,093 then.
+- For [issue 234](https://github.com/chrischeng-c4/weave/issues/234), shorter code made room again. The script has 9,718 bytes with forms and 7,500 without, and the form script has 4,093.
 - The answer to a click is the whole page, with its head, shell and script. Only the region is used.
 - The server hashes some short texts for each marked page, and checks the session cookie one more time.
 - How much time a soft navigation saves was not measured. It depends on the size of the WebAssembly and on the shell.

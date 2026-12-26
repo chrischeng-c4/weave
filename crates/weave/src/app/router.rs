@@ -13,7 +13,7 @@ use tower_http::compression::CompressionLayer;
 
 use super::request::{accept, page_request, params_of, respond_server_fn};
 use super::response::{Asked, NOT_FOUND_PAGE, not_found, respond};
-use super::{App, Layout, Route, Shared, api, deadline, export};
+use super::{App, Layout, Route, Shared, api, deadline, export, foreign};
 use crate::asset_url::{Assets, Log, Scope};
 use crate::compressed::{Cache, Limits};
 use crate::frame::Reported;
@@ -265,6 +265,7 @@ impl App {
         if let Some(files) = files {
             router = router.merge(files);
         }
+        let outer = Arc::clone(&shared);
         let mut router = router
             .merge(assets::router(self.package_dir, hash))
             .fallback(
@@ -303,6 +304,7 @@ impl App {
         for wrap in self.middleware {
             router = wrap(router);
         }
+        router = foreign::wrap(router, &outer);
         if self.nest_base_path && !self.base_path.is_empty() {
             router = Router::new().nest_service(&self.base_path, router);
         }

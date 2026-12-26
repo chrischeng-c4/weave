@@ -183,6 +183,28 @@ With one server, or when a short sign-out of some users is no problem, step 1 is
 
 A body over `App::body_limit` now gets its 413 in Firefox too ([#235](https://github.com/chrischeng-c4/weave/issues/235)). Before the 413 of a form action, a server function or a route of `App::api`, the server reads and throws away the rest of the body, at most 20 times the limit plus 64 KiB and until `App::timeout`. No code change is needed. Such a request can now use more incoming traffic and lasts until the client has sent the body. When the declared length has more left than that bound, the server reads none of it and answers at once, as before; Firefox then shows a network error. See [ADR 0038](../adr/0038-refused-request-bodies.md).
 
+### Two apps on one origin
+
+A form that posts to another Weave app on the same origin, or is redirected there, now loads that app as a whole page ([#234](https://github.com/chrischeng-c4/weave/issues/234)). Before, the content of the other app came into the page of the first one. So did a link from an app at the root to an app without `App::package`. The action still runs one time.
+
+- `data-weave-reload` on such a form is no longer needed. It can stay.
+- Update both apps. When the app at the root is new and the one below a prefix is older, a form between them that gets a page, and not a redirect, still needs the attribute.
+- An app below a prefix can now answer 412 to a post from the page of another app, before its middleware runs. The browser then sends the form again by itself, so a log of a proxy shows two posts.
+- A post of an enhanced form now has the header `content-language: x-weave`, and its `referer` is the address of the page, also when the page has the policy `no-referrer`. After a redirect to another origin it has no `referer`.
+- `<meta name="weave-base-path">` has a prefix with other than ASCII characters in its encoded form, `/caf%C3%A9`.
+
+Both scripts of Weave that handle forms and links changed, so their hashes changed. The policy that Weave sets has the new ones. Act only when something else sets the policy: a page that sets `content-security-policy` or `-report-only` itself, a proxy, a middleware, or a recorded page of your tests.
+
+| Script | Hash in v0.26.0 |
+|---|---|
+| Enhanced forms, on a page without `<main data-weave-shell>` | `sha256-6DEmiochYW32G9ejENEvTNySrgxoU8zN1fgwlqUu1pY=` |
+| Links and enhanced forms, on a marked page (the default) | `sha256-RWX5cKtxAPzh6yxfB8u7Hi+dIROq/YsqMRtHDcaK9LM=` |
+| Links alone, on a marked page with `enhance_forms(false)` | `sha256-2Im2DVnUotY6k8F7jEtltZ799c/DG/22PTENR6Mthvs=` |
+
+The scripts of `<Suspense>` did not change. These values change when a script changes, so take them from the release that you run.
+
+[The guide](small-browser-file.md#forms) has the rules, and [ADR 0011](../adr/0011-server-functions-and-progressive-forms.md), decision 17, the reasons.
+
 ## Upgrading to v0.25.0
 
 No code change is needed. An app that does not call `App::api` behaves as before, and its browser file does not change by this.
