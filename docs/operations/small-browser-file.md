@@ -467,14 +467,18 @@ The action runs one time. This needs Weave v0.26.0 or later. The rules are in
 - When one app is at the root, or its prefix is the start of the other one
   (`/shop` and `/shop/admin`), the body of a post to the inner app is sent two
   times: the inner app refuses the first one, before its middleware and its
-  action. `data-weave-reload` on the form avoids that, for example for a large
-  upload.
+  action. `data-weave-reload` on the form avoids that. Use it for a large upload:
+  over about 20 times `App::body_limit` of the inner app, Firefox shows a network
+  error without it.
 - There, the inner app must have Weave v0.26.0 or later too. Put
   `data-weave-reload` on a form that posts to an older one, or to a program that
   is not Weave. Without it, an answer that is not a redirect is put into the page
   of the app at the root.
 - A proxy must keep the `referer` header. The inner app reads it to know that the
   form is from another app.
+- A page with the referrer policy `no-referrer` cannot post to the other app: the
+  browser then sends `origin: null`, and the other app answers 403. It is the same
+  without JavaScript.
 - Give each app its own base path in Weave. Two apps with the same one, for
   example none, count as one app.
 

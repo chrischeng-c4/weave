@@ -39,22 +39,25 @@ pub(crate) const SCRIPT: &str = concat!(
     // Adds an element to the page.
     "mk=(t,o)=>D.body.appendChild(Object.assign(D.createElement(t),o)),",
     // The base path that a document names. A page of an app at the root has none.
-    "base=d=>Q(d,\"[name=weave-base-path]\")?.content,",
-    "P=base(D)||\"\",",
+    "M=d=>Q(d,\"[name=weave-base-path]\")?.content,",
+    "P=M(D)||\"\",",
     // Whether an address can be one of this app.
     "I=u=>u.origin==L.origin&&(u.pathname+\"/\").startsWith(P+\"/\"),",
+    // Loads another page.
     "G=u=>L.assign(u),",
-    "loader=d=>all(d,\"script[type=module]\")",
+    // The script that loads the browser package.
+    "S=d=>all(d,\"script[type=module]\")",
     ".find(s=>/^import init from /.test(s.textContent)),",
-    "emit=(e,n,d)=>e.dispatchEvent(new CustomEvent(n,{bubbles:1,detail:d})),",
+    // Fires an event.
+    "T=(e,n,d)=>e.dispatchEvent(new CustomEvent(n,{bubbles:1,detail:d})),",
     // Keeps the address of the content, without its fragment.
-    "seen=()=>here=L.href.split(\"#\")[0];",
-    "seen();",
-    "self.__weaveLoader||=loader(D);",
+    "V=()=>here=L.href.split(\"#\")[0];",
+    "V();",
+    "self.__weaveLoader||=S(D);",
     // An island can change the query, so a click reads the address again.
     // The load of Back can be over, with no new page. It must not end what the
     // page does now.
-    "on(\"click\",()=>{out&&=-1;seen()});",
+    "on(\"click\",()=>{out&&=-1;V()});",
     // A click on a link inside the page fires `popstate` too. Only another
     // path or query is another page. It gets a document of its own: after a
     // reload, a page without this script would not follow Forward. For that,
@@ -83,23 +86,24 @@ pub(crate) const SCRIPT: &str = concat!(
     "if(!f.elements||e.defaultPrevented)return;",
     // The attributes of the pressed button win, as they do for the browser.
     "const b=e.submitter,",
-    "own=n=>b?.getAttribute(\"form\"+n)??f.getAttribute(n)??\"\",",
-    "enc=own(\"enctype\"),",
-    "url=new URL(own(\"action\")||L,L);",
-    "if(!/^post$/i.test(own(\"method\"))",
+    "o=n=>b?.getAttribute(\"form\"+n)??f.getAttribute(n)??\"\",",
+    "enc=o(\"enctype\"),",
+    "url=new URL(o(\"action\")||L,L);",
+    "if(!/^post$/i.test(o(\"method\"))",
     "||f.hasAttribute(\"data-weave-reload\")",
-    "||!/^(_self)?$/.test(own(\"target\"))",
-    "||!/^(multipart.form-data|application.x-www-form-urlencoded|)$/i.test(enc)",
+    "||!/^(_self)?$/.test(o(\"target\"))",
+    "||!/^(multipart\\/form-data|application\\/x-www-form-urlencoded|)$/i.test(enc)",
     // Another app, which the browser loads.
     "||!I(url))return;",
     "e.preventDefault();",
     "if(busy)return;busy=1;",
     "const fail=s=>{",
     "A(f,E,s||\"network\");",
-    "emit(f,\"weave:error\",{status:s})",
+    "T(f,\"weave:error\",{status:s})",
     "};",
     "try{",
-    "let res,doc,next=url,",
+    // `z` is the address that a browser without JavaScript shows.
+    "let res,doc,z=url,",
     "fd=new FormData(f,b),",
     // The `enctype` alone says whether files are sent, as without JavaScript.
     // A urlencoded form sends the name of a file, as the browser does.
@@ -125,32 +129,34 @@ pub(crate) const SCRIPT: &str = concat!(
     "body,",
     "signal:c.signal",
     "});",
-    // The address that a browser without JavaScript shows.
-    "if(res.redirected)next=new URL(res.url);",
-    // First, so that nothing below sends a form to another origin.
-    "if(!I(next))return G(next);",
+    "if(res.redirected)z=new URL(res.url);",
     // Another app refused the post, and nothing of it ran. The browser sends
-    // the same fields, and no handler of the app hears of it.
-    "if(res.headers.get(\"weave-refused\")){",
-    "const g=mk(\"form\",{method:\"post\",action:next,enctype:enc,target:\"_self\",onformdata(e){",
+    // the same fields, and no handler of the app hears of it. After a 307 the
+    // address can be outside of the base path, but never of another origin.
+    "if(z.origin==L.origin&&res.headers.get(\"weave-refused\")){",
+    "const g=mk(\"form\",{method:\"post\",action:z,enctype:enc,target:\"_self\",onformdata(e){",
     "e.stopPropagation();[...fd].map(a=>e.formData.append(...a))}});",
-    "g.submit();return g.remove()}",
+    "g.submit();g.remove();",
+    // The form stays busy until the page is gone, or Back shows it again. The
+    // limit is for a post that leaves the page here, for example with 204.
+    "return await new Promise(r=>on(\"pageshow\",r,setTimeout(r,6e4)))}",
+    "if(!I(z))return G(z);",
     "if(!res.ok&&res.status!=422)",
-    "return res.redirected?G(next):fail(res.status);",
+    "return res.redirected?G(z):fail(res.status);",
     "if(!/text\\/html/i.test(res.headers.get(\"content-type\")))return G(res.url||url);",
     "doc=new DOMParser().parseFromString(await res.text(),\"text/html\")",
     "}catch{return fail(0)}finally{clearTimeout(t)}",
     // A redirect to an app inside of the base path. It can be asked again.
-    "if(res.redirected&&(base(doc)??P)!=P)return G(next);",
+    "if(res.redirected&&(M(doc)??P)!=P)return G(z);",
     "if(doc.title)D.title=doc.title;",
     // The address is set before the swap, so that the islands and the new
     // content see it.
-    "const same=next.pathname==L.pathname,",
+    "const same=z.pathname==L.pathname,",
     // The loader of the answer, also when only a part has it.
-    "code=loader(doc)?.textContent",
+    "code=S(doc)?.textContent",
     "||Q(doc,\"[data-weave-loader]\")?.dataset.weaveLoader;",
-    "next!=L.href&&history.pushState(null,\"\",next);",
-    "seen();",
+    "z!=L.href&&history.pushState(null,\"\",z);",
+    "V();",
     // Scripts do not run in a parsed document, so the parts are put into
     // their places here (ADR 0018). A part without a place finds itself.
     // The head of the page stays, so the component styles of the answer are
@@ -169,7 +175,7 @@ pub(crate) const SCRIPT: &str = concat!(
     "move=old.contains(f)&&(!a||a==D.body||old.contains(a)),",
     "at=all(old,\"form\").indexOf(f);",
     "let n=old;",
-    "emit(old,\"weave:before-swap\");",
+    "T(old,\"weave:before-swap\");",
     "if(main)main.replaceWith(n=D.importNode(nm,1));",
     "else{",
     "all(doc.body,\"script\").map(s=>s.remove());",
@@ -177,7 +183,7 @@ pub(crate) const SCRIPT: &str = concat!(
     "}",
     // Under strict style attributes the page can lack the rule for these.
     "all(n,\"weave-suspense\").map(s=>s.style.display=\"contents\");",
-    "emit(n,\"weave:after-swap\");",
+    "T(n,\"weave:after-swap\");",
     "if(move){",
     "let t=Q(n,\"[aria-invalid=true],[autofocus]\")",
     "||same&&Q(all(n,\"form\")[at],\"input:not([type=hidden]),textarea,select\");",

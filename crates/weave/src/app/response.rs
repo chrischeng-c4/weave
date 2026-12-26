@@ -13,6 +13,7 @@ use axum::http::header::{
 use axum::http::{HeaderMap, HeaderValue, StatusCode};
 use axum::response::{Html, IntoResponse, Response};
 use futures_util::FutureExt;
+use percent_encoding::{CONTROLS, utf8_percent_encode};
 use std::panic::AssertUnwindSafe;
 use std::sync::Arc;
 use tokio::time::Instant;
@@ -38,6 +39,12 @@ async fn run(handler: &Handler, request: PageRequest, deadline: Option<Instant>)
             "the page function for {path} did not finish in time"
         )),
     }
+}
+
+/// The base path as a browser writes it in the path of an address: the scripts
+/// compare the two.
+fn in_address(base_path: &str) -> String {
+    utf8_percent_encode(base_path, CONTROLS).to_string()
 }
 
 /// The names of the special pages in a message.
@@ -147,7 +154,7 @@ async fn html(
         head.push(
             el("meta")
                 .attr("name", "weave-base-path")
-                .attr("content", shared.base_path.clone())
+                .attr("content", in_address(&shared.base_path))
                 .into(),
         );
     }

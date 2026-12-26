@@ -190,7 +190,18 @@ A form that posts to another Weave app on the same origin, or is redirected ther
 - `data-weave-reload` on such a form is no longer needed. It can stay.
 - Update both apps. When the app at the root is new and the one below a prefix is older, a form between them that gets a page, and not a redirect, still needs the attribute.
 - An app below a prefix can now answer 412 to a post from the page of another app, before its middleware runs. The browser then sends the form again by itself, so a log of a proxy shows two posts.
-- A post of an enhanced form now has the header `content-language: x-weave`, and its `referer` is the address of the page, also when the page has the policy `no-referrer`.
+- A post of an enhanced form now has the header `content-language: x-weave`, and its `referer` is the address of the page, also when the page has the policy `no-referrer`. After a redirect to another origin it has no `referer`.
+- `<meta name="weave-base-path">` has a prefix with other than ASCII characters in its encoded form, `/caf%C3%A9`.
+
+Both scripts of Weave that handle forms and links changed, so their hashes changed. The policy that Weave sets has the new ones. Act only when something else sets the policy: a page that sets `content-security-policy` or `-report-only` itself, a proxy, a middleware, or a recorded page of your tests.
+
+| Script | Hash in v0.26.0 |
+|---|---|
+| Enhanced forms, on a page without `<main data-weave-shell>` | `sha256-98TRbyB/JnspvSzSaKZ+mbaOaE8rtwNREnrdgTPyH18=` |
+| Links and enhanced forms, on a marked page (the default) | `sha256-sMZYMWDAA+OEE0UC1m7VGYbjbX5DwB8QGWAAvmAwpEo=` |
+| Links alone, on a marked page with `enhance_forms(false)` | `sha256-2Im2DVnUotY6k8F7jEtltZ799c/DG/22PTENR6Mthvs=` |
+
+The scripts of `<Suspense>` did not change. These values change when a script changes, so take them from the release that you run.
 
 [The guide](small-browser-file.md#forms) has the rules, and [ADR 0011](../adr/0011-server-functions-and-progressive-forms.md), decision 17, the reasons.
 
