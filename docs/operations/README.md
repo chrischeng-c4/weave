@@ -38,7 +38,7 @@ name = "shop"                  # Cargo writes shop.wasm
 crate-type = ["cdylib", "rlib"]
 ```
 
-The library must be a `cdylib`, so `crate-type` has `"cdylib"` under `[lib]`. A release build (`weave build --release`) makes the library a `cdylib` for its browser build, so a library with only `"rlib"` builds in release. A debug build and `weave dev` stop before Cargo runs, and say which line to add.
+The library must be a `cdylib`: `crate-type` has `"cdylib"` under `[lib]`. A release build (`weave build --release`) adds it for the browser build, so a library with only `"rlib"` builds in release. It does not add it when the rustflags of the app turn LTO off (`embed-bitcode=no` or `prefer-dynamic`; [ADR 0035](../adr/0035-wasm-size-and-splitting.md)). A debug build and `weave dev` stop before Cargo runs, and the message says which line to add.
 
 ## Static hosts
 
