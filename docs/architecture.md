@@ -163,7 +163,7 @@ With `App::version`, the router also serves `/_weave/version.txt`, and each docu
 The routes of `App::api` are axum routes of the app below `/api/`, for a small backend ([ADR 0037](adr/0037-small-backend.md), [the guide](operations/small-backend.md)). `crates/weave/src/app/api.rs` puts one layer around each of them, inside `App::middleware`. A request goes this way:
 
 1. For each method but GET, HEAD and OPTIONS, the server checks where it comes from, with the check of a form action (`Security::check_origin`). A refused request gets 403.
-2. The request gets the values of `App::state` and the `Sessions` as extensions. A value of the same type that the request has already stays. Then it gets the limit of `App::body_limit`, which only a layer of the route itself can change.
+2. The request gets the values of `App::state` and the `Sessions` as extensions. A value of the same type that the request has already stays. Then it gets the limit of `App::body_limit`, which only a layer inside the router of `App::api` can change.
 3. The handler runs with the deadline of `App::timeout`, and a panic is caught. Both give 500. The deadline ends with the answer, so it does not end an event stream.
 4. The answer gets `cache-control: no-store`, unless it has its own. A 413 that is a plain text is written again as JSON.
 
