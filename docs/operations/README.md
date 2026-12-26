@@ -158,6 +158,27 @@ With one server, or when a short sign-out of some users is no problem, step 1 is
 
 **When the key leaked,** use `Sessions::new(new)` at once, without `also_accept`. All users are signed out.
 
+## Upgrading to v0.25.0
+
+No code change is needed. An app that does not call `App::api` behaves as before, and its browser file does not change by this.
+
+### A small backend
+
+`App::api(router)` is new. It adds the axum routes of a small backend below `/api/*`, with the rules of Weave around them: the check of the origin, `App::timeout`, `App::body_limit`, `App::state` and `App::sessions` as extensions, and errors as JSON. [The guide](small-backend.md) says how to use it, and when an app needs a backend of its own.
+
+`App::merge` does not change. **To move routes from `App::merge` to `App::api`,** check these points first:
+
+- A change (each method but GET, HEAD and OPTIONS) from another site now gets 403. Leave a webhook, and a route that a page of another site calls, in `App::merge`. Behind a proxy that changes `Host`, call `Security::trust_origin` with the public origin.
+- A handler that does not answer within `App::timeout` (30 seconds at the start) gives 500, and it stops at its next `.await`.
+- The limit for the body is `App::body_limit` (1 MiB at the start), and no longer the 2 MB of axum. One route can set another with `DefaultBodyLimit`.
+- The answers have `cache-control: no-store`, unless the route sets another.
+- A `.fallback()` of the router is no longer used. An unknown path below `/api/` gives 404 as JSON in place of the 404 page, also for a path beside the routes that stay in `App::merge`.
+- A 405 has a JSON body, and so has a 413 that was a plain text.
+
+`Cookie` can now be a part of the answer of an axum handler, also in `App::merge`: `(cookie, StatusCode::NO_CONTENT)`.
+
+`examples/approvals` uses `App::api`.
+
 ## Upgrading to v0.24.0
 
 No code change is needed in most apps. An app has to act when something other than Weave sets its content security policy, or when it uses the canvas tabs of Surface, or paints or measures the canvas with code of its own: see [Surface v0.24.0](#surface-v0240). We found no public Rust item of the Weave crates that was removed or changed its signature.
