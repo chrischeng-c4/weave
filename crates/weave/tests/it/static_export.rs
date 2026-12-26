@@ -867,6 +867,7 @@ async fn a_warning_says_what_a_static_host_does_not_have() {
             .site(site)
             .security(Security::new().csp(Csp::new().report_only()))
             .merge(axum::Router::new().route("/api", axum::routing::get(|| async { "x" })))
+            .api(axum::Router::new().route("/api/x", axum::routing::get(|| async { "x" })))
             .server_fn(weave::ServerFnRoute::new(
                 "/_weave/fn/x",
                 |_, (): ()| async { Ok::<(), weave::ServerFnError>(()) },
@@ -889,6 +890,7 @@ async fn a_warning_says_what_a_static_host_does_not_have() {
     );
     for part in [
         "routes of `App::merge`",
+        "routes of `App::api`",
         "server functions",
         "/: the header `cache-control`",
         "/: the header `x-frame-options`",

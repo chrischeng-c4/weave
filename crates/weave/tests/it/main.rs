@@ -5,6 +5,7 @@
 // `view_macro_has_no_lint_warnings` holds the forms that did.
 #![deny(unused_parens, unused_braces)]
 
+mod api;
 mod assets;
 mod base_path;
 mod compressed;

@@ -220,6 +220,39 @@ mod tests {
         assert!(render("nope", "md").is_err());
     }
 
+    /// The words that say when an app needs a backend of its own (ADR 0037).
+    #[test]
+    fn each_text_about_the_small_backend_starts_with_its_limits() {
+        let readme = include_str!("../../../README.md");
+        let section = readme
+            .split("\n## A small backend\n")
+            .nth(1)
+            .expect("the section of the README");
+        let guide = include_str!("../../../docs/operations/small-backend.md");
+        let topic = render("backend", "md").expect("the topic `backend`");
+        for text in [section, guide, &topic] {
+            let start = text.find("**The built-in backend is for small apps.**");
+            assert!(start.is_some_and(|start| start < 200), "{start:?}");
+            let near: String = text.chars().take(2500).collect();
+            for part in [
+                "a backend of its own",
+                "still meant for large consoles",
+                "deployed, scaled or restarted apart",
+                "survive a restart",
+                "more code than the pages",
+                "rate limits",
+                "start the same `Router` in a program of its own",
+                "checks the origin and the login itself",
+            ] {
+                assert!(near.contains(part), "{part}");
+            }
+            for way in ["form action", "`#[server]`", "`App::api`", "`App::merge`"] {
+                assert!(text.to_lowercase().contains(&way.to_lowercase()), "{way}");
+            }
+        }
+        assert!(render("app", "md").is_ok_and(|text| text.contains("App::api(router)")));
+    }
+
     #[test]
     fn firebase_topic_describes_firebase_auth() {
         assert!(render("firebase", "md").is_ok_and(|text| text.contains("FirebaseAuth")));

@@ -1,4 +1,4 @@
-//! Event streams of `App::merge` over real TCP connections (ADR 0019).
+//! Event streams of `App::merge` and `App::api` over real TCP connections (ADR 0019).
 //!
 //! A channel says when the server sends an event, so no test depends on how
 //! long a sleep takes.
@@ -80,6 +80,14 @@ async fn each_event_arrives_at_once_with_the_default_compression() {
     }
 }
 
+#[tokio::test]
+async fn an_event_stream_of_api_arrives_at_once_with_and_without_a_base_path() {
+    let api = |router| App::new().api(Router::new().nest("/api", router));
+    arrives_at_once(api, "/api/events", "br").await;
+    let nested = |router| api(router).base_path_nested("/app");
+    arrives_at_once(nested, "/app/api/events", "gzip").await;
+}
+
 /// A proxy strips the prefix of `base_path`, so the route stays at `/`.
 #[tokio::test]
 async fn an_event_stream_works_with_a_base_path() {
@@ -95,13 +103,23 @@ async fn an_event_stream_works_with_a_nested_base_path() {
 
 #[tokio::test]
 async fn the_time_limit_of_pages_does_not_end_a_stream() {
+    outlives_the_time_limit(|app, router| app.merge(router), "/events").await;
+}
+
+/// The limit holds for the handler of the route, not for its stream.
+#[tokio::test]
+async fn the_time_limit_does_not_end_a_stream_of_api() {
+    let add = |app: App, router| app.api(Router::new().nest("/api", router));
+    outlives_the_time_limit(add, "/api/events").await;
+}
+
+async fn outlives_the_time_limit(add: impl FnOnce(App, Router) -> App, path: &str) {
     let (router, feed) = feed();
     let app = App::new()
         .timeout(Some(Duration::from_millis(20)))
-        .route("/hang", |_| std::future::pending::<weave::View>())
-        .merge(router);
-    let address = start(app).await;
-    let mut answer = Answer::get(address, "/events", "").await;
+        .route("/hang", |_| std::future::pending::<weave::View>());
+    let address = start(add(app, router)).await;
+    let mut answer = Answer::get(address, path, "").await;
     feed.send
         .send(Event::default().data("before"))
         .expect("open");
