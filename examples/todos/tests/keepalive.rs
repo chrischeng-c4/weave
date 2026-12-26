@@ -4,11 +4,13 @@
 //!
 //! Each test holds the action until the page did what the test is about.
 
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
-use axum::http::StatusCode;
+use axum::extract::Request;
+use axum::http::{Method, StatusCode};
+use axum::middleware::Next;
 use axum::routing::{get, post};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
@@ -61,6 +63,9 @@ struct Seen {
     empty: Arc<AtomicUsize>,
     /// Each permit lets one action answer.
     gate: Arc<Semaphore>,
+    /// From now on a page load of `/save` waits for a permit of `pages`.
+    slow: Arc<AtomicBool>,
+    pages: Arc<Semaphore>,
 }
 
 impl Default for Seen {
@@ -71,6 +76,8 @@ impl Default for Seen {
             dropped: Arc::default(),
             empty: Arc::default(),
             gate: Arc::new(Semaphore::new(0)),
+            slow: Arc::default(),
+            pages: Arc::new(Semaphore::new(0)),
         }
     }
 }
@@ -116,6 +123,7 @@ fn forms() -> View {
 fn app(layout: Layout, seen: &Seen) -> axum::Router {
     let action = seen.clone();
     let empty = seen.empty.clone();
+    let loads = seen.clone();
     App::new()
         .layout(layout)
         .route("/", |_: PageRequest| async { forms() })
@@ -151,6 +159,17 @@ fn app(layout: Layout, seen: &Seen) -> axum::Router {
             "/worker.js",
             get(|| async { ([("content-type", "text/javascript")], WORKER) }),
         )
+        .layer(axum::middleware::from_fn(
+            move |request: Request, next: Next| {
+                let seen = loads.clone();
+                async move {
+                    if request.method() == Method::GET && seen.slow.load(Ordering::SeqCst) {
+                        seen.pages.acquire().await.expect("the gate").forget();
+                    }
+                    next.run(request).await
+                }
+            },
+        ))
 }
 
 /// A service worker that answers each post itself.
@@ -409,6 +428,10 @@ async fn a_post_over_the_quota_succeeds_and_runs_one_time() {
 #[ignore = "needs Chromium or Firefox"]
 async fn only_firefox_sends_with_keepalive() {
     let note = "window.sent = []; const real = fetch.bind(window); \
+        const listen = addEventListener.bind(window); \
+        window.addEventListener = (type, run, options) => { \
+            if (type === 'pagehide') window.kept = options?.signal ?? 'none'; \
+            listen(type, run, options) }; \
         window.fetch = (address, options) => { \
             window.signal = options.signal; \
             sent.push(!!options.keepalive); return real(address, options) };";
@@ -431,6 +454,13 @@ async fn only_firefox_sends_with_keepalive() {
                 &format!("signal.aborted === {}", firefox()),
             )
             .await;
+        // Chromium has no such listener of the post.
+        let kept = if firefox() {
+            "window.kept === signal"
+        } else {
+            "window.kept !== signal"
+        };
+        run.page.expect("the listener of the post", kept).await;
     }
 }
 
@@ -455,6 +485,41 @@ async fn a_page_that_is_left_ends_its_post() {
         }
         run.once(100).await;
     }
+}
+
+/// The post goes on while the load of Back is on its way, in each browser. The
+/// page of Back is what stays.
+#[tokio::test]
+#[ignore = "needs Chromium or Firefox"]
+async fn back_while_a_post_is_on_its_way_shows_the_page_of_back() {
+    let run = Run::open(plain, "").await;
+    run.page.goto(&run.server.url("/save")).await;
+    run.page
+        .eval("history.pushState(null, '', '/?later'); 0")
+        .await;
+    run.send(false, 100).await;
+    run.page.mark_window().await;
+    run.seen.slow.store(true, Ordering::SeqCst);
+    run.page.eval("history.back()").await;
+    // The `popstate` starts the load in a task of its own.
+    pause().await;
+    run.seen.gate.add_permits(1);
+    let done = run.seen.done.clone();
+    until("the answer", move || done.load(Ordering::SeqCst) == 1).await;
+    pause().await;
+    run.seen.slow.store(false, Ordering::SeqCst);
+    run.seen.pages.add_permits(10);
+    run.page
+        .wait_for(
+            "the page of Back",
+            "document.readyState === 'complete' && location.pathname === '/save' \
+             && document.querySelector('h1').textContent === 'Home'",
+        )
+        .await;
+    run.page
+        .ensure(!run.page.window_is_marked().await, "a new document")
+        .await;
+    run.once(100).await;
 }
 
 /// A request with `keepalive` goes past the service worker in Firefox, so a
