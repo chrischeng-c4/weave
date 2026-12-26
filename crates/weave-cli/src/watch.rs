@@ -255,6 +255,8 @@ mod tests {
         let project = super::Project {
             manifest_path: manifest,
             name: "demo".into(),
+            library: None,
+            binary: None,
             workspace_root: Default::default(),
             target_dir: base.join("target"),
             release: false,
@@ -327,6 +329,8 @@ mod tests {
         let project = super::Project {
             manifest_path: base.join("Cargo.toml"),
             name: "demo".into(),
+            library: None,
+            binary: None,
             workspace_root: Default::default(),
             target_dir: base.join("target"),
             release: false,
@@ -409,6 +413,8 @@ mod tests {
         let project = super::Project {
             manifest_path: root.join("Cargo.toml"),
             name: "app".into(),
+            library: None,
+            binary: None,
             workspace_root: Default::default(),
             target_dir: root.join("target"),
             release: false,
