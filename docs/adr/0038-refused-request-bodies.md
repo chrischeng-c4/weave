@@ -44,7 +44,7 @@ For a request that nobody signed in for, with `L` as `App::body_limit`. Each bou
 
 - **The bytes on the wire and the CPU time are bounded by the time, not by these numbers.** hyper does not count the framing of a chunked body as body. A client that sends chunks of 1 byte sends 6 bytes for each byte, and one that pads the size line of a chunk can send much more. The same is so for a body below the limit. A proxy can limit it.
 - A client could already hold a request for `App::timeout`, with a body below the limit that it sends slowly. So the time is not new.
-- What is new: a request over the limit and within the bound no longer ends at once, and so does one without a declared length. It can bring up to 20 times more incoming traffic than before. A connection whose rest was read to its end takes the next request. Weave does not limit the requests at a time ([ADR 0016](0016-file-uploads.md)); limit them, and the rate, in a proxy.
+- What is new: a request over the limit and within the bound no longer ends at once, and neither does one without a declared length. It can bring up to 20 times more incoming traffic than before. A connection whose rest was read to its end takes the next request. Weave does not limit the requests at a time ([ADR 0016](0016-file-uploads.md)); limit them, and the rate, in a proxy.
 - The bound grows with `L`. An app with a limit of 20 MiB reads up to about 420 MiB of a refused body, if it arrives within `App::timeout`.
 - The bound does not follow a route limit. A route with a limit of 200 MiB in an app with `L` = 1 MiB reads a declared body of 219 MiB to its end before the 413, and answers one of 230 MiB without reading the rest.
 
@@ -74,11 +74,11 @@ With the default limit of 1 MiB, a client sent a body of 20 times the limit plus
   | Declared length | Answer | Chromium | Firefox |
   |---|---|---|---|
   | up to 1 MiB | accepted | | |
-  | over 1 MiB, up to 21,037,056 bytes | after the client has sent the body | 413 | 413 |
+  | over 1 MiB, up to 21,037,056 bytes | after the client has sent the body, or at `App::timeout` | 413 | 413 |
   | over 21,037,056 bytes | at once, `connection: close` | 413 | network error |
-  | none (chunked) | at the end of the body, or at the bound | | |
+  | none (chunked) | at the end of the body, at the bound or at `App::timeout` | | |
 
-  The browser columns are for the two cases of the acceptance criteria and for the behavior before this decision. No browser test sends a body over the bound.
+  The browser columns are for a body that arrives within `App::timeout`. At the timeout the browser still sends, so it can show a network error. With the default limit, a body near the bound needs about 6 Mbit/s for that. The row over the bound is inferred from the behavior before this decision: it was not measured, and no browser test sends such a body.
 - Put a check of the size in the page when users pick files over the bound.
 - Not covered: the routes of `App::merge`, a 413 that a layer of `App::middleware` gives, a handler of `App::api` that moves the body into a task of its own, and a 413 of a proxy in front of the server.
 - HTTP/2 was not tried. It resets one stream and not the connection.
