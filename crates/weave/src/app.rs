@@ -278,6 +278,11 @@ impl App {
     /// `DefaultBodyLimit` of the routes of [`App::api`]. The limit does not
     /// apply to the routes of [`App::merge`].
     ///
+    /// Before the 413, the server reads and throws away the rest of the body,
+    /// at most 20 times the limit plus 64 KiB and until [`App::timeout`], so
+    /// that a browser that still sends gets the answer. A larger body can
+    /// show a network error in the browser.
+    ///
     /// The body is read into memory. Measured for bodies of 1 MiB to 64 MiB,
     /// a request used up to 3.4 times the size of the body while it was read
     /// and up to 1.9 times while the action ran. A urlencoded body with raw

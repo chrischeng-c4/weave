@@ -1,0 +1,55 @@
+# ADR 0038: the rest of a body that is too large
+
+Status: accepted (2026-12-27)
+
+## Context
+
+A request body over `App::body_limit` gets 413 ([ADR 0006](0006-forms-and-origin-check.md), [ADR 0016](0016-file-uploads.md), [ADR 0037](0037-small-backend.md)). Weave answered at once and did not read the rest.
+
+hyper 1.13 then does this for HTTP/1.1. When the body is dropped before its end, hyper reads once what is there (`poll_drain_or_close_read`). If the body still goes on, it closes its read side, disables keep-alive, writes the answer and closes the connection. The connection closes with unread data, so the system resets it. A browser that still sends can lose the answer. Firefox does: for a body of 2 MB with a limit of 100,000 bytes, it shows a network error and no 413 ([issue 235](https://github.com/chrischeng-c4/weave/issues/235)). Chromium shows the 413.
+
+hyper has no setting for this. It reads a body only while the service holds it and asks for it.
+
+## Decisions
+
+1. **Weave reads the rest and throws it away, then it answers.** Piece by piece: no piece is kept. The client has sent everything when the answer goes out, so the answer does not depend on how a client treats an early answer. When the body ends here, the connection stays open for the next request.
+2. **This is in the request code of Weave,** not in an accept loop or a setting of hyper. It works with `weave::serve` and with `App::into_router` below another server.
+3. **Two bounds.**
+   - **Bytes:** after the refusal, Weave reads at most `20 × App::body_limit + 64 KiB` more. The 64 KiB is for the boundaries and the other fields of a form beside a file of 20 times the limit. There is no setting.
+   - **Time:** the deadline of the request, `App::timeout` from its start. It is the time that a client already has to send a body below the limit. At the deadline, Weave stops and answers 413.
+4. **After a bound, the answer has `connection: close`** (HTTP/1.x). hyper closes the connection. A browser that still sends can show a network error, as before.
+5. **Which answers.**
+   - The 413 of a form action and of a server function for the size of the body.
+   - Each 413 of a route of `App::api`, from an extractor or from the handler, while the body is not read to its end. The extractors drop the body, so the layer of `App::api` gets it back when the handler lets go of it. The bytes come from `App::body_limit`, not from a `DefaultBodyLimit` of a route.
+   - Not the other refusals. A request from another site (403), with another `content-type` (415) or too slow (408) is not read further. The other 413 of a form (a file, the parts, the fields) come after the whole body.
+6. **A declared length over the limit is refused before the body is read,** for form actions and server functions.
+7. **`Expect: 100-continue`.** A client that asks first has not sent the body. When nothing of the body was read, Weave reads nothing of it, so no `100 Continue` goes out and the client gets the 413. With decision 6, this is so for each form action and server function with a declared length. When something was read, `100 Continue` is out already, and Weave reads the rest as for any request. An extractor of `App::api` reads before it knows the length is too large, as before.
+
+## The worst case for one connection
+
+For a request that nobody signed in for, with `L` as `App::body_limit`:
+
+| | At most | With the defaults (`L` = 1 MiB, 30 s) |
+|---|---|---|
+| Traffic | about `21 × L + 64 KiB`, and one piece of hyper past each bound | about 21 MiB |
+| Time | `App::timeout` | 30 s |
+| Memory, while the rest is read | one piece of hyper, about 400 KiB | the same |
+
+- The client pays each byte of the traffic with a byte that it sends. The server only reads and frees it.
+- A client could already hold a connection for `App::timeout`, with a body below the limit that it sends slowly. So the time is not new.
+- What is new: a request far over the limit no longer ends at once. It can use up to 20 times more incoming traffic than before. Weave does not limit the requests at a time ([ADR 0016](0016-file-uploads.md)); limit them, and the rate, in a proxy.
+- The bound grows with `L`. An app with a limit of 20 MiB reads up to about 420 MiB of a refused body, if it arrives within `App::timeout`.
+
+## Alternatives
+
+- **Answer first, read in a task of its own.** The client learns sooner. But the task outlives its request, and whether a browser reads an answer while it sends is its own matter. That is the failure of issue 235.
+- **A fixed number of bytes, for example 16 MiB.** It does not scale: an app with a larger limit would not get its 413 for a file a little over the limit.
+- **No bound on the bytes, only the deadline.** A fast client could send gigabytes in 30 seconds.
+- **A setting.** Nobody has asked for one, and the bound follows `App::body_limit`.
+
+## Consequences
+
+- A client gets the 413 after it has sent the body, not after `L` bytes of it.
+- A body over `L + 20 × L + 64 KiB` can still show a network error. Put a check of the size in the page when users pick such files.
+- Not covered: the routes of `App::merge`, a 413 that a layer of `App::middleware` gives, a handler of `App::api` that moves the body into a task of its own, and a 413 of a proxy in front of the server.
+- HTTP/2 was not tried. It resets one stream and not the connection.

@@ -26,6 +26,8 @@ A POST that a page accepts must also be safe: another site can make a browser po
 9. **State and extensions in an `Arc`.** The server copies a `PageRequest` when it answers, and the copy must not copy the data.
 10. **A strict cookie encoding.** A value keeps only the unreserved characters. The encoding of a URL leaves `;`, `,` and `%`, and an attacker could add an attribute with them.
 
+Added 2026-12-27: a post that is too large is read to a bound and thrown away before the 413, so that a browser that still sends gets the answer ([ADR 0038](0038-refused-request-bodies.md)). A post from another site is not read.
+
 ## Alternatives
 
 - **A CSRF token in a form field.** It needs a session or a signed cookie, and every form must carry it. The check of the origin needs no state. A token also protects a browser that sends no `Origin`.
