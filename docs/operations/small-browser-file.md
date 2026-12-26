@@ -449,24 +449,34 @@ apps would replace each other's cookie, and `base_path` does not change that.
   [shell](../adr/0031-soft-navigation.md), the script then asks for the page,
   sees another frame and loads it: the other app answers **two times**. Put
   `data-weave-reload` on such a link, or on an element around it.
-- Do this also for an app that you build by hand with `App::new()`. Without
-  `App::package`, both apps can have the same frame, and the script then puts the
-  content of the other app into this page
-  ([issue 234](https://github.com/chrischeng-c4/weave/issues/234)). An app of
-  `weave::app!()` has a package name.
 
 ### Forms
 
-Put **`data-weave-reload`** on every form that posts to the other app, or whose
-answer redirects there:
+A form that posts to the other app, or whose action redirects there, loads the
+page of the other app as a new document. Write it as any other form:
 
 ```html
-<form method="post" action="/admin/save" data-weave-reload="">
+<form method="post" action="/admin/save">
 ```
 
-Without it, the script of the form puts the content of the other app into the
-page of this app ([issue 234](https://github.com/chrischeng-c4/weave/issues/234)).
-`App::enhance_forms(false)` turns the script off for all forms of an app.
+The action runs one time. This needs Weave v0.26.0 or later. The rules are in
+[ADR 0011](../adr/0011-server-functions-and-progressive-forms.md), decision 17.
+
+- After a redirect to the other app, its page is asked for two times. A message
+  that it shows one time can be lost.
+- When one app is at the root, or its prefix is the start of the other one
+  (`/shop` and `/shop/admin`), the body of a post to the inner app is sent two
+  times: the inner app refuses the first one, before its middleware and its
+  action. `data-weave-reload` on the form avoids that, for example for a large
+  upload.
+- There, the inner app must have Weave v0.26.0 or later too. Put
+  `data-weave-reload` on a form that posts to an older one, or to a program that
+  is not Weave. Without it, an answer that is not a redirect is put into the page
+  of the app at the root.
+- A proxy must keep the `referer` header. The inner app reads it to know that the
+  form is from another app.
+- Give each app its own base path in Weave. Two apps with the same one, for
+  example none, count as one app.
 
 ### Files at the root of the host
 
