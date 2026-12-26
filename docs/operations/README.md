@@ -164,21 +164,37 @@ No code change is needed. An app that does not call `App::api` behaves as before
 
 ### A small backend
 
-`App::api(router)` is new. It adds the axum routes of a small backend below `/api/*`, with the rules of Weave around them: the check of the origin, `App::timeout`, `App::body_limit`, `App::state` and `App::sessions` as extensions, and errors as JSON. [The guide](small-backend.md) says how to use it, and when an app needs a backend of its own.
+`App::api(router)` is new. It adds the axum routes of a small backend below `/api/*`, with the rules of Weave around them: the check of the origin, `App::timeout`, `App::body_limit`, `App::state` and `App::sessions` as extensions, and its own errors (403, 404, 405, 413, 500) as JSON. [The guide](small-backend.md) says how to use it, and when an app needs a backend of its own.
 
 `App::merge` does not change. **To move routes from `App::merge` to `App::api`,** check these points first:
 
-- A change (each method but GET, HEAD and OPTIONS) from another site now gets 403. Leave a webhook, and a route that a page of another site calls, in `App::merge`. Behind a proxy that changes `Host`, call `Security::trust_origin` with the public origin.
-- A handler that does not answer within `App::timeout` (30 seconds at the start) gives 500, and it stops at its next `.await`.
-- The limit for the body is `App::body_limit` (1 MiB at the start), and no longer the 2 MB of axum. One route can set another with a layer `DefaultBodyLimit` of its own. One in `App::middleware` has no effect on these routes.
+- A change (each method but GET, HEAD and OPTIONS) from another origin, also a sibling subdomain, now gets 403. Leave a webhook, and a route that a page of another origin calls, in `App::merge`. Behind a proxy that changes `Host`, call `Security::trust_origin` with the public origin.
+- A handler that is still waiting at an `.await` when `App::timeout` (30 seconds at the start) ends gives 500, and it stops there.
+- The limit for the body is `App::body_limit` (1 MiB at the start) for extractors that read the whole body, and no longer the 2 MB of axum. A handler that takes the raw `Body` or `Request` has no limit. One route can set another with a layer `DefaultBodyLimit` of its own. One in `App::middleware` has no effect on these routes.
 - The answers have `cache-control: no-store`, unless the route sets another.
 - A `.fallback()` of the router is no longer used. An unknown path below `/api/` gives 404 as JSON in place of the 404 page, also for a path beside the routes that stay in `App::merge`.
 - A path cannot be in both when `App::merge` has it with `any(…)` or a `.fallback()`: axum panics at the start of the server.
-- A 405 has a JSON body, and so has a 413 that was a plain text.
+- A 405 has a JSON body, unless the router has its own `method_not_allowed_fallback`; so has a 413 that was a plain text.
 
 `Cookie` can now be a part of the answer of an axum handler, also in `App::merge`: `(cookie, StatusCode::NO_CONTENT)`.
 
 `examples/approvals` uses `App::api`.
+
+### Surface v0.25.0
+
+Surface moves from v0.24.0 to v0.25.0. Surface v0.25.0 differs from v0.24.0 only in its version number and its docs. So no code of an app changes because of Surface.
+
+An app that names Surface crates in its `Cargo.toml` must still give each of them the same revision as Weave: `surface`, `surface-app`, `surface-material`, `surface-material-html`, `surface-material-tokens` and `surface-platform`. Use the revision that the root `Cargo.toml` of Weave v0.25.0 names. `wasm-bindgen` stays `=0.2.130`. An app that names no Surface crate has nothing to do here.
+
+### Known limits
+
+- **The checks of soft navigation by hand in Safari and with a screen reader are not done** ([the steps](soft-navigation-checks.md), [#205](https://github.com/chrischeng-c4/weave/issues/205)).
+- **Not tried:** the small build on Windows, a real phone, and two apps or soft navigation behind a real proxy product.
+- **`App::api` is not tried behind a real reverse proxy, and not in Safari.** Its origin check depends on the headers that the proxy sends: see `Security::trust_origin` in [the guide](small-backend.md).
+- **Firefox:** a body far over `App::body_limit` shows a network error, not 413 ([#235](https://github.com/chrischeng-c4/weave/issues/235)). A page load that stays on the page ends the post of an enhanced form, although the server got it ([#236](https://github.com/chrischeng-c4/weave/issues/236)).
+- **Back and Forward in Firefox:** the cases that stay are listed in [Upgrading to v0.24.0](#upgrading-to-v0240). None of them is fixed in this release.
+- **Two apps on one origin:** a form that posts to another Weave app puts its page into the old one. Put `data-weave-reload` on such a form ([#234](https://github.com/chrischeng-c4/weave/issues/234)).
+- **A library name of its own:** `weave build` fails when the `[lib] name` of the app differs from its package name ([#243](https://github.com/chrischeng-c4/weave/issues/243)).
 
 ## Upgrading to v0.24.0
 
