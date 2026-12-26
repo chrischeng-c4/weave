@@ -1,6 +1,6 @@
 # ADR 0037: a small backend, for the web and for desktop apps
 
-Status: accepted (2026-12-26, proposed 2026-12-26, [issue 245](https://github.com/chrischeng-c4/weave/issues/245), epic [168](https://github.com/chrischeng-c4/weave/issues/168)). Nothing of it is built. The maintainer answered the [questions](#decisions-of-the-maintainer) on 2026-12-26: only the first item, `App::api`, is to be built now.
+Status: accepted (2026-12-26, proposed 2026-12-26, [issue 245](https://github.com/chrischeng-c4/weave/issues/245), epic [168](https://github.com/chrischeng-c4/weave/issues/168)). Built: only the first item, `App::api` ([issue 249](https://github.com/chrischeng-c4/weave/issues/249), [the guide](../operations/small-backend.md)). The maintainer answered the [questions](#decisions-of-the-maintainer) on 2026-12-26: the other items wait until an app needs them.
 
 > **The built-in backend is for small apps.** Give a large or complex product a backend of its own, and let Weave call it. This is about the backend only: the pages and islands of Weave are meant for large consoles too ([issue 168](https://github.com/chrischeng-c4/weave/issues/168)). [When to move, and how](#when-the-backend-gets-too-large) is below.
 
@@ -105,8 +105,8 @@ On the web:
 | **A call on `App` that takes a `Router`** | Nothing new to learn, and it is the value that the desktop needs. |
 
 2. **A handler is a normal axum handler.** `Path`, `Query`, `Json` and `State` are those of axum. Weave adds two values to the extensions of a request: each value of `App::state`, as `Extension<T>`, and the `Sessions` of the app. So a handler reads the login with `sessions.read::<Login>(&headers)`, as [ADR 0020](0020-sessions-and-signed-cookies.md) says. State for a router that also runs on the desktop goes into `with_state`, because there is no `App`.
-   - A clone of `App::state` goes into each request, so put large data into an `Arc`.
-   - A `Cookie` of Weave has no public way into an answer of axum today. The first item of [the order](#the-issues-in-order) adds one (`IntoResponseParts`).
+   - A clone of `App::state` goes into each request, so put large data into an `Arc`. A value of the same type that `App::middleware` put into the request stays: it is about this request.
+   - A `Cookie` of Weave had no public way into an answer of axum. The first item of [the order](#the-issues-in-order) added one (`IntoResponseParts`).
 3. **What `App::api` puts around the routes,** and `App::merge` does not:
 
 | Rule | Answer |

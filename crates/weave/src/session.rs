@@ -190,7 +190,8 @@ impl std::error::Error for SessionError {}
 /// [`crate::App::sessions`].
 ///
 /// A clone is cheap and reads the same cookies, so a route of
-/// [`crate::App::merge`] and a middleware can use one.
+/// [`crate::App::merge`] and a middleware can use one. A route of
+/// [`crate::App::api`] gets it as `Extension<Sessions>`.
 ///
 /// ```
 /// use weave::{Sessions, SigningKey};

@@ -149,7 +149,7 @@ Rules of the routes:
 - A static file and a file of the browser package have an `etag`. The tag comes from the size and the modification time of the file. A request with that tag in `if-none-match` gets the status 304 without a body.
 - Write `href=asset("/style.css")` to name a file of `public/` by its content: see [Cached static files](#cached-static-files).
 - The server compresses a response with Brotli or gzip when the request accepts it, and sends `vary: accept-encoding`. It does not compress an image, except SVG. A static file of at most 8 MiB is compressed one time, at its first request (not in the development mode), and at most 32 MiB of compressed files stay in memory ([ADR 0036](docs/adr/0036-compress-static-files-once.md)). Turn it off with `App::compression(false)`, for example when a proxy in front of the server compresses.
-- Add your own axum routes with `App::merge(router)`. The compression applies to them. It does not apply to a route that you add after `App::into_router`.
+- Add your own axum routes with `App::api(router)`, for [a small backend](#a-small-backend), or with `App::merge(router)`, without the rules of Weave. The compression applies to them. It does not apply to a route that you add after `App::into_router`.
 - Serve an app behind a subpath reverse proxy with `App::base_path("/prefix")` (routes stay at `/` while asset URLs, redirects, `<meta name="weave-base-path">`, `#[server]` calls and `request.href(...)` include the prefix), or use `App::base_path_nested("/prefix")` to nest the axum router under `/prefix` directly for local testing.
 
 The head of the document:
@@ -503,7 +503,7 @@ The rules are in [ADR 0021](docs/adr/0021-static-site-generation.md). The exampl
 
 ## Security
 
-**Headers.** Every response has these headers, also a static file and a route of `App::merge`:
+**Headers.** Every response has these headers, also a static file and a route of `App::api` or `App::merge`:
 
 - `x-content-type-options: nosniff`
 - `referrer-policy: strict-origin-when-cross-origin`
@@ -537,7 +537,7 @@ img-src 'self' data:; object-src 'none'; base-uri 'self'; form-action 'self'; fr
 - A page with islands also gets `'wasm-unsafe-eval'`. So does a page with an enhanced form in an app with islands, because the answer to the form can have one.
 - `source(directive, value)` allows one more source. A new directive such as `connect-src` keeps `'self'`.
 - `report_only()` blocks nothing. The browser reports what it would block. Start with it on a site that runs.
-- Only the pages of weave get the policy, not a static file and not a route of `App::merge`.
+- Only the pages of weave get the policy, not a static file and not a route of `App::api` or `App::merge`.
 - A page that sets `content-security-policy` itself gets no policy of weave. It then has no hash, so its inline scripts need their own rules.
 - The check of `source` is only for the form of a value. A value that allows too much, such as `*`, is added.
 
@@ -559,7 +559,7 @@ What the policy does not allow, or does not protect:
 
 **Time limit.** The page functions of a request have 30 seconds together. After that the status is 500.
 Change it with `App::timeout`; `None` removes it. The functions of the sitemap have the same limit.
-The limit cannot stop code that blocks the thread, and it does not apply to the routes of `App::merge`.
+The limit cannot stop code that blocks the thread. It also holds for a route of `App::api` until it answers, and it does not apply to the routes of `App::merge`.
 
 **Put a proxy in front of a public server.** `weave::serve` has no limit for the time that a client takes to send a request, and no rate limit.
 A platform such as Cloud Run has such a proxy.
@@ -659,17 +659,17 @@ PageResult::Redirect("/".into()).cookie(request.end_session())
 - `request.sign(Cookie::new(name, value))` signs a cookie of your own, and `request.signed_cookie(name)` reads it. The signature covers the name, **not the path**.
 - Another subdomain can set a cookie without the `__Host-` prefix, so it can give the user an older or another valid value of the same name. A name such as `__Host-cart` prevents this. Such a cookie needs `Secure` and `Path=/`, or `sign` returns an error.
 - With several cookies of one name, the first valid one counts.
-- A route of `App::merge` and a middleware use the same `Sessions`: `sessions.read::<Login>(&headers)`.
+- A route of `App::api` or `App::merge` and a middleware use the same `Sessions`: `sessions.read::<Login>(&headers)`. A route of `App::api` gets it as `Extension<Sessions>`.
 - A page has `cache-control: no-store` when the request carries the session cookie or a signed cookie, or the response sets one, unless the page sets `cache-control` itself. A cookie that is not signed changes nothing.
 - **A copy of the cookie works until it expires**, also after the user signs out. To end a session at once, keep an ID in it and look it up.
-- A GET must not change data: `SameSite=Lax` sends the cookie with a link from another site. The routes of `App::merge` have no check of the origin.
+- A GET must not change data: `SameSite=Lax` sends the cookie with a link from another site. The routes of `App::api` have the check of the origin for the other methods. The routes of `App::merge` have none.
 - A server function can read a session but cannot start or end one: use an action.
 - `Sessions::not_secure()` is for development on plain HTTP. Chromium keeps the session on `localhost` without it; Safari and Firefox were not checked. `SigningKey::random()` is for tests and development.
 - To change the key, see [operations](docs/operations/README.md#the-key-of-the-sessions).
 
 The reasons are in [ADR 0020](docs/adr/0020-sessions-and-signed-cookies.md). The example is `/account` in `examples/guide`.
 
-**Middleware.** `app().middleware(|router| router.layer(..))` wraps the whole router with an axum layer. It covers pages, actions, static files, the routes of `App::merge`, the 404 page and the 405 answer. It runs after the router picked the route, so it cannot change the path. A layer can put a value in the request extensions, and a page reads it with `request.extension::<T>()`. The time limit of a page does not include the middleware.
+**Middleware.** `app().middleware(|router| router.layer(..))` wraps the whole router with an axum layer. It covers pages, actions, static files, the routes of `App::api` and `App::merge`, the 404 page and the 405 answer. It runs after the router picked the route, so it cannot change the path. A layer can put a value in the request extensions, and a page reads it with `request.extension::<T>()`. The time limit of a page does not include the middleware.
 
 **Cross-origin posts.** The server checks every post to an action:
 
@@ -680,7 +680,7 @@ The reasons are in [ADR 0020](docs/adr/0020-sessions-and-signed-cookies.md). The
 5. A request with none of the two headers is allowed. It does not come from a browser.
 6. A header that cannot be read is refused.
 
-A refused post gets 403 with no reason. The reason goes to the standard error stream. `Security::no_origin_check()` turns the check off. `Security::none()` does not turn it off. The routes of `App::merge` are not checked.
+A refused post gets 403 with no reason. The reason goes to the standard error stream. `Security::no_origin_check()` turns the check off. `Security::none()` does not turn it off. The routes of [`App::api`](#a-small-backend) get the same check, and the routes of `App::merge` get none.
 Behind a proxy that changes `Host`, call `trust_origin` with the public origin.
 This replaces a CSRF token. The limits are in [ADR 0006](docs/adr/0006-forms-and-origin-check.md).
 
@@ -709,6 +709,50 @@ A form whose action redirects to another origin needs `data-weave-reload`: `fetc
 
 **Links that keep the shell.** Write `<main data-weave-shell="console">` around the content of a page: see [Soft navigation](#soft-navigation). A click on a link between two pages with that name then replaces only `<main>`, so an island and an event stream around it go on. A page with `<Suspense>` shows its fallbacks at once, and each part when it arrives, as on a whole page. `data-weave-reload` on a link, or on an element around it, loads the whole page. A page with that attribute has the script for links, also with `enhance_forms(false)`. [ADR 0031](docs/adr/0031-soft-navigation.md) gives the rules.
 
+## A small backend
+
+> **The built-in backend is for small apps.** For a large or complex product, use a backend of its own, and let Weave call it. The pages and islands are still meant for large consoles.
+>
+> Move when other teams or clients depend on the API, when it must be deployed, scaled or restarted apart from the pages, when work must survive a restart, run at a time or go on after the answer, when the rules of the business are more code than the pages, or when it needs what Weave leaves out, for example rate limits or OpenAPI.
+>
+> To move, start the same `Router` in a program of its own, and let the proxy send `/api/` there. The islands do not change. The checks of `App::api` do not move along: the new program checks the origin and the login itself.
+
+`App::api(router)` adds the routes of a normal axum `Router` below `/api/`, and puts the rules of Weave around them:
+
+```rust
+use axum::{Extension, Json, Router, http::{HeaderMap, StatusCode}, routing::get};
+use weave::Sessions;
+
+async fn create(
+    Extension(store): Extension<Store>,       // a value of App::state
+    Extension(sessions): Extension<Sessions>, // the one of App::sessions
+    headers: HeaderMap,
+    Json(new): Json<NewNote>,
+) -> Result<Json<Note>, StatusCode> {
+    let login: Login = sessions.read(&headers).ok_or(StatusCode::UNAUTHORIZED)?;
+    Ok(Json(store.add(&login.user, new)))
+}
+
+let routes = Router::new().route("/api/notes", get(list).post(create));
+weave::serve(my_app::app().state(store).sessions(sessions).api(routes)).await
+```
+
+| You want | Use |
+|---|---|
+| A form that works without JavaScript, or sets a cookie | [A form action](#forms-and-data) |
+| One call from one island, no other caller | A `#[server]` function |
+| Paths that also a script, a desktop app or a phone calls; GET; an event stream | `App::api` |
+| Routes with rules of their own: a webhook with a signature, another framework, a login of another kind | `App::merge` |
+
+- **A request from another site that could change data gets 403,** and the handler does not run: the check of [the form actions](#forms-and-data), for each method but GET, HEAD and OPTIONS.
+- `App::timeout` holds until the handler answers (500), and `App::body_limit` for `Json`, `Bytes`, `String` and `Form` (413). A panic is a 500 without its text. An event stream has no time limit after its start.
+- An unknown path below `/api/` gives 404 and a wrong method 405. These errors, the 403, the 413 and the 500 of Weave are JSON: `{"status":404,"message":"…"}`.
+- An answer has `cache-control: no-store`, unless the route sets another.
+- An answer sets a cookie with `(cookie, Json(value))`, where `cookie` is a `weave::Cookie`, for example of `sessions.start(&login)?`.
+- **Each route must check who asks, and a GET must not change data.** A client that is not a browser passes the check of the origin.
+
+[The guide](docs/operations/small-backend.md) has the rules in full, the reasons are in [ADR 0037](docs/adr/0037-small-backend.md), and the example is [`examples/approvals`](examples/approvals).
+
 ## Soft navigation
 
 With `<main data-weave-shell="name">`, a click, Back and Forward replace only `<main>`. All around it is the shell. [`examples/console`](examples/console) is an app to copy: a menu and a live feed in the shell, three pages, and a sign-in page with sessions.
@@ -730,7 +774,7 @@ With `<main data-weave-shell="name">`, a click, Back and Forward replace only `<
 - Give the sign-out form `data-weave-reload`. The script sends one form at a time and drops a second one, so a press while a save is on its way would do nothing.
 - A tab can stay open while another user signs in to the same browser. An answer without a redirect, such as a 422, then goes into the shell of the user before. So a form names its user in a hidden field, and the action redirects when that is not the user of the session. It also saves nothing then.
 - An event stream connects again by itself, with the cookie of that moment. So the island names its user, and the route refuses another one. A `#[server]` call of a shell island does the same: its arguments name the user, and the function refuses another one.
-- Check the session in each page, each action, each `#[server]` function and each route of `App::merge`. The shell checks nothing, and a server function and a merged route have no check of their own.
+- Check the session in each page, each action, each `#[server]` function and each route of `App::api` and `App::merge`. The shell checks nothing, and a server function and a merged route have no check of their own.
 - A stream checks the session when it connects. A sign-out in one tab does not end the stream of another tab, and a session has no store on the server, so a copy of the cookie works until it expires. End a stream on the server if that matters.
 - An app with a login of its own, and not `App::sessions`, writes the user on the document, for example `<Head><html data-user=key/></Head>`, with a value that differs for each user and role. Without that, a click can put the content of one user into the shell of another.
 
@@ -937,7 +981,7 @@ pub fn Log(job: u32) -> View {
 }
 ```
 
-The server side is an axum route that returns `axum::response::sse::Sse`. Add it with `App::merge`.
+The server side is an axum route that returns `axum::response::sse::Sse`. Add it with [`App::api`](#a-small-backend), or with `App::merge`.
 
 - The island needs no `cfg`. On the server `event_source` opens nothing, and the state is `Connecting`.
 - A path with one leading `/` gets the base path.
@@ -1136,6 +1180,7 @@ The reasons are in [ADR 0003](docs/adr/0003-firebase-crate.md).
 - `weave upgrade` and `weave issue`
 - For more than one language: choosing a locale for each request and giving it and its texts to the islands ([ADR 0033](docs/adr/0033-locales.md), accepted, not built)
 - For SEO: routes for more than one language, a component for JSON-LD, share images that weave makes, one form of a URL (the `/` at the end, upper case), and a command that checks the pages.
+- For [the small backend](#a-small-backend): a database or an ORM, accounts, a queue, scheduled work, work after the answer and OpenAPI. The same routes in a desktop app or in a process of its own are accepted, not built ([ADR 0037](docs/adr/0037-small-backend.md))
 - For security: a nonce, a `Csp` value for one page, a limit for the time that a client takes to send a request, rate limits, and a check for the origin of the routes of `App::merge`.
 - In `weave-firebase`: replay protection for App Check tokens, App Check for pages, Firebase Auth sign-in, session cookies and revoked tokens, Firestore and Firebase Hosting.
 
@@ -1172,7 +1217,7 @@ The reasons are in [ADR 0003](docs/adr/0003-firebase-crate.md).
 - [ADR 0034: a limit on the browsers of the tests, and their end](docs/adr/0034-browser-limit-and-cleanup.md)
 - [ADR 0035: the size of the WebAssembly file, and when to split it](docs/adr/0035-wasm-size-and-splitting.md)
 - [ADR 0036: a static file is compressed one time](docs/adr/0036-compress-static-files-once.md)
-- [ADR 0037: a small backend, for the web and for desktop apps (accepted, not built)](docs/adr/0037-small-backend.md)
+- [ADR 0037: a small backend, for the web (built) and for desktop apps (accepted, not built)](docs/adr/0037-small-backend.md)
 - [Contributing](CONTRIBUTING.md)
 
 ## License

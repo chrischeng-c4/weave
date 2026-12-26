@@ -1,5 +1,6 @@
 //! Configure the application, its routes and shared request state.
 
+mod api;
 mod export;
 mod multipart;
 mod request;
@@ -73,6 +74,7 @@ pub struct App {
     enhance_forms: bool,
     streaming: bool,
     dev: Option<String>,
+    api: Option<Router>,
     extra: Option<Router>,
     compression: bool,
     site: Option<Site>,
@@ -152,6 +154,7 @@ impl App {
             enhance_forms: true,
             streaming: true,
             dev: None,
+            api: None,
             extra: None,
             compression: true,
             site: None,
@@ -271,7 +274,8 @@ impl App {
     }
 
     /// Sets how many bytes of the body of a form post the server reads. It is
-    /// 1 MiB at the start. A larger body gives status 413. The limit does not
+    /// 1 MiB at the start. A larger body gives status 413. It is also the
+    /// `DefaultBodyLimit` of the routes of [`App::api`]. The limit does not
     /// apply to the routes of [`App::merge`].
     ///
     /// The body is read into memory. Measured for bodies of 1 MiB to 64 MiB,
@@ -359,7 +363,72 @@ impl App {
         self
     }
 
-    /// Adds axum routes of the app, for example an API. A page with the same
+    /// Adds the routes of a small backend, with the rules of Weave around them.
+    /// The paths of the router are complete and start with `/api/`. The guide
+    /// `docs/operations/small-backend.md` says when an app needs a backend of
+    /// its own.
+    ///
+    /// ```
+    /// use axum::{Router, http::HeaderMap, routing::get};
+    /// use weave::{App, Sessions, SigningKey};
+    ///
+    /// async fn who(
+    ///     axum::Extension(sessions): axum::Extension<Sessions>,
+    ///     headers: HeaderMap,
+    /// ) -> String {
+    ///     sessions.read(&headers).unwrap_or_default()
+    /// }
+    ///
+    /// let app = App::new()
+    ///     .sessions(Sessions::new(SigningKey::random()))
+    ///     .api(Router::new().route("/api/who", get(who)));
+    /// ```
+    ///
+    /// A handler is a normal axum handler. It gets each value of [`App::state`]
+    /// as `Extension<T>`, and the value of [`App::sessions`] as
+    /// `Extension<Sessions>`. A value of the same type that [`App::middleware`]
+    /// put into the request wins. A [`crate::Cookie`] can be a part of an answer:
+    /// `(cookie, StatusCode::NO_CONTENT)`.
+    ///
+    /// The rules, which [`App::merge`] does not have:
+    ///
+    /// - A request with another method than GET, HEAD and OPTIONS must come from
+    ///   this site: see [`Security::no_origin_check`]. Otherwise it gives 403 and
+    ///   the handler does not run. So a GET must not change data. The check is no
+    ///   login: a client that is not a browser passes, and the handler must check
+    ///   who asks.
+    /// - The handler has the time of [`App::timeout`] to answer, with the reading
+    ///   of the body, or the status is 500. The body of the answer, for example an
+    ///   event stream, has no limit.
+    /// - An extractor that reads the whole body, such as `Json`, reads at most
+    ///   [`App::body_limit`] bytes, or the status is 413. A route can have a
+    ///   `DefaultBodyLimit` of its own. A handler that takes the raw `Body`
+    ///   counts itself.
+    /// - A panic gives 500 without its text.
+    /// - An answer has `cache-control: no-store`, unless the route sets another.
+    /// - A path below `/api/` that nothing serves gives 404, and a method that a
+    ///   path does not have 405.
+    ///
+    /// These errors are JSON with the fields of [`crate::ServerFnError`]. Each 413
+    /// that is a plain text is written again so. Any other error stays as the
+    /// handler, the extractor or a `method_not_allowed_fallback` made it.
+    ///
+    /// A fallback of the router is not used. A second call adds more routes. Two
+    /// routes with the same path and method are an error: axum panics in
+    /// [`App::into_router`], or here for two routers of `api`.
+    #[must_use]
+    pub fn api(mut self, router: Router) -> Self {
+        let router = router.reset_fallback();
+        self.api = Some(match self.api {
+            Some(api) => api.merge(router),
+            None => router,
+        });
+        self
+    }
+
+    /// Adds axum routes of the app without the rules of [`App::api`], for example
+    /// a webhook with a signature: they have no check of the origin, no limit for
+    /// the time or the body, and no value of [`App::state`]. A page with the same
     /// path and method is an error: axum panics in [`App::into_router`]. So is
     /// a route for `/sitemap.xml` or `/robots.txt` when [`Site`] serves that
     /// file. The compression of [`App::compression`] also
@@ -379,7 +448,7 @@ impl App {
     /// When the request accepts it, the server compresses a response with
     /// Brotli or gzip and sends `vary: accept-encoding`. This applies to
     /// pages, static files, the browser package and the routes of
-    /// [`App::merge`]. The server does not compress an image (SVG is
+    /// [`App::api`] and [`App::merge`]. The server does not compress an image (SVG is
     /// compressed), an event stream, a response below 32 bytes, or a response
     /// that already has `content-encoding`. Turn it off when a proxy in front
     /// of the server compresses.
@@ -463,7 +532,8 @@ impl App {
     /// has only the time that is left.
     ///
     /// The functions of [`crate::Sitemap::entries`] have this limit together.
-    /// It does not apply to the routes of [`App::merge`]. It can stop a
+    /// A route of [`App::api`] has this limit until it answers. It does not
+    /// apply to the routes of [`App::merge`]. It can stop a
     /// function only at an `.await`, so it cannot stop code that blocks the
     /// thread.
     #[must_use]
@@ -476,7 +546,8 @@ impl App {
     /// [`PageRequest::state`], also the 404 page and the error page. A second
     /// call with the same type replaces the first value.
     ///
-    /// The server clones nothing: the value stays in one place, and a page
+    /// A route of [`App::api`] gets a clone as `Extension<T>`. For a page, the
+    /// server clones nothing: the value stays in one place, and a page
     /// reads it by reference. For data that changes, store a type with a lock,
     /// for example `Arc<Mutex<Vec<String>>>`, or a client of a database.
     #[must_use]
@@ -493,7 +564,7 @@ impl App {
     /// ```
     ///
     /// The wrapper covers the pages, the form actions, the routes of
-    /// [`App::merge`], the static files, the 404 page and the answer 405. The
+    /// [`App::api`] and [`App::merge`], the static files, the 404 page and the answer 405. The
     /// compression, the security headers and `noindex` of the site wrap the
     /// middleware, so they also change what it answers.
     ///

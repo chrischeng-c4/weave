@@ -86,6 +86,8 @@ web-sys = { workspace = true, features = [
 ] }
 
 [dev-dependencies]
+# The extractors `Json` and `Form` in the tests of `App::api`.
+axum = { workspace = true, features = ["form", "json"] }
 # Only to read a compressed stream part by part in the tests. Both are locked already.
 brotli = { workspace = true }
 flate2 = { workspace = true }

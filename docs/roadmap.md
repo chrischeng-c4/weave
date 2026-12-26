@@ -152,6 +152,12 @@ Built: timers, a test clock, `load`, `write` and `write_each`, with a host for t
 
 Not planned with it: a store or a cache for the page, a reload on focus or on reconnect, a retry by default, a retry of a write, and a load during server rendering.
 
+## A small backend
+
+Built: `App::api`, the routes of a small backend below `/api/*` for the web, with [a guide](operations/small-backend.md) that says when an app needs a backend of its own. The example is `examples/approvals`.
+
+Accepted, and not built: the same routes in a desktop app, in a process beside it, or behind a remote API. Each part waits until an app needs it. [ADR 0037](adr/0037-small-backend.md) gives the design and the parts.
+
 ## Soft navigation
 
 A click on a link that replaces only `<main>`, so the shell of a console with its event stream and its islands goes on. [ADR 0031](adr/0031-soft-navigation.md) gives the design and the steps. Built: step 1, a link inside the page, step 2, the frame that the server writes, step 3, the links, step 4, late parts, and step 5, the example `examples/console` with its guide in the README. Open: the [manual checks](operations/soft-navigation-checks.md) in Safari and with a screen reader.
@@ -182,7 +188,7 @@ The tests check the text of the responses. How a search engine or a social netwo
 
 This was done ahead of the versions above.
 
-Done: security headers on every response, HSTS and a content security policy that the app turns on, a time limit for page functions, and protection against cross-site requests: the origin check of form actions and `#[server]` functions. [ADR 0005](adr/0005-security-headers.md) gives the design of the headers, and [ADR 0006](adr/0006-forms-and-origin-check.md) the design of the origin check.
+Done: security headers on every response, HSTS and a content security policy that the app turns on, a time limit for page functions, and protection against cross-site requests: the origin check of form actions, `#[server]` functions and the routes of `App::api`. [ADR 0005](adr/0005-security-headers.md) gives the design of the headers, and [ADR 0006](adr/0006-forms-and-origin-check.md) the design of the origin check.
 
 Not done:
 

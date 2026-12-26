@@ -2,8 +2,9 @@
 
 use std::time::Duration;
 
-use axum::http::HeaderMap;
-use axum::http::header::COOKIE;
+use axum::http::header::{CONTENT_TYPE, COOKIE, SET_COOKIE};
+use axum::http::{HeaderMap, HeaderName, HeaderValue, StatusCode};
+use axum::response::{IntoResponseParts, ResponseParts};
 use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, percent_decode, utf8_percent_encode};
 
 /// The bytes that stay as they are in the value of a cookie: the unreserved
@@ -30,7 +31,8 @@ pub enum SameSite {
     None,
 }
 
-/// A cookie to send with [`crate::PageResult::cookie`].
+/// A cookie to send with [`crate::PageResult::cookie`], or as a part of the
+/// answer of an axum handler: `(cookie, StatusCode::NO_CONTENT)`.
 ///
 /// The defaults are the safe ones: `Path=/; HttpOnly; Secure; SameSite=Lax`.
 ///
@@ -201,6 +203,34 @@ impl Cookie {
             SameSite::None => "; SameSite=None",
         });
         Ok(text)
+    }
+}
+
+/// Adds `set-cookie` to the answer of an axum handler, for example of
+/// [`crate::App::api`]. A cookie that cannot be sent gives status 500, and the
+/// reason goes to the standard error stream.
+impl IntoResponseParts for Cookie {
+    type Error = (StatusCode, [(HeaderName, &'static str); 1], &'static str);
+
+    fn into_response_parts(self, mut parts: ResponseParts) -> Result<ResponseParts, Self::Error> {
+        let value = self.header().and_then(|text| {
+            HeaderValue::from_str(&text)
+                .map_err(|error| format!("the cookie cannot be sent: {error}"))
+        });
+        match value {
+            Ok(value) => {
+                parts.headers_mut().append(SET_COOKIE, value);
+                Ok(parts)
+            }
+            Err(reason) => {
+                eprintln!("weave: {reason}");
+                Err((
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    [(CONTENT_TYPE, "application/json")],
+                    r#"{"status":500,"message":"internal server error"}"#,
+                ))
+            }
+        }
     }
 }
 

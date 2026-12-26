@@ -23,7 +23,7 @@ use crate::document::Document;
 /// - `x-frame-options: SAMEORIGIN`
 ///
 /// A response that already has one of these headers keeps its own value, so a
-/// page and a route of [`crate::App::merge`] can set another one.
+/// page and a route of [`crate::App::api`] or [`crate::App::merge`] can set another one.
 ///
 /// ```
 /// use std::time::Duration;
@@ -117,8 +117,9 @@ impl Security {
     /// [`Security::none`] does not turn it off.
     ///
     /// The check works so. The action of a route file gets it before the
-    /// server reads the body. The routes of [`crate::App::merge`] do not get
-    /// it. The rules, in this order:
+    /// server reads the body, and so does a route of [`crate::App::api`], for
+    /// each method but GET, HEAD and OPTIONS. The routes of
+    /// [`crate::App::merge`] do not get it. The rules, in this order:
     ///
     /// 1. The request has `origin`: it must not be `null`. It passes when it
     ///    is the origin of [`crate::Site`] or one of [`Security::trust_origin`].
@@ -305,7 +306,7 @@ pub(crate) enum Inline {
 ///   `form-action`.
 ///
 /// Only the pages of weave get the policy: not a static file and not a route
-/// of [`crate::App::merge`]. A page that sets `content-security-policy` or
+/// of [`crate::App::api`] or [`crate::App::merge`]. A page that sets `content-security-policy` or
 /// `content-security-policy-report-only` itself gets no policy of weave.
 ///
 /// ```
