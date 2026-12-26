@@ -76,7 +76,7 @@ PageResult::Redirect("/".into()).cookie(request.end_session())
 - **A copy of the cookie works until it expires,** also after the user signs out. An app that must end a session at once keeps an ID in the session and looks it up.
 - **Do not put a secret in a session.** The user can read it.
 - **Look up the rights of a user** after they change. Do not trust an old session.
-- **A GET must not change data.** `SameSite=Lax` sends the cookie with a link from another site. The check of the origin covers actions and server functions, not the routes of `App::merge`.
+- **A GET must not change data.** `SameSite=Lax` sends the cookie with a link from another site. The check of the origin covers actions, server functions and the routes of `App::api` ([ADR 0037](0037-small-backend.md)), not the routes of `App::merge`.
 - **Change the type with care.** An old value can fit a new type, for example when a field was removed. To end all sessions, change the key without `also_accept`, or the name.
 - **Give each app its own key.** Two apps with one key and one cookie name accept each other's sessions.
 - **Know that another subdomain can set a cookie without the `__Host-` prefix.** It cannot make a signature, but it can give the user an older or another valid value of the same name, for example one that the server signed for the attacker. A name with `__Host-` prevents this, also for a signed cookie. The session has the prefix already, unless `not_secure` is on.

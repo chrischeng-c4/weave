@@ -50,7 +50,8 @@ needs no Taffy, native Surface runtime or wgpu dependency.
 and Surface adapters depend on the view layer. Apps opt into each adapter.
 
 In `crates/weave/src/app`, `router.rs` assembles middleware and routes,
-`request.rs` enforces limits and validates POSTs, and `response.rs`
+`request.rs` enforces limits and validates POSTs, `api.rs` puts the rules
+around the routes of `App::api`, and `response.rs`
 executes pages and applies layouts, redirects and error handling.
 In `crates/weave-view/src`, `dom.rs` owns mounts and cleanup.
 `dom/hydration.rs` checks existing nodes. `dom/build.rs` creates new nodes
@@ -95,7 +96,7 @@ my-app/
   public/style.css                                                               → /style.css
 ```
 
-The examples are `examples/hello` (the smallest app), `examples/guide` (layouts in folders, a catch-all route, static files, the special pages and a component), `examples/todos` (progressive forms and `#[server]` functions), `examples/approvals` (`load`, `write`, `write_each`, a timer and two accounts, with a small API of its own), `examples/console` (soft navigation: one shell with a menu and an event stream, three routes and a sign-in page with sessions), `examples/firebase` (`weave-firebase`), `examples/events` (only the browser tests of `event_source`, of component styles and of signals in Surface components), and `examples/surface-showcase` (`weave-surface` `html`/`ssr` track with `/feedback` zero-JS acceptance page, `/console`, all 40 MD3 families, live Density `0..-3` and M3 Expressive/Standard motion switchers, and Chromium E2E UX tests). The integration tests of `weave` send requests to `hello`, `guide`, and `todos`.
+The examples are `examples/hello` (the smallest app), `examples/guide` (layouts in folders, a catch-all route, static files, the special pages and a component), `examples/todos` (progressive forms and `#[server]` functions), `examples/approvals` (`load`, `write`, `write_each`, a timer and two accounts, with a small backend of `App::api`), `examples/console` (soft navigation: one shell with a menu and an event stream, three routes and a sign-in page with sessions), `examples/firebase` (`weave-firebase`), `examples/events` (only the browser tests of `event_source`, of component styles and of signals in Surface components), and `examples/surface-showcase` (`weave-surface` `html`/`ssr` track with `/feedback` zero-JS acceptance page, `/console`, all 40 MD3 families, live Density `0..-3` and M3 Expressive/Standard motion switchers, and Chromium E2E UX tests). The integration tests of `weave` send requests to `hello`, `guide`, and `todos`.
 
 ## Build time
 
@@ -159,7 +160,16 @@ With `App::web_app`, the router also serves `/manifest.webmanifest`, unless `pub
 
 With `App::version`, the router also serves `/_weave/version.txt`, and each document with a `<head>` has `<meta name="weave-version">`. The program file is hashed one time, when the router is built (`crates/weave/src/version.rs`). In the browser, `new_version` asks that file and compares ([ADR 0026](adr/0026-new-version-signal.md)).
 
-The routes of `App::merge` are axum routes of the app. They are beside the pages. A route that returns `axum::response::sse::Sse` sends events to an island ([ADR 0019](adr/0019-server-sent-events.md)).
+The routes of `App::api` are axum routes of the app below `/api/`, for a small backend ([ADR 0037](adr/0037-small-backend.md), [the guide](operations/small-backend.md)). `crates/weave/src/app/api.rs` puts one layer around each of them, inside `App::middleware`. A request goes this way:
+
+1. For each method but GET, HEAD and OPTIONS, the server checks where it comes from, with the check of a form action (`Security::check_origin`). A refused request gets 403.
+2. The request gets the values of `App::state`, the `Sessions` and the limit of `App::body_limit` as extensions. A value that the request has already stays.
+3. The handler runs with the deadline of `App::timeout`, and a panic is caught. Both give 500. The deadline ends with the answer, so it does not end an event stream.
+4. The answer gets `cache-control: no-store`, unless it has its own. A 413 that is a plain text is written again as JSON.
+
+A wrong method on such a path gives 405. A path below `/api/` that nothing serves reaches the fallback of the app, after the files of `public/`, and gives 404. All errors that Weave makes here are JSON with the fields of `ServerFnError`. An app without `App::api` has none of this: such a path gives the 404 page.
+
+The routes of `App::merge` are axum routes of the app too, without these rules. They are beside the pages. A route that returns `axum::response::sse::Sse` sends events to an island ([ADR 0019](adr/0019-server-sent-events.md)).
 
 A page that has an `action` also answers POST. The generated `app()` calls `App::action` for each route file with `pub async fn action`, and `weave-build` finds it with `syn`. A POST goes this way:
 
@@ -176,7 +186,7 @@ State, request extensions, form fields and uploaded files are in an `Arc`, so a 
 
 For a site that is not indexable, a layer sets `x-robots-tag: noindex, nofollow` on every response.
 
-Another layer adds the security headers that a response does not have. It covers pages, files, the routes of `App::merge` and the 404 page.
+Another layer adds the security headers that a response does not have. It covers pages, files, the routes of `App::api` and `App::merge` and the 404 page.
 
 Another layer wraps the whole router: `tower_http::compression::CompressionLayer`. It compresses a response with Brotli or gzip when the request accepts it, and it sends `vary: accept-encoding`. It leaves images (not SVG), event streams and small responses as they are, so the event stream of the development mode is not compressed. `App::compression(false)` leaves the layer out.
 

@@ -27,6 +27,7 @@
 | Content security policy | A response header that says which scripts, styles and other files a browser may use for a page. Weave builds it from `Csp`. |
 | Form action | The function `pub async fn action` in a route file. It answers the POST of a form to the URL of the page. |
 | Redirect after post | The answer to a successful post is a redirect, so a reload of the next page does not post the form again. Weave sends 303. |
+| Small backend | The axum routes below `/api/` that `App::api` adds to the program of the pages, with the rules of Weave. It is for small apps. |
 | Origin check | The test that a post comes from the site itself. It uses the headers `Origin`, `Sec-Fetch-Site` and `Host`. |
 | App state | A value that `App::state` stores. Every page function can read it with `PageRequest::state`. |
 | Inline hash | The SHA-256 of the text of a script or a `<style>` in a page. The policy lists it, so the browser accepts that text and no other. |

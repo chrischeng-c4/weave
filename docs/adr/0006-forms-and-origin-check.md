@@ -22,7 +22,7 @@ A POST that a page accepts must also be safe: another site can make a browser po
    - A request with neither header does not come from a browser, so it is allowed.
    - A header that cannot be read is refused.
 7. **`Security::none()` keeps the check on.** The check is not a header. Only `no_origin_check()` turns it off.
-8. **The check covers actions, not the routes of `App::merge`.** Those routes are axum routes that the app owns.
+8. **The check covers actions, not the routes of `App::merge`.** Those routes are axum routes that the app owns. (Note of 2026-12-26: the routes of `App::api` get the same check for each method but GET, HEAD and OPTIONS: [ADR 0037](0037-small-backend.md).)
 9. **State and extensions in an `Arc`.** The server copies a `PageRequest` when it answers, and the copy must not copy the data.
 10. **A strict cookie encoding.** A value keeps only the unreserved characters. The encoding of a URL leaves `;`, `,` and `%`, and an attacker could add an attribute with them.
 

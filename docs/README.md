@@ -34,11 +34,12 @@
   - [ADR 0034](adr/0034-browser-limit-and-cleanup.md): A limit on the browsers of the tests, and their end
   - [ADR 0035](adr/0035-wasm-size-and-splitting.md): The size of the WebAssembly file, and when to split it (accepted)
   - [ADR 0036](adr/0036-compress-static-files-once.md): A static file is compressed one time (accepted)
-  - [ADR 0037](adr/0037-small-backend.md): A small backend, for the web and for desktop apps (accepted, not built)
+  - [ADR 0037](adr/0037-small-backend.md): A small backend, for the web (built) and for desktop apps (accepted, not built)
 - [domain/](domain/): the rules of each part of the framework.
 - [operations/](operations/): how to build and run an app.
   [The cost of a page on the server](operations/render-cost.md) has the benchmark.
   [Keep the browser file small](operations/small-browser-file.md) also tells how to
   run two apps on one host.
+  [A small backend](operations/small-backend.md) says when `App::api` fits, and when an app needs a backend of its own.
   [Checks of soft navigation by hand](operations/soft-navigation-checks.md) has the steps for Safari and a screen reader.
   - [Static file cost](operations/static-cost.md): How to measure the cost of a compressed static file.
