@@ -26,11 +26,11 @@ pub(crate) const SCRIPT: &str = concat!(
     "(()=>{",
     "if(window.__weaveForms)return;window.__weaveForms=1;",
     adopt_css!(),
-    // `out` is the timer that starts the page load of Back, or -1 when that
+    // `O` is the timer that starts the page load of Back, or -1 when that
     // load can be over. Either way the document was left.
     // `W`: a form is on its way.
     // `K`: the browser is Firefox. Only Firefox has `InternalError`.
-    "let W,here,out,D=document,L=location,on=addEventListener,K=self.InternalError,",
+    "let W,H,O,D=document,L=location,on=addEventListener,K=self.InternalError,",
     // Short, because the text has a size limit.
     "all=(e,s)=>[...e.querySelectorAll(s)],",
     "Q=(e,s)=>e?.querySelector(s),",
@@ -52,13 +52,13 @@ pub(crate) const SCRIPT: &str = concat!(
     // Fires an event.
     "T=(e,n,d)=>e.dispatchEvent(new CustomEvent(n,{bubbles:1,detail:d})),",
     // Keeps the address of the content, without its fragment.
-    "V=()=>here=L.href.split(\"#\")[0];",
+    "V=()=>H=L.href.split(\"#\")[0];",
     "V();",
     "self.__weaveLoader||=S(D);",
     // An island can change the query, so a click reads the address again.
     // The load of Back can be over, with no new page. It must not end what the
     // page does now.
-    "on(\"click\",()=>{out&&=-1;V()});",
+    "on(\"click\",()=>{O&&=-1;V()});",
     // A click on a link inside the page fires `popstate` too. Only another
     // path or query is another page. It gets a document of its own: after a
     // reload, a page without this script would not follow Forward. For that,
@@ -68,19 +68,19 @@ pub(crate) const SCRIPT: &str = concat!(
     // The user moves again while the page of the last Back still loads. Only
     // Firefox goes on with that load. In another browser, `stop` would end
     // the event streams of the page.
-    "if(out>0){clearTimeout(out);K&&stop();out=0}",
-    "if(here!=u){",
+    "if(O>0){clearTimeout(O);K&&stop();O=0}",
+    "if(H!=u){",
     "history.replaceState(null,\"\",u+(u.includes(\"?\")?\"&\":\"?\"));",
     // In a task of its own: in the task of the `popstate`, Firefox can
     // add an entry and keep the one with the `?`.
-    "out=setTimeout(()=>L.replace(t))",
+    "O=setTimeout(()=>L.replace(t))",
     "}",
     "});",
     // Firefox can keep the document that is left and show it again, with no
     // `popstate`: then the content is not the one of the entry. It also keeps
     // one document for all entries that one document made. Then the address of
     // the entry is not the one of the document (ADR 0031, decision 15).
-    "on(\"pageshow\",(e,n=self.navigation)=>e.persisted&&(out||",
+    "on(\"pageshow\",(e,n=self.navigation)=>e.persisted&&(O||",
     "n&&n.currentEntry?.url!=L.href)&&L.reload());",
     "D.addEventListener(\"submit\",async e=>{",
     "const f=e.target;",
@@ -88,14 +88,14 @@ pub(crate) const SCRIPT: &str = concat!(
     // The attributes of the pressed button win, as they do for the browser.
     "const b=e.submitter,",
     "o=n=>b?.getAttribute(\"form\"+n)??f.getAttribute(n)??\"\",",
-    "enc=o(\"enctype\"),",
-    "url=new URL(o(\"action\")||L,L);",
+    "y=o(\"enctype\"),",
+    "U=new URL(o(\"action\")||L,L);",
     "if(!/^post$/i.test(o(\"method\"))",
     "||f.hasAttribute(\"data-weave-reload\")",
     "||!/^(_self)?$/.test(o(\"target\"))",
-    "||!/^(multipart\\/form-data|application\\/x-www-form-urlencoded|)$/i.test(enc)",
+    "||!/^(multipart\\/form-data|application\\/x-www-form-urlencoded|)$/i.test(y)",
     // Another app, which the browser loads.
-    "||!I(url))return;",
+    "||!I(U))return;",
     "e.preventDefault();",
     "if(W)return;W=1;",
     "const er=s=>{",
@@ -104,21 +104,21 @@ pub(crate) const SCRIPT: &str = concat!(
     "};",
     "try{",
     // `z` is the address that a browser without JavaScript shows.
-    "let h,d,r,z=url,",
+    "let h,d,r,z=U,",
     "fd=new FormData(f,b),",
     // The `enctype` alone says whether files are sent, as without JavaScript.
     // A urlencoded form sends the name of a file, as the browser does.
-    "body=/^m/i.test(enc)?fd:new URLSearchParams([...fd].map(([k,v])=>[k,v.name??v])),",
+    "body=/^m/i.test(y)?fd:new URLSearchParams([...fd].map(([k,v])=>[k,v.name??v])),",
     // A hanging connection would block every enhanced form of the page. The
     // limit covers the reading of the answer too.
-    "c=new AbortController(),t=setTimeout(()=>c.abort(),6e4);",
+    "c=new AbortController(),Z=()=>c.abort(),t=setTimeout(Z,6e4);",
     "R(f,E);",
     "A(f,Y);",
     "b&&A(b,X);",
     // Only the exchange with the server is in this `try`: an error of the
     // page after it must not look like a lost connection.
     "try{",
-    "const s=keepalive=>fetch(url,{",
+    "const s=keepalive=>fetch(U,{",
     "method:\"POST\",",
     // The second one says that the script understands a refusal. Its answer
     // depends on the address of the page. No header here may need a CORS
@@ -133,13 +133,15 @@ pub(crate) const SCRIPT: &str = concat!(
     "});",
     // Firefox ends a `fetch` that waits when a page load starts, also one that
     // keeps the page, but not one with `keepalive` (ADR 0011, decision 18).
-    "let p=s(K),n,i=9;",
+    // A `keepalive` request goes past a service worker, so a page that one
+    // controls sends as before.
+    "let u=K&&!navigator.serviceWorker?.controller,p=s(u),n,i=9;",
     // A page that is left ends the post, as without `keepalive`.
-    "K&&on(\"pagehide\",()=>c.abort());",
+    "u&&on(\"pagehide\",Z,c);",
     // A rejection that is there before any other task ran sent nothing, for
     // example over the quota of `keepalive`. Only then the post goes again. A
     // wrapper of `fetch` passes it on some microtasks later.
-    "for(p.catch(()=>n=K);i--;)await 0;",
+    "for(p.catch(()=>n=u);i--;)await 0;",
     "h=await(n?s():p);",
     "if(r=h.redirected)z=new URL(h.url);",
     // Another app refused the post, and nothing of it ran. The browser sends
@@ -148,7 +150,7 @@ pub(crate) const SCRIPT: &str = concat!(
     // does. After a 307 the address can be outside of the base path, but never
     // of another origin.
     "if(z.origin==L.origin&&h.headers.get(\"weave-refused\")){",
-    "const g=mk(\"form\",{method:\"post\",action:z,enctype:enc,target:\"_self\",onformdata(e){",
+    "const g=mk(\"form\",{method:\"post\",action:z,enctype:y,target:\"_self\",onformdata(e){",
     "e.stopPropagation();[...fd].map(a=>e.formData.append(...a))}});",
     "g.submit();g.remove();",
     // The form stays busy until the page is gone, or Back shows it again. A
@@ -158,9 +160,11 @@ pub(crate) const SCRIPT: &str = concat!(
     "if(!I(z))return G(z);",
     "if(!h.ok&&h.status!=422)",
     "return r?G(z):er(h.status);",
-    "if(!/text\\/html/i.test(h.headers.get(\"content-type\")))return G(h.url||url);",
+    "if(!/text\\/html/i.test(h.headers.get(\"content-type\")))return G(h.url||U);",
     "d=new DOMParser().parseFromString(await h.text(),\"text/html\")",
-    "}catch{return er(0)}finally{clearTimeout(t)}",
+    // The abort removes the `pagehide` listener of this post, which would
+    // keep its fields and files.
+    "}catch{return er(0)}finally{clearTimeout(t);K&&c.abort()}",
     // A redirect to an app inside of the base path. It can be asked again.
     "if(r&&(M(d)??P)!=P)return G(z);",
     "if(d.title)D.title=d.title;",
@@ -185,16 +189,16 @@ pub(crate) const SCRIPT: &str = concat!(
     "s.replaceChildren(...p.childNodes);",
     "p.remove()",
     "});",
-    "const j=Q(d,\"main\"),m=j&&Q(D,\"main\"),old=m||D.body,",
+    "const j=Q(d,\"main\"),m=j&&Q(D,\"main\"),o=m||D.body,",
     "a=D.activeElement,",
-    "v=old.contains(f)&&(!a||a==D.body||old.contains(a)),",
-    "x=all(old,\"form\").indexOf(f);",
-    "let n=old;",
-    "T(old,\"weave:before-swap\");",
+    "v=o.contains(f)&&(!a||a==D.body||o.contains(a)),",
+    "x=all(o,\"form\").indexOf(f);",
+    "let n=o;",
+    "T(o,\"weave:before-swap\");",
     "if(m)m.replaceWith(n=D.importNode(j,1));",
     "else{",
     "all(d.body,\"script\").map(s=>s.remove());",
-    "old.replaceChildren(...d.body.childNodes)",
+    "o.replaceChildren(...d.body.childNodes)",
     "}",
     // Under strict style attributes the page can lack the rule for these.
     "all(n,\"weave-suspense\").map(s=>s.style.display=\"contents\");",

@@ -183,7 +183,7 @@ With one server, or when a short sign-out of some users is no problem, step 1 is
 
 A body over `App::body_limit` now gets its 413 in Firefox too ([#235](https://github.com/chrischeng-c4/weave/issues/235)). Before the 413 of a form action, a server function or a route of `App::api`, the server reads and throws away the rest of the body, at most 20 times the limit plus 64 KiB and until `App::timeout`. No code change is needed. Such a request can now use more incoming traffic and lasts until the client has sent the body. When the declared length has more left than that bound, the server reads none of it and answers at once, as before; Firefox then shows a network error. See [ADR 0038](../adr/0038-refused-request-bodies.md).
 
-In Firefox, a page load that keeps the page, such as an answer with status 204, no longer ends the post of an enhanced form ([#236](https://github.com/chrischeng-c4/weave/issues/236)). This is corrected for a post whose body fits into the quota of `keepalive`, 64 KiB together with the other `keepalive` requests of the page. A larger post is sent as before. A page that has 256 `keepalive` requests of its origin waiting now gets `network` for a post. See [ADR 0011](../adr/0011-server-functions-and-progressive-forms.md), decision 18.
+In Firefox, a page load that keeps the page, such as an answer with status 204, no longer ends the post of an enhanced form ([#236](https://github.com/chrischeng-c4/weave/issues/236)). This is corrected for a post whose body fits into the quota of `keepalive`, 64 KiB together with the other `keepalive` requests of the page. A larger post is sent as before, and so is each post of a page that a service worker controls. While a post waits, its body uses the quota, so a `keepalive` request of your own code has less room. A page that has 256 `keepalive` requests of its origin waiting now gets `network` for a post. See [ADR 0011](../adr/0011-server-functions-and-progressive-forms.md), decision 18.
 
 ### Two apps on one origin
 
@@ -199,8 +199,8 @@ Both scripts of Weave that handle forms and links changed, so their hashes chang
 
 | Script | Hash in v0.26.0 |
 |---|---|
-| Enhanced forms, on a page without `<main data-weave-shell>` | `sha256-WfvaZmR9B6sd8A3B098J35sSUYxXJCZK6xy5BWowrP8=` |
-| Links and enhanced forms, on a marked page (the default) | `sha256-SodaU1oK2WJByLIOfDtHcL92YhchHbBQ+7Jw/odHAP0=` |
+| Enhanced forms, on a page without `<main data-weave-shell>` | `sha256-pMEllialqvg1X06SBMErsjIUD4nRW3IESiItP63n2jA=` |
+| Links and enhanced forms, on a marked page (the default) | `sha256-LzQgjLUCnLecbfRx6Xe/VTWtTHsLYDT3gM32qh5/YyQ=` |
 | Links alone, on a marked page with `enhance_forms(false)` | `sha256-2Im2DVnUotY6k8F7jEtltZ799c/DG/22PTENR6Mthvs=` |
 
 The scripts of `<Suspense>` did not change. These values change when a script changes, so take them from the release that you run.
