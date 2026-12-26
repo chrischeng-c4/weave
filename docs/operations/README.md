@@ -21,6 +21,25 @@ The server reads the manifest of the package folder when it starts. After a new 
 
 Two builds of one app in the same target folder wait for each other.
 
+## Names of an app
+
+`weave build` takes its names from `Cargo.toml`. Three names can differ:
+
+- The **package name** (`[package] name`) names the browser package: `<package>.js` and `<package>_bg.wasm`, with each `-` written as `_`. The folder is `target/weave/<package name>/pkg`. The URLs below `/_weave/` use these names.
+- The **library name** (`[lib] name`) can be another name. Cargo writes the WebAssembly file of the library under it, and `weave build` reads that file. Without `[lib] name`, the library has the package name with `_`.
+- The **server program** is a binary of the package: the one named like the package, or the only one. Its name can differ from the package name, for example with `[[bin]]`. With several binaries and none named like the package, `weave build` cannot tell which is the server: it prints the path of the package name, as before.
+
+```toml
+[package]
+name = "my-app"
+
+[lib]
+name = "shop"                  # Cargo writes shop.wasm
+crate-type = ["cdylib", "rlib"]
+```
+
+The library must be a `cdylib`: `crate-type` has `"cdylib"` under `[lib]`. A release build (`weave build --release`) adds it for the browser build, so a library with only `"rlib"` builds in release. It does not add it when LTO is off: the `lto` of the release profile (in `Cargo.toml`, a Cargo config file or `CARGO_PROFILE_RELEASE_LTO`), or the rustflags `embed-bitcode=no` or `prefer-dynamic` ([ADR 0035](../adr/0035-wasm-size-and-splitting.md)). A debug build and `weave dev` stop before Cargo runs, and the message says which line to add.
+
 ## Static hosts
 
 `weave build --release --static` writes the site into `<target-dir>/weave/<app>/site`, or into `--out <dir>`. Upload the content of that folder to the root of the host, also the hidden file `.nojekyll`. With `App::base_path`, serve the folder at that prefix. The rules are in [ADR 0021](../adr/0021-static-site-generation.md).
@@ -157,6 +176,10 @@ openssl rand -base64 32
 With one server, or when a short sign-out of some users is no problem, step 1 is not needed.
 
 **When the key leaked,** use `Sessions::new(new)` at once, without `also_accept`. All users are signed out.
+
+## Upgrading to v0.26.0
+
+`weave build` now builds an app whose `[lib] name` differs from its package name: it finds the WebAssembly file under the name that Cargo gives it. An app without `[lib] name` needs no change: its files, URLs and server stay the same.
 
 ## Upgrading to v0.25.0
 

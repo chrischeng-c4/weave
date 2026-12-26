@@ -62,6 +62,8 @@ pub(crate) fn build(project: &Project, mode: Mode) -> Result<()> {
         }
         _ => Settings::default(),
     };
+    // Before Cargo runs: a library that cannot give a WebAssembly file stops here.
+    project.check_library(size.cdylib_only)?;
     if let Some(note) = size.note {
         eprintln!("weave: {note}");
     }
@@ -143,6 +145,8 @@ mod tests {
         let project = Project {
             manifest_path: PathBuf::from("/app/Cargo.toml"),
             name: "demo".into(),
+            library: None,
+            binary: None,
             workspace_root: PathBuf::from("/app"),
             target_dir: PathBuf::from("/tmp/out"),
             release: true,

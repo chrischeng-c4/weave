@@ -10,6 +10,7 @@ use anyhow::{Context, Result, bail};
 use notify::{Event, RecursiveMode, Watcher};
 
 use crate::bundle::{self, Mode};
+use crate::cli::BuildArgs;
 use crate::project::Project;
 
 /// Changes that come closer together than this are one change.
@@ -47,13 +48,13 @@ pub(crate) fn action(public: &Path, paths: &[PathBuf]) -> Option<Action> {
 }
 
 /// The server process of the app. Each start has a new build number.
-struct Server<'a> {
-    project: &'a Project,
+struct Server {
+    project: Project,
     child: Option<Child>,
     build: u32,
 }
 
-impl Server<'_> {
+impl Server {
     fn stop(&mut self) {
         if let Some(mut child) = self.child.take() {
             // The process can be gone already. Then there is nothing to stop.
@@ -91,13 +92,38 @@ impl Server<'_> {
         Some(status)
     }
 
-    /// Builds, then starts the new server. When the build fails, the server
-    /// that runs stays, so the browser keeps the last page that worked.
+    /// Reads `Cargo.toml` again, builds, then starts the new server. The new
+    /// project becomes the project of the server only when the build works, so
+    /// a restart of static files still uses the binary that runs. When the build
+    /// fails, the server that runs stays, so the browser keeps the last page
+    /// that worked.
     fn rebuild(&mut self) {
-        let result = bundle::build(self.project, Mode::Dev).and_then(|()| self.start());
+        let project = self.reload();
+        let result = bundle::build(&project, Mode::Dev).and_then(|()| {
+            self.project = project;
+            self.start()
+        });
         if let Err(error) = result {
             eprintln!("weave: {error:#}");
             eprintln!("weave: waiting for a change");
+        }
+    }
+
+    /// Reads the `Cargo.toml` of the app again: a change of its library or of
+    /// its binaries changes the build. When that fails, the project of the last
+    /// reading is used, and the reason is printed.
+    fn reload(&self) -> Project {
+        let args = BuildArgs {
+            manifest_path: self.project.manifest_path.clone(),
+            release: self.project.release,
+            locked: self.project.locked,
+        };
+        match Project::load(&args) {
+            Ok(project) => project,
+            Err(error) => {
+                eprintln!("weave: cannot read Cargo.toml again, keeping the last one: {error:#}");
+                self.project.clone()
+            }
         }
     }
 
@@ -125,7 +151,7 @@ impl Server<'_> {
     }
 }
 
-impl Drop for Server<'_> {
+impl Drop for Server {
     fn drop(&mut self) {
         self.stop();
     }
@@ -188,7 +214,7 @@ pub(crate) fn run(project: &Project, extra: &[PathBuf]) -> Result<()> {
     watch_targets(&mut watcher, targets(project, extra)?)?;
 
     let mut server = Server {
-        project,
+        project: project.clone(),
         child: None,
         build: 0,
     };
@@ -255,6 +281,8 @@ mod tests {
         let project = super::Project {
             manifest_path: manifest,
             name: "demo".into(),
+            library: None,
+            binary: None,
             workspace_root: Default::default(),
             target_dir: base.join("target"),
             release: false,
@@ -327,13 +355,15 @@ mod tests {
         let project = super::Project {
             manifest_path: base.join("Cargo.toml"),
             name: "demo".into(),
+            library: None,
+            binary: None,
             workspace_root: Default::default(),
             target_dir: base.join("target"),
             release: false,
             locked: false,
         };
         let mut server = super::Server {
-            project: &project,
+            project: project.clone(),
             child: None,
             build: 0,
         };
@@ -409,6 +439,8 @@ mod tests {
         let project = super::Project {
             manifest_path: root.join("Cargo.toml"),
             name: "app".into(),
+            library: None,
+            binary: None,
             workspace_root: Default::default(),
             target_dir: root.join("target"),
             release: false,
@@ -438,7 +470,7 @@ printf '%s|%s' "$WEAVE_DEV_BUILD" "$WEAVE_PUBLIC_DIR" > launch
                 .unwrap();
         super::watch_targets(&mut watcher, super::targets(&project, &[]).unwrap()).unwrap();
         let mut server = super::Server {
-            project: &project,
+            project: project.clone(),
             child: None,
             build: 0,
         };
@@ -469,5 +501,191 @@ printf '%s|%s' "$WEAVE_DEV_BUILD" "$WEAVE_PUBLIC_DIR" > launch
             // The second launch can only succeed if it skips the Wasm build.
             fs::write(&wasm, b"invalid").unwrap();
         }
+    }
+
+    /// Writes the output of `cargo metadata` of the app in `dir`. Each target is
+    /// a pair of a name and a kind, for example `("app", "cdylib")`.
+    #[cfg(unix)]
+    fn write_metadata(dir: &std::path::Path, targets: &[(&str, &str)]) {
+        let targets: Vec<_> = targets
+            .iter()
+            .map(|(name, kind)| {
+                serde_json::json!({ "name": name, "kind": [kind], "crate_types": [kind] })
+            })
+            .collect();
+        let metadata = serde_json::json!({
+            "target_directory": dir.join("target"),
+            "workspace_root": dir,
+            "packages": [{
+                "name": "app",
+                "manifest_path": dir.join("Cargo.toml"),
+                "targets": targets,
+            }],
+        });
+        std::fs::write(dir.join("metadata.json"), metadata.to_string()).unwrap();
+    }
+
+    /// `weave dev` reads `Cargo.toml` again at each rebuild (issue 243). When
+    /// the library becomes a `cdylib`, the next rebuild builds and starts the
+    /// server, without a restart of `weave dev`.
+    #[cfg(unix)]
+    #[test]
+    fn a_change_of_cargo_toml_is_read_at_the_next_rebuild() {
+        use std::fs;
+        use std::os::unix::fs::PermissionsExt as _;
+        use std::process::Command;
+
+        // The mock Cargo command reads the metadata of this test. The test runs
+        // in a child process, so its environment does not reach other tests.
+        const CHILD: &str = "WEAVE_WATCH_LIB_CHILD";
+        if std::env::var_os(CHILD).is_none() {
+            let dir = std::env::temp_dir().join(format!("weave-watch-lib-{}", std::process::id()));
+            let _ = fs::remove_dir_all(&dir);
+            fs::create_dir(&dir).unwrap();
+            let dir = dir.canonicalize().unwrap();
+            fs::write(dir.join("Cargo.toml"), "[package]\nname = \"app\"\n").unwrap();
+            let cargo = dir.join("cargo");
+            fs::write(
+                &cargo,
+                format!(
+                    "#!/bin/sh\ncase \"$1\" in\n    metadata) cat '{d}/metadata.json' ;;\n    build|rustc) ;;\n    *) exit 64 ;;\nesac\n",
+                    d = dir.display()
+                ),
+            )
+            .unwrap();
+            fs::set_permissions(&cargo, fs::Permissions::from_mode(0o755)).unwrap();
+            write_metadata(&dir, &[("app", "rlib")]);
+            let out = Command::new(std::env::current_exe().unwrap())
+                .current_dir(&dir)
+                .env(CHILD, "1")
+                .env("CARGO", &cargo)
+                .args([
+                    "--exact",
+                    "watch::tests::a_change_of_cargo_toml_is_read_at_the_next_rebuild",
+                ])
+                .output()
+                .unwrap();
+            let _ = fs::remove_dir_all(&dir);
+            assert!(out.status.success(), "{out:?}");
+            assert!(String::from_utf8_lossy(&out.stdout).contains("1 passed"));
+            return;
+        }
+        let root = std::env::current_dir().unwrap();
+        let args = crate::cli::BuildArgs {
+            manifest_path: root.join("Cargo.toml"),
+            release: false,
+            locked: false,
+        };
+        // The library is an rlib when `weave dev` starts. Cargo writes no
+        // WebAssembly file for it, so the rebuild stops before Cargo.
+        let project = super::Project::load(&args).unwrap();
+        let mut server = super::Server {
+            project: project.clone(),
+            child: None,
+            build: 0,
+        };
+        let manifest_change = [root.join("Cargo.toml")];
+        server.on_changes(Some(&manifest_change));
+        assert_eq!(server.build, 0);
+        assert!(server.child.is_none());
+
+        // The developer makes the library a cdylib. The next rebuild must read
+        // the new `Cargo.toml`, not the copy from the start of `weave dev`.
+        write_metadata(&root, &[("app", "cdylib")]);
+        let wasm = project.wasm_file();
+        fs::create_dir_all(wasm.parent().unwrap()).unwrap();
+        fs::write(&wasm, b"\0asm\x01\0\0\0").unwrap();
+        let bin = project.server_binary();
+        fs::create_dir_all(bin.parent().unwrap()).unwrap();
+        fs::write(&bin, "#!/bin/sh\nexec sleep 30\n").unwrap();
+        fs::set_permissions(&bin, fs::Permissions::from_mode(0o700)).unwrap();
+        server.on_changes(Some(&manifest_change));
+        assert_eq!(server.build, 1, "the rebuild must read the new Cargo.toml");
+        assert!(server.child.is_some());
+    }
+
+    /// A build that fails after `Cargo.toml` changed must not change the binary
+    /// of the server that runs. A restart for a static file starts the binary of
+    /// the last build that worked (issue 243).
+    #[cfg(unix)]
+    #[test]
+    fn a_failed_build_keeps_the_binary_of_the_server_that_runs() {
+        use std::fs;
+        use std::os::unix::fs::PermissionsExt as _;
+        use std::process::Command;
+
+        // The mock Cargo fails its build while the file `fail` exists.
+        const CHILD: &str = "WEAVE_WATCH_FAIL_CHILD";
+        if std::env::var_os(CHILD).is_none() {
+            let dir = std::env::temp_dir().join(format!("weave-watch-fail-{}", std::process::id()));
+            let _ = fs::remove_dir_all(&dir);
+            fs::create_dir(&dir).unwrap();
+            let dir = dir.canonicalize().unwrap();
+            fs::write(dir.join("Cargo.toml"), "[package]\nname = \"app\"\n").unwrap();
+            let cargo = dir.join("cargo");
+            fs::write(
+                &cargo,
+                format!(
+                    "#!/bin/sh\ncase \"$1\" in\n    metadata) cat '{d}/metadata.json' ;;\n    build|rustc) test ! -f '{d}/fail' ;;\n    *) exit 64 ;;\nesac\n",
+                    d = dir.display()
+                ),
+            )
+            .unwrap();
+            fs::set_permissions(&cargo, fs::Permissions::from_mode(0o755)).unwrap();
+            write_metadata(&dir, &[("app", "cdylib")]);
+            let out = Command::new(std::env::current_exe().unwrap())
+                .current_dir(&dir)
+                .env(CHILD, "1")
+                .env("CARGO", &cargo)
+                .args([
+                    "--exact",
+                    "watch::tests::a_failed_build_keeps_the_binary_of_the_server_that_runs",
+                ])
+                .output()
+                .unwrap();
+            let _ = fs::remove_dir_all(&dir);
+            assert!(out.status.success(), "{out:?}");
+            assert!(String::from_utf8_lossy(&out.stdout).contains("1 passed"));
+            return;
+        }
+        let root = std::env::current_dir().unwrap();
+        let args = crate::cli::BuildArgs {
+            manifest_path: root.join("Cargo.toml"),
+            release: false,
+            locked: false,
+        };
+        let project = super::Project::load(&args).unwrap();
+        let wasm = project.wasm_file();
+        fs::create_dir_all(wasm.parent().unwrap()).unwrap();
+        fs::write(&wasm, b"\0asm\x01\0\0\0").unwrap();
+        let bin = project.server_binary();
+        fs::create_dir_all(bin.parent().unwrap()).unwrap();
+        fs::write(&bin, "#!/bin/sh\nexec sleep 30\n").unwrap();
+        fs::set_permissions(&bin, fs::Permissions::from_mode(0o700)).unwrap();
+        let mut server = super::Server {
+            project: project.clone(),
+            child: None,
+            build: 0,
+        };
+        let manifest_change = [root.join("Cargo.toml")];
+        let style = [root.join("public/style.css")];
+        server.on_changes(Some(&manifest_change));
+        assert_eq!(server.build, 1);
+
+        // The next build fails. The new `Cargo.toml` names another binary, so
+        // the project read at this rebuild would point at a file that does not exist.
+        write_metadata(&root, &[("app", "cdylib"), ("app-two", "bin")]);
+        fs::write(root.join("fail"), "").unwrap();
+        server.on_changes(Some(&manifest_change));
+        assert_eq!(server.build, 1);
+        assert!(server.child.is_some());
+
+        // A static file changes. The server that runs must start again.
+        server.on_changes(Some(&style));
+        assert_eq!(server.build, 2);
+        assert!(
+            server.child.is_some(),
+            "the restart must start the binary of the last build that worked"
+        );
     }
 }

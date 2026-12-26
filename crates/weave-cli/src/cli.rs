@@ -219,6 +219,8 @@ mod tests {
         let project = Project {
             manifest_path: base.join("Cargo.toml"),
             name: "demo".into(),
+            library: None,
+            binary: None,
             workspace_root: base.clone(),
             target_dir: base.join("target"),
             release: false,
