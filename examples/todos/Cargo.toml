@@ -35,6 +35,10 @@ name = "forms"
 required-features = ["ssr"]
 
 [[test]]
+name = "keepalive"
+required-features = ["ssr"]
+
+[[test]]
 name = "two_apps"
 required-features = ["ssr"]
 
@@ -44,7 +48,7 @@ required-features = ["ssr"]
 
 [dev-dependencies]
 axum = { workspace = true }
-tokio = { workspace = true }
+tokio = { workspace = true, features = ["io-util"] }
 weave-browser-test = { workspace = true }
 
 [build-dependencies]

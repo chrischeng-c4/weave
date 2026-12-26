@@ -353,6 +353,31 @@ async fn a_beacon_has_its_kind_and_a_large_body_is_there() {
     assert_eq!(page.console(), Vec::<String>::new());
 }
 
+/// The forms of Weave send with `keepalive` in Firefox, so a test must see and
+/// rule such a request as each other one (issue 236).
+#[tokio::test]
+#[ignore = "needs Chromium or Firefox"]
+async fn a_request_with_keepalive_is_in_the_record_and_has_its_rule() {
+    let (_server, page, bodies) = open().await;
+    let send = "window.sent = fetch('/save', { method: 'POST', body: 'kept', keepalive: true })\
+         .then(() => 'answered', () => 'failed'); 0";
+    page.eval(send).await;
+    page.wait_for_posts(1).await;
+    page.wait_for("the answer", "sent.then(end => end === 'answered')")
+        .await;
+    page.on_post(PostRule::Fail);
+    page.eval(send).await;
+    page.wait_for_posts(2).await;
+    assert_eq!(page.eval("sent").await, "failed");
+    page.on_post(PostRule::Hold);
+    page.eval(send).await;
+    page.wait_for_posts(3).await;
+    page.release_posts();
+    assert_eq!(page.eval("sent").await, "answered");
+    assert_eq!(page.posts()[0].body.as_deref(), Some("kept"));
+    assert_eq!(*bodies.lock().unwrap(), ["kept", "kept"]);
+}
+
 /// A stylesheet that the browser still has is no request.
 #[tokio::test]
 #[ignore = "needs Chromium or Firefox"]

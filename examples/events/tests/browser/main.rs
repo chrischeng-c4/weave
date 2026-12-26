@@ -149,13 +149,17 @@ fn firefox() -> bool {
 /// with 204 or answers with another content type.
 const REFUSED_STREAM: &str = "establish a connection to the server";
 
-/// Firefox ends a `fetch` that waits when a page load starts, also one that
-/// leaves the page where it is (204). So the form of the post says that there
-/// is no answer, and the late one is never shown.
-async fn the_load_ended_the_post(page: &Page) {
+/// The post is over, and no form says that it failed: a page load that keeps
+/// the page ends no post, also in Firefox (ADR 0011, decision 18).
+async fn the_post_ended_without_an_error(page: &Page) {
     page.wait_for(
-        "the error state of the post",
-        "document.querySelector('main form').getAttribute('data-weave-error') === 'network'",
+        "the end of the post",
+        "!document.querySelector('main form[aria-busy]')",
+    )
+    .await;
+    page.expect(
+        "no error state",
+        "!document.querySelector('main form[data-weave-error]')",
     )
     .await;
 }
