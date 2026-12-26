@@ -337,6 +337,11 @@ impl App {
                 "the app has server functions, which a static host does not have".to_owned(),
             );
         }
+        if self.api.is_some() {
+            checks.warnings.insert(
+                "the app has routes of `App::api`, which a static host does not have".to_owned(),
+            );
+        }
         if self.extra.is_some() {
             checks.warnings.insert(
                 "the app has routes of `App::merge`, which a static host does not have".to_owned(),

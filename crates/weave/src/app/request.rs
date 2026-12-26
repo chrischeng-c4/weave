@@ -48,6 +48,20 @@ pub(super) fn params_of(params: &RawPathParams) -> HashMap<String, String> {
         .collect()
 }
 
+/// Whether a request that can change data comes from this site: see
+/// [`crate::Security::no_origin_check`]. The form actions, the server functions
+/// and the routes of `App::api` all ask here. `what` is for the log.
+pub(super) fn from_this_site(shared: &Shared, headers: &HeaderMap, uri: &Uri, what: &str) -> bool {
+    let site = shared.site.as_ref().map(Site::origin);
+    match shared.security.check_origin(headers, uri, site) {
+        Ok(()) => true,
+        Err(reason) => {
+            eprintln!("weave: {}: {what} is refused: {reason}", uri.path());
+            false
+        }
+    }
+}
+
 /// A plain answer for a post that the server does not pass to the action.
 fn refuse(status: StatusCode, text: &'static str) -> Box<Response> {
     Box::new((status, text).into_response())
@@ -107,7 +121,8 @@ fn is_json(headers: &HeaderMap) -> bool {
         .is_some_and(|kind| kind.trim().eq_ignore_ascii_case("application/json"))
 }
 
-fn json_error(error: ServerFnError) -> Response {
+/// An error of weave as JSON.
+pub(super) fn json_error(error: ServerFnError) -> Response {
     let status = StatusCode::from_u16(error.status()).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
     let body = serde_json::to_vec(&error)
         .unwrap_or_else(|_| b"{\"status\":500,\"message\":\"internal server error\"}".to_vec());
@@ -132,12 +147,7 @@ pub(super) async fn respond_server_fn(
     request: Request,
 ) -> Response {
     let deadline = deadline(shared.timeout);
-    let site = shared.site.as_ref().map(Site::origin);
-    if let Err(reason) = shared.security.check_origin(&headers, uri, site) {
-        eprintln!(
-            "weave: {}: the server function call is refused: {reason}",
-            uri.path()
-        );
+    if !from_this_site(shared, &headers, uri, "the server function call") {
         return json_error(ServerFnError::forbidden(
             "this request does not come from this site",
         ));
@@ -220,9 +230,7 @@ pub(super) async fn accept(
     request: Request,
     deadline: Option<Instant>,
 ) -> Result<(Extensions, Form), Box<Response>> {
-    let site = shared.site.as_ref().map(Site::origin);
-    if let Err(reason) = shared.security.check_origin(headers, uri, site) {
-        eprintln!("weave: {}: the post is refused: {reason}", uri.path());
+    if !from_this_site(shared, headers, uri, "the post") {
         return Err(refuse(
             StatusCode::FORBIDDEN,
             "403: this post does not come from this site\n",

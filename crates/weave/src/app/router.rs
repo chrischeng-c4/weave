@@ -13,7 +13,7 @@ use tower_http::compression::CompressionLayer;
 
 use super::request::{accept, page_request, params_of, respond_server_fn};
 use super::response::{Asked, NOT_FOUND_PAGE, not_found, respond};
-use super::{App, Layout, Route, Shared, deadline, export};
+use super::{App, Layout, Route, Shared, api, deadline, export};
 use crate::asset_url::{Assets, Log, Scope};
 use crate::compressed::{Cache, Limits};
 use crate::frame::Reported;
@@ -25,7 +25,7 @@ use crate::{assets, dev, new_version};
 
 impl App {
     /// Builds the axum router: one route for each page, the routes of
-    /// [`App::merge`], `/sitemap.xml` and `/robots.txt` of [`App::site`],
+    /// [`App::api`] and [`App::merge`], `/sitemap.xml` and `/robots.txt` of [`App::site`],
     /// `/_weave/` for the browser package, then the static files, then the 404
     /// page. The compression and the security headers wrap all of them.
     pub fn into_router(self) -> Router {
@@ -255,6 +255,10 @@ impl App {
             }
             router = router.route(&path, route);
         }
+        let has_api = self.api.is_some();
+        if let Some(routes) = self.api {
+            router = router.merge(api::wrap(routes, &shared));
+        }
         if let Some(extra) = self.extra {
             router = router.merge(extra);
         }
@@ -277,6 +281,9 @@ impl App {
                                 assets::public_file(&shared.public_dir, uri.path(), &headers).await
                         {
                             return file;
+                        }
+                        if has_api && let Some(answer) = api::unknown_path(uri.path()) {
+                            return answer;
                         }
                         let head = method == Method::HEAD;
                         let request = page_request(

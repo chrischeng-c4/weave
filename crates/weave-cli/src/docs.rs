@@ -38,7 +38,7 @@ const TOPICS: &[Topic] = &[
 - `app().version(Version::build())` (import `weave::Version`) lets an island know that a newer app is there: `let new = weave::new_version();` is a `ReadSignal<bool>`. The page asks `/_weave/version.txt` while it is visible, and the signal is `true` after three answers in a row with another version. Weave never loads the page again by itself. `build()` changes with the server program and the browser package, not with content that the server reads at run time: use `Version::new(\"2026-12-20.3\")` then. `weave dev` has no version. A login middleware should let the file pass.\n\
 - `weave::styles!(style, \"card.css\");` beside a component reads a CSS file next to the source file. `class=style::card` (or `[style::card, \"wide\"]`, or a closure) loads that file into the page, one `<style>` for each used file. A missing class is a compile error. Run `weave llm --topic styles`.\n\
 - The server compresses responses with Brotli or gzip when the request accepts it. `App::compression(false)` turns it off.\n\
-- `App::merge(router)` adds your own axum routes. The compression applies to them.\n\
+- `App::api(router)` adds the axum routes of a small backend below `/api/`, with the check of the origin and the limits of Weave: run `weave llm --topic backend`. `App::merge(router)` adds axum routes without these rules. The compression applies to both.\n\
 - `<Head>…</Head>` in a page, a layout or a component puts its children into the `<head>` of the root layout. Import `weave::{Head, HeadProps}`. The page wins over a layout for `<title>`, `<meta name|property|http-equiv>`, `<base>` `<link rel=\"canonical\">` and `<link rel=\"alternate\">` with the same `hreflang`, `type` and `media`. `<meta name=\"theme-color\">` can be there one time for each `media`: write the light and the dark one in one `Head` or in the `<head>` of the layout, because the `theme-color` elements of a later `Head` replace all earlier ones. `<html lang=\"de\"/>` inside `Head` sets the attributes of the `<html>` element.\n\
 - `src/islands/<name>.rs` has `#[island] pub fn Name(arg: T) -> View`. Only islands run in the browser.\n\
 - `<For each=move || items.get() key=|item: &Item| item.id children=|item: ReadSignal<Item>| view! { … }/>` keeps one item for each key. Import `weave::{For, ForProps, ReadSignal}`. `children` gets a `ReadSignal<Item>` of the item. The item type needs `PartialEq`. Read a field inside a closure, as in `{move || item.with(|item| item.title.clone())}`. A read in the body of `children` is not reactive. An item with a new value under its key shows it, and keeps its focus.\n\
@@ -68,10 +68,26 @@ const TOPICS: &[Topic] = &[
 - `feed.state()` is a `ReadSignal<SourceState>`: `Connecting`, `Open`, `Closed`. The browser reconnects with `Last-Event-ID` after a broken connection. After an error status, 204 or another content type the state is `Closed`: call `reopen()`. A new connection of `reopen()` has no `Last-Event-ID`.\n\
 - The unmount of the island closes the connection. `close()` closes it earlier. A page in the back/forward cache closes it too, and opens a new one (no `Last-Event-ID`) when it comes back. `feed.clone()` is the same connection, for a handler or a button.\n\
 - A path with one leading `/` gets the base path.\n\
-- Server: a route that returns `axum::response::sse::Sse`, added with `App::merge`. It must check who asks. Send keep-alive comments and an `id`. With HTTP/1.1 a browser has about six connections to one host. A proxy that buffers holds the events back.\n\
+- Server: a route that returns `axum::response::sse::Sse`, added with `App::api` or `App::merge`. It must check who asks. Send keep-alive comments and an `id`. With HTTP/1.1 a browser has about six connections to one host. A proxy that buffers holds the events back.\n\
 - An app that serves itself with a graceful shutdown must end its event streams at shutdown, or the shutdown waits for them.\n\
 - Another origin needs `Csp::new().source(\"connect-src\", …)`.\n\
 - The example is `/progress` in `examples/guide`.\n",
+    ),
+    Topic::new(
+        "backend",
+        "a small backend below /api/* with App::api, and when to use another one",
+        "# A small backend\n\n\
+**The built-in backend is for small apps.** For a large or complex product, use a backend of its own, and let Weave call it. The pages and islands are still meant for large consoles.\n\n\
+- Move when one of these is true: other teams or clients depend on the API; it must be deployed, scaled or restarted apart from the pages; work must survive a restart, run at a time or go on after the answer; the rules of the business are more code than the pages; it needs what Weave leaves out (a database or an ORM, accounts, a queue, scheduled work, OpenAPI, rate limits, WebSocket).\n\
+- How to move: start the same `Router` in a program of its own with `axum::serve`, and let the proxy send `/api/` there. The islands do not change. The checks of `App::api` do not move along: the new program checks the origin and the login itself.\n\
+- Which way: a form that works without JavaScript or sets a cookie is a form action. One call from one island is a `#[server]` function. Paths that also a script, a desktop app or a phone calls, GET and event streams are `App::api`. Routes with rules of their own, such as a webhook with a signature, are `App::merge`.\n\
+- `app().api(Router::new().route(\"/api/notes\", get(list).post(create)))`. The paths are complete. A handler is a normal axum handler. `Json` needs the feature `json` of `axum`.\n\
+- A handler gets each value of `App::state` as `Extension<T>` (a clone for each request: use an `Arc` for large data) and the sessions as `Extension<Sessions>`: `sessions.read::<Login>(&headers)`. It sets a cookie with `(cookie, Json(value))`, for example of `sessions.start(&login)?`.\n\
+- Each method but GET, HEAD and OPTIONS has the check of the origin of a form action: 403, and the handler does not run. A client that is not a browser passes. So each route must check who asks, and a GET must not change data.\n\
+- `App::timeout` holds until the handler answers (500), not for an event stream. `App::body_limit` holds for `Json`, `Bytes`, `String` and `Form` (413). A route changes it with `.layer(DefaultBodyLimit::max(bytes))`. A handler that takes the raw `Body` or `Request` has no limit.\n\
+- A panic is a 500 without its text. An unknown path below `/api/` is 404, a wrong method 405. These errors are JSON: `{\"status\":404,\"message\":\"…\"}`. In an island, `error.json::<ServerFnError>()` reads it. Any other error stays as the handler or the extractor made it, but a 413 that is a plain text becomes JSON.\n\
+- An answer has `cache-control: no-store`, unless the route sets another. A `.fallback()` of the router is not used.\n\
+- The guide is `docs/operations/small-backend.md` in the repository, and the example is `examples/approvals`.\n",
     ),
     Topic::new(
         "build",
@@ -141,7 +157,7 @@ const TOPICS: &[Topic] = &[
 - A `style` attribute is allowed. `Csp::new().strict_style_attributes()` sends `style-src-attr 'none'`: then use classes, not `style` attributes, also in islands. Islands keep their layout.\n\
 - A second policy, for example of a proxy, also applies. To keep `frame-ancestors 'none'` there, send only that directive.\n\
 - `onclick=\"…\"` and `javascript:` URLs are blocked.\n\
-- Only pages get the policy, not static files and not the routes of `App::merge`. A page with its own `content-security-policy` header gets no other.\n\
+- Only pages get the policy, not static files and not the routes of `App::api` or `App::merge`. A page with its own `content-security-policy` header gets no other.\n\
 - The page functions of a request have 30 seconds. `App::timeout(limit)` changes it, and `None` removes it.\n\
 - Put a proxy in front of a public server: weave has no limit for slow clients and no rate limit.\n\
 - The example app is `examples/guide`: see `src/security.rs`.\n",
@@ -166,7 +182,7 @@ const TOPICS: &[Topic] = &[
 - A post to an action is refused with 403 when it comes from another site: the headers `Origin` and `Sec-Fetch-Site` decide. `Security::trust_origin(\"https://example.com\")` allows one more origin, and `Security::no_origin_check()` turns the check off. Behind a proxy that changes `Host`, call `trust_origin`.\n\
 - A cookie of `request.cookie` is not signed: do not trust it.\n\
 - Sessions: `app().sessions(Sessions::new(SigningKey::from_env(\"APP_KEY\")?))`. The key is base64, at least 32 bytes. In an action, after the password check: `request.start_session(&value)?` gives the cookie for `PageResult::cookie`. `request.session::<T>()` reads it, `request.end_session()` removes it. A server function can only read.\n\
-- `request.sign(cookie)?` and `request.signed_cookie(name)` do the same for a cookie of your own. A route of `App::merge` uses `sessions.read::<T>(&headers)`. The first valid cookie of a name counts. The signature does not cover the path. Another subdomain can set a cookie without `__Host-`, so it can give the user an older or another valid value: name a signed cookie `__Host-…` (with `Secure` and `Path=/`, else `sign` fails).\n\
+- `request.sign(cookie)?` and `request.signed_cookie(name)` do the same for a cookie of your own. A route of `App::api` or `App::merge` uses `sessions.read::<T>(&headers)`. The first valid cookie of a name counts. The signature does not cover the path. Another subdomain can set a cookie without `__Host-`, so it can give the user an older or another valid value: name a signed cookie `__Host-…` (with `Secure` and `Path=/`, else `sign` fails).\n\
 - The session is signed, not encrypted: no secrets in it. A copy of the cookie works until it expires (7 days, `Sessions::max_age`). `SameSite=Lax`, so a GET must not change data. Weave has no CSRF token and no store on the server.\n\
 - A page has `cache-control: no-store` when the request carries the session or a signed cookie, or the response sets one, unless it sets its own. `Sessions::also_accept(old_key)` changes keys.\n\
 - An unrelated `pub async fn action` in a route file does not compile: rename it.\n\
