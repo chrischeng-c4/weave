@@ -180,6 +180,22 @@ No code change is needed. An app that does not call `App::api` behaves as before
 
 `examples/approvals` uses `App::api`.
 
+### Surface v0.25.0
+
+Surface moves from v0.24.0 to v0.25.0. Surface v0.25.0 differs from v0.24.0 only in its version number and its docs. So no code of an app changes because of Surface.
+
+An app that names Surface crates in its `Cargo.toml` must still give each of them the same revision as Weave: `surface`, `surface-app`, `surface-material`, `surface-material-html`, `surface-material-tokens` and `surface-platform`. Use the revision that the root `Cargo.toml` of Weave v0.25.0 names. `wasm-bindgen` stays `=0.2.130`. An app that names no Surface crate has nothing to do here.
+
+### Known limits
+
+- **The checks of soft navigation by hand in Safari and with a screen reader are not done** ([the steps](soft-navigation-checks.md), [#205](https://github.com/chrischeng-c4/weave/issues/205)).
+- **Not tried:** the small build on Windows, a real phone, and two apps or soft navigation behind a real proxy product.
+- **`App::api` is not tried behind a real reverse proxy, and not in Safari.** Its origin check depends on the headers that the proxy sends: see `Security::trust_origin` in [the guide](small-backend.md).
+- **Firefox:** a body far over `App::body_limit` shows a network error, not 413 ([#235](https://github.com/chrischeng-c4/weave/issues/235)). A page load that stays on the page ends the post of an enhanced form, although the server got it ([#236](https://github.com/chrischeng-c4/weave/issues/236)).
+- **Back and Forward in Firefox:** the cases that stay are listed in [Upgrading to v0.24.0](#upgrading-to-v0240). None of them is fixed in this release.
+- **Two apps on one origin:** a form that posts to another Weave app puts its page into the old one. Put `data-weave-reload` on such a form ([#234](https://github.com/chrischeng-c4/weave/issues/234)).
+- **A library name of its own:** `weave build` fails when the `[lib] name` of the app differs from its package name ([#243](https://github.com/chrischeng-c4/weave/issues/243)).
+
 ## Upgrading to v0.24.0
 
 No code change is needed in most apps. An app has to act when something other than Weave sets its content security policy, or when it uses the canvas tabs of Surface, or paints or measures the canvas with code of its own: see [Surface v0.24.0](#surface-v0240). We found no public Rust item of the Weave crates that was removed or changed its signature.
