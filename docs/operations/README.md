@@ -195,9 +195,9 @@ What stays in Firefox:
 
 Surface moves from v0.23.0 to v0.24.0. An app that names Surface crates in its `Cargo.toml` must give each of them the same revision as Weave. `wasm-bindgen` stays `=0.2.130`. An app that names no Surface crate and uses neither `weave-surface` nor `weave-desktop` has nothing to do here.
 
-The change is in canvas text, which a desktop app shows. The HTML components did not change. The public API of Surface only has additions, and we expect no build to stop.
+The change is in canvas text, which a desktop app shows. The HTML components did not change: only the first line of their style sheet names the new version. If you serve your own copies, take the style sheet and the script from the same revision. The public API of Surface only has additions, and we expect no build to stop.
 
-The full notes are in ["Changes after v0.23.0" of Surface](https://github.com/chrischeng-c4/surface/blob/4405e3af2775855f17415d29e6d65b386c49ec22/docs/consuming.md#changes-after-v0230).
+The full notes are in ["Upgrading to v0.24.0" of Surface](https://github.com/chrischeng-c4/surface/blob/4de480238015e1eca235c7b3970bdbf4b39830ba/docs/consuming.md#upgrading-to-v0240).
 
 **Canvas text can wrap at words.** `Node::text_wrap(TextWrap::words().max_lines(2))` breaks static text between words only, stops at the line limit and ends what it cuts in an ellipsis. A node without this option is as before.
 
