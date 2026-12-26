@@ -23,7 +23,7 @@ are from the "size profile" of that ADR: `opt-level = "z"` and
    Use the same `tag` or `rev` as your `weave` dependency:
 
    ```sh
-   cargo install --git https://github.com/chrischeng-c4/weave --tag v0.23.0 weave-cli --locked
+   cargo install --git https://github.com/chrischeng-c4/weave --tag v0.24.0 weave-cli --locked
    rustup target add wasm32-unknown-unknown
    ```
 
@@ -278,8 +278,8 @@ resolver = "3"
 members = ["shop", "admin", "server"]
 
 [workspace.dependencies]
-weave = { git = "https://github.com/chrischeng-c4/weave", tag = "v0.23.0" }
-weave-build = { git = "https://github.com/chrischeng-c4/weave", tag = "v0.23.0" }
+weave = { git = "https://github.com/chrischeng-c4/weave", tag = "v0.24.0" }
+weave-build = { git = "https://github.com/chrischeng-c4/weave", tag = "v0.24.0" }
 tokio = { version = "1", features = ["macros", "net", "rt-multi-thread"] }
 ```
 
