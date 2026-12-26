@@ -24,5 +24,9 @@ wasm-bindgen-cli-support = { workspace = true }
 [build-dependencies]
 build-stamp = { workspace = true }
 
+[dev-dependencies]
+tokio = { workspace = true }
+weave-browser-test = { workspace = true }
+
 [lints]
 workspace = true

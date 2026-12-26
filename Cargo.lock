@@ -1992,6 +1992,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "09edd9e8b54e49e587e4f6295a7d29c3ea94d469cb40ab8ca70b288248a81db2"
 
 [[package]]
+name = "lib-name"
+version = "0.25.0"
+dependencies = [
+ "tokio",
+ "weave",
+ "weave-build",
+]
+
+[[package]]
 name = "libc"
 version = "0.2.191"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4729,8 +4738,10 @@ dependencies = [
  "notify",
  "serde_json",
  "sha2 0.11.3",
+ "tokio",
  "toml",
  "wasm-bindgen-cli-support",
+ "weave-browser-test",
 ]
 
 [[package]]
