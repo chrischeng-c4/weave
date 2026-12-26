@@ -10,6 +10,7 @@ use anyhow::{Context, Result, bail};
 use notify::{Event, RecursiveMode, Watcher};
 
 use crate::bundle::{self, Mode};
+use crate::cli::BuildArgs;
 use crate::project::Project;
 
 /// Changes that come closer together than this are one change.
@@ -47,13 +48,13 @@ pub(crate) fn action(public: &Path, paths: &[PathBuf]) -> Option<Action> {
 }
 
 /// The server process of the app. Each start has a new build number.
-struct Server<'a> {
-    project: &'a Project,
+struct Server {
+    project: Project,
     child: Option<Child>,
     build: u32,
 }
 
-impl Server<'_> {
+impl Server {
     fn stop(&mut self) {
         if let Some(mut child) = self.child.take() {
             // The process can be gone already. Then there is nothing to stop.
@@ -91,13 +92,32 @@ impl Server<'_> {
         Some(status)
     }
 
-    /// Builds, then starts the new server. When the build fails, the server
-    /// that runs stays, so the browser keeps the last page that worked.
+    /// Reads `Cargo.toml` again, builds, then starts the new server. When the
+    /// build fails, the server that runs stays, so the browser keeps the last
+    /// page that worked.
     fn rebuild(&mut self) {
-        let result = bundle::build(self.project, Mode::Dev).and_then(|()| self.start());
+        self.reload();
+        let result = bundle::build(&self.project, Mode::Dev).and_then(|()| self.start());
         if let Err(error) = result {
             eprintln!("weave: {error:#}");
             eprintln!("weave: waiting for a change");
+        }
+    }
+
+    /// Reads the `Cargo.toml` of the app again: a change of its library or of
+    /// its binaries changes the build. When that fails, the project of the last
+    /// reading stays, and the reason is printed. The server that runs is kept.
+    fn reload(&mut self) {
+        let args = BuildArgs {
+            manifest_path: self.project.manifest_path.clone(),
+            release: self.project.release,
+            locked: self.project.locked,
+        };
+        match Project::load(&args) {
+            Ok(project) => self.project = project,
+            Err(error) => {
+                eprintln!("weave: cannot read Cargo.toml again, keeping the last one: {error:#}");
+            }
         }
     }
 
@@ -125,7 +145,7 @@ impl Server<'_> {
     }
 }
 
-impl Drop for Server<'_> {
+impl Drop for Server {
     fn drop(&mut self) {
         self.stop();
     }
@@ -188,7 +208,7 @@ pub(crate) fn run(project: &Project, extra: &[PathBuf]) -> Result<()> {
     watch_targets(&mut watcher, targets(project, extra)?)?;
 
     let mut server = Server {
-        project,
+        project: project.clone(),
         child: None,
         build: 0,
     };
@@ -337,7 +357,7 @@ mod tests {
             locked: false,
         };
         let mut server = super::Server {
-            project: &project,
+            project: project.clone(),
             child: None,
             build: 0,
         };
@@ -444,7 +464,7 @@ printf '%s|%s' "$WEAVE_DEV_BUILD" "$WEAVE_PUBLIC_DIR" > launch
                 .unwrap();
         super::watch_targets(&mut watcher, super::targets(&project, &[]).unwrap()).unwrap();
         let mut server = super::Server {
-            project: &project,
+            project: project.clone(),
             child: None,
             build: 0,
         };
@@ -548,7 +568,7 @@ printf '%s|%s' "$WEAVE_DEV_BUILD" "$WEAVE_PUBLIC_DIR" > launch
         // WebAssembly file for it, so the rebuild stops before Cargo.
         let project = super::Project::load(&args).unwrap();
         let mut server = super::Server {
-            project: &project,
+            project: project.clone(),
             child: None,
             build: 0,
         };
