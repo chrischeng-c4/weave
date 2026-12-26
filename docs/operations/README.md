@@ -160,7 +160,7 @@ With one server, or when a short sign-out of some users is no problem, step 1 is
 
 ## Upgrading to v0.24.0
 
-No code change is needed in most apps. An app has to act when something other than Weave sets its content security policy.
+No code change is needed in most apps. An app has to act when something other than Weave sets its content security policy, or when it uses the canvas tabs of Surface, or paints or measures the canvas with code of its own: see [Surface v0.24.0](#surface-v0240). We found no public Rust item of the Weave crates that was removed or changed its signature.
 
 ### Content security policy
 
@@ -187,8 +187,40 @@ What stays in Firefox:
 
 - A page load that starts ends the event streams and the running requests of the page, also when Forward drops that load. An island in the shell does not get an `error` event then. Call `reopen()` when the stream must go on. Chromium keeps the stream.
 - Firefox before version 147 has no Navigation API. There, the second case is not fixed.
+- When two entries of the history differ only in the fragment, a step from another page to one of them can load the page again, although its content was right. Text typed there is then gone.
 - A click on the page between Back and Forward, while the page of Back still loads, ends the correction of the first case.
 - When a page load of Back ends without a new page, for example with status 204, and the user goes Back or Forward without a click in between, the event streams and the requests that the page started since then end.
+
+### Surface v0.24.0
+
+Surface moves from v0.23.0 to v0.24.0. An app that names Surface crates in its `Cargo.toml` must give each of them the same revision as Weave. `wasm-bindgen` stays `=0.2.130`. An app that names no Surface crate and uses neither `weave-surface` nor `weave-desktop` has nothing to do here.
+
+The change is in canvas text, which a desktop app shows. The HTML components did not change: only the first line of their style sheet names the new version. If you serve your own copies, take the style sheet and the script from the same revision. The public API of Surface only has additions, and we expect no build to stop.
+
+The full notes are in ["Upgrading to v0.24.0" of Surface](https://github.com/chrischeng-c4/surface/blob/4de480238015e1eca235c7b3970bdbf4b39830ba/docs/consuming.md#upgrading-to-v0240).
+
+**Canvas text can wrap at words.** `Node::text_wrap(TextWrap::words().max_lines(2))` breaks static text between words only, stops at the line limit and ends what it cuts in an ellipsis. A node without this option is as before.
+
+**The labels of canvas tabs use it,** at a text scale up to 1. Check these points if your app has canvas tabs:
+
+- A label has at most two lines, or one line when its tab has an icon. What does not fit ends in an ellipsis. Screenshot and layout tests can change.
+- `TabBarOptions::fit_labels` no longer counts a cut label as a fit, so it can report a tab that it accepted before. Give that tab a shorter visible label and keep the full accessible name.
+- `fit_labels` reserves the padding of `tab_bar_with_badges`. With `tab_bar` and `tab_bar_with_display_contrast`, the label of a primary tab with an icon can still be cut when it is within 4 dp of the limit.
+- Above a text scale of 1, labels wrap as before.
+
+**Code of your own that paints or measures the canvas:**
+
+- A wrapped node paints as the new `ExtendedPaintOp::WrappedText`. A painter that reads the extended paint list and ignores the operations that it does not know now misses the tab labels. Handle the new operation. A test that looks for a tab label in the paint list must look for it too.
+- `TextMeasurer` has a new method, `measure_wrapped`, with a default. A measurer that does not override it only limits the height to the line limit and reports no cut. The one of `weave_desktop::testing::Harness` also ignores the width, so it measures each label as one line.
+
+### Known limits
+
+- **The checks of soft navigation by hand in Safari and with a screen reader are not done** ([the steps](soft-navigation-checks.md), [#205](https://github.com/chrischeng-c4/weave/issues/205)).
+- **Not tried:** the small build on Windows, and two apps or soft navigation behind a real proxy product.
+- **Firefox:** a post with a body far over `App::body_limit` shows a network error, not 413 ([#235](https://github.com/chrischeng-c4/weave/issues/235)). A page load that stays on the page, such as an answer with status 204, ends the post of an enhanced form, although the server got it ([#236](https://github.com/chrischeng-c4/weave/issues/236)).
+- **Two apps on one origin:** a form that posts to another Weave app puts its page into the old one. Put `data-weave-reload` on such a form ([#234](https://github.com/chrischeng-c4/weave/issues/234)).
+- **A library name of its own:** `weave build` fails when the `[lib] name` of the app differs from its package name ([#243](https://github.com/chrischeng-c4/weave/issues/243)).
+- The cases of Back and Forward that stay in Firefox are in [the section above](#back-and-forward-in-firefox).
 
 ## Upgrading to v0.23.0
 
