@@ -345,7 +345,8 @@ async fn an_extractor_tells_a_client_to_send_and_then_gives_413() {
     .await;
 }
 
-/// A body with a declared length, as a browser sends it.
+/// A body with a declared length, as a browser sends it. Like the body of
+/// hyper, it then says how much of it is left.
 struct Declared(Body, u64);
 
 impl HttpBody for Declared {
@@ -356,7 +357,12 @@ impl HttpBody for Declared {
         mut self: Pin<&mut Self>,
         context: &mut Context<'_>,
     ) -> Poll<Option<Result<Frame<Bytes>, axum::Error>>> {
-        Pin::new(&mut self.0).poll_frame(context)
+        let frame = Pin::new(&mut self.0).poll_frame(context);
+        if let Poll::Ready(Some(Ok(frame))) = &frame {
+            let length = frame.data_ref().map_or(0, Bytes::len);
+            self.1 = self.1.saturating_sub(length as u64);
+        }
+        frame
     }
 
     fn size_hint(&self) -> SizeHint {
@@ -364,31 +370,121 @@ impl HttpBody for Declared {
     }
 }
 
-/// Nothing is read before the refusal, so the bound counts from the start.
+async fn send_declared(app: App, path: &str, kind: &str, size: usize) -> (Response, Arc<Count>) {
+    let count = Arc::new(Count::default());
+    let pieces = Pieces {
+        size,
+        stall: false,
+        count: Arc::clone(&count),
+    };
+    let body = Body::new(Declared(Body::from_stream(pieces), size as u64));
+    let request = Request::post(path)
+        .header("content-type", kind)
+        .body(body)
+        .expect("a request");
+    let response = app.into_router().oneshot(request).await.unwrap();
+    (response, count)
+}
+
+/// One path of each kind of route. None of them reads a body of this size
+/// before the refusal.
+const KINDS: [(&str, &str); 3] = [
+    ("/", FORM),
+    ("/_weave/fn/custom_add", "application/json"),
+    ("/api/refuse", "application/octet-stream"),
+];
+
 #[tokio::test]
-async fn a_declared_length_over_the_bound_is_read_to_the_bound() {
-    for (path, kind) in PATHS {
-        if path.starts_with("/api/") {
-            continue;
-        }
-        let size = BOUND + 10 * PIECE;
-        let count = Arc::new(Count::default());
-        let pieces = Pieces {
-            size,
-            stall: false,
-            count: Arc::clone(&count),
-        };
-        let body = Body::new(Declared(Body::from_stream(pieces), size as u64));
-        let request = Request::post(path)
-            .header("content-type", kind)
-            .body(body)
-            .expect("a request");
-        let response = app().into_router().oneshot(request).await.unwrap();
+async fn a_declared_length_of_the_bound_is_read_to_its_end() {
+    for (path, kind) in KINDS {
+        let (response, count) = send_declared(app(), path, kind, BOUND).await;
+        assert_eq!(response.status(), StatusCode::PAYLOAD_TOO_LARGE, "{path}");
+        assert!(!response.headers().contains_key(CONNECTION), "{path}");
+        assert_eq!(count.taken.load(Ordering::SeqCst), BOUND, "{path}");
+    }
+}
+
+#[tokio::test]
+async fn a_declared_length_over_the_bound_is_not_read() {
+    for (path, kind) in KINDS {
+        let (response, count) = send_declared(app(), path, kind, BOUND + 1).await;
         assert_eq!(response.status(), StatusCode::PAYLOAD_TOO_LARGE, "{path}");
         assert_eq!(response.headers()[CONNECTION], "close", "{path}");
-        let taken = count.taken.load(Ordering::SeqCst);
-        assert!(taken <= BOUND + PIECE, "{path}: {taken}");
+        assert_eq!(count.taken.load(Ordering::SeqCst), 0, "{path}");
     }
+}
+
+/// The handler reads one piece first. What is left of the length decides.
+#[tokio::test]
+async fn after_a_part_is_read_the_rest_of_the_length_decides() {
+    let app = || {
+        let part = Router::new().route(
+            "/api/part",
+            post(async |body: Body| {
+                let mut pieces = body.into_data_stream();
+                pieces.next().await;
+                StatusCode::PAYLOAD_TOO_LARGE
+            }),
+        );
+        app().api(part)
+    };
+    for (size, read, close) in [
+        (PIECE + BOUND, PIECE + BOUND, false),
+        (PIECE + BOUND + 1, PIECE, true),
+    ] {
+        let (response, count) = send_declared(app(), "/api/part", FORM, size).await;
+        assert_eq!(response.status(), StatusCode::PAYLOAD_TOO_LARGE);
+        assert_eq!(response.headers().contains_key(CONNECTION), close, "{size}");
+        assert_eq!(count.taken.load(Ordering::SeqCst), read, "{size}");
+    }
+}
+
+/// An extractor of axum reads to the limit first.
+#[tokio::test]
+async fn an_extractor_reads_to_its_limit_and_no_more_of_a_body_over_the_bound() {
+    let size = LIMIT + BOUND + 2 * PIECE;
+    let kind = "application/octet-stream";
+    let (response, count) = send_declared(app(), "/api/bytes", kind, size).await;
+    assert_eq!(response.status(), StatusCode::PAYLOAD_TOO_LARGE);
+    assert_eq!(response.headers()[CONNECTION], "close");
+    let taken = count.taken.load(Ordering::SeqCst);
+    assert!(taken <= LIMIT + PIECE, "{taken}");
+}
+
+/// Only the head goes out. The answer does not wait for the body.
+#[tokio::test]
+async fn a_declared_length_over_the_bound_is_answered_at_once() {
+    let address = serve(app()).await;
+    for (path, kind) in PATHS {
+        in_time(async {
+            let mut stream = TcpStream::connect(address).await.expect("a connection");
+            if path == "/api/bytes" {
+                // The extractor waits for the body up to its limit.
+                return continue_with_extractor(&mut stream, path, kind).await;
+            }
+            stream
+                .write_all(head(path, kind, BOUND + 1, "").as_bytes())
+                .await
+                .expect("the head");
+            let first = answer(&mut stream).await.expect("an answer");
+            assert!(first.starts_with("http/1.1 413"), "{path}: {first}");
+            assert!(first.contains("connection: close"), "{path}: {first}");
+        })
+        .await;
+    }
+}
+
+/// Sends the head and the bytes up to the limit of the extractor, and no more.
+async fn continue_with_extractor(stream: &mut TcpStream, path: &str, kind: &str) {
+    let head = head(path, kind, LIMIT + BOUND + 1024 * 1024, "");
+    stream.write_all(head.as_bytes()).await.expect("the head");
+    stream
+        .write_all(&vec![b'x'; LIMIT + 1])
+        .await
+        .expect("the start of the body");
+    let first = answer(stream).await.expect("an answer");
+    assert!(first.starts_with("http/1.1 413"), "{path}: {first}");
+    assert!(first.contains("connection: close"), "{path}: {first}");
 }
 
 /// hyper sends `100 Continue` only for HTTP/1.1, and takes the last `expect`.
