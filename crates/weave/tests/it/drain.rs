@@ -8,12 +8,13 @@ use std::task::{Context, Poll};
 use std::time::Duration;
 
 use axum::Router;
-use axum::body::{Body, Bytes};
+use axum::body::{Body, Bytes, HttpBody};
 use axum::http::header::CONNECTION;
 use axum::http::{Request, StatusCode};
 use axum::response::Response;
 use axum::routing::post;
-use futures_util::Stream;
+use futures_util::{Stream, StreamExt};
+use http_body::{Frame, SizeHint};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::time::Instant;
@@ -342,4 +343,146 @@ async fn an_extractor_tells_a_client_to_send_and_then_gives_413() {
         assert!(last.starts_with("http/1.1 413"), "{last}");
     })
     .await;
+}
+
+/// A body with a declared length, as a browser sends it.
+struct Declared(Body, u64);
+
+impl HttpBody for Declared {
+    type Data = Bytes;
+    type Error = axum::Error;
+
+    fn poll_frame(
+        mut self: Pin<&mut Self>,
+        context: &mut Context<'_>,
+    ) -> Poll<Option<Result<Frame<Bytes>, axum::Error>>> {
+        Pin::new(&mut self.0).poll_frame(context)
+    }
+
+    fn size_hint(&self) -> SizeHint {
+        SizeHint::with_exact(self.1)
+    }
+}
+
+/// Nothing is read before the refusal, so the bound counts from the start.
+#[tokio::test]
+async fn a_declared_length_over_the_bound_is_read_to_the_bound() {
+    for (path, kind) in PATHS {
+        if path.starts_with("/api/") {
+            continue;
+        }
+        let size = BOUND + 10 * PIECE;
+        let count = Arc::new(Count::default());
+        let pieces = Pieces {
+            size,
+            stall: false,
+            count: Arc::clone(&count),
+        };
+        let body = Body::new(Declared(Body::from_stream(pieces), size as u64));
+        let request = Request::post(path)
+            .header("content-type", kind)
+            .body(body)
+            .expect("a request");
+        let response = app().into_router().oneshot(request).await.unwrap();
+        assert_eq!(response.status(), StatusCode::PAYLOAD_TOO_LARGE, "{path}");
+        assert_eq!(response.headers()[CONNECTION], "close", "{path}");
+        let taken = count.taken.load(Ordering::SeqCst);
+        assert!(taken <= BOUND + PIECE, "{path}: {taken}");
+    }
+}
+
+/// hyper sends `100 Continue` only for HTTP/1.1, and takes the last `expect`.
+#[tokio::test]
+async fn an_expect_that_hyper_ignores_does_not_stop_the_reading() {
+    let cases: [(axum::http::Version, &[&str]); 2] = [
+        (axum::http::Version::HTTP_10, &["100-continue"]),
+        (axum::http::Version::HTTP_11, &["100-continue", "other"]),
+    ];
+    for (version, values) in cases {
+        for path in ["/", "/api/refuse"] {
+            let count = Arc::new(Count::default());
+            let pieces = Pieces {
+                size: LARGE,
+                stall: false,
+                count: Arc::clone(&count),
+            };
+            let mut request = Request::post(path)
+                .version(version)
+                .header("content-type", FORM);
+            for value in values {
+                request = request.header("expect", *value);
+            }
+            let request = request.body(Body::from_stream(pieces)).expect("a request");
+            let response = app().into_router().oneshot(request).await.unwrap();
+            assert_eq!(response.status(), StatusCode::PAYLOAD_TOO_LARGE);
+            let taken = count.taken.load(Ordering::SeqCst);
+            assert_eq!(taken, LARGE, "{path} {version:?}");
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_handler_that_keeps_the_body_gives_close() {
+    let kept = Router::new().route(
+        "/api/keep",
+        post(async |body: Body| {
+            tokio::spawn(async move {
+                let _body = body;
+                std::future::pending::<()>().await;
+            });
+            StatusCode::PAYLOAD_TOO_LARGE
+        }),
+    );
+    let app = app().api(kept);
+    let (response, count) = send(app, "/api/keep", FORM, &[], LARGE, false).await;
+    assert_eq!(response.status(), StatusCode::PAYLOAD_TOO_LARGE);
+    assert_eq!(response.headers()[CONNECTION], "close");
+    assert_eq!(count.taken.load(Ordering::SeqCst), 0);
+}
+
+#[tokio::test]
+async fn a_handler_that_read_a_part_gets_the_rest_read() {
+    let part = Router::new().route(
+        "/api/part",
+        post(async |body: Body| {
+            let mut pieces = body.into_data_stream();
+            pieces.next().await;
+            StatusCode::PAYLOAD_TOO_LARGE
+        }),
+    );
+    let (response, count) = send(app().api(part), "/api/part", FORM, &[], LARGE, false).await;
+    assert_eq!(response.status(), StatusCode::PAYLOAD_TOO_LARGE);
+    assert!(!response.headers().contains_key(CONNECTION));
+    assert_eq!(count.taken.load(Ordering::SeqCst), LARGE);
+}
+
+#[tokio::test]
+async fn a_chunked_body_gets_its_413_and_keeps_the_connection() {
+    let address = serve(app()).await;
+    for (path, kind) in PATHS {
+        in_time(async {
+            let mut stream = TcpStream::connect(address).await.expect("a connection");
+            let head = format!(
+                "POST {path} HTTP/1.1\r\nhost: localhost\r\ncontent-type: {kind}\r\n\
+                 transfer-encoding: chunked\r\n\r\n"
+            );
+            stream.write_all(head.as_bytes()).await.expect("the head");
+            let mut chunk = format!("{:x}\r\n", 64 * 1024).into_bytes();
+            chunk.extend_from_slice(&[b'x'; 64 * 1024]);
+            chunk.extend_from_slice(b"\r\n");
+            for _ in 0..30 {
+                stream.write_all(&chunk).await.expect("a chunk");
+            }
+            stream.write_all(b"0\r\n\r\n").await.expect("the end");
+            let first = answer(&mut stream).await.expect("an answer");
+            assert!(first.starts_with("http/1.1 413"), "{path}: {first}");
+            stream
+                .write_all(b"GET / HTTP/1.1\r\nhost: localhost\r\n\r\n")
+                .await
+                .expect("the next request");
+            let next = answer(&mut stream).await.expect("the next answer");
+            assert!(next.starts_with("http/1.1 200"), "{path}: {next}");
+        })
+        .await;
+    }
 }
