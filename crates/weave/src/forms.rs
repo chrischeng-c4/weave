@@ -28,7 +28,8 @@ pub(crate) const SCRIPT: &str = concat!(
     adopt_css!(),
     // `out` is the timer that starts the page load of Back, or -1 when that
     // load can be over. Either way the document was left.
-    "let busy,here,out;",
+    // `W`: a form is on its way.
+    "let W,here,out;",
     "const D=document,L=location,on=addEventListener,",
     // Short, because the text has a size limit.
     "all=(e,s)=>[...e.querySelectorAll(s)],",
@@ -96,7 +97,7 @@ pub(crate) const SCRIPT: &str = concat!(
     // Another app, which the browser loads.
     "||!I(url))return;",
     "e.preventDefault();",
-    "if(busy)return;busy=1;",
+    "if(W)return;W=1;",
     "const fail=s=>{",
     "A(f,E,s||\"network\");",
     "T(f,\"weave:error\",{status:s})",
@@ -137,9 +138,10 @@ pub(crate) const SCRIPT: &str = concat!(
     "const g=mk(\"form\",{method:\"post\",action:z,enctype:enc,target:\"_self\",onformdata(e){",
     "e.stopPropagation();[...fd].map(a=>e.formData.append(...a))}});",
     "g.submit();g.remove();",
-    // The form stays busy until the page is gone, or Back shows it again. The
+    // The form stays busy until the page is gone, or Back shows it again. A
+    // page that ends to load has a `pageshow` too, which is not `persisted`. The
     // limit is for a post that leaves the page here, for example with 204.
-    "return await new Promise(r=>on(\"pageshow\",r,setTimeout(r,6e4)))}",
+    "return await new Promise(r=>on(\"pageshow\",e=>e.persisted&&r(),setTimeout(r,6e4)))}",
     "if(!I(z))return G(z);",
     "if(!res.ok&&res.status!=422)",
     "return res.redirected?G(z):fail(res.status);",
@@ -193,7 +195,7 @@ pub(crate) const SCRIPT: &str = concat!(
     "code&&Q(D,\"weave-island\")",
     "&&(self.__weaveLoader||=mk(\"script\",{type:\"module\",textContent:code}))",
     "}finally{",
-    "busy=0;",
+    "W=0;",
     "R(f,Y);",
     "R(b,X)",
     "}",

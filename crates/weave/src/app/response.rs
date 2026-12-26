@@ -13,7 +13,7 @@ use axum::http::header::{
 use axum::http::{HeaderMap, HeaderValue, StatusCode};
 use axum::response::{Html, IntoResponse, Response};
 use futures_util::FutureExt;
-use percent_encoding::{CONTROLS, utf8_percent_encode};
+use percent_encoding::{AsciiSet, CONTROLS, utf8_percent_encode};
 use std::panic::AssertUnwindSafe;
 use std::sync::Arc;
 use tokio::time::Instant;
@@ -41,10 +41,14 @@ async fn run(handler: &Handler, request: PageRequest, deadline: Option<Instant>)
     }
 }
 
+/// What a browser encodes in a path, of the characters that
+/// `normalize_base_path` takes. It keeps a `%`.
+const PATH: &AsciiSet = &CONTROLS.add(b'^').add(b'`').add(b'{').add(b'}');
+
 /// The base path as a browser writes it in the path of an address: the scripts
 /// compare the two.
 fn in_address(base_path: &str) -> String {
-    utf8_percent_encode(base_path, CONTROLS).to_string()
+    utf8_percent_encode(base_path, PATH).to_string()
 }
 
 /// The names of the special pages in a message.

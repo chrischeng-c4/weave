@@ -197,8 +197,8 @@ Both scripts of Weave that handle forms and links changed, so their hashes chang
 
 | Script | Hash in v0.26.0 |
 |---|---|
-| Enhanced forms, on a page without `<main data-weave-shell>` | `sha256-98TRbyB/JnspvSzSaKZ+mbaOaE8rtwNREnrdgTPyH18=` |
-| Links and enhanced forms, on a marked page (the default) | `sha256-sMZYMWDAA+OEE0UC1m7VGYbjbX5DwB8QGWAAvmAwpEo=` |
+| Enhanced forms, on a page without `<main data-weave-shell>` | `sha256-6DEmiochYW32G9ejENEvTNySrgxoU8zN1fgwlqUu1pY=` |
+| Links and enhanced forms, on a marked page (the default) | `sha256-RWX5cKtxAPzh6yxfB8u7Hi+dIROq/YsqMRtHDcaK9LM=` |
 | Links alone, on a marked page with `enhance_forms(false)` | `sha256-2Im2DVnUotY6k8F7jEtltZ799c/DG/22PTENR6Mthvs=` |
 
 The scripts of `<Suspense>` did not change. These values change when a script changes, so take them from the release that you run.
