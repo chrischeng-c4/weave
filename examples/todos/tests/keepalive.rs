@@ -147,7 +147,17 @@ fn app(layout: Layout, seen: &Seen) -> axum::Router {
         // A request of the app's own, which stays on its way.
         .route("/hold", post(std::future::pending::<()>))
         .route("/favicon.ico", get(|| async { StatusCode::NO_CONTENT }))
+        .route(
+            "/worker.js",
+            get(|| async { ([("content-type", "text/javascript")], WORKER) }),
+        )
 }
+
+/// A service worker that answers each post itself.
+const WORKER: &str = "addEventListener('activate', e => e.waitUntil(clients.claim())); \
+    addEventListener('fetch', e => { if (e.request.method === 'POST') \
+        e.respondWith(new Response('<main><h1>From the worker</h1></main>', \
+            {headers: {'content-type': 'text/html'}})) });";
 
 async fn until(what: &str, holds: impl Fn() -> bool) {
     for _ in 0..200 {
@@ -380,6 +390,13 @@ async fn a_post_over_the_quota_succeeds_and_runs_one_time() {
                 if fill {
                     run.page.eval(&used).await;
                     run.page.wait_for_requests("/hold", 1).await;
+                    run.page
+                        .expect(
+                            "no room for one more byte",
+                            "fetch('/hold', {method: 'POST', body: 'x', keepalive: true})\
+                             .then(() => false, () => true)",
+                        )
+                        .await;
                 }
                 run.send(multipart, size).await;
                 run.answered(size).await;
@@ -393,7 +410,8 @@ async fn a_post_over_the_quota_succeeds_and_runs_one_time() {
 async fn only_firefox_sends_with_keepalive() {
     let note = "window.sent = []; const real = fetch.bind(window); \
         window.fetch = (address, options) => { \
-            sent.push(!!options?.keepalive); return real(address, options) };";
+            window.signal = options.signal; \
+            sent.push(!!options.keepalive); return real(address, options) };";
     for (name, layout) in LAYOUTS {
         println!("{name}");
         let run = Run::open(layout, note).await;
@@ -403,6 +421,14 @@ async fn only_firefox_sends_with_keepalive() {
             .expect(
                 "one call, with `keepalive` in Firefox",
                 &format!("JSON.stringify(sent) === '[{}]'", firefox()),
+            )
+            .await;
+        // The signal of a post removes its `pagehide` listener, which would
+        // keep the fields and the files of each post.
+        run.page
+            .expect(
+                "no listener of the post",
+                &format!("signal.aborted === {}", firefox()),
             )
             .await;
     }
@@ -423,9 +449,36 @@ async fn a_page_that_is_left_ends_its_post() {
                 dropped.load(Ordering::SeqCst) == 1
             })
             .await;
+            run.seen.gate.add_permits(1);
+            pause().await;
+            assert_eq!(run.seen.done.load(Ordering::SeqCst), 0);
         }
-        assert_eq!(run.seen.done.load(Ordering::SeqCst), 0);
         run.once(100).await;
+    }
+}
+
+/// A request with `keepalive` goes past the service worker in Firefox, so a
+/// page that one controls sends as before.
+#[tokio::test]
+#[ignore = "needs Chromium or Firefox"]
+async fn a_service_worker_of_the_page_still_gets_the_post() {
+    for (name, layout) in LAYOUTS {
+        println!("{name}");
+        let run = Run::open(layout, "").await;
+        run.page
+            .eval("navigator.serviceWorker.register('/worker.js'); 0")
+            .await;
+        run.page
+            .wait_for("the worker", "navigator.serviceWorker.controller")
+            .await;
+        run.page.click("#send").await;
+        run.page
+            .wait_for(
+                "the answer of the worker",
+                "document.querySelector('h1').textContent === 'From the worker'",
+            )
+            .await;
+        assert_eq!(run.seen.runs(), [0; 0]);
     }
 }
 
