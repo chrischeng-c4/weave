@@ -195,12 +195,12 @@ A form that posts to another Weave app on the same origin, or is redirected ther
 - A post of an enhanced form now has the header `content-language: x-weave`, and its `referer` is the address of the page, also when the page has the policy `no-referrer`. After a redirect to another origin it has no `referer`.
 - `<meta name="weave-base-path">` has a prefix with other than ASCII characters in its encoded form, `/caf%C3%A9`.
 
-Both scripts of Weave that handle forms and links changed, so their hashes changed. The policy that Weave sets has the new ones. Act only when something else sets the policy: a page that sets `content-security-policy` or `-report-only` itself, a proxy, a middleware, or a recorded page of your tests.
+Both scripts of Weave that handle forms and links changed, so their hashes changed. The two that send forms changed once more for [#236](https://github.com/chrischeng-c4/weave/issues/236); the table has the new values. The policy that Weave sets has the new ones. Act only when something else sets the policy: a page that sets `content-security-policy` or `-report-only` itself, a proxy, a middleware, or a recorded page of your tests.
 
 | Script | Hash in v0.26.0 |
 |---|---|
-| Enhanced forms, on a page without `<main data-weave-shell>` | `sha256-6DEmiochYW32G9ejENEvTNySrgxoU8zN1fgwlqUu1pY=` |
-| Links and enhanced forms, on a marked page (the default) | `sha256-RWX5cKtxAPzh6yxfB8u7Hi+dIROq/YsqMRtHDcaK9LM=` |
+| Enhanced forms, on a page without `<main data-weave-shell>` | `sha256-WfvaZmR9B6sd8A3B098J35sSUYxXJCZK6xy5BWowrP8=` |
+| Links and enhanced forms, on a marked page (the default) | `sha256-SodaU1oK2WJByLIOfDtHcL92YhchHbBQ+7Jw/odHAP0=` |
 | Links alone, on a marked page with `enhance_forms(false)` | `sha256-2Im2DVnUotY6k8F7jEtltZ799c/DG/22PTENR6Mthvs=` |
 
 The scripts of `<Suspense>` did not change. These values change when a script changes, so take them from the release that you run.

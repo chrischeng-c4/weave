@@ -29,13 +29,13 @@ pub(crate) const SCRIPT: &str = concat!(
     // `out` is the timer that starts the page load of Back, or -1 when that
     // load can be over. Either way the document was left.
     // `W`: a form is on its way.
-    "let W,here,out;",
-    "const D=document,L=location,on=addEventListener,",
+    // `K`: the browser is Firefox. Only Firefox has `InternalError`.
+    "let W,here,out,D=document,L=location,on=addEventListener,K=self.InternalError,",
     // Short, because the text has a size limit.
     "all=(e,s)=>[...e.querySelectorAll(s)],",
     "Q=(e,s)=>e?.querySelector(s),",
     "R=(e,a)=>e?.removeAttribute(a),",
-    "A=(e,a,v=\"true\")=>e.setAttribute(a,v),",
+    "A=(e,a,v=!0)=>e.setAttribute(a,v),",
     "E=\"data-weave-error\",Y=\"aria-busy\",X=\"aria-disabled\",",
     // Adds an element to the page.
     "mk=(t,o)=>D.body.appendChild(Object.assign(D.createElement(t),o)),",
@@ -66,9 +66,9 @@ pub(crate) const SCRIPT: &str = concat!(
     // target, because the user can go on before the page is there.
     "on(\"popstate\",(e,t=L.href,u=t.split(\"#\")[0])=>{",
     // The user moves again while the page of the last Back still loads. Only
-    // Firefox goes on with that load, and only Firefox has `InternalError`. In
-    // another browser, `stop` would end the event streams of the page.
-    "if(out>0){clearTimeout(out);self.InternalError&&stop();out=0}",
+    // Firefox goes on with that load. In another browser, `stop` would end
+    // the event streams of the page.
+    "if(out>0){clearTimeout(out);K&&stop();out=0}",
     "if(here!=u){",
     "history.replaceState(null,\"\",u+(u.includes(\"?\")?\"&\":\"?\"));",
     // In a task of its own: in the task of the `popstate`, Firefox can
@@ -98,13 +98,13 @@ pub(crate) const SCRIPT: &str = concat!(
     "||!I(url))return;",
     "e.preventDefault();",
     "if(W)return;W=1;",
-    "const fail=s=>{",
+    "const er=s=>{",
     "A(f,E,s||\"network\");",
     "T(f,\"weave:error\",{status:s})",
     "};",
     "try{",
     // `z` is the address that a browser without JavaScript shows.
-    "let res,doc,z=url,",
+    "let h,d,r,z=url,",
     "fd=new FormData(f,b),",
     // The `enctype` alone says whether files are sent, as without JavaScript.
     // A urlencoded form sends the name of a file, as the browser does.
@@ -118,7 +118,7 @@ pub(crate) const SCRIPT: &str = concat!(
     // Only the exchange with the server is in this `try`: an error of the
     // page after it must not look like a lost connection.
     "try{",
-    "res=await fetch(url,{",
+    "const s=keepalive=>fetch(url,{",
     "method:\"POST\",",
     // The second one says that the script understands a refusal. Its answer
     // depends on the address of the page. No header here may need a CORS
@@ -128,13 +128,26 @@ pub(crate) const SCRIPT: &str = concat!(
     // The browser writes the `content-type` of both, with the boundary or
     // with `charset=UTF-8`.
     "body,",
-    "signal:c.signal",
+    "signal:c.signal,",
+    "keepalive",
     "});",
-    "if(res.redirected)z=new URL(res.url);",
+    // Firefox ends a `fetch` that waits when a page load starts, also one that
+    // keeps the page, but not one with `keepalive` (ADR 0011, decision 18).
+    "let p=s(K),n,i=9;",
+    // A page that is left ends the post, as without `keepalive`.
+    "K&&on(\"pagehide\",()=>c.abort());",
+    // A rejection that is there before any other task ran sent nothing, for
+    // example over the quota of `keepalive`. Only then the post goes again. A
+    // wrapper of `fetch` passes it on some microtasks later.
+    "for(p.catch(()=>n=K);i--;)await 0;",
+    "h=await(n?s():p);",
+    "if(r=h.redirected)z=new URL(h.url);",
     // Another app refused the post, and nothing of it ran. The browser sends
-    // the same fields, and no handler of the app hears of it. After a 307 the
-    // address can be outside of the base path, but never of another origin.
-    "if(z.origin==L.origin&&res.headers.get(\"weave-refused\")){",
+    // the same fields. A `formdata` handler of the app in the bubble phase does
+    // not hear of it, but one with `capture` on the window or the document
+    // does. After a 307 the address can be outside of the base path, but never
+    // of another origin.
+    "if(z.origin==L.origin&&h.headers.get(\"weave-refused\")){",
     "const g=mk(\"form\",{method:\"post\",action:z,enctype:enc,target:\"_self\",onformdata(e){",
     "e.stopPropagation();[...fd].map(a=>e.formData.append(...a))}});",
     "g.submit();g.remove();",
@@ -143,57 +156,57 @@ pub(crate) const SCRIPT: &str = concat!(
     // limit is for a post that leaves the page here, for example with 204.
     "return await new Promise(r=>on(\"pageshow\",e=>e.persisted&&r(),setTimeout(r,6e4)))}",
     "if(!I(z))return G(z);",
-    "if(!res.ok&&res.status!=422)",
-    "return res.redirected?G(z):fail(res.status);",
-    "if(!/text\\/html/i.test(res.headers.get(\"content-type\")))return G(res.url||url);",
-    "doc=new DOMParser().parseFromString(await res.text(),\"text/html\")",
-    "}catch{return fail(0)}finally{clearTimeout(t)}",
+    "if(!h.ok&&h.status!=422)",
+    "return r?G(z):er(h.status);",
+    "if(!/text\\/html/i.test(h.headers.get(\"content-type\")))return G(h.url||url);",
+    "d=new DOMParser().parseFromString(await h.text(),\"text/html\")",
+    "}catch{return er(0)}finally{clearTimeout(t)}",
     // A redirect to an app inside of the base path. It can be asked again.
-    "if(res.redirected&&(M(doc)??P)!=P)return G(z);",
-    "if(doc.title)D.title=doc.title;",
+    "if(r&&(M(d)??P)!=P)return G(z);",
+    "if(d.title)D.title=d.title;",
     // The address is set before the swap, so that the islands and the new
     // content see it.
-    "const same=z.pathname==L.pathname,",
+    "const q=z.pathname==L.pathname,",
     // The loader of the answer, also when only a part has it.
-    "code=S(doc)?.textContent",
-    "||Q(doc,\"[data-weave-loader]\")?.dataset.weaveLoader;",
+    "k=S(d)?.textContent",
+    "||Q(d,\"[data-weave-loader]\")?.dataset.weaveLoader;",
     "z!=L.href&&history.pushState(null,\"\",z);",
     "V();",
     // Scripts do not run in a parsed document, so the parts are put into
     // their places here (ADR 0018). A part without a place finds itself.
     // The head of the page stays, so the component styles of the answer are
     // added before the content changes (ADR 0023).
-    "all(doc,\"style[data-weave-css]\").map(s=>css(s.dataset.weaveCss,s.textContent));",
-    "all(doc,\"weave-part\").map(p=>{",
+    "all(d,\"style[data-weave-css]\").map(s=>css(s.dataset.weaveCss,s.textContent));",
+    "all(d,\"weave-part\").map(p=>{",
     "Object.entries(JSON.parse(p.dataset.weaveCss||\"{}\")).map(a=>css(...a));",
-    "const s=Q(doc,`[data-weave-id=\"${p.dataset.weaveId}\"]`);",
+    "const s=Q(d,`[data-weave-id=\"${p.dataset.weaveId}\"]`);",
     "R(s,\"data-weave-id\");",
     "R(s,Y);",
     "s.replaceChildren(...p.childNodes);",
     "p.remove()",
     "});",
-    "const nm=Q(doc,\"main\"),main=nm&&Q(D,\"main\"),old=main||D.body,",
+    "const j=Q(d,\"main\"),m=j&&Q(D,\"main\"),old=m||D.body,",
     "a=D.activeElement,",
-    "move=old.contains(f)&&(!a||a==D.body||old.contains(a)),",
-    "at=all(old,\"form\").indexOf(f);",
+    "v=old.contains(f)&&(!a||a==D.body||old.contains(a)),",
+    "x=all(old,\"form\").indexOf(f);",
     "let n=old;",
     "T(old,\"weave:before-swap\");",
-    "if(main)main.replaceWith(n=D.importNode(nm,1));",
+    "if(m)m.replaceWith(n=D.importNode(j,1));",
     "else{",
-    "all(doc.body,\"script\").map(s=>s.remove());",
-    "old.replaceChildren(...doc.body.childNodes)",
+    "all(d.body,\"script\").map(s=>s.remove());",
+    "old.replaceChildren(...d.body.childNodes)",
     "}",
     // Under strict style attributes the page can lack the rule for these.
     "all(n,\"weave-suspense\").map(s=>s.style.display=\"contents\");",
     "T(n,\"weave:after-swap\");",
-    "if(move){",
+    "if(v){",
     "let t=Q(n,\"[aria-invalid=true],[autofocus]\")",
-    "||same&&Q(all(n,\"form\")[at],\"input:not([type=hidden]),textarea,select\");",
+    "||q&&Q(all(n,\"form\")[x],\"input:not([type=hidden]),textarea,select\");",
     "t||A(t=Q(n,\"h1\")||n,\"tabindex\",-1);",
     "t.focus()",
     "}",
-    "code&&Q(D,\"weave-island\")",
-    "&&(self.__weaveLoader||=mk(\"script\",{type:\"module\",textContent:code}))",
+    "k&&Q(D,\"weave-island\")",
+    "&&(self.__weaveLoader||=mk(\"script\",{type:\"module\",textContent:k}))",
     "}finally{",
     "W=0;",
     "R(f,Y);",
