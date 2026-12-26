@@ -11,6 +11,7 @@ mod base_path;
 mod compressed;
 mod drain;
 mod events;
+mod foreign;
 mod frame;
 mod links;
 mod package;

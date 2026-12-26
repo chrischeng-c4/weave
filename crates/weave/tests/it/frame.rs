@@ -296,6 +296,23 @@ async fn the_name_of_the_shell_counts() {
     both_differ(app(plain), app(empty)).await;
 }
 
+/// Two apps on one origin without a package name: only the base path says that
+/// they are two (issue 234).
+#[tokio::test]
+async fn the_base_path_counts() {
+    both_differ(app(plain), app(plain).base_path("/admin")).await;
+    both_differ(
+        app(plain).base_path("/shop"),
+        app(plain).base_path("/admin"),
+    )
+    .await;
+    // The way that the prefix comes to the server does not count.
+    assert_eq!(
+        framed(app(plain).base_path("/")).await,
+        framed(app(plain)).await
+    );
+}
+
 #[tokio::test]
 async fn the_attributes_of_html_count() {
     let german = || Doc {

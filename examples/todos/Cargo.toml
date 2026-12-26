@@ -38,7 +38,12 @@ required-features = ["ssr"]
 name = "two_apps"
 required-features = ["ssr"]
 
+[[test]]
+name = "two_apps_forms"
+required-features = ["ssr"]
+
 [dev-dependencies]
+axum = { workspace = true }
 tokio = { workspace = true }
 weave-browser-test = { workspace = true }
 
