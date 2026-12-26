@@ -6,13 +6,12 @@ use std::sync::atomic::Ordering;
 use weave_browser_test::{Page, PostRule, TestServer};
 
 use super::clean;
-use super::firefox;
 use super::hub::Hub;
 use super::links::{
     Base, Run, Site, address, feeds, fetches, go, heading, loaded_again, open, open_at, open_with,
     same_document, serve, settle, site,
 };
-use super::the_load_ended_the_post;
+use super::the_post_ended_without_an_error;
 
 /// Waits for the `<h1>` of the marked `<main>`.
 async fn region_heading(page: &Page, text: &str) {
@@ -246,10 +245,8 @@ async fn the_answer_to_a_form_is_not_shown_after_back_without_a_frame() {
     run.site.switches.stay.store(true, Ordering::SeqCst);
     page.eval("history.back()").await;
     page.wait_for_requests("/doc", 2).await;
-    if firefox() {
-        the_load_ended_the_post(page).await;
-    }
     run.site.switches.send.notify_one();
+    the_post_ended_without_an_error(page).await;
     settle(page).await;
     heading(page, "Form").await;
 }
@@ -597,10 +594,8 @@ async fn the_answer_to_a_form_is_not_shown_after_the_browser_leaves() {
     let page = &run.page;
     page.eval(LEAVE).await;
     page.wait_for_requests("/doc", 1).await;
-    if firefox() {
-        the_load_ended_the_post(page).await;
-    }
     run.site.switches.send.notify_one();
+    the_post_ended_without_an_error(page).await;
     settle(page).await;
     heading(page, "Form").await;
 }
@@ -614,12 +609,7 @@ async fn the_answer_to_a_form_is_shown_when_a_handler_objects_to_leaving() {
     page.eval(LEAVE).await;
     page.wait_for_requests("/doc", 1).await;
     run.site.switches.send.notify_one();
-    if firefox() {
-        the_load_ended_the_post(page).await;
-        heading(page, "Form").await;
-    } else {
-        heading(page, "Late answer").await;
-    }
+    heading(page, "Late answer").await;
 }
 
 #[tokio::test]
