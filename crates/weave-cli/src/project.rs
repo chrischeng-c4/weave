@@ -9,6 +9,7 @@ use serde_json::Value;
 
 use crate::cli::BuildArgs;
 
+#[derive(Clone)]
 pub(crate) struct Project {
     pub(crate) manifest_path: PathBuf,
     /// The package name, as in `Cargo.toml`.
@@ -84,7 +85,7 @@ impl Project {
         match &self.library {
             Some(library) if !library.cdylib && !cdylib_only => bail!(
                 "the library `{}` is not a `cdylib`, so Cargo writes no `.wasm` file for it. \
-                 Add this under `[lib]` in `Cargo.toml`: `crate-type = [\"cdylib\", \"rlib\"]`",
+                 Set `crate-type = [\"cdylib\", \"rlib\"]` under `[lib]` in `Cargo.toml`",
                 library.name
             ),
             _ => Ok(()),

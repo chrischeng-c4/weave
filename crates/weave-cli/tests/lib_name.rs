@@ -35,6 +35,7 @@ impl Stub {
     fn new(case: &str, targets: Vec<Value>) -> Self {
         let dir =
             std::env::temp_dir().join(format!("weave-lib-name-{case}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(dir.join("other")).unwrap();
         let dir = dir.canonicalize().unwrap();
         fs::write(dir.join("Cargo.toml"), "[package]").unwrap();

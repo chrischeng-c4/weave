@@ -27,7 +27,7 @@ Two builds of one app in the same target folder wait for each other.
 
 - The **package name** (`[package] name`) names the browser package: `<package>.js` and `<package>_bg.wasm`, with each `-` written as `_`. The folder is `target/weave/<package name>/pkg`. The URLs below `/_weave/` use these names.
 - The **library name** (`[lib] name`) can be another name. Cargo writes the WebAssembly file of the library under it, and `weave build` reads that file. Without `[lib] name`, the library has the package name with `_`.
-- The **server program** is a binary of the package: the one named like the package, or the only one. Its name can differ from the package name, for example with `[[bin]]`.
+- The **server program** is a binary of the package: the one named like the package, or the only one. Its name can differ from the package name, for example with `[[bin]]`. With several binaries and none named like the package, `weave build` cannot tell which is the server: it prints the path of the package name, as before.
 
 ```toml
 [package]
@@ -38,7 +38,7 @@ name = "shop"                  # Cargo writes shop.wasm
 crate-type = ["cdylib", "rlib"]
 ```
 
-The library must be a `cdylib`: `crate-type` has `"cdylib"` under `[lib]`. A release build (`weave build --release`) adds it for the browser build, so a library with only `"rlib"` builds in release. It does not add it when the rustflags of the app turn LTO off (`embed-bitcode=no` or `prefer-dynamic`; [ADR 0035](../adr/0035-wasm-size-and-splitting.md)). A debug build and `weave dev` stop before Cargo runs, and the message says which line to add.
+The library must be a `cdylib`: `crate-type` has `"cdylib"` under `[lib]`. A release build (`weave build --release`) adds it for the browser build, so a library with only `"rlib"` builds in release. It does not add it when LTO is off: the `lto` of the release profile (in `Cargo.toml`, a Cargo config file or `CARGO_PROFILE_RELEASE_LTO`), or the rustflags `embed-bitcode=no` or `prefer-dynamic` ([ADR 0035](../adr/0035-wasm-size-and-splitting.md)). A debug build and `weave dev` stop before Cargo runs, and the message says which line to add.
 
 ## Static hosts
 
