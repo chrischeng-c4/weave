@@ -549,9 +549,7 @@ async fn a_page_that_back_did_not_finish_stays_in_the_history() {
 }
 
 #[tokio::test]
-// Only Chromium until issue 242: Firefox does not drop the load of Back when
-// the user goes Forward, so that page replaces the answer.
-#[ignore = "needs Chromium"]
+#[ignore = "needs Chromium or Firefox"]
 async fn forward_while_back_waits_keeps_the_answer_and_back_still_works() {
     let (_server, page, held) = start_slow().await;
     let loaded = documents(&page);
@@ -571,4 +569,179 @@ async fn forward_while_back_waits_keeps_the_answer_and_back_still_works() {
     shows(&page, "/long", "Long", false).await;
     page.wait_for("the page of the server", "!window.__weaveMark")
         .await;
+}
+
+/// Firefox keeps one page for all entries that one document made. So Back to the
+/// first entry gives the page that was kept for the last one.
+#[tokio::test]
+#[ignore = "needs Chromium or Firefox"]
+async fn back_to_the_first_entry_does_not_show_the_page_kept_for_the_last_one() {
+    let (_server, page) = start_long().await;
+    page.click(SEND).await;
+    shows(&page, "/answer", "Answered", false).await;
+    page.eval("document.querySelector('#form').setAttribute('action', '/answer?page=2')")
+        .await;
+    page.click(SEND).await;
+    shows(&page, "/answer?page=2", "Answered", false).await;
+
+    page.eval("history.back()").await;
+    shows(&page, "/answer", "Read", false).await;
+    // The answer was in the first document, and this entry gets a new one.
+    page.eval("history.forward()").await;
+    shows(&page, "/answer?page=2", "Read", false).await;
+    page.eval("history.back()").await;
+    shows(&page, "/answer", "Read", false).await;
+    page.eval("history.back()").await;
+    shows(&page, "/long", "Long", false).await;
+    page.eval("history.forward()").await;
+    shows(&page, "/answer", "Read", false).await;
+    page.eval("history.forward()").await;
+    shows(&page, "/answer?page=2", "Read", false).await;
+}
+
+/// Firefox ends the requests of a page when a page load starts, also when the
+/// load is dropped later (ADR 0029). Chromium does not, and the script must not
+/// end them either.
+#[tokio::test]
+#[ignore = "needs Chromium or Firefox"]
+async fn forward_while_back_waits_ends_only_what_the_browser_ended() {
+    let (_server, page, held) = start_slow().await;
+    page.click(SEND).await;
+    shows(&page, "/answer", "Answered", false).await;
+    page.on_path("/once", PostRule::Hold);
+    page.eval(
+        "window.request = 'waits'; fetch('/once').then(() => request = 'answered', \
+         () => request = 'ended'); 0",
+    )
+    .await;
+    page.wait_for_requests("/once", 1).await;
+
+    held.store(true, Ordering::SeqCst);
+    back_then(&page, "history.forward()").await;
+    page.wait_for_requests("/long", 2).await;
+    page.wait_for("the entry of the answer", "location.pathname === '/answer'")
+        .await;
+    shows(&page, "/answer", "Answered", false).await;
+    held.store(false, Ordering::SeqCst);
+    page.release_requests();
+    let firefox = std::env::var("WEAVE_BROWSER").is_ok_and(|browser| browser == "firefox");
+    let end = if firefox { "ended" } else { "answered" };
+    page.wait_for("the request", &format!("window.request === '{end}'"))
+        .await;
+    shows(&page, "/answer", "Answered", false).await;
+}
+
+/// The answer to the page load of Back is 204, so the page stays. A move inside
+/// the page ends nothing that started after that.
+#[tokio::test]
+#[ignore = "needs Chromium or Firefox"]
+async fn a_load_of_back_that_is_over_ends_no_later_request() {
+    let (_server, page) = start_long().await;
+    page.click(SEND).await;
+    shows(&page, "/answer", "Answered", false).await;
+    let empty = PostRule::Answer {
+        status: 204,
+        body: String::new(),
+    };
+    page.on_path("/long", empty);
+    page.eval("setTimeout(() => history.back())").await;
+    page.wait_for_requests("/long", 2).await;
+    page.wait_for(
+        "the page that stays",
+        "location.pathname === '/long' && document.querySelector('h1')?.textContent === 'Answered'",
+    )
+    .await;
+    page.eval("new Promise(done => setTimeout(done, 300))")
+        .await;
+    page.on_path("/once", PostRule::Hold);
+    page.eval(
+        "window.request = 'waits'; fetch('/once').then(() => request = 'answered', \
+         () => request = 'ended'); 0",
+    )
+    .await;
+    page.wait_for_requests("/once", 1).await;
+    page.click("#to-notes").await;
+    page.wait_for("the place in the page", "location.hash === '#notes'")
+        .await;
+    page.release_requests();
+    page.wait_for("the answer", "window.request === 'answered'")
+        .await;
+}
+
+/// The script loads a kept page again only when it is the wrong one.
+#[tokio::test]
+#[ignore = "needs Chromium or Firefox"]
+async fn a_kept_page_of_its_own_entry_is_not_loaded_again() {
+    let (_server, page) = start_long().await;
+    page.type_into(FIELD, "kept").await;
+    page.eval("location.assign('about:blank')").await;
+    page.wait_for("the other page", "location.href === 'about:blank'")
+        .await;
+    page.eval("history.back()").await;
+    shows(&page, "/long", "Long", false).await;
+    page.eval("new Promise(done => setTimeout(done, 300))")
+        .await;
+    page.ensure(page.window_is_marked().await, "the kept page")
+        .await;
+    page.expect(
+        "the typed text",
+        "document.querySelector('#form input').value === 'kept'",
+    )
+    .await;
+}
+
+/// A browser without the Navigation API, such as Firefox before 147. A click
+/// while the page of Back loads does not mean that the user stays, so the page
+/// that is left and shown again is still loaded.
+async fn forward_after_a_click_while_back_waited(on: &str, after: (&str, &str)) {
+    let (server, page, held) = start_slow().await;
+    page.run_before_load("Object.defineProperty(window, 'navigation', { value: undefined })")
+        .await;
+    page.goto(&server.url("/long")).await;
+    page.expect("no Navigation API", "window.navigation === undefined")
+        .await;
+    page.click(SEND).await;
+    shows(&page, "/answer", "Answered", false).await;
+    page.mark_window().await;
+
+    held.store(true, Ordering::SeqCst);
+    back_then(&page, &format!("document.querySelector('{on}').click()")).await;
+    // The page load before the test, the one of `goto` and the one of Back.
+    page.wait_for_requests("/long", 3).await;
+    tokio::time::sleep(Duration::from_millis(800)).await;
+    held.store(false, Ordering::SeqCst);
+    page.wait_for("the page of Back", "!window.__weaveMark")
+        .await;
+    shows(&page, "/long", "Long", false).await;
+    page.eval("history.forward()").await;
+    page.eval("new Promise(done => setTimeout(done, 300))")
+        .await;
+    // Without the scroll position: Firefox keeps the one of the click.
+    heading(&page, after.1).await;
+    page.expect(
+        "the address",
+        &format!("location.pathname === '{}'", after.0),
+    )
+    .await;
+}
+
+#[tokio::test]
+#[ignore = "needs Chromium or Firefox"]
+async fn forward_after_a_click_while_back_waited_shows_the_right_page() {
+    forward_after_a_click_while_back_waited("h1", ("/answer", "Read")).await;
+}
+
+/// This click fires `popstate` too. In Chromium it adds an entry, as on each
+/// page, so there is no page to go Forward to. Firefox adds none while a page
+/// load waits.
+#[tokio::test]
+#[ignore = "needs Chromium or Firefox"]
+async fn forward_after_a_click_on_a_place_while_back_waited_shows_the_right_page() {
+    let firefox = std::env::var("WEAVE_BROWSER").is_ok_and(|browser| browser == "firefox");
+    let after = if firefox {
+        ("/answer", "Read")
+    } else {
+        ("/long", "Long")
+    };
+    forward_after_a_click_while_back_waited("#to-notes", after).await;
 }

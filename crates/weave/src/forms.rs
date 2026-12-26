@@ -26,9 +26,15 @@ pub(crate) const SCRIPT: &str = concat!(
     "(()=>{",
     "if(window.__weaveForms)return;window.__weaveForms=1;",
     adopt_css!(),
-    "let busy,here;",
+    // `out` is the timer that starts the page load of Back, or -1 when that
+    // load can be over. Either way the document was left.
+    "let busy,here,out;",
     "const D=document,L=location,on=addEventListener,",
-    "loader=d=>[...d.querySelectorAll(\"script[type=module]\")]",
+    // Short, because the text has a size limit.
+    "all=(e,s)=>e.querySelectorAll(s),",
+    "R=(e,a)=>e?.removeAttribute(a),",
+    "A=(e,a,v)=>e.setAttribute(a,v),",
+    "loader=d=>[...all(d,\"script[type=module]\")]",
     ".find(s=>s.textContent.startsWith(\"import init from \")),",
     "emit=(el,name)=>el.dispatchEvent(new Event(name,{bubbles:1})),",
     // Keeps the address of the content, without its fragment.
@@ -36,7 +42,9 @@ pub(crate) const SCRIPT: &str = concat!(
     "seen();",
     "if(loader(D))window.__weaveLoader=1;",
     // An island can change the query, so a click reads the address again.
-    "on(\"click\",seen);",
+    // The load of Back can be over, with no new page. It must not end what the
+    // page does now.
+    "on(\"click\",()=>{out&&=-1;seen()});",
     // A click on a link inside the page fires `popstate` too. Only another
     // path or query is another page. It gets a document of its own: after a
     // reload, a page without this script would not follow Forward. For that,
@@ -44,16 +52,23 @@ pub(crate) const SCRIPT: &str = concat!(
     // target, because the user can go on before the page is there.
     "on(\"popstate\",()=>{",
     "const t=L.href,u=t.split(\"#\")[0];",
+    // The user moves again while the page of the last Back still loads. Only
+    // Firefox goes on with that load, and only Firefox has `InternalError`. In
+    // another browser, `stop` would end the event streams of the page.
+    "if(out>0){clearTimeout(out);self.InternalError&&stop();out=0}",
     "if(here!==u){",
-    // Firefox can keep the document that is left and show it again, with no
-    // `popstate`: then the content is not the one of the entry.
-    "on(\"pageshow\",e=>e.persisted&&L.reload());",
     "history.replaceState(null,\"\",u+(u.includes(\"?\")?\"&\":\"?\"));",
     // In a task of its own: in the task of the `popstate`, Firefox can
     // add an entry and keep the one with the `?`.
-    "setTimeout(()=>L.replace(t));",
+    "out=setTimeout(()=>L.replace(t))",
     "}",
     "});",
+    // Firefox can keep the document that is left and show it again, with no
+    // `popstate`: then the content is not the one of the entry. It also keeps
+    // one document for all entries that one document made. Then the address of
+    // the entry is not the one of the document (ADR 0031, decision 15).
+    "on(\"pageshow\",e=>e.persisted&&(out||",
+    "self.navigation&&self.navigation.currentEntry?.url!==L.href)&&L.reload());",
     "D.addEventListener(\"submit\",async e=>{",
     "const f=e.target;",
     "if(!(f instanceof HTMLFormElement)||e.defaultPrevented)return;",
@@ -72,17 +87,17 @@ pub(crate) const SCRIPT: &str = concat!(
     "e.preventDefault();",
     "if(busy)return;busy=1;",
     "const fail=s=>{",
-    "f.setAttribute(\"data-weave-error\",s||\"network\");",
+    "A(f,\"data-weave-error\",s||\"network\");",
     "f.dispatchEvent(new CustomEvent(\"weave:error\",{bubbles:1,detail:{status:s}}));",
     "};",
     "try{",
     "const fd=new FormData(f,b),",
     "body=new URLSearchParams();",
     // As the browser: a urlencoded form sends the name of a file.
-    "if(!multi)for(const[k,v]of fd)body.append(k,typeof v===\"string\"?v:v.name);",
-    "f.removeAttribute(\"data-weave-error\");",
-    "f.setAttribute(\"aria-busy\",\"true\");",
-    "b?.setAttribute(\"aria-disabled\",\"true\");",
+    "if(!multi)for(const[k,v]of fd)body.append(k,v.name??v);",
+    "R(f,\"data-weave-error\");",
+    "A(f,\"aria-busy\",\"true\");",
+    "b&&A(b,\"aria-disabled\",\"true\");",
     "let res,html;",
     // A hanging connection would block every enhanced form of the page. The
     // limit covers the reading of the answer too.
@@ -100,10 +115,9 @@ pub(crate) const SCRIPT: &str = concat!(
     "});",
     "if(!res.ok&&res.status!==422)",
     "return res.redirected?L.assign(res.url):fail(res.status);",
-    "const ct=(res.headers.get(\"content-type\")||\"\").toLowerCase();",
-    "if(!ct.includes(\"text/html\"))return L.assign(res.url||url);",
+    "if(!/text\\/html/i.test(res.headers.get(\"content-type\")))return L.assign(res.url||url);",
     "html=await res.text();",
-    "}catch{return fail(0)}finally{clearTimeout(t);}",
+    "}catch{return fail(0)}finally{clearTimeout(t)}",
     "const doc=new DOMParser().parseFromString(html,\"text/html\");",
     "if(doc.title)D.title=doc.title;",
     // The address that a browser without JavaScript shows. It is set before
@@ -120,45 +134,45 @@ pub(crate) const SCRIPT: &str = concat!(
     // their places here (ADR 0018). A part without a place finds itself.
     // The head of the page stays, so the component styles of the answer are
     // added before the content changes (ADR 0023).
-    "for(const s of doc.querySelectorAll(\"style[data-weave-css]\"))",
+    "for(const s of all(doc,\"style[data-weave-css]\"))",
     "css(s.dataset.weaveCss,s.textContent);",
-    "for(const p of doc.querySelectorAll(\"weave-part\")){",
+    "for(const p of all(doc,\"weave-part\")){",
     "for(const[i,t]of Object.entries(JSON.parse(p.dataset.weaveCss||\"{}\")))css(i,t);",
     "const s=doc.querySelector(`[data-weave-id=\"${p.dataset.weaveId}\"]`);",
-    "s.removeAttribute(\"data-weave-id\");",
+    "R(s,\"data-weave-id\");",
     "s.ariaBusy=null;",
     "s.replaceChildren(...p.childNodes);",
-    "p.remove();",
+    "p.remove()",
     "}",
     "const nm=doc.querySelector(\"main\"),cm=D.querySelector(\"main\"),",
     "main=nm&&cm,old=main?cm:D.body,",
     "a=D.activeElement,",
     "move=old.contains(f)&&(!a||a===D.body||old.contains(a)),",
-    "at=[...old.querySelectorAll(\"form\")].indexOf(f);",
+    "at=[...all(old,\"form\")].indexOf(f);",
     "let n=old;",
     "emit(old,\"weave:before-swap\");",
-    "if(main){n=D.importNode(nm,true);cm.replaceWith(n);}",
+    "if(main){n=D.importNode(nm,true);cm.replaceWith(n)}",
     "else{",
-    "for(const s of doc.body.querySelectorAll(\"script\"))s.remove();",
-    "old.replaceChildren(...doc.body.childNodes);",
+    "for(const s of all(doc.body,\"script\"))s.remove();",
+    "old.replaceChildren(...doc.body.childNodes)",
     "}",
     // Under strict style attributes the page can lack the rule for these.
-    "for(const s of n.querySelectorAll(\"weave-suspense\"))s.style.display=\"contents\";",
+    "for(const s of all(n,\"weave-suspense\"))s.style.display=\"contents\";",
     "emit(n,\"weave:after-swap\");",
     "if(move){",
     "let t=n.querySelector(\"[aria-invalid=true],[autofocus]\");",
-    "if(!t&&same)t=n.querySelectorAll(\"form\")[at]?.querySelector(\"input:not([type=hidden]),textarea,select\");",
-    "if(!t){t=n.querySelector(\"h1\")||n;t.setAttribute(\"tabindex\",\"-1\");}",
-    "t.focus();",
+    "if(!t&&same)t=all(n,\"form\")[at]?.querySelector(\"input:not([type=hidden]),textarea,select\");",
+    "if(!t){t=n.querySelector(\"h1\")||n;A(t,\"tabindex\",\"-1\")}",
+    "t.focus()",
     "}",
     "if(!window.__weaveLoader&&code&&D.querySelector(\"weave-island\")){",
     "D.body.append(Object.assign(D.createElement(\"script\"),{type:\"module\",textContent:code}));",
-    "window.__weaveLoader=1;",
+    "window.__weaveLoader=1",
     "}",
     "}finally{",
     "busy=0;",
-    "f.removeAttribute(\"aria-busy\");",
-    "b?.removeAttribute(\"aria-disabled\");",
+    "R(f,\"aria-busy\");",
+    "R(b,\"aria-disabled\")",
     "}",
     "});",
     "})();"
