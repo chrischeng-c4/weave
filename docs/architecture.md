@@ -113,8 +113,8 @@ The examples are `examples/hello` (the smallest app), `examples/guide` (layouts 
 
 `weave build` runs the builds in this order:
 
-1. `cargo build --lib --target wasm32-unknown-unknown --no-default-features --features hydrate`
-2. `wasm-bindgen` (as a library), which writes `<app>.js` and `<app>_bg.wasm` to a staging folder below the package folder `$CARGO_TARGET_DIR/weave/<app>/pkg/`. With `--release`, `wasm-opt` then makes the `.wasm` file smaller. A release build of the first step also sets the size settings of the release profile that the app does not set, with `cargo rustc --crate-type cdylib` so that LTO runs ([ADR 0035](adr/0035-wasm-size-and-splitting.md#the-size-settings-of-weave-build---release-issue-224)).
+1. `cargo build --lib --target wasm32-unknown-unknown --no-default-features --features hydrate`. Cargo writes `<lib>.wasm`, named after the library target: its `[lib] name`, or the package name with `_`. A library without a `cdylib` has no such file, and `weave build` stops before Cargo runs ([names of an app](operations/README.md#names-of-an-app)).
+2. `wasm-bindgen` (as a library), which reads `<lib>.wasm` and writes `<app>.js` and `<app>_bg.wasm` (`<app>` is the package name with `_`) to a staging folder below the package folder `$CARGO_TARGET_DIR/weave/<app>/pkg/`. With `--release`, `wasm-opt` then makes the `.wasm` file smaller. A release build of the first step also sets the size settings of the release profile that the app does not set, with `cargo rustc --crate-type cdylib` so that LTO runs ([ADR 0035](adr/0035-wasm-size-and-splitting.md#the-size-settings-of-weave-build---release-issue-224)).
 3. `cargo build` for the server program
 4. The staging folder is renamed to the hash of its content. Last, `weave-manifest.json` names that folder ([ADR 0017](adr/0017-hashed-browser-package.md)).
 
