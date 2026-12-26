@@ -101,3 +101,45 @@ async fn a_bad_note_a_bad_status_and_a_missing_item_change_nothing() {
             .is_empty()
     );
 }
+
+// The rules of `App::api`.
+
+#[tokio::test]
+async fn a_change_from_another_site_is_refused_and_changes_nothing() {
+    let router = router();
+    for origin in ["https://evil.example", "https://blog.example.com", "null"] {
+        let headers = [ADA, JSON, ("host", "app.example.com"), ("origin", origin)];
+        for (path, body) in [
+            ("/api/items/1/status", "\"Approved\""),
+            ("/api/items/1/notes", "\"why?\""),
+        ] {
+            let answer = ask(&router, "POST", path, &headers, body).await;
+            let text = r#"{"status":403,"message":"this request does not come from this site"}"#;
+            assert_eq!(answer, (StatusCode::FORBIDDEN, text.to_owned()));
+        }
+    }
+    let (_, body) = ask(&router, "GET", "/api/items", &[ADA], "").await;
+    let items: Vec<Item> = serde_json::from_str(&body).unwrap();
+    assert!(items.iter().all(|item| item.status == Status::Open));
+    let (_, body) = ask(&router, "GET", "/api/items/1", &[ADA], "").await;
+    assert!(
+        serde_json::from_str::<Detail>(&body)
+            .unwrap()
+            .notes
+            .is_empty()
+    );
+}
+
+#[tokio::test]
+async fn an_unknown_path_and_a_wrong_method_give_json() {
+    let router = router();
+    for (method, path, expected) in [
+        ("GET", "/api/nope", StatusCode::NOT_FOUND),
+        ("DELETE", "/api/items", StatusCode::METHOD_NOT_ALLOWED),
+    ] {
+        let (status, body) = ask(&router, method, path, &[ADA], "").await;
+        assert_eq!(status, expected);
+        let error: weave::ServerFnError = serde_json::from_str(&body).unwrap();
+        assert_eq!(error.status(), expected.as_u16());
+    }
+}
