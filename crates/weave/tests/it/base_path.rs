@@ -122,7 +122,12 @@ fn join_base_path_keeps_the_slash_of_the_home_page() {
 /// The scripts compare it with the path of an address, which a browser encodes.
 #[tokio::test]
 async fn the_base_path_in_the_page_is_written_as_in_an_address() {
-    for (prefix, written) in [("/café", "/caf%C3%A9"), ("/caf%C3%A9", "/caf%C3%A9")] {
+    for (prefix, written) in [
+        ("/café", "/caf%C3%A9"),
+        ("/caf%C3%A9", "/caf%C3%A9"),
+        ("/a^b`c", "/a%5Eb%60c"),
+        ("/it's(1)[2]|~", "/it's(1)[2]|~"),
+    ] {
         let app = App::new()
             .base_path(prefix)
             .route("/", |_: PageRequest| async {

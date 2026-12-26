@@ -588,18 +588,28 @@ async fn a_second_press_while_the_other_app_works_is_ignored() {
             admin,
         };
         two.open("/").await;
+        // The page does it, because Chromium gives a test no answer while the
+        // next page is on its way. The second form is the one of the script.
         two.page
-            .eval("document.getElementById('raw').click()")
-            .await;
-        two.page.wait_for_posts(2).await;
-        two.page
-            .expect("a busy form", "document.querySelector('form[aria-busy]')")
-            .await;
-        two.page
-            .eval("document.getElementById('raw').click()")
+            .eval(
+                "(() => {
+                    const raw = document.getElementById('raw'), form = raw.form;
+                    const note = name => sessionStorage[name] = form.getAttribute('aria-busy');
+                    addEventListener('formdata', e => e.target === form || sessionStorage.sent || setTimeout(() => {
+                        note('sent');
+                        // The page can end to load only now. Nobody came back to it.
+                        dispatchEvent(new PageTransitionEvent('pageshow'));
+                        setTimeout(() => { note('shown'); raw.click() }, 100);
+                    }, 100), true);
+                    raw.click();
+                })()",
+            )
             .await;
         two.loads("Admin Raw /admin/raw").await;
         assert_eq!(two.admin.take(), ["word=ada"]);
+        let notes = "[sessionStorage.sent, sessionStorage.shown].join()";
+        let notes = two.page.eval(notes).await;
+        assert_eq!(notes, "true,true");
     }
 }
 
