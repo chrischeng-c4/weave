@@ -77,13 +77,12 @@ impl Classic {
         let (driver, output) = lease.driver();
         match Self::session(&driver, Limits::HERE, &output).await {
             Ok(mut classic) => {
+                lease.started();
                 classic.lease = Some(Mutex::new(lease));
                 classic
             }
-            Err(problem) => {
-                lease.stop("a session did not start");
-                panic!("{problem}");
-            }
+            // Dropping the lease stops the driver.
+            Err(problem) => panic!("{problem}"),
         }
     }
 

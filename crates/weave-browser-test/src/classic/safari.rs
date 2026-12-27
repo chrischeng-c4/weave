@@ -1,6 +1,7 @@
 //! The safaridriver process. Safari opens a window, so it starts only in CI
 //! (ADR 0029).
 
+use std::collections::HashSet;
 use std::ffi::{OsStr, OsString};
 use std::io::{BufRead as _, BufReader, Read, Write as _};
 use std::net::TcpListener;
@@ -24,7 +25,7 @@ const PROGRAM: Program = Program {
     missing: "no safaridriver found. It is a part of macOS",
 };
 
-/// Safari has one session at a time, so one test at a time has it.
+/// Safari has one session at a time, so one test program at a time has it.
 const PLACES: &str = "/tmp/weave-safari-slots";
 
 /// The command line of the Safari of a session. Safari is not a child of
@@ -37,14 +38,58 @@ pub(super) type Output = Arc<Mutex<String>>;
 /// The safaridriver that the pages of a program share. It starts with the
 /// first page and stays. A `static` is never dropped, so the guard stops it
 /// when the program ends (ADR 0029, decision 24).
-#[derive(Default)]
 pub(super) struct Shared {
     /// One page at a time. Nothing in it belongs to a runtime: each test has
     /// its own.
     running: Arc<tokio::sync::Mutex<Option<Running>>>,
-    /// The thread of the test that has the page.
-    holder: Mutex<Option<ThreadId>>,
+    /// The threads of the tests that have the driver or wait for it.
+    claims: Claims,
+    /// How long a page waits for the driver. All tests of a program can be
+    /// before it in the queue, so it is long.
+    wait: Duration,
     notes: Mutex<Vec<String>>,
+}
+
+impl Default for Shared {
+    fn default() -> Self {
+        Self {
+            running: Arc::default(),
+            claims: Claims::default(),
+            wait: Duration::from_secs(10 * 60),
+            notes: Mutex::default(),
+        }
+    }
+}
+
+type Claims = Arc<Mutex<HashSet<ThreadId>>>;
+
+/// The thread of one page, from before its wait until it gives the driver up.
+/// It also goes when the wait is given up.
+struct Claim {
+    claims: Claims,
+    thread: ThreadId,
+}
+
+impl Claim {
+    fn new(claims: &Claims) -> Self {
+        let thread = std::thread::current().id();
+        // It would wait for itself.
+        let first = claims.lock().expect("not poisoned").insert(thread);
+        assert!(first, "a test has one Safari page (ADR 0029)");
+        Self {
+            claims: Arc::clone(claims),
+            thread,
+        }
+    }
+}
+
+impl Drop for Claim {
+    fn drop(&mut self) {
+        self.claims
+            .lock()
+            .expect("not poisoned")
+            .remove(&self.thread);
+    }
 }
 
 struct Running {
@@ -60,6 +105,10 @@ static HERE: LazyLock<Arc<Shared>> = LazyLock::new(Arc::default);
 pub(super) struct Lease {
     shared: Arc<Shared>,
     running: OwnedMutexGuard<Option<Running>>,
+    /// The session is being made. A lease that is dropped then leaves a driver
+    /// that can have a session that nobody ends.
+    starting: bool,
+    _claim: Claim,
 }
 
 /// The lease of the driver of this program.
@@ -84,11 +133,8 @@ impl Shared {
         automation: Option<&str>,
     ) -> Lease {
         only_in_ci(ci.as_deref());
-        let test = std::thread::current().id();
-        // It would wait for itself.
-        let second = *self.holder.lock().expect("not poisoned") == Some(test);
-        assert!(!second, "a test has one Safari page (ADR 0029)");
-        let mut running = Arc::clone(&self.running).lock_owned().await;
+        let claim = Claim::new(&self.claims);
+        let mut running = self.wait_for_the_driver().await;
         if let Some(old) = running.as_mut()
             && let Some(status) = old.process.ended()
         {
@@ -105,11 +151,29 @@ impl Shared {
                 output,
             });
         }
-        *self.holder.lock().expect("not poisoned") = Some(test);
         Lease {
             shared: Arc::clone(self),
             running,
+            starting: true,
+            _claim: claim,
         }
+    }
+
+    async fn wait_for_the_driver(&self) -> OwnedMutexGuard<Option<Running>> {
+        let lock = Arc::clone(&self.running).lock_owned();
+        // A test on another thread can be a part of the test that has the
+        // driver. Then the wait would never end.
+        tokio::time::timeout(self.wait, lock)
+            .await
+            .unwrap_or_else(|_| {
+                let problem = format!(
+                    "waited {:?} for the Safari page of another test. A test has one Safari \
+                     page (ADR 0029)",
+                    self.wait
+                );
+                self.say(&problem);
+                panic!("{problem}");
+            })
     }
 
     /// A line on standard error, also for a test that passes.
@@ -123,14 +187,17 @@ impl Shared {
 
     /// With another limit of the wait for the driver.
     #[cfg(test)]
-    pub(super) fn with_wait(_wait: Duration) -> Self {
-        Self::default()
+    pub(super) fn with_wait(wait: Duration) -> Self {
+        Self {
+            wait,
+            ..Self::default()
+        }
     }
 
     /// How many pages have the driver or wait for it.
     #[cfg(test)]
     pub(super) fn claims(&self) -> usize {
-        usize::from(self.holder.lock().expect("not poisoned").is_some())
+        self.claims.lock().expect("not poisoned").len()
     }
 
     /// What it said on standard error.
@@ -141,6 +208,11 @@ impl Shared {
 }
 
 impl Lease {
+    /// The session is there.
+    pub(super) fn started(&mut self) {
+        self.starting = false;
+    }
+
     /// The address and the output of the driver.
     pub(super) fn driver(&self) -> (String, Output) {
         let running = self.running.as_ref().expect("it runs");
@@ -172,7 +244,9 @@ impl Lease {
 
 impl Drop for Lease {
     fn drop(&mut self) {
-        *self.shared.holder.lock().expect("not poisoned") = None;
+        if self.starting {
+            self.stop("a session did not start");
+        }
     }
 }
 
