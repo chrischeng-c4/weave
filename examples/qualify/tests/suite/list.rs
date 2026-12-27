@@ -46,7 +46,7 @@ async fn hydration_keeps_every_node_and_a_click_adds_a_row() {
          && document.querySelectorAll('#rows > li').length === 4",
     )
     .await;
-    page.eval("window.nodes = [...document.querySelectorAll('body *')]; null")
+    page.eval("(window.nodes = [...document.querySelectorAll('body *')], null)")
         .await;
     server.release();
     text(&page, "status", "ready").await;
@@ -79,7 +79,7 @@ async fn the_policy_keeps_the_component_style_and_blocks_a_style_attribute() {
     )
     .await;
     page.eval(
-        "document.getElementById('box').setAttribute('style', 'background-color: blue'); null",
+        "(document.getElementById('box').setAttribute('style', 'background-color: blue'), null)",
     )
     .await;
     page.expect("still green", &green).await;
@@ -95,7 +95,7 @@ async fn the_policy_keeps_the_component_style_and_blocks_a_style_attribute() {
     println!("the report of {}: {}", browser(), reports[0].directive);
     // The component style is what makes it green: without its class, the box is
     // the red of `style.css`.
-    page.eval("document.getElementById('box').className = 'box'; null")
+    page.eval("(document.getElementById('box').className = 'box', null)")
         .await;
     page.expect("a red box", &format!("{BOX} === 'rgb(176, 0, 32)'"))
         .await;
@@ -116,7 +116,7 @@ async fn the_focus_and_the_text_stay_while_the_list_changes() {
         .await;
     page.type_into("#rows > li[data-id=\"3\"] input", "abc")
         .await;
-    page.eval("window.field = document.activeElement; null")
+    page.eval("(window.field = document.activeElement, null)")
         .await;
     reordered(&page).await;
     reordered(&page).await;

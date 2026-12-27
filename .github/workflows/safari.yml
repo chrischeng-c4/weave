@@ -1,0 +1,43 @@
+# The tests that each browser can run, in the real Safari of a macOS runner.
+# It is not part of `gate` and does not run for a pull request: a failure is an
+# issue, not a blocked merge. See docs/adr/0029-browser-qualification.md.
+name: safari
+
+on:
+  push:
+    branches: [main, feat/issue-184-safari] # temporary: the branch, until the merge
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: safari-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  test-browser-safari:
+    name: "test: browser (safari)"
+    # A fixed image, not `-latest`: Safari is the one of the image.
+    runs-on: macos-26
+    # A test that hangs ends by the limits of the driver. This is the limit for
+    # all the rest, mostly the build.
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: dtolnay/rust-toolchain@4360b52568e2003a75bf9bc1d59f33a8e3fc893c # stable
+        with:
+          toolchain: 1.99.1
+          # The tests build the browser half of `examples/qualify`.
+          targets: wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+        with:
+          shared-key: weave-browser-safari
+      - name: The versions of macOS and Safari
+        run: |
+          sw_vers -productVersion
+          defaults read /Applications/Safari.app/Contents/Info.plist CFBundleShortVersionString
+          /usr/bin/safaridriver --version
+      # One test at a time: Safari has one session.
+      - run: |
+          for round in 1 2 3; do echo "=== round $round"; python3 scripts/check-browser.py --browser safari || exit 1; done # temporary: three rounds
