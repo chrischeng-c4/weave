@@ -30,9 +30,10 @@ impl Limits {
     };
 }
 
-/// How long a script of a command can take in Safari. It is shorter than the
-/// limit of the command, so that the driver says which script it was.
-const SCRIPT: Duration = Duration::from_secs(15);
+/// The script limit of the session, in milliseconds. Safari sets it with the
+/// `setTimeout` of the page, so it must be long: [`crate::CLOCK`] would
+/// otherwise run it. A script that hangs ends by the limit of the command.
+const SCRIPT: u32 = 1_000_000_000;
 
 /// `true` after two callbacks of `requestAnimationFrame`, one after the other:
 /// the second one shows that the frame of the first is over. A new page has no
@@ -58,10 +59,13 @@ pub(crate) struct Classic {
 impl Classic {
     /// Starts safaridriver and a session of Safari.
     pub(crate) async fn start() -> Self {
-        let (process, driver) = safari::launch().await;
+        let (process, driver, output) = safari::launch().await;
         let mut classic = Self::at(&driver, Limits::HERE)
             .await
-            .unwrap_or_else(|problem| panic!("{problem}"));
+            .unwrap_or_else(|problem| {
+                let output = output.lock().expect("not poisoned");
+                panic!("{problem}\nthe output of safaridriver:\n{output}")
+            });
         classic.process = Some(process);
         classic
     }
@@ -85,9 +89,8 @@ impl Classic {
             limits,
             process: None,
         };
-        let script = u64::try_from(SCRIPT.as_millis()).expect("a short time");
         classic
-            .post("/timeouts", &json!({ "script": script }))
+            .post("/timeouts", &json!({ "script": SCRIPT }))
             .await?;
         Ok(classic)
     }

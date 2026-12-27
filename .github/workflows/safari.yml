@@ -41,3 +41,6 @@ jobs:
       # One test at a time: Safari has one session.
       - run: |
           for round in 1 2 3; do echo "=== round $round"; python3 scripts/check-browser.py --browser safari || exit 1; done # temporary: three rounds
+      - name: What a crash left
+        if: failure()
+        run: ls -l "$HOME/Library/Logs/DiagnosticReports" || true

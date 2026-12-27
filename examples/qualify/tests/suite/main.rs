@@ -16,6 +16,7 @@ mod manifest;
 mod stream;
 mod version;
 
+use std::io::Write as _;
 use std::time::Duration;
 
 use axum::Router;
@@ -40,4 +41,11 @@ async fn open(path: &str) -> (TestServer, Page) {
 /// The browser of this run.
 fn browser() -> String {
     std::env::var("WEAVE_BROWSER").unwrap_or_else(|_| "chromium".to_owned())
+}
+
+/// A line for the record of a run. It goes past the capture of libtest, so the
+/// log has it also for a test that passes: what a browser did, and what a test
+/// did not check there.
+fn note(text: &str) {
+    let _ = writeln!(std::io::stderr(), "{}: {text}", browser());
 }

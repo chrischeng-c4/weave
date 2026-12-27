@@ -29,8 +29,11 @@ const PLACES: &str = "/tmp/weave-safari-slots";
 /// safaridriver and stays after it.
 const AUTOMATION: &str = "MacOS/Safari .*--automation";
 
+/// What safaridriver printed, for a failure.
+pub(super) type Output = Arc<Mutex<String>>;
+
 /// Starts safaridriver. It returns the address of the driver.
-pub(super) async fn launch() -> (Process, String) {
+pub(super) async fn launch() -> (Process, String, Output) {
     launch_with(
         std::env::var_os(PROGRAM.variable),
         std::env::var_os("CI"),
@@ -45,7 +48,7 @@ pub(super) async fn launch_with(
     ci: Option<OsString>,
     places: &Path,
     automation: Option<&str>,
-) -> (Process, String) {
+) -> (Process, String, Output) {
     // Before all other work: nothing starts without it.
     assert!(
         ci.is_some_and(|ci| !ci.is_empty()),
@@ -81,7 +84,7 @@ pub(super) async fn launch_with(
         )
         .await;
         if status.is_ok() {
-            return (process, address);
+            return (process, address, output);
         }
         let problem = if process.has_ended() {
             "stopped at start"
@@ -102,7 +105,7 @@ pub(super) async fn launch_with(
 }
 
 /// Reads the output of the driver, so that the pipe does not fill up.
-fn drain(stderr: ChildStderr) -> Arc<Mutex<String>> {
+fn drain(stderr: ChildStderr) -> Output {
     let output = Arc::new(Mutex::new(String::new()));
     let seen = Arc::clone(&output);
     std::thread::spawn(move || {

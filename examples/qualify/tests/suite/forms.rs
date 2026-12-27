@@ -5,7 +5,7 @@ use std::path::PathBuf;
 
 use weave_browser_test::{Page, Received, TestServer};
 
-use crate::{browser, open};
+use crate::{browser, note, open};
 
 /// The text of `#loaded`, once the script set it.
 async fn loaded(page: &Page) -> String {
@@ -118,10 +118,10 @@ async fn choose(page: &Page, file: &LargeFile, mib: usize) {
             .await;
         return;
     }
-    println!(
-        "safari: not a file from the disk, the page makes {} with {mib} MiB (step M5)",
+    note(&format!(
+        "not a file from the disk, the page makes {} with {mib} MiB (step M5)",
         file.name()
-    );
+    ));
     page.eval(&format!(
         "(() => {{
             const data = new DataTransfer();
@@ -185,6 +185,10 @@ async fn a_file_over_the_limit_says_that_it_was_not_sent() {
         "!!document.querySelector('form[data-weave-error]')",
     )
     .await;
+    let status = page
+        .eval("document.querySelector('form').dataset.weaveError")
+        .await;
+    note(&format!("the status of the form over the limit: {status}"));
     if ["chromium", "firefox"].contains(&browser().as_str()) {
         page.expect(
             "the status",
