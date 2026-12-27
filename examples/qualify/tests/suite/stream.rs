@@ -31,7 +31,7 @@ async fn away_and_back(page: &Page) {
     page.click("#other").await;
     page.wait_for("the other page", "!!document.getElementById('other-page')")
         .await;
-    page.eval("history.back(); null").await;
+    page.eval("(history.back(), null)").await;
     page.wait_for(
         "the page of before",
         "location.pathname === '/stream' && document.readyState === 'complete' \
@@ -85,7 +85,8 @@ async fn back_with_a_closed_stream_keeps_the_page() {
     }
     // A stream that opens again would have an event by now: the server sends
     // one at once.
-    page.eval("window.returned = performance.now(); null").await;
+    page.eval("(window.returned = performance.now(), null)")
+        .await;
     page.wait_for("2 seconds", "performance.now() - window.returned > 2000")
         .await;
     page.expect("no new event", &format!("{TICKS} === {at_stop}"))
