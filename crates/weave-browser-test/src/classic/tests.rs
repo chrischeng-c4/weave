@@ -2,6 +2,7 @@
 //! needed, and no program of Safari starts.
 
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -564,6 +565,7 @@ fn the_fake_safaridriver() {
         return;
     };
     let folder = PathBuf::from(folder);
+    let folder_of_log = folder.clone();
     let mode = std::env::var(MODE).unwrap_or_default();
     let log = move |line: String| {
         use std::io::Write as _;
@@ -574,15 +576,22 @@ fn the_fake_safaridriver() {
             .unwrap();
         writeln!(file, "{line}").unwrap();
     };
+    // Only the first driver of a folder is slow.
+    let slow_before =
+        std::fs::read_to_string(folder_of_log.join("log")).is_ok_and(|log| log.contains("start "));
     log(format!("start {}", std::process::id()));
+    let slow = Arc::new(AtomicBool::new(slow_before));
     let router = Router::new().fallback(move |method: Method, uri: Uri| {
-        let (log, mode) = (log.clone(), mode.clone());
+        let (log, mode, slow) = (log.clone(), mode.clone(), Arc::clone(&slow));
         async move {
             let path = uri.path().to_owned();
             if path != "/status" {
                 log(format!("{method} {path}"));
             }
             let session = method == Method::POST && path == "/session";
+            if session && mode == "slow first session" && !slow.swap(true, Ordering::SeqCst) {
+                std::future::pending::<()>().await;
+            }
             if session && mode == "no session" || method == Method::DELETE && mode == "no end" {
                 let error = json!({ "value": { "error": "unknown error", "message": mode } });
                 return (StatusCode::INTERNAL_SERVER_ERROR, error.to_string());
@@ -712,9 +721,19 @@ async fn a_second_page_waits_for_the_end_of_the_first_session() {
             .unwrap();
         runtime.block_on(async { drop(start_on(&other, &folder).await) });
     });
-    std::thread::sleep(Duration::from_millis(500));
+    let end = Instant::now() + Duration::from_secs(10);
+    while shared.claims() < 2 && Instant::now() < end {
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(shared.claims(), 2, "the second one asks for the driver");
+    std::thread::sleep(Duration::from_millis(200));
     assert_eq!(fake.sessions(), ["POST /session"], "the second one waits");
     drop(first);
+    let end = Instant::now() + Duration::from_secs(10);
+    while !second.is_finished() && Instant::now() < end {
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(second.is_finished(), "the second one got the driver");
     second.join().unwrap();
     let once = ["POST /session", "DELETE /session/S"];
     assert_eq!(fake.sessions(), [once, once].concat());
@@ -814,6 +833,99 @@ async fn without_ci_the_shared_driver_does_not_start() {
     let problem = message(page.expect_err("it must not start"));
     assert!(problem.contains("`CI`"), "{problem}");
     assert!(fake.log().is_empty(), "{:?}", fake.log());
+}
+
+/// Two pages that one test opens at the same time: neither has the driver yet.
+#[cfg(unix)]
+#[tokio::test]
+async fn two_pages_at_the_same_time_in_one_test_panic_and_do_not_wait() {
+    let fake = Fake::new("");
+    let shared: Arc<safari::Shared> = Arc::default();
+    let (other, folder) = (Arc::clone(&shared), fake.folder.clone());
+    let both = tokio::spawn(async move {
+        let _ = tokio::join!(start_on(&other, &folder), start_on(&other, &folder));
+    });
+    let both = tokio::time::timeout(Duration::from_secs(10), both)
+        .await
+        .expect("they do not wait");
+    let problem = message(both.expect_err("it must not pass"));
+    assert!(problem.contains("one Safari page"), "{problem}");
+    // The next page is not held up.
+    drop(fake.page(&shared).await);
+}
+
+/// A second page on another thread of one test cannot be told from another
+/// test. So the wait has a limit.
+#[cfg(unix)]
+#[tokio::test]
+async fn the_wait_for_the_driver_has_a_limit() {
+    let fake = Fake::new("");
+    let shared = Arc::new(safari::Shared::with_wait(Duration::from_millis(300)));
+    let _first = fake.page(&shared).await;
+    let (other, folder) = (Arc::clone(&shared), fake.folder.clone());
+    let second = std::thread::spawn(move || {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        runtime.block_on(async { drop(start_on(&other, &folder).await) });
+    });
+    let end = Instant::now() + Duration::from_secs(10);
+    while !second.is_finished() && Instant::now() < end {
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(second.is_finished(), "it does not wait for ever");
+    assert!(second.join().is_err(), "it must not get the driver");
+    let notes = shared.notes().join("\n");
+    assert!(notes.contains("waited"), "{notes}");
+}
+
+/// The usual case of a driver that ends: between two tests.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_driver_that_ended_between_two_pages_is_replaced() {
+    let fake = Fake::new("");
+    let shared: Arc<safari::Shared> = Arc::default();
+    drop(fake.page(&shared).await);
+    let pid = fake.started()[0].clone();
+    let killed = std::process::Command::new("kill")
+        .args(["-KILL", &pid])
+        .status();
+    assert!(killed.unwrap().success());
+    // It is not reaped yet: it has the state `Z`.
+    let running = || {
+        let state = std::process::Command::new("ps")
+            .args(["-o", "stat=", "-p", &pid])
+            .output()
+            .unwrap();
+        let state = String::from_utf8_lossy(&state.stdout).trim().to_owned();
+        !state.is_empty() && !state.starts_with('Z')
+    };
+    let end = Instant::now() + Duration::from_secs(10);
+    while running() && Instant::now() < end {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    drop(fake.page(&shared).await);
+    assert_eq!(fake.started().len(), 2);
+    let notes = shared.notes().join("\n");
+    assert!(notes.contains("so a new safaridriver starts"), "{notes}");
+    assert!(notes.contains("signal: 9"), "{notes}");
+}
+
+/// A test can give up while the session starts, for example with a time limit.
+/// The driver then can have a session that nobody ends.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_start_that_is_given_up_stops_the_driver() {
+    let fake = Fake::new("slow first session");
+    let shared: Arc<safari::Shared> = Arc::default();
+    let given_up = tokio::time::timeout(Duration::from_secs(3), fake.page(&shared)).await;
+    assert!(given_up.is_err(), "the first session does not come");
+    assert_eq!(fake.sessions(), ["POST /session"]);
+    drop(fake.page(&shared).await);
+    assert_eq!(fake.started().len(), 2, "{:?}", fake.log());
+    let notes = shared.notes().join("\n");
+    assert!(notes.contains("stopped safaridriver"), "{notes}");
 }
 
 /// Not a test by itself: a test program with a shared driver.

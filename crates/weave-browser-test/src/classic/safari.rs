@@ -121,6 +121,18 @@ impl Shared {
             .push(text.to_owned());
     }
 
+    /// With another limit of the wait for the driver.
+    #[cfg(test)]
+    pub(super) fn with_wait(_wait: Duration) -> Self {
+        Self::default()
+    }
+
+    /// How many pages have the driver or wait for it.
+    #[cfg(test)]
+    pub(super) fn claims(&self) -> usize {
+        usize::from(self.holder.lock().expect("not poisoned").is_some())
+    }
+
     /// What it said on standard error.
     #[cfg(test)]
     pub(super) fn notes(&self) -> Vec<String> {
