@@ -31,8 +31,9 @@ impl Limits {
 
 /// The script limit of the session, in milliseconds. Safari sets it with the
 /// `setTimeout` of the page, so it must be long: [`crate::CLOCK`] would
-/// otherwise run it. A script that hangs ends by the limit of the command.
-const SCRIPT: u32 = 1_000_000_000;
+/// otherwise run it, so it leaves this one value to the browser. No app writes
+/// it by chance. A script that hangs ends by the limit of the command.
+const SCRIPT: u32 = 1_000_000_007;
 
 /// `true` after two callbacks of `requestAnimationFrame`, one after the other:
 /// the second one shows that the frame of the first is over. A new page has no
