@@ -200,6 +200,11 @@ impl Page {
         self.wait_for_load().await;
     }
 
+    /// Goes back one entry of the history.
+    pub async fn back(&self) {
+        todo!()
+    }
+
     /// Waits until a page without the mark is loaded.
     async fn wait_for_load(&self) {
         self.wait_for(
@@ -592,6 +597,10 @@ mod tests {
         // These need the browser, and not the check.
         for (method, part) in [
             (
+                "back",
+                failure_of(true, |page| async move { page.back().await }).await,
+            ),
+            (
                 "eval",
                 failure_of(true, |page| async move {
                     page.eval("1").await;
@@ -627,6 +636,7 @@ mod tests {
         }
         check! {
             "eval": page => page.eval("1").await;
+            "back": page => page.back().await;
             "eval": page => page.wait_for("one", "1").await;
             "eval": page => page.describe().await;
             "app_manifest": page => page.app_manifest().await;
