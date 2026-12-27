@@ -35,6 +35,27 @@ No new public API and no new package in `Cargo.lock`.
 | Precompress `public/` at build time | Smaller files for app assets too. | `public/` is a source folder of the app, and a build does not write into it. |
 | Precompress Surface assets | Smaller stylesheet and script for Surface. | Surface assets are not files of the build; `weave_surface::assets_router` provides their bytes. |
 
+## Measured
+
+Measured on 2026-12-28 on an Apple silicon Mac, with `examples/surface-showcase` (`--wasm-opt require --locked`, warm Cargo cache, alternating 3 before / 3 after builds, and alternating 5 before / 5 after `static_cost` runs on the same package).
+
+| Build (`weave build --release`, median of 3) | Before | After | Delta |
+|---|---|---|---|
+| Wall time | 777.4 ms | 1,049.9 ms | +272.5 ms |
+| CPU time | 1,692.1 ms | 1,975.7 ms | +283.7 ms |
+
+| `static_cost` (`encoding=br`, median of 5) | `wasm` before | `wasm` after | `package-js` before | `package-js` after |
+|---|---|---|---|---|
+| `bytes` | 80,158 | 72,196 (-9.9%) | 6,152 | 5,504 (-10.5%) |
+| `first_ms` | 7.45 | 1.20 | 0.94 | 0.34 |
+| `first_cpu_ms` | 7.40 | 1.21 | 0.97 | 0.37 |
+| `next_ms` | 0.17 | 0.18 | 0.07 | 0.07 |
+| `next_cpu_ms` | 0.19 | 0.20 | 0.07 | 0.08 |
+| `together_ms` (50 requests) | 9.99 | 3.53 | 2.17 | 2.09 |
+| `together_cpu_ms` (50 requests) | 23.64 | 19.43 | 8.69 | 8.54 |
+| `max_rss_mb` (50 requests) | 28.6 | 17.6 | 11.5 | 8.2 |
+| `max_rss_mb` (1 request) | 7.9 | 4.4 | 6.6 | 4.0 |
+
 ## Consequences
 
 - A release build takes longer because it compresses the browser package with Brotli level 11.
