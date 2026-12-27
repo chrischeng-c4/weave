@@ -88,6 +88,18 @@ async fn each_timer_with_a_delay_waits_for_the_clock() {
         "__clock.timers() === 0 && __ran.at(-1)[1] === 2000",
     )
     .await;
+    // The driver of Safari sets such a limit for a script, with the
+    // `setTimeout` of the page. `advance` must not run it. It is checked here,
+    // and not in a test of its own, so that it starts no browser.
+    page.eval("window.__long = setTimeout(() => __ran.push(['long', 0]), 1e9)")
+        .await;
+    page.expect("the clock does not have it", "__clock.timers() === 0")
+        .await;
+    page.eval("__clock.advance(2e9)").await;
+    page.eval(TURN).await;
+    page.expect("it did not run", "__ran.at(-1)[0] !== 'long'")
+        .await;
+    page.eval("clearTimeout(__long)").await;
 }
 
 #[tokio::test]
@@ -123,23 +135,4 @@ async fn a_timer_that_is_late_after_a_sleep_does_not_move_the_time_back() {
         "JSON.stringify(__seen) === '[10000]' && performance.now() - __start === 10000",
     )
     .await;
-}
-
-/// The driver of Safari sets such a limit for a script, with the `setTimeout`
-/// of the page. `advance` must not run it.
-#[tokio::test]
-#[ignore = "needs Chromium or Firefox"]
-async fn a_timer_of_a_billion_milliseconds_is_not_one_of_the_clock() {
-    let (_server, page) = open().await;
-    page.eval(
-        "window.__ran = 0; \
-         window.__long = setTimeout(() => __ran++, 1e9);",
-    )
-    .await;
-    page.expect("the clock does not have it", "__clock.timers() === 0")
-        .await;
-    page.eval("__clock.advance(2e9)").await;
-    page.eval(TURN).await;
-    page.expect("it did not run", "__ran === 0").await;
-    page.eval("clearTimeout(__long)").await;
 }
