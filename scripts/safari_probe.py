@@ -90,48 +90,17 @@ def held_by_client():
     server.close()
 
 
-for round_ in range(3):
-    held("127.0.0.1 listening", socket.AF_INET, "127.0.0.1", True)
-    held("127.0.0.1 bound", socket.AF_INET, "127.0.0.1", False)
-    held("::1 listening", socket.AF_INET6, "::1", True)
-    held("::1 bound", socket.AF_INET6, "::1", False)
-    held_by_client()
-
-
-def loop(name, count, session, deadline):
-    bad = 0
-    done = 0
-    for n in range(count):
-        if time.monotonic() > deadline:
-            break
-        port = free_port()
-        before = lsof(port)
+# Does it answer before it ends, when only [::1] is taken?
+ready = 0
+for n in range(150):
+    port = free_port()
+    with socket.socket(socket.AF_INET6) as s:
+        s.bind(("::1", port))
+        s.listen()
         p, out, state, took = start(port)
-        problem = None
-        if state != "ready":
-            problem = f"{state}, status {p.poll()}"
-        elif session:
-            try:
-                status, body = command(port, "POST", "/session", {"capabilities": {
-                    "alwaysMatch": {"browserName": "safari", "pageLoadStrategy": "normal"}}}, 60)
-                if status != 200:
-                    problem = f"session {status}: {body[:300]}"
-                else:
-                    command(port, "DELETE", "/session/" + json.loads(body)["value"]["sessionId"])
-            except (OSError, http.client.HTTPException) as error:
-                time.sleep(0.5)
-                problem = f"session: {error!r}, status {p.poll()}"
-        done += 1
-        if problem:
-            bad += 1
-            show(f"{name} {n}: port {port}, {took:.2f}s, {problem}, output {text(out)!r}, "
-                 f"lsof before {before!r} now {lsof(port)!r}")
-        # As the guard does it: the group of the driver, then the Safari.
+        if state == "ready":
+            ready += 1
+            time.sleep(1)
+            show(f"::1 held {n}: ready after {took:.2f}s, then status {p.poll()}, {text(out)!r}")
         stop(p)
-        subprocess.run(["/usr/bin/pkill", "-KILL", "-f", "MacOS/Safari .*--automation"])
-    show(f"{name}: {bad} failures in {done}")
-
-
-loop("start only", 400, False, time.monotonic() + 300)
-loop("with a session", 300, True, time.monotonic() + 900)
-subprocess.run("ls -l $HOME/Library/Logs/DiagnosticReports", shell=True)
+show(f"::1 held: answered before it ended in {ready} of 150")
