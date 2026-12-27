@@ -55,37 +55,6 @@ async fn sign_in(page: &Page, url: &str) {
     who(page, "Signed in as Ada").await;
 }
 
-/// TEMPORARY: what Safari sends around a sign-in.
-async fn diagnose(server: &TestServer, page: &Page, url: &str) {
-    page.goto(url).await;
-    page.click("#sign-in").await;
-    tokio::time::sleep(std::time::Duration::from_secs(3)).await;
-    for sent in server.received() {
-        if sent.path == "/cookies" {
-            note(&format!(
-                "DIAG {} cookie={:?} origin={:?} referer={:?} fetch-site={:?}",
-                sent.method,
-                sent.header("cookie"),
-                sent.header("origin"),
-                sent.header("referer"),
-                sent.header("sec-fetch-site"),
-            ));
-        }
-    }
-    note(&format!(
-        "DIAG the page says {}, at {}",
-        page.eval("document.getElementById('who').textContent")
-            .await,
-        page.eval("location.href").await
-    ));
-    page.reload().await;
-    note(&format!(
-        "DIAG after reload {}",
-        page.eval("document.getElementById('who').textContent")
-            .await
-    ));
-}
-
 async fn sign_in_load_again_and_sign_out(page: &Page, url: &str) {
     sign_in(page, url).await;
     page.reload().await;
@@ -132,7 +101,6 @@ async fn lasts_and_ends(host: fn(&TestServer, &str) -> String) {
     keeps_no_secure_session(&server, &page, &url).await;
     note("no `Secure` cookie on plain HTTP, so the rest is without `Secure` (step M1)");
     let server = watch(app(PLAIN)).await;
-    diagnose(&server, &page, &host(&server, "/cookies")).await;
     sign_in_load_again_and_sign_out(&page, &host(&server, "/cookies")).await;
     let gets = requests(&server, "GET");
     assert!(gets.iter().any(|get| has_session(get, PLAIN)), "{gets:?}");
