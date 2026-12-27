@@ -86,10 +86,11 @@ mod tests {
     const DOCS: &str =
         "https://github.com/chrischeng-c4/weave/blob/main/docs/operations/small-browser-file.md";
 
-    /// The Brotli size with the level of the server and the default window.
+    /// The Brotli size with level 11 and window 22.
     fn reference(bytes: &[u8]) -> u64 {
         let params = brotli::enc::BrotliEncoderParams {
-            quality: 6,
+            quality: 11,
+            lgwin: 22,
             ..Default::default()
         };
         let mut out = Vec::new();
@@ -101,11 +102,11 @@ mod tests {
     fn the_line_has_the_raw_and_the_brotli_size_in_bytes() {
         let size = Size {
             raw: 370_314,
-            brotli: 129_835,
+            brotli: 115_477,
         };
         assert_eq!(
             line(&size),
-            "browser file: raw 370314 bytes, brotli level 6 129835 bytes"
+            "browser file: raw 370314 bytes, brotli level 11 115477 bytes"
         );
     }
 

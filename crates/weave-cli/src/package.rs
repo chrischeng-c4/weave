@@ -250,4 +250,20 @@ mod tests {
         assert_ne!(of("one", "a.js"), of("folder", "snippets/a.js"));
         fs::remove_dir_all(&base).unwrap();
     }
+
+    #[test]
+    fn the_hash_includes_brotli_files() {
+        let base = std::env::temp_dir().join(format!("weave-hash-br-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+        fs::create_dir_all(&base).unwrap();
+        fs::write(base.join("a.js"), "same").unwrap();
+        let without = hash(&base).unwrap();
+        fs::write(base.join("a.js.br"), "br-one").unwrap();
+        let first = hash(&base).unwrap();
+        fs::write(base.join("a.js.br"), "br-two").unwrap();
+        let second = hash(&base).unwrap();
+        assert_ne!(without, first);
+        assert_ne!(first, second);
+        fs::remove_dir_all(&base).unwrap();
+    }
 }
