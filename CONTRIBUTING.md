@@ -29,6 +29,8 @@ and verifies that each test passed. The markers are
 `#[ignore = "needs Chromium"]`, `#[ignore = "needs Chromium or Firefox"]`
 and `#[ignore = "needs any browser"]`. With `--browser firefox` the script
 runs the tests of the last two in Firefox.
+CI runs the tests of the last one in Safari too, after a push to `main`. Do not
+run Safari tests on your own machine.
 A new test has `needs Chromium or Firefox`. It has `needs Chromium` only for a
 function that only Chromium has, with a comment that names it, or for a large
 defect with its own issue, which the comment names.

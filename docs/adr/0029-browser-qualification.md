@@ -1,6 +1,6 @@
 # ADR 0029: browser tests in Firefox and Safari, and the check on phones
 
-Status: accepted (2026-12-23, proposed 2026-12-22, [issue 174](https://github.com/chrischeng-c4/weave/issues/174), epic [168](https://github.com/chrischeng-c4/weave/issues/168)). Built so far: the driver below `Page` and `WEAVE_BROWSER` ([issue 179](https://github.com/chrischeng-c4/weave/issues/179)), and Firefox ([issue 180](https://github.com/chrischeng-c4/weave/issues/180) and [issue 181](https://github.com/chrischeng-c4/weave/issues/181)), and the tests of the workspace in Firefox ([issue 182](https://github.com/chrischeng-c4/weave/issues/182)), and the tools of decisions 12 and 13 in `weave-browser-test`, the app `examples/qualify` and its suite ([issue 183](https://github.com/chrischeng-c4/weave/issues/183)). Safari has no driver yet. The maintainer answered the [questions](#decisions-of-the-maintainer).
+Status: accepted (2026-12-23, proposed 2026-12-22, [issue 174](https://github.com/chrischeng-c4/weave/issues/174), epic [168](https://github.com/chrischeng-c4/weave/issues/168)). Built so far: the driver below `Page` and `WEAVE_BROWSER` ([issue 179](https://github.com/chrischeng-c4/weave/issues/179)), and Firefox ([issue 180](https://github.com/chrischeng-c4/weave/issues/180) and [issue 181](https://github.com/chrischeng-c4/weave/issues/181)), and the tests of the workspace in Firefox ([issue 182](https://github.com/chrischeng-c4/weave/issues/182)), and the tools of decisions 12 and 13 in `weave-browser-test`, the app `examples/qualify` and its suite ([issue 183](https://github.com/chrischeng-c4/weave/issues/183)), and Safari, for the suite of `examples/qualify` ([issue 184](https://github.com/chrischeng-c4/weave/issues/184)). The maintainer answered the [questions](#decisions-of-the-maintainer).
 
 ## Context
 
@@ -63,7 +63,7 @@ So the restore path of `event_source` (`pagehide` closes, `pageshow` opens) does
 
 | Option | Cost | Can test | Cannot test |
 |---|---|---|---|
-| **`safaridriver` on a macOS runner (chosen)** | A small client of classic WebDriver (HTTP and JSON). A macOS job. | The real Safari (27.2 on the images `macos-15` and `macos-26`), in an automation window that is like a private one | No headless mode, so it runs only in CI. One session at a time. Classic WebDriver has no command for intercepts, the console, JavaScript off, a script before the page, or a composition. Choosing a file is in the protocol, but not tried here. |
+| **`safaridriver` on a macOS runner (chosen)** | A small client of classic WebDriver (HTTP and JSON). A macOS job. | The real Safari (27.2 on the images `macos-15` and `macos-26`), in an automation window that is like a private one | No headless mode, so it runs only in CI. One session at a time. Classic WebDriver has no command for intercepts, the console, JavaScript off, a script before the page, or a composition. Choosing a file is in the protocol, but Safari cannot read it (see below). |
 | The WebKit build of Playwright, without Node | A download of about 115 MB for Linux, fixed by version and hash. Our client must speak the patched inspector protocol over a pipe. It has no stability promise. | Headless on Linux and macOS. The protocol has intercepts, JavaScript off, scripts before the page and files. | It is not Safari. Playwright itself says that features depend on the platform. The network code on Linux is not the one of Apple, so a result about cookies says nothing about Safari. No composition command was found. |
 | The same build with the Playwright library | Node or Python in the browser tests, and a second set of tests | The same | The same |
 | WebKitGTK with `WebKitWebDriver` | An `apt` package (2.52.6 on Ubuntu 24.04) and a virtual display: it has no headless mode | Classic WebDriver on Linux | It is not Safari. The same gaps as `safaridriver`. |
@@ -87,11 +87,14 @@ On 2026-12-27, on the runner image `macos-26` (macOS 26.7.3, Safari 27.2, safari
 | A strict policy | **It applies to `eval` and `Function` of an injected script,** and the refused call makes a violation report. The script of the command itself runs. |
 | `pageLoadStrategy: none` | `url` returns at once. |
 | Back | **A script that Safari gets while it restores a page is lost, and the session then answers no command,** also not with a script limit of 5 seconds: 3 of 37 to 54 tries, after `history.back()` in a script and after the `back` command. With `pageLoadStrategy: normal`, safaridriver waits for the `back` command (0 of 90), not for `history.back()` in a script (3 of 48). |
-| `Secure` cookie on plain HTTP | **Not kept,** on `127.0.0.1` and on `localhost`, with and without the name `__Host-` and `SameSite`. A cookie without `Secure` is kept. The release notes of Safari 27 name support on loopback hosts, so this can be the session of safaridriver; a normal window was not measured. |
+| `Secure` cookie on plain HTTP | **Not kept,** on `127.0.0.1` and on `localhost`, with and without the name `__Host-` and `SameSite`. A cookie without `Secure` is kept: with sessions of `Sessions::not_secure()`, sign-in, a new load, sign-out and both ways of `Lax` work. The release notes of Safari 27 say "Added support for secure cookies on loopback hosts". That is not what was measured, so it can be the session of safaridriver; a normal window was not measured. |
 | The script limit | Safari sets it with the `setTimeout` of the page. With the test clock in the page, `advance` ran it and the command failed with `timeout`. `script: null` is refused. |
 | Pixels of a canvas | `getImageData` of a canvas with a decoded image fails with `InvalidStateError` on the runner. With `willReadFrequently` it reads the pixels. |
 | Two sessions | The second one fails with `session not created`, also from a second safaridriver. |
 | After a session | Safari stays, also after `DELETE` and after safaridriver was stopped. A new session works, also after Safari was killed. |
+| Back with `event_source` | The page is kept, with an open and with a closed stream. |
+
+Seen once and not explained: in [the first run of the suite](https://github.com/chrischeng-c4/weave/actions/runs/52056624356), one `POST /session` ended with `connection closed before message completed`. It did not happen in 12 sessions of a probe or in the later runs. There is no second try. A failure of a new session prints what safaridriver wrote.
 
 ### One interface for several drivers
 
@@ -230,7 +233,7 @@ On 2026-12-27, on the runner image `macos-26` (macOS 26.7.3, Safari 27.2, safari
    - **The default is `needs Chromium or Firefox`.** A test keeps `needs Chromium` only when it needs a function that only Chromium has, and a comment above the marker names that function. The other case is a test of a large defect that has its own issue: the comment names the issue, and the test gets the default again with its fix (decision 10). A failure in Firefox alone is not a reason: first find out if it is a defect of Weave, a test that expects the behavior of Chromium, or a function that the driver does not have.
 9. **`scripts/check-browser.py` gets `--browser`.** It lists the tests of the markers for this browser, runs exactly these, and fails when one did not run or when there are none. It stays Python because it exists: this is not a new tool.
 10. **A test that shows a defect of Weave in Firefox stays red until the fix,** or gets its own issue and the marker `needs Chromium` with the number of that issue. It is not made weaker.
-11. **Where browsers differ, a test asserts the known result of each browser.** Example: after "back" to a page with an open stream, Chromium must have kept the page, and Firefox must have loaded it again. Only where the result is not known, as in Safari, the test accepts each right result and writes down which one it was. In every browser the stream is open and the island works. So the tests of [ADR 0019](0019-server-sent-events.md) stay as strict in Chromium as they are.
+11. **Where browsers differ, a test asserts the known result of each browser.** Example: after "back" to a page with an open stream, Chromium must have kept the page, and Firefox must have loaded it again. Only where the result of a browser is not known, the test accepts each right result and writes down which one it was. In every browser the stream is open and the island works. So the tests of [ADR 0019](0019-server-sent-events.md) stay as strict in Chromium as they are.
 
 ### A small suite for Safari
 
@@ -255,7 +258,7 @@ On 2026-12-27, on the runner image `macos-26` (macOS 26.7.3, Safari 27.2, safari
     | Page | What it has |
     |---|---|
     | `/` | A link to each page. Each other page has a link back here. |
-    | `/cookies` | A fake sign-in, and the page says so. "Sign in" starts a session for the fixed name "Ada", and "Sign out" ends it. The forms are sent by the browser (`data-weave-reload`). The session cookie is the one of Weave, `__Host-session` with `Secure`. Its key is random for each start of the server, so a restart signs everybody out. |
+    | `/cookies` | A fake sign-in, and the page says so. "Sign in" starts a session for the fixed name "Ada", and "Sign out" ends it. The forms are sent by the browser (`data-weave-reload`). The session cookie is the one of Weave, `__Host-session` with `Secure`. Only a test can start the app with `Sessions::not_secure()` (`Options::sessions_not_secure`), for Safari. Its key is random for each start of the server, so a restart signs everybody out. |
     | `/list` | "ready" once the island runs, a button "Add", a counter "Enter outside a composition" and rows with one field each. The list moves its last row to the front each 2 seconds. A coloured box is red by `style.css` and green by the component style of the island. The policy has `strict_style_attributes`. |
     | `/stream` | A number that goes up with each event of `/api/ticks`, one each second. The page counts them, so a number goes on after a new connection. A line says "not left yet", "kept" (`pageshow` with `persisted`) or "loaded again" (the navigation is `back_forward`). A button "Stop the stream" closes it, for the case of a closed stream. A link "Other page" goes to `/other`. |
     | `/form` | One field "Message", sent urlencoded by the enhanced form script. An empty field gives 422 with the error. A message gives a redirect to `/form?sent=1`, which says once that it was sent. |
@@ -291,13 +294,13 @@ On 2026-12-27, on the runner image `macos-26` (macOS 26.7.3, Safari 27.2, safari
 | Risk | Chromium | Firefox | Safari on macOS | iOS Safari | Android Chrome |
 |---|---|---|---|---|---|
 | **Hydration** | Exists | Auto, all tests | Auto, suite: no node is replaced, a click works | Manual M2 | Manual M2 |
-| **Cookie:** `__Host-session`, `Secure`, `SameSite=Lax` | Auto, suite: sign in, load again and sign out on both hosts. A link from the other host sends the cookie, a form post from it does not (`Lax`). | Auto, suite | Auto, suite: only that the session is not kept on plain HTTP (measured). Sign-in, sign-out and `Lax`: M1 on a Mac, on HTTPS. | Manual M1, on HTTPS | Manual M1 |
+| **Cookie:** `__Host-session`, `Secure`, `SameSite=Lax` | Auto, suite: sign in, load again and sign out on both hosts. A link from the other host sends the cookie, a form post from it does not (`Lax`). | Auto, suite | Auto, suite, in a session of safaridriver: the `Secure` cookie is not kept on plain HTTP. Then sign in, load again, sign out and both ways of `Lax` with a cookie without `Secure`. The `Secure` cookie: M1 on a Mac, on HTTPS. | Manual M1, on HTTPS | Manual M1 |
 | **Policy and strict styles** | Exists | Auto, all tests | Auto, suite: the reports of `report-uri`, and the computed style | Manual M2, by eye | Manual M2, by eye |
-| **bfcache with `event_source`** | Exists: a real "back" with `event_source`, and with the stream of `weave dev`. The page must be kept. | Auto, suite. An open stream: the page loads again. A closed stream: the page is kept. | Auto, suite. The test writes down whether the page was kept. | Manual M3 | Manual M3 |
+| **bfcache with `event_source`** | Exists: a real "back" with `event_source`, and with the stream of `weave dev`. The page must be kept. | Auto, suite. An open stream: the page loads again. A closed stream: the page is kept. | Auto, suite. The page is kept, with an open and with a closed stream. | Manual M3 | Manual M3 |
 | **Reconnect of `event_source`** | Exists | Auto, all tests | Auto, suite: the server drops the stream | Manual M3, step 4 | Manual M3, step 4 |
 | **Input method in `<For>`** | Exists, simulated | Auto, simulated with `nsITextInputProcessor` | Manual M4 on a Mac. No driver can do it. | Manual M4 | Manual M4 |
 | **Focus in `<For>`** | Exists | Auto, all tests | Auto, suite | Manual M4 | Manual M4 |
-| **Enhanced form,** both encodings, and the focus after it | Exists | Auto, all tests | Auto, suite: `urlencoded`, and `multipart/form-data` with a file that the page makes. A file from the disk: M5 on a Mac. | Manual M5 | Manual M5 |
+| **Enhanced form,** both encodings, and the focus after it | Exists | Auto, all tests | Auto, suite: `urlencoded`, and `multipart/form-data` with a file that the page makes. A person who chooses a photo: M5 on a Mac. | Manual M5 | Manual M5 |
 | **Form without JavaScript** | Exists | Auto, all tests | Manual M5 on a Mac, JavaScript off in the settings | Not checked: it is the same HTML form | Not checked |
 | **`new_version`** | Exists, with a test clock | Auto, all tests | Auto, suite, with the test clock in the page: the timer asks, and the signal is true after three equal answers. A real sleep is M6 on a Mac. | Manual M6 | Manual M6 |
 | **Manifest and icons** | Exists: read without an error, installable | Auto, suite: the link, the type and each icon can be decoded. No check of installation. | Auto, suite: the same as Firefox. "Add to Dock" is manual M7 on a Mac. | Manual M7 | Manual M7 |
@@ -435,12 +438,12 @@ Each one follows the order of `AGENTS.md`: tests first. 1 to 5 are in order. 6 n
 
 ### 6. `feat: Safari in CI through safaridriver`
 
-- [ ] First, a run on the runner says in the issue: is remote automation on, does a session with `webSocketUrl` give a BiDi socket, and can `safaridriver` choose a file. If BiDi works, the ADR is changed before the client is written.
-- [ ] A client of classic WebDriver passes a mock test: a new session, an error answer, a time limit, and the end of the session when a test panics.
-- [ ] `WEAVE_BROWSER=safari` panics when `CI` is not set, before a program starts. A test shows it.
-- [ ] `check-browser.py --browser safari` runs exactly the tests with `needs any browser`.
-- [ ] The suite runs on `macos-26` on a push to `main` and by hand, one test at a time. The log shows the version of Safari.
-- [ ] Each defect of Weave has a fix with a regression test, or its own issue.
+- [x] First, a run on the runner says in the issue: is remote automation on, does a session with `webSocketUrl` give a BiDi socket, and can `safaridriver` choose a file. If BiDi works, the ADR is changed before the client is written.
+- [x] A client of classic WebDriver passes a mock test: a new session, an error answer, a time limit, and the end of the session when a test panics.
+- [x] `WEAVE_BROWSER=safari` panics when `CI` is not set, before a program starts. A test shows it.
+- [x] `check-browser.py --browser safari` runs exactly the tests with `needs any browser`.
+- [x] The suite runs on `macos-26` on a push to `main` and by hand, one test at a time. The log shows the version of Safari.
+- [x] Each defect of Weave has a fix with a regression test, or its own issue.
 
 ### 7. `test: try the suite in the iOS simulator`
 
