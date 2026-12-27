@@ -134,7 +134,7 @@ async fn a_new_session_asks_for_safari_and_sets_the_script_limit() {
     );
     assert_eq!(
         body_of(&commands, "POST /session/S/timeouts"),
-        json!({ "script": 1_000_000_000 })
+        json!({ "script": 1_000_000_007 })
     );
 }
 
@@ -974,4 +974,11 @@ fn the_driver_ends_with_the_test_program() {
         program.wait().unwrap();
         assert!(ends(&fake.started()[0]), "killed: {killed}");
     }
+}
+
+/// The clock leaves one delay to the browser: the script limit of this driver.
+#[test]
+fn the_clock_knows_the_script_limit_of_the_driver() {
+    let kept = format!("delay === {}) return later(", super::SCRIPT);
+    assert!(crate::CLOCK.contains(&kept), "{kept}");
 }
