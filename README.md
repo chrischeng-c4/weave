@@ -69,6 +69,8 @@ The rules and the cases that are not supported are in [ADR 0035](docs/adr/0035-w
 
 With `--release`, `weave build` also makes the WebAssembly file smaller with `wasm-opt` of [binaryen](https://github.com/WebAssembly/binaryen), when it is in `PATH`. `--wasm-opt require` makes it an error when it is not, and `--wasm-opt off` skips it. See [ADR 0017](docs/adr/0017-hashed-browser-package.md).
 
+With `--release`, `weave build` also prints a line `browser file:` with the size of the WebAssembly file, after `wasm-opt`: its raw size and its size with Brotli level 6, the level of the server. It is the size of the `.wasm` file only, without the JavaScript. Above 300,000 bytes with Brotli it prints a warning, with a link to [the guide about a small browser file](docs/operations/small-browser-file.md). The build still succeeds. A build without `--release` and `weave dev` print no size ([ADR 0035](docs/adr/0035-wasm-size-and-splitting.md)).
+
 ## An app
 
 ```

@@ -99,7 +99,7 @@ impl Server {
     /// that worked.
     fn rebuild(&mut self) {
         let project = self.reload();
-        let result = bundle::build(&project, Mode::Dev).and_then(|()| {
+        let result = bundle::build(&project, Mode::Dev).and_then(|_| {
             self.project = project;
             self.start()
         });
