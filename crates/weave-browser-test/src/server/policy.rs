@@ -1,0 +1,75 @@
+//! The change of a policy header, so that the browser reports to the server.
+
+/// The policy header with `uri` as one more address for the reports. Each
+/// rule stays.
+pub(crate) fn with_report_uri(value: &[u8], uri: &str) -> Vec<u8> {
+    todo!("{value:?} {uri}")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn changed(value: &str) -> String {
+        String::from_utf8(with_report_uri(value.as_bytes(), "/r")).unwrap()
+    }
+
+    #[test]
+    fn a_policy_gets_the_address() {
+        assert_eq!(
+            changed("default-src 'none'; img-src 'self'"),
+            "default-src 'none'; img-src 'self'; report-uri /r"
+        );
+        assert_eq!(
+            changed("default-src 'none';"),
+            "default-src 'none'; report-uri /r"
+        );
+        assert_eq!(changed(""), "report-uri /r");
+    }
+
+    /// A second directive of one name is ignored, so the address goes into the
+    /// one that is there, and its own address stays.
+    #[test]
+    fn an_address_of_the_app_stays() {
+        assert_eq!(
+            changed("default-src 'none'; Report-URI /theirs; img-src 'self'"),
+            "default-src 'none'; Report-URI /theirs /r; img-src 'self'"
+        );
+    }
+
+    /// A browser that has `report-to` ignores `report-uri`.
+    #[test]
+    fn report_to_is_removed() {
+        assert_eq!(
+            changed("default-src 'none'; REPORT-TO csp; img-src 'self'"),
+            "default-src 'none'; img-src 'self'; report-uri /r"
+        );
+    }
+
+    /// A comma separates two policies of one header.
+    #[test]
+    fn each_policy_of_one_header_gets_the_address() {
+        assert_eq!(
+            changed("default-src 'none', img-src 'self'; report-to a"),
+            "default-src 'none'; report-uri /r, img-src 'self'; report-uri /r"
+        );
+    }
+
+    /// Only the reporting changes, also for bytes that are no text.
+    #[test]
+    fn other_directives_keep_their_bytes() {
+        let value = b"img-src \xff 'self';\tscript-src\t'none'";
+        let mut expected = value.to_vec();
+        expected.extend_from_slice(b"; report-uri /r");
+        assert_eq!(with_report_uri(value, "/r"), expected);
+    }
+
+    /// Names that only start like a reporting directive are rules.
+    #[test]
+    fn a_name_that_only_starts_alike_is_not_changed() {
+        assert_eq!(
+            changed("report-uris /a; report-tox b"),
+            "report-uris /a; report-tox b; report-uri /r"
+        );
+    }
+}

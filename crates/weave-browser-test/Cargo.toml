@@ -17,7 +17,9 @@ tokio = { workspace = true, features = ["sync"] }
 tokio-tungstenite = { workspace = true }
 
 [dev-dependencies]
-tokio = { workspace = true, features = ["test-util"] }
+hyper = { version = "1", features = ["http1", "server"] }
+hyper-util = { version = "0.1", features = ["tokio"] }
+tokio = { workspace = true, features = ["io-util", "test-util"] }
 weave = { workspace = true, features = ["ssr"] }
 
 [lints]

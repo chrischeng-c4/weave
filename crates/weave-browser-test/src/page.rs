@@ -26,6 +26,8 @@ const AGAIN: Duration = Duration::from_millis(10);
 /// of the page.
 pub struct Page {
     driver: Driver,
+    /// Whether the page is one of [`Page::open_basic`].
+    basic: bool,
     /// How long a wait can take.
     pub timeout: Duration,
 }
@@ -48,10 +50,15 @@ impl Page {
     pub async fn open() -> Self {
         let page = Self {
             driver: Driver::start().await,
+            basic: false,
             timeout: Duration::from_secs(10),
         };
         page.done(page.driver.prepare().await).await;
         page
+    }
+
+    pub async fn open_basic() -> Self {
+        todo!()
     }
 
     /// The result of the driver. A problem is a failure of the test.
@@ -442,13 +449,14 @@ mod tests {
     use super::*;
 
     /// What the page says when it does `action` with a driver that has nothing.
-    async fn failure<F>(action: impl FnOnce(Page) -> F) -> String
+    async fn failure_of<F>(basic: bool, action: impl FnOnce(Page) -> F) -> String
     where
         F: Future<Output = ()> + Send + 'static,
     {
         let page = Page {
             driver: Driver::Nothing,
             timeout: Duration::from_millis(50),
+            basic,
         };
         let problem = tokio::spawn(action(page))
             .await
@@ -457,6 +465,77 @@ mod tests {
             .into_panic()
             .downcast::<String>()
             .expect("a message")
+    }
+
+    async fn failure<F>(action: impl FnOnce(Page) -> F) -> String
+    where
+        F: Future<Output = ()> + Send + 'static,
+    {
+        failure_of(false, action).await
+    }
+
+    /// A page of [`Page::open_basic`] has only what every browser can do.
+    #[tokio::test]
+    async fn a_basic_page_has_no_more_than_every_browser_can_do() {
+        macro_rules! check {
+            ($($method:literal: $page:ident => $action:expr;)*) => {$(
+                let message = failure_of(true, |$page| async move { let _ = $action; }).await;
+                assert_eq!(
+                    message,
+                    format!(
+                        "the browser `nothing` has no `{}` on a page from `Page::open_basic`",
+                        $method
+                    )
+                );
+            )*};
+        }
+        check! {
+            "app_manifest": page => page.app_manifest().await;
+            "installability_errors": page => page.installability_errors().await;
+            "disable_javascript": page => page.disable_javascript().await;
+            "run_before_load": page => page.run_before_load("1").await;
+            "set_viewport": page => page.set_viewport(1, 1).await;
+            "compose": page => page.compose("a").await;
+            "insert_text": page => page.insert_text("a").await;
+            "requests": page => page.requests();
+            "posts": page => page.posts();
+            "wait_for_posts": page => page.wait_for_posts(0).await;
+            "wait_for_requests": page => page.wait_for_requests("/", 0).await;
+            "cancelled": page => page.cancelled();
+            "wait_for_cancelled": page => page.wait_for_cancelled(0).await;
+            "on_post": page => page.on_post(PostRule::Hold);
+            "on_path": page => page.on_path("/", PostRule::Hold);
+            "release_posts": page => page.release_posts();
+            "release_requests": page => page.release_requests();
+            "console": page => page.console();
+            "violations": page => page.violations();
+            "wait_for_violation": page => page.wait_for_violation().await;
+            "status": page => page.status();
+        }
+        // These need the browser, and not the check.
+        for (method, part) in [
+            (
+                "eval",
+                failure_of(true, |page| async move {
+                    page.eval("1").await;
+                })
+                .await,
+            ),
+            (
+                "press",
+                failure_of(true, |page| async move { page.press("a").await }).await,
+            ),
+            (
+                "set_files",
+                failure_of(
+                    true,
+                    |page| async move { page.set_files("input", &[]).await },
+                )
+                .await,
+            ),
+        ] {
+            assert_eq!(part, format!("the browser `nothing` has no `{method}`"));
+        }
     }
 
     /// Each method that needs the browser fails with the names of the browser

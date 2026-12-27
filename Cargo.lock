@@ -4716,6 +4716,8 @@ dependencies = [
  "axum",
  "base64 0.23.1",
  "futures-util",
+ "hyper",
+ "hyper-util",
  "serde_json",
  "tokio",
  "tokio-tungstenite",

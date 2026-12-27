@@ -27,4 +27,4 @@ mod web_socket;
 pub use clock::CLOCK;
 pub use page::Page;
 pub use record::{PostRule, Request};
-pub use server::TestServer;
+pub use server::{PolicyReport, Received, TestServer};
