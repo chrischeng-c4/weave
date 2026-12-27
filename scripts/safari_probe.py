@@ -220,37 +220,41 @@ def main():
     driver = Driver(4480)
     session = Session(driver, driver.new_session(pageLoadStrategy="none")["sessionId"])
 
-    places = {
-        "TMPDIR, private folder": (tempfile.gettempdir(), 0o700),
-        "TMPDIR, open folder": (tempfile.gettempdir(), 0o755),
-        "/tmp, private folder": ("/tmp", 0o700),
-        "/tmp, open folder": ("/tmp", 0o755),
-        "the runner temp, open folder": (os.environ["RUNNER_TEMP"], 0o755),
-        "the home folder": (os.path.expanduser("~"), 0o755),
-    }
-    say("TMPDIR mode", shell("ls -lde \"$TMPDIR\" \"$TMPDIR/..\""))
-    for name, (parent, mode) in places.items():
-        for size in (1000, 10 * 1024 * 1024):
-            folder = tempfile.mkdtemp(dir=parent)
-            os.chmod(folder, mode)
-            path = os.path.join(folder, "photo.jpg")
-            with open(path, "wb") as file:
-                file.write(b"Z" * size)
-            os.chmod(path, 0o644)
-            for way in ("submit", "fetch"):
-                session.load(url + "/")
-                answer = session.call(
-                    "POST", f"/element/{session.find('#file')}/value", {"text": path})
-                posts = len(Handler.posts)
-                if way == "submit":
-                    session.call("POST", f"/element/{session.find('#send')}/click", {})
-                    time.sleep(3)
-                    sent = [n for _, n in Handler.posts[posts:]]
-                else:
-                    status = session.call(
-                        "POST", "/execute/async", {"script": SEND, "args": []})
-                    sent = [status] + [n for _, n in Handler.posts[posts:]]
-                say(f"{name}, {size} bytes, {way}", [answer, sent])
+    read = """
+const done = arguments[0];
+const file = document.getElementById('file').files[0];
+file.arrayBuffer().then(b => done(['read', b.byteLength]), e => done(['no read', String(e)]));
+"""
+    for parent in ("~", "~/Downloads", "~/Desktop", "~/Documents", "~/Public",
+                   "/Users/Shared", "/private/var/tmp", os.getcwd()):
+        folder = tempfile.mkdtemp(dir=os.path.expanduser(parent))
+        os.chmod(folder, 0o755)
+        path = os.path.join(folder, "photo.jpg")
+        with open(path, "wb") as file:
+            file.write(b"Z" * 1000)
+        os.chmod(path, 0o644)
+        session.load(url + "/")
+        session.call("POST", f"/element/{session.find('#file')}/value", {"text": path})
+        content = session.call("POST", "/execute/async", {"script": read, "args": []})
+        posts = len(Handler.posts)
+        status = session.call("POST", "/execute/async", {"script": SEND, "args": []})
+        say(f"file in {parent}", [content, status, [n for _, n in Handler.posts[posts:]]])
+
+    # A file that the page makes itself.
+    session.load(url + "/")
+    say("a file of the page", session.sync(
+        "const data = new DataTransfer();"
+        "data.items.add(new File([new Uint8Array(1000)], 'photo.jpg', {type: 'image/jpeg'}));"
+        "const input = document.getElementById('file'); input.files = data.files;"
+        "return [...input.files].map(f => [f.name, f.size])"))
+    for way in ("fetch", "submit"):
+        posts = len(Handler.posts)
+        if way == "fetch":
+            session.call("POST", "/execute/async", {"script": SEND, "args": []})
+        else:
+            session.call("POST", f"/element/{session.find('#send')}/click", {})
+            time.sleep(3)
+        say(f"a file of the page, {way}", [n for _, n in Handler.posts[posts:]])
     session.call("DELETE", "")
     driver.process.kill()
 
