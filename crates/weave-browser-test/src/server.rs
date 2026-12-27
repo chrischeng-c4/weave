@@ -36,7 +36,6 @@ use watch::{Rule, Watch};
 /// page.expect("a busy button", "save.disabled").await;
 /// server.release();
 /// page.wait_for("the answer", "!save.disabled").await;
-/// assert!(server.reports().is_empty());
 /// # }
 /// ```
 pub struct TestServer {
@@ -147,6 +146,7 @@ impl TestServer {
     /// [`TestServer::start`].
     pub async fn wait_for_received(&self, path: &str, count: usize) {
         let (watch, _) = self.watched("wait_for_received");
+        check_path(path);
         self.wait_until(watch, &format!("{count} requests to {path}"), || {
             let state = watch.state();
             let sent = state.received.iter().filter(|sent| sent.is_for(path));
@@ -156,14 +156,19 @@ impl TestServer {
     }
 
     /// Holds the requests to a path from now on, with each method and any
-    /// query, until [`TestServer::release`]. A rule of `hold` or
+    /// query. The path is the one that the browser sends, percent-encoded, for
+    /// example `/a%20b`, without a query. So it is for [`TestServer::refuse`],
+    /// [`TestServer::cut`] and [`TestServer::wait_for_received`]. It holds them
+    /// until [`TestServer::release`]. A rule of `hold` or
     /// [`TestServer::refuse`] replaces the one before for the path.
     ///
     /// # Panics
     ///
     /// On a server of [`TestServer::start`].
     pub fn hold(&self, path: &str) {
-        self.watched("hold").0.rule(path, Rule::Hold);
+        let (watch, _) = self.watched("hold");
+        check_path(path);
+        watch.rule(path, Rule::Hold);
     }
 
     /// Refuses the requests to a path from now on: the server closes the
@@ -180,7 +185,9 @@ impl TestServer {
     ///
     /// On a server of [`TestServer::start`].
     pub fn refuse(&self, path: &str) {
-        self.watched("refuse").0.rule(path, Rule::Refuse);
+        let (watch, _) = self.watched("refuse");
+        check_path(path);
+        watch.rule(path, Rule::Refuse);
     }
 
     /// Gives the held requests to the router, and removes all rules of
@@ -208,7 +215,9 @@ impl TestServer {
     /// When no request to the path is open, and on a server of
     /// [`TestServer::start`].
     pub fn cut(&self, path: &str) -> usize {
-        let cut = self.watched("cut").0.cut(path);
+        let (watch, _) = self.watched("cut");
+        check_path(path);
+        let cut = watch.cut(path);
         assert!(
             cut > 0,
             "no request to {path} is open, so nothing can be cut"
@@ -219,6 +228,12 @@ impl TestServer {
     /// The reports of the content security policy, in the order of their
     /// arrival. A browser sends one a moment after the violation, so wait with
     /// [`TestServer::wait_for_report`].
+    ///
+    /// **An empty list does not show that there was no violation:** its report
+    /// can still be on the way, and nothing says when the last one is there.
+    /// To check that a policy blocks nothing that the page needs, check what
+    /// the page does, for example a computed style. A page of [`crate::Page::open`]
+    /// has all violations in `Page::violations`.
     ///
     /// # Panics
     ///
@@ -252,6 +267,14 @@ impl TestServer {
             tokio::time::sleep(AGAIN).await;
         }
     }
+}
+
+/// A path with a query would match no request, and say nothing.
+fn check_path(path: &str) {
+    assert!(
+        !path.contains(['?', '#']),
+        "`{path}` is not a path: give it without a query and a fragment"
+    );
 }
 
 impl Drop for TestServer {

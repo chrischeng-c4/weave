@@ -66,6 +66,10 @@ impl Page {
     /// Firefox, so a test cannot start to use what another browser does not
     /// have. [`crate::TestServer::watch`] tells what the page sent.
     ///
+    /// The driver of another browser can type a text key by key. So do not
+    /// depend on the text of `type_into` coming as one input and without key
+    /// events.
+    ///
     /// ```no_run
     /// # async fn example(app: axum::Router) {
     /// use weave_browser_test::{Page, TestServer};
@@ -200,7 +204,8 @@ impl Page {
     ///
     /// The value stays while a new page is on its way. To rule out a load
     /// that has started, check also that [`Page::requests`] has no new
-    /// request of the kind `Document`.
+    /// request of the kind `Document`. A page of [`Page::open_basic`] asks
+    /// [`crate::TestServer::received`] instead.
     pub async fn window_is_marked(&self) -> bool {
         self.eval(&format!("{MARK} === true")).await == true
     }

@@ -26,7 +26,7 @@ use super::policy::with_report_uri;
 const REPORTS: &str = "/.weave-browser-test/report";
 const REPORTS_ONLY: &str = "/.weave-browser-test/report-only";
 
-/// A longer report is read only up to here.
+/// The text of a longer report is lost. It still counts, without a directive.
 const REPORT_LIMIT: usize = 1024 * 1024;
 
 /// A request that a server of [`crate::TestServer::watch`] received.
@@ -41,7 +41,8 @@ pub struct Received {
 
 impl Received {
     /// The value of a header, or `None` when there is none. The case of the
-    /// name does not matter.
+    /// name does not matter. Of a header that is there more than once it is
+    /// the first value.
     ///
     /// # Panics
     ///
@@ -266,6 +267,8 @@ pub(super) async fn serve(router: Router) -> (Arc<Watch>, u16, JoinHandle<()>) {
 /// One connection, which has one request.
 async fn connection(stream: TcpStream, id: u64, router: Router, watch: Arc<Watch>) {
     let end = Arc::new(Notify::new());
+    // Also when a handler panics.
+    let _open = Open(Arc::clone(&watch), id);
     let service = {
         let watch = Arc::clone(&watch);
         let end = Arc::clone(&end);
@@ -289,7 +292,15 @@ async fn connection(stream: TcpStream, id: u64, router: Router, watch: Arc<Watch
         _ = served => {}
         () = end.notified() => {}
     }
-    watch.state().open.remove(&id);
+}
+
+/// Takes the request of a connection from the open ones when it is over.
+struct Open(Arc<Watch>, u64);
+
+impl Drop for Open {
+    fn drop(&mut self) {
+        self.0.state().open.remove(&self.1);
+    }
 }
 
 async fn answer(

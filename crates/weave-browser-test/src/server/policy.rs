@@ -27,6 +27,10 @@ fn one_policy(policy: &[u8], uri: &str) -> Vec<u8> {
         if name.eq_ignore_ascii_case(b"report-to") {
             continue;
         }
+        // A browser ignores a directive that is no ASCII.
+        if name.eq_ignore_ascii_case(b"report-uri") && !directive.is_ascii() {
+            continue;
+        }
         let mut directive = directive.to_vec();
         if !found && name.eq_ignore_ascii_case(b"report-uri") {
             found = true;
