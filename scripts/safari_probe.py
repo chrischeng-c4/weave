@@ -38,6 +38,8 @@ for (const type of ['pointerdown','mousedown','mouseup','click','keydown','keypr
 
 class Handler(BaseHTTPRequestHandler):
     posts = []
+    reports = []
+    policy = None
 
     def log_message(self, *_):
         pass
@@ -46,6 +48,8 @@ class Handler(BaseHTTPRequestHandler):
         self.send_response(200)
         self.send_header("content-type", "text/html")
         self.send_header("content-length", str(len(body)))
+        if Handler.policy:
+            self.send_header("content-security-policy", Handler.policy)
         self.end_headers()
         self.wfile.write(body)
 
@@ -56,6 +60,8 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         body = self.rfile.read(int(self.headers["content-length"]))
+        if self.path == "/report":
+            Handler.reports.append(body.decode(errors="replace")[:300])
         Handler.posts.append((self.headers["content-type"], len(body)))
         self.answer(PAGE + b"<p id=posted>posted</p>")
 
@@ -220,41 +226,20 @@ def main():
     driver = Driver(4480)
     session = Session(driver, driver.new_session(pageLoadStrategy="none")["sessionId"])
 
-    read = """
-const done = arguments[0];
-const file = document.getElementById('file').files[0];
-file.arrayBuffer().then(b => done(['read', b.byteLength]), e => done(['no read', String(e)]));
-"""
-    for parent in ("~", "~/Downloads", "~/Desktop", "~/Documents", "~/Public",
-                   "/Users/Shared", "/private/var/tmp", os.getcwd()):
-        folder = tempfile.mkdtemp(dir=os.path.expanduser(parent))
-        os.chmod(folder, 0o755)
-        path = os.path.join(folder, "photo.jpg")
-        with open(path, "wb") as file:
-            file.write(b"Z" * 1000)
-        os.chmod(path, 0o644)
-        session.load(url + "/")
-        session.call("POST", f"/element/{session.find('#file')}/value", {"text": path})
-        content = session.call("POST", "/execute/async", {"script": read, "args": []})
-        posts = len(Handler.posts)
-        status = session.call("POST", "/execute/async", {"script": SEND, "args": []})
-        say(f"file in {parent}", [content, status, [n for _, n in Handler.posts[posts:]]])
-
-    # A file that the page makes itself.
+    Handler.policy = "default-src 'self'; script-src 'self'; style-src 'self'; report-uri /report"
     session.load(url + "/")
-    say("a file of the page", session.sync(
-        "const data = new DataTransfer();"
-        "data.items.add(new File([new Uint8Array(1000)], 'photo.jpg', {type: 'image/jpeg'}));"
-        "const input = document.getElementById('file'); input.files = data.files;"
-        "return [...input.files].map(f => [f.name, f.size])"))
-    for way in ("fetch", "submit"):
-        posts = len(Handler.posts)
-        if way == "fetch":
-            session.call("POST", "/execute/async", {"script": SEND, "args": []})
-        else:
-            session.call("POST", f"/element/{session.find('#send')}/click", {})
-            time.sleep(3)
-        say(f"a file of the page, {way}", [n for _, n in Handler.posts[posts:]])
+    for name, script in (
+        ("plain return", "return 1 + 1"),
+        ("indirect eval", "return (0, eval)(arguments[0])"),
+        ("Function", "return new Function('return ' + arguments[0])()"),
+    ):
+        say(f"strict policy, {name}", session.call(
+            "POST", "/execute/sync", {"script": script, "args": ["document.title = 'x'; 1 + 1"]}))
+    say("strict policy, a promise", session.sync("return new Promise(d => setTimeout(() => d(7), 50))"))
+    say("a style attribute by a script", session.sync(
+        "document.body.setAttribute('style', 'color: red'); return 1"))
+    time.sleep(3)
+    say("reports", Handler.reports)
     session.call("DELETE", "")
     driver.process.kill()
 
