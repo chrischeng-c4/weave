@@ -1,6 +1,6 @@
 # ADR 0029: browser tests in Firefox and Safari, and the check on phones
 
-Status: accepted (2026-12-23, proposed 2026-12-22, [issue 174](https://github.com/chrischeng-c4/weave/issues/174), epic [168](https://github.com/chrischeng-c4/weave/issues/168)). Built so far: the driver below `Page` and `WEAVE_BROWSER` ([issue 179](https://github.com/chrischeng-c4/weave/issues/179)), and Firefox ([issue 180](https://github.com/chrischeng-c4/weave/issues/180) and [issue 181](https://github.com/chrischeng-c4/weave/issues/181)), and the tests of the workspace in Firefox ([issue 182](https://github.com/chrischeng-c4/weave/issues/182)), and the tools of decisions 12 and 13 in `weave-browser-test` ([issue 183](https://github.com/chrischeng-c4/weave/issues/183), without the app and the suite). The maintainer answered the [questions](#decisions-of-the-maintainer).
+Status: accepted (2026-12-23, proposed 2026-12-22, [issue 174](https://github.com/chrischeng-c4/weave/issues/174), epic [168](https://github.com/chrischeng-c4/weave/issues/168)). Built so far: the driver below `Page` and `WEAVE_BROWSER` ([issue 179](https://github.com/chrischeng-c4/weave/issues/179)), and Firefox ([issue 180](https://github.com/chrischeng-c4/weave/issues/180) and [issue 181](https://github.com/chrischeng-c4/weave/issues/181)), and the tests of the workspace in Firefox ([issue 182](https://github.com/chrischeng-c4/weave/issues/182)), and the tools of decisions 12 and 13 in `weave-browser-test`, the app `examples/qualify` and its suite ([issue 183](https://github.com/chrischeng-c4/weave/issues/183)). Safari has no driver yet. The maintainer answered the [questions](#decisions-of-the-maintainer).
 
 ## Context
 
@@ -228,6 +228,24 @@ The facts about Safari and WebKit come from documents and source code, not from 
     - **No report comes for a policy in a `<meta>` element:** a browser ignores `report-uri` there. A header that a browser takes from its cache has the same change, because the server made it.
 14. **The suite needs a page for each risk,** so there is a small app, `examples/qualify`. A person opens the same pages on a phone. The app needs no secret and no network. For the tests, `/version` can load the test clock (`CLOCK`) as a script of the page, because Safari has no script before the page.
 
+    The app is a tool for testers, not a product screen: plain HTML, a small stylesheet, buttons of at least 48 px, and no Surface component. It listens on `127.0.0.1:3000`, or on `WEAVE_ADDR`, as the other examples do. It has no data on disk.
+
+    | Page | What it has |
+    |---|---|
+    | `/` | A link to each page. Each other page has a link back here. |
+    | `/cookies` | A fake sign-in, and the page says so. "Sign in" starts a session for the fixed name "Ada", and "Sign out" ends it. The forms are sent by the browser (`data-weave-reload`). The session cookie is the one of Weave, `__Host-session` with `Secure`. Its key is random for each start of the server, so a restart signs everybody out. |
+    | `/list` | "ready" once the island runs, a button "Add", a counter "Enter outside a composition" and rows with one field each. The list moves its last row to the front each 2 seconds. A coloured box is red by `style.css` and green by the component style of the island. The policy has `strict_style_attributes`. |
+    | `/stream` | A number that goes up with each event of `/api/ticks`, one each second. The page counts them, so a number goes on after a new connection. A line says "not left yet", "kept" (`pageshow` with `persisted`) or "loaded again" (the navigation is `back_forward`). A button "Stop the stream" closes it, for the case of a closed stream. A link "Other page" goes to `/other`. |
+    | `/form` | One field "Message", sent urlencoded by the enhanced form script. An empty field gives 422 with the error. A message gives a redirect to `/form?sent=1`, which says once that it was sent. |
+    | `/upload` | One file field, sent as `multipart/form-data` by the same script. The answer shows the name and the size. The content is not stored. A form that was not sent says "Not sent" with the status, for example 413 over the limit. |
+    | `/version` | The version of the page, and an island with `new_version`: the text "A new version is there" and a link "Reload". |
+
+    - `/form` and `/upload` show "loaded at …" with the time to the millisecond. An island outside of `<main>` sets it, so the swap of an enhanced form keeps it, and a load of the page changes it. Without JavaScript the line says that no script ran.
+    - **The limit of a body is 20 MiB only on `/upload`.** `App::body_limit` is one for the whole app, so it is 20 MiB, and a middleware of the app holds each other path to 1 MiB: 413 for a declared length over it, and a body without a length is cut there.
+    - `QUALIFY_VERSION` sets the version (`Version::new`). Without it, the version is `Version::build()`.
+    - The test clock is not a part of the app. The function that makes the app takes a script for the head of `/version`, and only a test gives one. `main.rs` gives none.
+    - The icons are simple images that were made for this app: a full square without a frame, with the mark inside the safe circle of a maskable icon.
+
 ### CI
 
 15. **`test: browser (firefox)`** is a new job on `ubuntu-24.04`, beside the present one. The job of Chromium took 8 minutes on 2026-12-22. The estimate for the Firefox job was 8 to 12 minutes. With all packages ([issue 182](https://github.com/chrischeng-c4/weave/issues/182)) it took 27 minutes on 2026-12-25, 14 of them in the browser tests of `events`. The job of Chromium took 16. Its time limit is 60 minutes. It runs in parallel, so a pull request waits only for the difference. Since [issue 182](https://github.com/chrischeng-c4/weave/issues/182) it runs the tests of all packages, so it also needs the `wasm32-unknown-unknown` target and the same `wasm-opt` as the job of Chromium.
@@ -265,7 +283,7 @@ Write down for each step: the date, the device, the version of the system and th
 
 **Before you start**
 
-- Build a release: `weave build --release --manifest-path examples/qualify/Cargo.toml`, then start the server. `/`, the start page, has a link to each page.
+- Build a release: `weave build --release --manifest-path examples/qualify/Cargo.toml`, then start the server with the command that it prints. In this repository, `cargo run -p weave-cli --` runs `weave`. `/`, the start page, has a link to each page.
 - Android: connect the phone with USB debugging, run `adb reverse tcp:3000 tcp:3000`, and open `http://localhost:3000` in Chrome. `localhost` counts as secure, so cookies and the installation work without a certificate.
 - iPhone: open the app on an HTTPS address. An address such as `http://192.168.x.y:3000` is not enough: it is not secure, so the browser drops the `Secure` cookie. Where this address comes from is open ([decision 5 of the maintainer](#decisions-of-the-maintainer)).
 
@@ -286,13 +304,13 @@ Write down for each step: the date, the device, the version of the system and th
 4. Start another word and press Enter to choose it. The counter "Enter outside a composition" counts only a `keydown` of Enter with `isComposing` false and a `keyCode` that is not 229. 0 is right. Both conditions are needed: with the old order of WebKit, the Enter that ends a composition comes after `compositionend`, so `isComposing` is false, and only the `keyCode` 229 shows it. Write down the number.
 On a Mac, do the same in Safari with the input method of the system.
 
-**M5. Forms.** Open `/form`. Write down the text "loaded at …". Send the form empty: the error appears, the focus is on the field with the error, and "loaded at …" is the same. Fill it and send: the message appears once, and "loaded at …" is the same. Open `/upload`, choose a photo from the library and send: the page shows its name and size. On a Mac, turn JavaScript off in Safari and do both again: each answer is a full page.
+**M5. Forms.** Open `/form`. Write down the text "loaded at …". Send the form empty: the error appears, the focus is on the field with the error, and "loaded at …" is the same. Fill it and send: the message appears once, and "loaded at …" is the same. Open `/upload`, choose a photo from the library and send: the page shows its name and size. On a Mac, turn JavaScript off in Safari and do both again: each answer is a full page. The line under "Start page" then says "loaded at: no script ran", and the focus does not move to the field with the error: the script of Weave does that.
 
 **M6. New version.** Start the server with `QUALIFY_VERSION=1` in its environment. The app gives this text to `Version::new`. Without it, a new start of the same build has the same version. Open `/version`. Keep it open for a few seconds. Stop the server and start it again with `QUALIFY_VERSION=2`. Go to the home screen for 90 seconds, come back, and keep the page open. The text "A new version is there" appears after 60 to 90 seconds: Weave asks when the page is shown again and the last question is 60 seconds old, and it wants three equal answers, 30 seconds apart. If the browser loaded the page again, it has the new version already and there is no text: write that down and do the step again with the next number. Tap "Reload": the text is gone.
 
 **M7. Home screen.**
-- iPhone: in Safari, Share, "Add to Home Screen". The name and the icon are those of the app, and the icon has no black or white frame. Open it: there is no address bar. Sign in on `/cookies` inside it, close the app in the app switcher and open it again: the name is there. Sign out: no name.
-- Android: Chrome menu, "Install app" or "Add to home screen". Chrome shows the installation with the name of the app, not only a shortcut. The icon fills its shape, and nothing important is cut off. Open it: there is no address bar, and the top bar has the theme color. Sign in on `/cookies` inside it, close the app in the app switcher and open it again: the name is there. Sign out: no name.
+- iPhone: in Safari, Share, "Add to Home Screen". The name and the icon are those of the app, and the icon has no black or white frame. Open it: there is no address bar. Sign in on `/cookies` inside it, close the app in the app switcher, open it again and open "Cookies": the name is there. Sign out: no name.
+- Android: Chrome menu, "Install app" or "Add to home screen". Chrome shows the installation with the name of the app, not only a shortcut. The icon fills its shape, and nothing important is cut off. Open it: there is no address bar, and the top bar has the theme color. Sign in on `/cookies` inside it, close the app in the app switcher, open it again and open "Cookies": the name is there. Sign out: no name.
 - Mac: Safari, File, "Add to Dock". The name and the icon are right.
 
 ## Costs
@@ -373,16 +391,16 @@ Each one follows the order of `AGENTS.md`: tests first. 1 to 5 are in order. 6 n
 
 ### 5. `test: a qualification app and suite for every browser`
 
-- [ ] `examples/qualify` has the pages `/cookies`, `/list`, `/stream`, `/form`, `/upload` and `/version`, a manifest and its icons, and the texts that M1 to M7 name.
-- [ ] The suite has a test for each row of the matrix that says "suite", and passes in Chromium and Firefox.
-- [ ] `/upload` takes a photo of a phone: `App::body_limit` is 20 MiB there. A test sends a file of 10 MiB.
-- [ ] `/form` and `/upload` show "loaded at …", set when the page loads. `/list` has the counter of M4. A test outside the suite, with the marker `needs Chromium or Firefox`, sends an Enter inside and outside a composition.
-- [ ] `QUALIFY_VERSION` sets the version of the app. A test starts the app with two values and gets two versions.
-- [ ] A post from the other host arrives without the session cookie, and a link from it arrives with the cookie.
-- [ ] The tests of the suite have the marker `needs any browser`, and `check-browser.py` runs them for `chromium` and `firefox`.
-- [ ] The suite uses only the functions of decision 12. A driver in test mode that has only these runs it.
+- [x] `examples/qualify` has the pages `/cookies`, `/list`, `/stream`, `/form`, `/upload` and `/version`, a manifest and its icons, and the texts that M1 to M7 name.
+- [x] The suite has a test for each row of the matrix that says "suite", and passes in Chromium and Firefox.
+- [x] `/upload` takes a photo of a phone: `App::body_limit` is 20 MiB there. A test sends a file of 10 MiB.
+- [x] `/form` and `/upload` show "loaded at …", set when the page loads. `/list` has the counter of M4. A test outside the suite, with the marker `needs Chromium or Firefox`, sends an Enter inside and outside a composition.
+- [x] `QUALIFY_VERSION` sets the version of the app. A test starts the app with two values and gets two versions.
+- [x] A post from the other host arrives without the session cookie, and a link from it arrives with the cookie.
+- [x] The tests of the suite have the marker `needs any browser`, and `check-browser.py` runs them for `chromium` and `firefox`.
+- [x] The suite uses only the functions of decision 12. A driver in test mode that has only these runs it.
 - [x] `TestServer` records requests, holds and refuses a request to a path, cuts an open answer, gives a `localhost` URL, and collects reports of the policy. Each has a test.
-- [ ] After a real "back", the stream is open again. The test asserts the known result of each browser (decision 11).
+- [x] After a real "back", the stream is open again. The test asserts the known result of each browser (decision 11).
 
 ### 6. `feat: Safari in CI through safaridriver`
 
