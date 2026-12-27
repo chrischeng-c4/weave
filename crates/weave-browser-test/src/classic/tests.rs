@@ -800,6 +800,22 @@ async fn a_failed_session_or_end_stops_the_driver() {
     }
 }
 
+#[cfg(unix)]
+#[tokio::test]
+async fn without_ci_the_shared_driver_does_not_start() {
+    let fake = Fake::new("");
+    let program = fake.folder.join("safaridriver").into_os_string();
+    let places = fake.folder.join("places");
+    let page = tokio::spawn(async move {
+        let shared: Arc<safari::Shared> = Arc::default();
+        drop(Classic::start_on(&shared, Some(program), None, &places).await);
+    })
+    .await;
+    let problem = message(page.expect_err("it must not start"));
+    assert!(problem.contains("`CI`"), "{problem}");
+    assert!(fake.log().is_empty(), "{:?}", fake.log());
+}
+
 /// Not a test by itself: a test program with a shared driver.
 #[tokio::test]
 async fn a_program_with_a_shared_driver() {

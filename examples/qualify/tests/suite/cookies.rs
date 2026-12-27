@@ -181,6 +181,19 @@ async fn lax(target: fn(&TestServer, &str) -> String, other: fn(&TestServer, &st
     }
     page.goto(&cookies).await;
     who(&page, "Signed in as Ada").await;
+
+    // One safaridriver and one Safari serve all tests, so a new session must
+    // not have the cookie of the session before it (ADR 0029, decision 24).
+    // Here there is one for sure: the page is signed in.
+    if browser() == "safari" {
+        drop(page);
+        let (_, next) = serve(app(cookie)).await;
+        let seen = requests(&server, "GET").len();
+        next.goto(&cookies).await;
+        let first = &requests(&server, "GET")[seen];
+        assert!(first.header("cookie").is_none(), "{first:?}");
+        who(&next, "Not signed in").await;
+    }
 }
 
 /// Matrix: cookie. From `localhost` to `127.0.0.1`.
