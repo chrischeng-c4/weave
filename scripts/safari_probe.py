@@ -356,24 +356,10 @@ def main():
     driver = Driver(4490)
     session = Session(driver, driver.new_session(pageLoadStrategy="none")["sessionId"])
 
-    print("=== clock", flush=True)
-    say("timeouts null", session.call("POST", "/timeouts", {"script": None}))
-    say("timeouts now", session.call("GET", "/timeouts"))
+    session.call("POST", "/timeouts", {"script": 1000000000})
     session.load(ip + "/clock")
-    say("delays", session.sync("return window.__clock.delays()"))
-    say("advance", session.sync("return window.__clock.advance(300000)"))
-    say("delays after", session.sync("return window.__clock.delays()"))
-    say("a promise", session.sync("return new Promise(d => queueMicrotask(() => d(3)))"))
-    start = time.time()
-    say("a script that never ends, with a client limit", "")
-    try:
-        say("answer", driver.call("POST", session.base + "/execute/sync",
-                                  {"script": "return new Promise(() => {})", "args": []}, timeout=10))
-    except OSError as error:
-        say("no answer", str(error))
-    say("the next command", session.sync("return 1"))
-    say("seconds", round(time.time() - start, 2))
-    session.call("POST", "/timeouts", {"script": 30000})
+    say("delays with a long limit", session.sync("return window.__clock.delays()"))
+    say("advance with a long limit", session.sync("return window.__clock.advance(300000)"))
     print("=== manifest", flush=True)
     session.load(ip + "/manifest")
     steps = {
