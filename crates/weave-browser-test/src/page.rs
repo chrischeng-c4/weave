@@ -48,9 +48,19 @@ impl Page {
     /// not there or cannot start. Every other method panics when the browser
     /// does not do what the method says, or cannot do it at all.
     pub async fn open() -> Self {
+        // Before a program starts: a test must not run half way.
+        assert!(
+            Driver::chosen() != "safari",
+            "the browser `safari` has only the pages of `Page::open_basic` (ADR 0029): \
+             `Page::open` needs what classic WebDriver does not have"
+        );
+        Self::start(false).await
+    }
+
+    async fn start(basic: bool) -> Self {
         let page = Self {
             driver: Driver::start().await,
-            basic: false,
+            basic,
             timeout: Duration::from_secs(10),
         };
         page.done(page.driver.prepare().await).await;
@@ -87,10 +97,7 @@ impl Page {
     ///
     /// As [`Page::open`].
     pub async fn open_basic() -> Self {
-        Self {
-            basic: true,
-            ..Self::open().await
-        }
+        Self::start(true).await
     }
 
     #[cfg(test)]
@@ -510,10 +517,7 @@ impl Page {
                 |problem| format!("(the page cannot be read: {problem})"),
                 |value| value.as_str().unwrap_or_default().to_owned(),
             );
-        format!(
-            "the page: {html}\n{}",
-            self.driver.record("describe").report()
-        )
+        format!("the page: {html}\n{}", self.driver.report())
     }
 }
 
