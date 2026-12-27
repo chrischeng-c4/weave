@@ -406,6 +406,21 @@ async fn set_files_of_safari_panics_and_sends_nothing() {
     assert_eq!(lines(&commands)[before..], ["DELETE /session/S"]);
 }
 
+/// A session can fail after the driver started, for example when it closes the
+/// connection. What it printed is then all that there is to see.
+#[tokio::test]
+async fn a_failed_session_shows_the_output_of_the_driver() {
+    let (address, _) = driver(|_, path, _| (path == "/session").then_some(Say::Raw(500, "")));
+    let output = safari::Output::default();
+    output.lock().unwrap().push_str("what the driver printed\n");
+    let problem = Classic::session(&address, SHORT, &output)
+        .await
+        .err()
+        .expect("no session");
+    assert!(problem.contains("POST /session"), "{problem}");
+    assert!(problem.contains("what the driver printed"), "{problem}");
+}
+
 /// The text of a panic.
 fn message(problem: tokio::task::JoinError) -> String {
     let payload = problem.into_panic();
@@ -421,7 +436,11 @@ fn marker() -> (PathBuf, PathBuf) {
     let folder = crate::process::new_profile();
     let mark = folder.join("started");
     let program = folder.join("safaridriver");
-    std::fs::write(&program, format!("#!/bin/sh\ntouch '{}'\n", mark.display())).unwrap();
+    let script = format!(
+        "#!/bin/sh\ntouch '{}'\necho said on stdout\necho said on stderr >&2\n",
+        mark.display()
+    );
+    std::fs::write(&program, script).unwrap();
     std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
     (program, mark)
 }
@@ -460,6 +479,9 @@ async fn with_ci_the_program_starts() {
     let (result, marked) = start(Some("true")).await;
     let problem = result.expect_err("the program is no driver");
     assert!(problem.contains("stopped at start"), "{problem}");
+    // All that it printed is in the failure.
+    assert!(problem.contains("said on stdout"), "{problem}");
+    assert!(problem.contains("said on stderr"), "{problem}");
     assert!(marked);
 }
 

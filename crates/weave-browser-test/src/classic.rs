@@ -70,6 +70,14 @@ impl Classic {
         classic
     }
 
+    pub(crate) async fn session(
+        driver: &str,
+        limits: Limits,
+        _output: &safari::Output,
+    ) -> Result<Self, String> {
+        Self::at(driver, limits).await
+    }
+
     /// A new session of the driver at this address, for example
     /// `127.0.0.1:4444`.
     pub(crate) async fn at(driver: &str, limits: Limits) -> Result<Self, String> {
