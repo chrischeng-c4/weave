@@ -234,11 +234,13 @@ def main():
     url = f"http://127.0.0.1:{server.server_port}"
     port = 4600
 
+    strategy = "none"
+
     def session_with(limit):
         nonlocal port
         port += 1
         driver = Driver(port)
-        session = Session(driver, driver.new_session(pageLoadStrategy="none")["sessionId"])
+        session = Session(driver, driver.new_session(pageLoadStrategy=strategy)["sessionId"])
         if limit:
             session.call("POST", "/timeouts", {"script": limit})
         return driver, session
@@ -249,7 +251,9 @@ def main():
         subprocess.run(["pkill", "-KILL", "-f", "MacOS/Safari .*--automation"])
         time.sleep(1)
 
-    def run(name, limit, pause, gap, rounds):
+    def run(name, limit, pause, gap, rounds, command=False, load="none"):
+        nonlocal strategy
+        strategy = load
         print(f"=== {name}", flush=True)
         driver, session = session_with(limit)
         lost = 0
@@ -268,7 +272,13 @@ def main():
                         break
                     time.sleep(gap)
                 sent = "history.back"
-                ask("return (history.back(), null)")
+                if command:
+                    start = time.time()
+                    answer = driver.call("POST", session.base + "/back", {}, timeout=12)
+                    if failed(answer) or time.time() - start > 1:
+                        say("back", [answer, time.time() - start])
+                else:
+                    ask("return (history.back(), null)")
                 time.sleep(pause)
                 sent = "poll"
                 for _ in range(1000):
@@ -295,9 +305,10 @@ def main():
         say(f"{name}: lost of rounds", [lost, round_ + 1])
         end(driver)
 
-    run("limit 1e9, poll at once", 1000000000, 0, 0.01, 60)
-    run("limit 5000, poll at once", 5000, 0, 0.01, 60)
-    run("limit 1e9, wait 300 ms after back", 1000000000, 0.3, 0.01, 60)
+    run("the back command", 1000000000, 0, 0.01, 90, command=True)
+    run("the back command, strategy normal", 1000000000, 0, 0.01, 90, command=True, load="normal")
+    run("history.back, strategy normal", 1000000000, 0, 0.01, 90, load="normal")
+    run("history.back, wait 100 ms", 1000000000, 0.1, 0.01, 90)
 
 
 main()
