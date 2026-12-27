@@ -90,6 +90,16 @@ impl Driver {
         on!(self, "prepare", each => each.prepare().await)
     }
 
+    /// The name of the browser, as [`VARIABLE`] writes it.
+    pub(crate) fn name(&self) -> &'static str {
+        match self {
+            Self::Cdp(_) => "chromium",
+            Self::Bidi(_) => "firefox",
+            #[cfg(test)]
+            Self::Nothing => "nothing",
+        }
+    }
+
     /// The value of a JavaScript expression. It waits for a promise.
     pub(crate) async fn eval(&self, expression: &str) -> Result<Value, String> {
         on!(self, "eval", each => each.eval(expression).await)

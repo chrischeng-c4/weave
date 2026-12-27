@@ -2,8 +2,52 @@
 
 /// The policy header with `uri` as one more address for the reports. Each
 /// rule stays.
+///
+/// A comma separates two policies. A second directive of one name is ignored,
+/// so the address goes into a `report-uri` that is there. `report-to` goes: a
+/// browser that has it ignores `report-uri`.
 pub(crate) fn with_report_uri(value: &[u8], uri: &str) -> Vec<u8> {
-    todo!("{value:?} {uri}")
+    let policies: Vec<Vec<u8>> = value
+        .split(|byte| *byte == b',')
+        .map(|policy| one_policy(policy, uri))
+        .collect();
+    policies.join(&b","[..])
+}
+
+fn one_policy(policy: &[u8], uri: &str) -> Vec<u8> {
+    let mut found = false;
+    let mut directives: Vec<Vec<u8>> = Vec::new();
+    // Each directive that is a rule keeps its bytes.
+    for directive in policy.split(|byte| *byte == b';') {
+        let name = directive
+            .trim_ascii_start()
+            .split(u8::is_ascii_whitespace)
+            .next()
+            .unwrap_or_default();
+        if name.eq_ignore_ascii_case(b"report-to") {
+            continue;
+        }
+        let mut directive = directive.to_vec();
+        if !found && name.eq_ignore_ascii_case(b"report-uri") {
+            found = true;
+            directive.truncate(directive.trim_ascii_end().len());
+            directive.push(b' ');
+            directive.extend_from_slice(uri.as_bytes());
+        }
+        directives.push(directive);
+    }
+    if !found {
+        // After the last directive that is not empty.
+        while directives
+            .last()
+            .is_some_and(|last| last.trim_ascii().is_empty())
+        {
+            directives.pop();
+        }
+        let space = if directives.is_empty() { "" } else { " " };
+        directives.push(format!("{space}report-uri {uri}").into_bytes());
+    }
+    directives.join(&b";"[..])
 }
 
 #[cfg(test)]

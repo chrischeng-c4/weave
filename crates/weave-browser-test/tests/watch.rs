@@ -153,7 +153,8 @@ async fn requests_are_recorded_in_the_order_of_their_arrival() {
 }
 
 /// A browser can send a request again when a connection that it used before
-/// closes without an answer. So no connection is used twice.
+/// closes without an answer. So no connection is used twice, and a cut of a
+/// connection is a cut of one request.
 #[tokio::test]
 async fn each_answer_closes_its_connection() {
     let server = TestServer::watch(router()).await;

@@ -178,22 +178,22 @@ async fn a_basic_page_has_no_console() {
     );
 }
 
-/// Chromium sends a request again when a connection that it used before closes
-/// without an answer. The server uses no connection twice, so each request
-/// fails and is there one time.
+/// Chromium can send a request again when its connection closes without an
+/// answer, also on a connection that it had only opened in advance. So the
+/// count is at least the number of the fetches, and each fetch fails.
 #[tokio::test]
 #[ignore = "needs Chromium or Firefox"]
-async fn a_refused_request_is_a_network_error_and_arrives_one_time() {
+async fn a_refused_request_is_a_network_error() {
     let (server, page) = open("/").await;
     server.refuse("/api");
     for method in ["GET", "POST"] {
-        for _ in 0..3 {
+        for fetches in 1..=3 {
             page.eval(&fetch(method)).await;
             page.wait_for("the end", "window.end !== null").await;
             page.expect("a network error", "window.end === 'failed: TypeError'")
                 .await;
+            assert!(count(&server, method, "/api") >= fetches, "{method}");
         }
-        assert_eq!(count(&server, method, "/api"), 3, "{method}");
     }
     server.release();
     page.eval(&fetch("GET")).await;
