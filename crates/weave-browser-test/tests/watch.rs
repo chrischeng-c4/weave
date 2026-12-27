@@ -30,11 +30,16 @@ async fn stream_of_one_part() -> Response {
     Body::from_stream(parts).into_response()
 }
 
+async fn boom() -> &'static str {
+    panic!("the handler fails")
+}
+
 fn router() -> Router {
     Router::new()
         .route("/", get(async || "the page").post(async || "posted"))
         .route("/a", get(async || "a"))
         .route("/stream", get(stream_of_one_part))
+        .route("/boom", get(boom))
         .route(
             "/policy",
             get(async || {
@@ -270,6 +275,44 @@ async fn a_cut_of_nothing_is_a_failure() {
     }))
     .await;
     assert_eq!(message, "no request to /a is open, so nothing can be cut");
+}
+
+/// The request of a handler that panics is over, so it is not there to cut.
+#[tokio::test]
+async fn a_request_of_a_handler_that_panics_is_not_open() {
+    let server = TestServer::watch(router()).await;
+    assert_eq!(get_path(&server, "/boom").await, "");
+    tokio::time::sleep(SHORT).await;
+    let message = failure(tokio::spawn(async move {
+        server.cut("/boom");
+    }))
+    .await;
+    assert_eq!(
+        message,
+        "no request to /boom is open, so nothing can be cut"
+    );
+}
+
+/// A rule for a path with a query would match nothing, and a test that expects
+/// no effect of the request would pass.
+#[tokio::test]
+async fn a_path_with_a_query_is_a_failure() {
+    macro_rules! check {
+        ($($server:ident => $action:expr;)*) => {$(
+            let $server = TestServer::watch(router()).await;
+            let message = failure(tokio::spawn(async move {
+                let _ = $action;
+            }))
+            .await;
+            assert_eq!(message, "`/a?x=1` is not a path: give it without a query and a fragment");
+        )*};
+    }
+    check! {
+        server => server.hold("/a?x=1");
+        server => server.refuse("/a?x=1");
+        server => server.cut("/a?x=1");
+        server => server.wait_for_received("/a?x=1", 1).await;
+    }
 }
 
 #[tokio::test]

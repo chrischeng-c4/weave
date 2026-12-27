@@ -259,7 +259,13 @@ async fn the_localhost_url_is_another_site() {
 async fn reports_of(path: &str, count: usize) -> (TestServer, Page) {
     let (server, page) = open(path).await;
     server.wait_for_report().await;
+    let end = tokio::time::Instant::now() + server.timeout;
     while server.reports().len() < count {
+        assert!(
+            tokio::time::Instant::now() < end,
+            "waited for {count} reports: {:?}",
+            server.reports()
+        );
         tokio::time::sleep(std::time::Duration::from_millis(10)).await;
     }
     for report in server.reports() {

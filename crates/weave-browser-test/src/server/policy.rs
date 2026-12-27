@@ -108,6 +108,16 @@ mod tests {
         assert_eq!(with_report_uri(value, "/r"), expected);
     }
 
+    /// A browser ignores a directive that is no ASCII, so its address would
+    /// get no report, and neither would ours in it.
+    #[test]
+    fn a_report_uri_that_is_no_ascii_is_replaced() {
+        assert_eq!(
+            with_report_uri(b"img-src 'self'; report-uri /\xff", "/r"),
+            b"img-src 'self'; report-uri /r"
+        );
+    }
+
     /// Names that only start like a reporting directive are rules.
     #[test]
     fn a_name_that_only_starts_alike_is_not_changed() {
