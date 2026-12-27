@@ -1,51 +1,202 @@
-//! The driver of Safari.
+//! The driver of Safari: classic WebDriver, which is HTTP and JSON (ADR 0029).
+//!
+//! It has only what a page of `Page::open_basic` can do. Classic WebDriver
+//! gives no console, no violations and no requests.
 
+mod http;
 mod safari;
 #[cfg(test)]
 mod tests;
 
 use std::time::Duration;
 
-use serde_json::Value;
+use serde_json::{Value, json};
 
+use crate::process::Process;
+
+/// How long an answer can take.
 #[derive(Clone, Copy)]
 pub(crate) struct Limits {
+    /// A new session starts Safari.
     pub(crate) session: Duration,
+    /// Each other command.
     pub(crate) command: Duration,
 }
 
-pub(crate) struct Classic;
+impl Limits {
+    const HERE: Self = Self {
+        session: Duration::from_secs(60),
+        command: Duration::from_secs(20),
+    };
+}
+
+/// How long a script of a command can take in Safari. It is shorter than the
+/// limit of the command, so that the driver says which script it was.
+const SCRIPT: Duration = Duration::from_secs(15);
+
+/// `true` after two callbacks of `requestAnimationFrame`, one after the other:
+/// the second one shows that the frame of the first is over. A new page has no
+/// value, so the sign starts again there.
+const DRAWN: &str = "if (window.__weaveDrawn === undefined) {
+    window.__weaveDrawn = false;
+    requestAnimationFrame(() => requestAnimationFrame(() => { window.__weaveDrawn = true; }));
+}
+if (!window.__weaveDrawn) return false;
+delete window.__weaveDrawn;
+return true;";
+
+/// A session of a driver. Dropping it ends the session, and then the program of
+/// the driver stops.
+pub(crate) struct Classic {
+    driver: String,
+    /// `/session/<id>`.
+    session: String,
+    limits: Limits,
+    process: Option<Process>,
+}
 
 impl Classic {
-    pub(crate) async fn at(_address: &str, _limits: Limits) -> Result<Self, String> {
-        todo!()
+    /// Starts safaridriver and a session of Safari.
+    pub(crate) async fn start() -> Self {
+        let (process, driver) = safari::launch().await;
+        let mut classic = Self::at(&driver, Limits::HERE)
+            .await
+            .unwrap_or_else(|problem| panic!("{problem}"));
+        classic.process = Some(process);
+        classic
     }
 
-    pub(crate) async fn eval(&self, _expression: &str) -> Result<Value, String> {
-        todo!()
+    /// A new session of the driver at this address, for example
+    /// `127.0.0.1:4444`.
+    pub(crate) async fn at(driver: &str, limits: Limits) -> Result<Self, String> {
+        let wanted = json!({ "capabilities": { "alwaysMatch": {
+            "browserName": "safari",
+            // `Page` waits for the load itself.
+            "pageLoadStrategy": "none",
+        } } });
+        let answer = http::command(driver, "POST", "/session", &wanted, limits.session).await?;
+        let id = answer["sessionId"]
+            .as_str()
+            .ok_or_else(|| format!("`POST /session` of the driver gave no sessionId: {answer}"))?;
+        // From here on, a failure ends the session too.
+        let classic = Self {
+            driver: driver.to_owned(),
+            session: format!("/session/{id}"),
+            limits,
+            process: None,
+        };
+        let script = u64::try_from(SCRIPT.as_millis()).expect("a short time");
+        classic
+            .post("/timeouts", &json!({ "script": script }))
+            .await?;
+        Ok(classic)
     }
 
-    pub(crate) async fn goto(&self, _url: &str) -> Result<(), String> {
-        todo!()
+    /// Safari gives the page the focus of its window itself (measured).
+    pub(crate) async fn prepare(&self) -> Result<(), String> {
+        Ok(())
+    }
+
+    async fn post(&self, command: &str, body: &Value) -> Result<Value, String> {
+        let path = format!("{}{command}", self.session);
+        http::command(&self.driver, "POST", &path, body, self.limits.command).await
+    }
+
+    async fn script(&self, script: &str) -> Result<Value, String> {
+        self.post("/execute/sync", &json!({ "script": script, "args": [] }))
+            .await
+    }
+
+    /// The expression is a part of the script itself: the policy of a page
+    /// refuses `eval`, and a refused one is a violation.
+    pub(crate) async fn eval(&self, expression: &str) -> Result<Value, String> {
+        self.script(&format!("return (\n{expression}\n);")).await
+    }
+
+    pub(crate) async fn goto(&self, url: &str) -> Result<(), String> {
+        self.post("/url", &json!({ "url": url })).await.map(drop)
     }
 
     pub(crate) async fn reload(&self) -> Result<(), String> {
-        todo!()
+        self.post("/refresh", &json!({})).await.map(drop)
     }
 
     pub(crate) async fn is_drawn(&self) -> Result<bool, String> {
-        todo!()
+        Ok(self.script(DRAWN).await? == true)
     }
 
-    pub(crate) async fn click(&self, _point: &Value) -> Result<(), String> {
-        todo!()
+    pub(crate) async fn click(&self, point: &Value) -> Result<(), String> {
+        let actions = json!({ "actions": [{
+            "type": "pointer", "id": "mouse", "parameters": { "pointerType": "mouse" },
+            "actions": [
+                { "type": "pointerMove", "duration": 0, "x": point[0], "y": point[1] },
+                { "type": "pointerDown", "button": 0 },
+                { "type": "pointerUp", "button": 0 },
+            ],
+        }] });
+        self.post("/actions", &actions).await.map(drop)
     }
 
-    pub(crate) async fn press(&self, _key: &str) -> Result<(), String> {
-        todo!()
+    /// Presses and releases each key, one after the other.
+    async fn keys(&self, keys: impl Iterator<Item = char>) -> Result<(), String> {
+        let actions: Vec<Value> = keys
+            .flat_map(|key| {
+                let value = key.to_string();
+                [
+                    json!({ "type": "keyDown", "value": value }),
+                    json!({ "type": "keyUp", "value": value }),
+                ]
+            })
+            .collect();
+        let actions =
+            json!({ "actions": [{ "type": "key", "id": "keyboard", "actions": actions }] });
+        self.post("/actions", &actions).await.map(drop)
     }
 
-    pub(crate) async fn insert_text(&self, _text: &str) -> Result<(), String> {
-        todo!()
+    pub(crate) async fn press(&self, key: &str) -> Result<(), String> {
+        let key = crate::keys::of_key(key)?;
+        self.keys(std::iter::once(key)).await
+    }
+
+    /// WebDriver has no command for one input, so the text comes key by key.
+    pub(crate) async fn insert_text(&self, text: &str) -> Result<(), String> {
+        if text.contains(['\n', '\r']) {
+            return Err("the driver of Safari cannot type a line break".to_owned());
+        }
+        if text.is_empty() {
+            return self.press("Backspace").await;
+        }
+        let mut keys = Vec::new();
+        for character in text.chars() {
+            keys.push(crate::keys::of_key(&character.to_string())?);
+        }
+        self.keys(keys.into_iter()).await
+    }
+}
+
+impl Drop for Classic {
+    fn drop(&mut self) {
+        // `drop` cannot wait, also not in a panic. The thread has a runtime of
+        // its own for the last command.
+        std::thread::scope(|scope| {
+            let ended = scope.spawn(|| {
+                let runtime = tokio::runtime::Builder::new_current_thread()
+                    .enable_all()
+                    .build()
+                    .map_err(|error| error.to_string())?;
+                runtime.block_on(http::command(
+                    &self.driver,
+                    "DELETE",
+                    &self.session,
+                    &Value::Null,
+                    self.limits.command,
+                ))
+            });
+            if let Ok(Err(problem)) = ended.join() {
+                eprintln!("the session of the driver did not end: {problem}");
+            }
+        });
+        // Then the driver stops.
+        self.process = None;
     }
 }

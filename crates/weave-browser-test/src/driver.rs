@@ -18,7 +18,7 @@ use crate::record::Record;
 const VARIABLE: &str = "WEAVE_BROWSER";
 
 /// The browsers that [`VARIABLE`] can name. The first one is the default.
-const BROWSERS: [&str; 2] = ["chromium", "firefox"];
+const BROWSERS: [&str; 3] = ["chromium", "firefox", "safari"];
 
 /// The value of [`VARIABLE`] when it is known, or the default.
 fn choose(named: Option<OsString>) -> Result<&'static str, String> {
@@ -56,13 +56,23 @@ pub(crate) enum Driver {
 }
 
 /// Calls the driver, or says which method it does not have. The second form is
-/// for a method that only Chromium has.
+/// for a method that Safari does not have, the third one for a method that only
+/// Chromium has.
 macro_rules! on {
     ($driver:expr, $method:literal, $each:ident => $call:expr) => {
         match $driver {
             Driver::Cdp($each) => $call,
             Driver::Bidi($each) => $call,
-            Driver::Classic(_) => todo!(),
+            Driver::Classic($each) => $call,
+            #[cfg(test)]
+            Driver::Nothing => missing("nothing", $method),
+        }
+    };
+    ($driver:expr, $method:literal, full $each:ident => $call:expr) => {
+        match $driver {
+            Driver::Cdp($each) => $call,
+            Driver::Bidi($each) => $call,
+            Driver::Classic(_) => missing("safari", $method),
             #[cfg(test)]
             Driver::Nothing => missing("nothing", $method),
         }
@@ -71,7 +81,7 @@ macro_rules! on {
         match $driver {
             Driver::Cdp($cdp) => $call,
             Driver::Bidi(_) => missing("firefox", $method),
-            Driver::Classic(_) => todo!(),
+            Driver::Classic(_) => missing("safari", $method),
             #[cfg(test)]
             Driver::Nothing => missing("nothing", $method),
         }
@@ -83,11 +93,16 @@ impl Driver {
     /// Starts the browser that `WEAVE_BROWSER` names. Call
     /// [`Driver::prepare`] next.
     pub(crate) async fn start() -> Self {
-        match choose(std::env::var_os(VARIABLE)) {
-            Ok("firefox") => Self::Bidi(Bidi::start().await),
-            Ok(_) => Self::Cdp(Cdp::start().await),
-            Err(problem) => panic!("{problem}"),
+        match Self::chosen() {
+            "firefox" => Self::Bidi(Bidi::start().await),
+            "safari" => Self::Classic(Classic::start().await),
+            _ => Self::Cdp(Cdp::start().await),
         }
+    }
+
+    /// The browser that `WEAVE_BROWSER` names.
+    pub(crate) fn chosen() -> &'static str {
+        choose(std::env::var_os(VARIABLE)).unwrap_or_else(|problem| panic!("{problem}"))
     }
 
     /// Turns on the reports of the browser, and gives the tab the focus.
@@ -120,16 +135,16 @@ impl Driver {
     }
 
     pub(crate) async fn disable_javascript(&self) -> Result<(), String> {
-        on!(self, "disable_javascript", each => each.disable_javascript().await)
+        on!(self, "disable_javascript", full each => each.disable_javascript().await)
     }
 
     pub(crate) async fn run_before_load(&self, script: &str) -> Result<(), String> {
-        on!(self, "run_before_load", each => each.run_before_load(script).await)
+        on!(self, "run_before_load", full each => each.run_before_load(script).await)
     }
 
     /// Asks for the size. The page can still have the old one after it.
     pub(crate) async fn set_viewport(&self, width: u32, height: u32) -> Result<(), String> {
-        on!(self, "set_viewport", each => each.set_viewport(width, height).await)
+        on!(self, "set_viewport", full each => each.set_viewport(width, height).await)
     }
 
     /// Starts to load a URL. The page can still be loading after it.
@@ -154,7 +169,8 @@ impl Driver {
         let answered = match self {
             Self::Cdp(cdp) => cdp.wait_for_events().await,
             Self::Bidi(bidi) => bidi.wait_for_events().await,
-            Self::Classic(_) => todo!(),
+            // It records nothing, so there is nothing to wait for.
+            Self::Classic(_) => Ok(()),
             #[cfg(test)]
             Self::Nothing => Ok(()),
         };
@@ -185,7 +201,7 @@ impl Driver {
     }
 
     pub(crate) async fn compose(&self, text: &str) -> Result<(), String> {
-        on!(self, "compose", each => each.compose(text).await)
+        on!(self, "compose", full each => each.compose(text).await)
     }
 
     pub(crate) async fn insert_text(&self, text: &str) -> Result<(), String> {
@@ -195,28 +211,41 @@ impl Driver {
     /// Chooses files in the element that a JavaScript expression gives. The
     /// result is `false` when there is no such element.
     pub(crate) async fn set_files(&self, element: &str, paths: &[PathBuf]) -> Result<bool, String> {
-        on!(self, "set_files", each => each.set_files(element, paths).await)
+        match self {
+            Self::Cdp(cdp) => cdp.set_files(element, paths).await,
+            Self::Bidi(bidi) => bidi.set_files(element, paths).await,
+            // Measured: Safari has the name and the size, and reads no byte.
+            Self::Classic(_) => panic!(
+                "the browser `safari` cannot use `set_files`: Safari cannot read a file that \
+                 safaridriver chooses, so a form would send an empty one (ADR 0029, decision 22)"
+            ),
+            #[cfg(test)]
+            Self::Nothing => missing("nothing", "set_files"),
+        }
     }
 
     /// Sends the held requests to the server, and removes the rules.
     pub(crate) fn release_requests(&self) {
-        on!(self, "release_requests", each => each.release_requests());
+        on!(self, "release_requests", full each => each.release_requests());
+    }
+
+    /// What the browser reported, for the text of a failure.
+    pub(crate) fn report(&self) -> String {
+        match self {
+            Self::Classic(_) => {
+                "the driver of Safari sees no console, violations or requests".to_owned()
+            }
+            _ => self.record("describe").report(),
+        }
     }
 
     /// What the browser reported, and the rules for the requests. `method` is
     /// the method of `Page` that needs it.
-    pub(crate) fn record(
-        &self,
-        #[cfg_attr(
-            not(test),
-            expect(unused_variables, reason = "each browser has a record")
-        )]
-        method: &str,
-    ) -> MutexGuard<'_, Record> {
+    pub(crate) fn record(&self, method: &str) -> MutexGuard<'_, Record> {
         match self {
             Self::Cdp(cdp) => cdp.record(),
             Self::Bidi(bidi) => bidi.record(),
-            Self::Classic(_) => todo!(),
+            Self::Classic(_) => missing("safari", method),
             #[cfg(test)]
             Self::Nothing => missing("nothing", method),
         }

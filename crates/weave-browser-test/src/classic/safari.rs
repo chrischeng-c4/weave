@@ -1,15 +1,116 @@
-//! The safaridriver process.
+//! The safaridriver process. Safari opens a window, so it starts only in CI
+//! (ADR 0029).
 
 use std::ffi::OsString;
+use std::io::{BufRead as _, BufReader};
+use std::net::TcpListener;
 use std::path::Path;
+use std::process::{ChildStderr, Command, Stdio};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
-use crate::process::Process;
+use tokio::time::Instant;
+
+use super::http;
+use crate::process::{Process, Program, new_profile};
+use crate::slots::Slot;
+
+const PROGRAM: Program = Program {
+    variable: "WEAVE_SAFARIDRIVER",
+    names: &[],
+    apps: &["/usr/bin/safaridriver"],
+    missing: "no safaridriver found. It is a part of macOS",
+};
+
+/// Safari has one session at a time, so one test at a time has it.
+const PLACES: &str = "/tmp/weave-safari-slots";
+
+/// The command line of the Safari of a session. Safari is not a child of
+/// safaridriver and stays after it.
+const AUTOMATION: &str = "MacOS/Safari .*--automation";
+
+/// Starts safaridriver. It returns the address of the driver.
+pub(super) async fn launch() -> (Process, String) {
+    launch_with(
+        std::env::var_os(PROGRAM.variable),
+        std::env::var_os("CI"),
+        Path::new(PLACES),
+        Some(AUTOMATION),
+    )
+    .await
+}
 
 pub(super) async fn launch_with(
-    _named: Option<OsString>,
-    _ci: Option<OsString>,
-    _places: &Path,
-    _automation: Option<&str>,
+    named: Option<OsString>,
+    ci: Option<OsString>,
+    places: &Path,
+    automation: Option<&str>,
 ) -> (Process, String) {
-    todo!()
+    // Before all other work: nothing starts without it.
+    assert!(
+        ci.is_some_and(|ci| !ci.is_empty()),
+        "WEAVE_BROWSER=safari opens a window of Safari, so it runs only in CI: \
+         the variable `CI` is not set (ADR 0029)"
+    );
+    let program = PROGRAM
+        .find(named, None, PROGRAM.apps)
+        .unwrap_or_else(|problem| panic!("{problem}"));
+    let slot = Slot::acquire(places, 1).await;
+    // safaridriver cannot say which port it took, so the test takes one for it.
+    let port = TcpListener::bind("127.0.0.1:0")
+        .and_then(|listener| listener.local_addr())
+        .expect("a free port")
+        .port();
+    let mut command = Command::new(&program);
+    command
+        .args(["--port", &port.to_string()])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null());
+    let (process, stderr) = Process::spawn(command, &program, new_profile(), slot, automation);
+    let output = drain(stderr);
+    let address = format!("127.0.0.1:{port}");
+    let end = Instant::now() + Duration::from_secs(30);
+    let mut process = process;
+    loop {
+        let status = http::command(
+            &address,
+            "GET",
+            "/status",
+            &serde_json::Value::Null,
+            Duration::from_secs(5),
+        )
+        .await;
+        if status.is_ok() {
+            return (process, address);
+        }
+        let problem = if process.has_ended() {
+            "stopped at start"
+        } else if Instant::now() > end {
+            "gave no answer in 30 seconds"
+        } else {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+            continue;
+        };
+        // The last lines can still be in the pipe.
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        panic!(
+            "{} {problem}. Its output:\n{}",
+            program.display(),
+            output.lock().expect("not poisoned")
+        );
+    }
+}
+
+/// Reads the output of the driver, so that the pipe does not fill up.
+fn drain(stderr: ChildStderr) -> Arc<Mutex<String>> {
+    let output = Arc::new(Mutex::new(String::new()));
+    let seen = Arc::clone(&output);
+    std::thread::spawn(move || {
+        for line in BufReader::new(stderr).lines().map_while(Result::ok) {
+            let mut seen = seen.lock().expect("not poisoned");
+            seen.push_str(&line);
+            seen.push('\n');
+        }
+    });
+    output
 }

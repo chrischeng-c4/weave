@@ -34,7 +34,9 @@ type Script = dyn Fn(&str, &str, &Value) -> Option<Say> + Send + Sync;
 /// A driver on a thread of its own, so that it answers also while the test
 /// blocks, for example while a page is dropped. `script` says what it answers;
 /// for `None` it gives the usual answer.
-fn driver(script: impl Fn(&str, &str, &Value) -> Option<Say> + Send + Sync + 'static) -> (String, Commands) {
+fn driver(
+    script: impl Fn(&str, &str, &Value) -> Option<Say> + Send + Sync + 'static,
+) -> (String, Commands) {
     let commands = Commands::default();
     let seen = Arc::clone(&commands);
     let script: Arc<Script> = Arc::new(script);
@@ -87,7 +89,9 @@ const SHORT: Limits = Limits {
     command: Duration::from_millis(500),
 };
 
-async fn client(script: impl Fn(&str, &str, &Value) -> Option<Say> + Send + Sync + 'static) -> (Classic, Commands) {
+async fn client(
+    script: impl Fn(&str, &str, &Value) -> Option<Say> + Send + Sync + 'static,
+) -> (Classic, Commands) {
     let (address, commands) = driver(script);
     let classic = Classic::at(&address, SHORT).await.expect("a session");
     (classic, commands)
@@ -118,7 +122,10 @@ fn body_of(commands: &Commands, line: &str) -> Value {
 #[tokio::test]
 async fn a_new_session_asks_for_safari_and_sets_the_script_limit() {
     let (_classic, commands) = client(|_, _, _| None).await;
-    assert_eq!(lines(&commands), ["POST /session", "POST /session/S/timeouts"]);
+    assert_eq!(
+        lines(&commands),
+        ["POST /session", "POST /session/S/timeouts"]
+    );
     let asked = body_of(&commands, "POST /session");
     assert_eq!(
         asked["capabilities"]["alwaysMatch"],
@@ -135,7 +142,10 @@ async fn a_refused_session_names_the_error_and_the_message() {
     let (address, commands) = driver(|_, path, _| {
         (path == "/session").then_some(Say::Error("session not created", "already paired"))
     });
-    let problem = Classic::at(&address, SHORT).await.err().expect("no session");
+    let problem = Classic::at(&address, SHORT)
+        .await
+        .err()
+        .expect("no session");
     for part in ["POST /session", "session not created", "already paired"] {
         assert!(problem.contains(part), "{part}: {problem}");
     }
@@ -147,7 +157,10 @@ async fn an_answer_without_a_session_id_is_a_failure() {
     let (address, _) = driver(|_, path, _| {
         (path == "/session").then_some(Say::Value(json!({ "capabilities": {} })))
     });
-    let problem = Classic::at(&address, SHORT).await.err().expect("no session");
+    let problem = Classic::at(&address, SHORT)
+        .await
+        .err()
+        .expect("no session");
     assert!(problem.contains("sessionId"), "{problem}");
 }
 
@@ -196,7 +209,10 @@ async fn an_answer_that_is_no_answer_of_webdriver_is_a_failure() {
         })
         .await;
         let problem = classic.eval("1").await.unwrap_err();
-        assert!(problem.contains("execute/sync"), "{status} {body:?}: {problem}");
+        assert!(
+            problem.contains("execute/sync"),
+            "{status} {body:?}: {problem}"
+        );
     }
 }
 
@@ -260,14 +276,20 @@ async fn keys_and_text_are_key_actions() {
     let actions = "POST /session/S/actions";
 
     classic.press("Enter").await.unwrap();
-    assert_eq!(keys_of(&body_of(&commands, actions)), down_up(&["\u{e006}"]));
+    assert_eq!(
+        keys_of(&body_of(&commands, actions)),
+        down_up(&["\u{e006}"])
+    );
 
     classic.insert_text("a中").await.unwrap();
     assert_eq!(keys_of(&body_of(&commands, actions)), down_up(&["a", "中"]));
 
     // An empty text takes the selected one away.
     classic.insert_text("").await.unwrap();
-    assert_eq!(keys_of(&body_of(&commands, actions)), down_up(&["\u{e003}"]));
+    assert_eq!(
+        keys_of(&body_of(&commands, actions)),
+        down_up(&["\u{e003}"])
+    );
 
     let problem = classic.press("F13").await.unwrap_err();
     assert!(problem.contains("F13"), "{problem}");
@@ -291,7 +313,11 @@ async fn a_drawn_page_is_asked_with_two_animation_frames() {
         .as_str()
         .unwrap()
         .to_owned();
-    assert_eq!(script.matches("requestAnimationFrame").count(), 2, "{script}");
+    assert_eq!(
+        script.matches("requestAnimationFrame").count(),
+        2,
+        "{script}"
+    );
 }
 
 #[tokio::test]
@@ -359,15 +385,23 @@ async fn set_files_of_safari_panics_and_sends_nothing() {
         page.set_files("#photo", &[PathBuf::from("/a.jpg")]).await;
     })
     .await;
-    let message = failed
-        .expect_err("it must not pass")
-        .into_panic()
-        .downcast::<String>()
-        .expect("a message");
-    assert!(message.contains("`safari` cannot use `set_files`"), "{message}");
+    let message = message(failed.expect_err("it must not pass"));
+    assert!(
+        message.contains("`safari` cannot use `set_files`"),
+        "{message}"
+    );
     assert!(message.contains("ADR 0029"), "{message}");
     // Only the end of the session of the dropped page.
     assert_eq!(lines(&commands)[before..], ["DELETE /session/S"]);
+}
+
+/// The text of a panic.
+fn message(problem: tokio::task::JoinError) -> String {
+    let payload = problem.into_panic();
+    match payload.downcast::<String>() {
+        Ok(text) => *text,
+        Err(payload) => (*payload.downcast::<&str>().expect("a message")).to_owned(),
+    }
 }
 
 /// A program that only leaves a mark, and then stops.
@@ -376,11 +410,7 @@ fn marker() -> (PathBuf, PathBuf) {
     let folder = crate::process::new_profile();
     let mark = folder.join("started");
     let program = folder.join("safaridriver");
-    std::fs::write(
-        &program,
-        format!("#!/bin/sh\ntouch '{}'\n", mark.display()),
-    )
-    .unwrap();
+    std::fs::write(&program, format!("#!/bin/sh\ntouch '{}'\n", mark.display())).unwrap();
     std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
     (program, mark)
 }
@@ -395,12 +425,7 @@ async fn start(ci: Option<&str>) -> (Result<(), String>, bool) {
         safari::launch_with(named, ci, &places, None).await;
     })
     .await;
-    let result = started.map_err(|problem| {
-        *problem
-            .into_panic()
-            .downcast::<String>()
-            .expect("a message")
-    });
+    let result = started.map_err(message);
     let marked = mark.exists();
     let _ = std::fs::remove_dir_all(folder);
     (result, marked)

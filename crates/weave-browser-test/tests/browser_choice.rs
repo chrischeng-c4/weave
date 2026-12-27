@@ -37,8 +37,9 @@ async fn an_unknown_browser_is_an_error_that_names_the_known_ones() {
     let test = "an_unknown_browser_is_an_error_that_names_the_known_ones";
     for browser in ["netscape", "Chromium", ""] {
         let failure = open_with(test, Some(browser));
-        let expected =
-            format!("WEAVE_BROWSER is `{browser}`. The known values: `chromium`, `firefox`, `safari`");
+        let expected = format!(
+            "WEAVE_BROWSER is `{browser}`. The known values: `chromium`, `firefox`, `safari`"
+        );
         assert!(failure.contains(&expected), "{failure}");
         // It fails before it looks for a program.
         assert!(!failure.contains("WEAVE_CHROMIUM"), "{failure}");
@@ -86,7 +87,10 @@ async fn safari_without_ci_is_an_error_before_a_program_starts() {
         "safari_without_ci_is_an_error_before_a_program_starts",
         Some("safari"),
     );
-    assert!(failure.contains("the variable `CI` is not set"), "{failure}");
+    assert!(
+        failure.contains("the variable `CI` is not set"),
+        "{failure}"
+    );
     assert!(!failure.contains("WEAVE_SAFARIDRIVER"), "{failure}");
 }
 
