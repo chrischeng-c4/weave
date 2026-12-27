@@ -6,7 +6,7 @@ use std::ffi::OsString;
 use std::io::Write as _;
 use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
-use std::process::{Child, ChildStderr, Command, Stdio};
+use std::process::{Child, ChildStderr, ChildStdout, Command, ExitStatus, Stdio};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -107,6 +107,8 @@ while [ "$passes" -lt 50 ]; do
     passes=$((passes + 1))
     sleep 0.02
 done
+# A browser that the program started through the system and not as a child.
+[ -z "$WEAVE_AUTOMATION" ] || pkill -KILL -f "$WEAVE_AUTOMATION"
 remove
 "#;
 
@@ -117,13 +119,14 @@ static STARTING: Mutex<()> = Mutex::new(());
 /// Starts the guard of one browser. The guard keeps the place too, so the place
 /// is free only when the browser is gone.
 #[cfg(unix)]
-fn guard(profile: &Path, slot: &Slot) -> std::io::Result<Child> {
+fn guard(profile: &Path, slot: &Slot, automation: Option<&str>) -> std::io::Result<Child> {
     let mut command = Command::new("/bin/sh");
     command
         .args(["-c", GUARD])
         .env("PATH", "/usr/bin:/bin")
         // Not an argument: the list of processes shows no profile for it.
         .env("WEAVE_PROFILE", profile)
+        .env("WEAVE_AUTOMATION", automation.unwrap_or_default())
         .stdin(Stdio::piped())
         .stdout(slot.keep())
         .stderr(Stdio::null());
@@ -141,19 +144,17 @@ pub(crate) struct Process {
 }
 
 impl Process {
-    /// Starts the browser. It returns the address that the browser prints
-    /// after `before`.
-    pub(crate) async fn start(
+    /// Starts a program with a guard. The caller reads its standard error.
+    /// The guard stops also each process whose command line has `automation`,
+    /// a pattern of `pkill -f`.
+    pub(crate) fn spawn(
         mut command: Command,
         program: &Path,
         profile: PathBuf,
-        before: &'static str,
         slot: Slot,
-    ) -> (Self, String) {
-        command
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::piped());
+        automation: Option<&str>,
+    ) -> (Self, ChildStderr) {
+        command.stderr(Stdio::piped());
         let failed = |what: &Path, error: std::io::Error| -> ! {
             // No child has written to the profile.
             let _ = std::fs::remove_dir_all(&profile);
@@ -163,14 +164,17 @@ impl Process {
         // The browser is in the group of its guard from its first moment.
         #[cfg(unix)]
         let guard = {
-            let guard =
-                guard(&profile, &slot).unwrap_or_else(|error| failed(Path::new("/bin/sh"), error));
+            let guard = guard(&profile, &slot, automation)
+                .unwrap_or_else(|error| failed(Path::new("/bin/sh"), error));
             let group = i32::try_from(guard.id()).expect("a process id");
             std::os::unix::process::CommandExt::process_group(&mut command, group);
             Some(guard)
         };
         #[cfg(not(unix))]
-        let guard = None;
+        let guard = {
+            let _ = automation;
+            None
+        };
         let spawned = command.spawn();
         drop(starting);
         // The guard ends by itself when its pipe closes with this panic.
@@ -182,6 +186,30 @@ impl Process {
             profile,
             _slot: Some(slot),
         };
+        (browser, stderr)
+    }
+
+    /// The standard output of a program whose command has a pipe for it.
+    pub(crate) fn take_stdout(&mut self) -> ChildStdout {
+        self.process.stdout.take().expect("stdout is a pipe")
+    }
+
+    /// How the program ended, when it ended by itself.
+    pub(crate) fn ended(&mut self) -> Option<ExitStatus> {
+        self.process.try_wait().ok().flatten()
+    }
+
+    /// Starts the browser. It returns the address that the browser prints
+    /// after `before`.
+    pub(crate) async fn start(
+        mut command: Command,
+        program: &Path,
+        profile: PathBuf,
+        before: &'static str,
+        slot: Slot,
+    ) -> (Self, String) {
+        command.stdin(Stdio::null()).stdout(Stdio::null());
+        let (browser, stderr) = Self::spawn(command, program, profile, slot, None);
         let address = address(program, stderr, before).await;
         (browser, address)
     }

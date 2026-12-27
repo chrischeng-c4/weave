@@ -3,7 +3,9 @@
 /// A script for [`Page::run_before_load`](crate::Page::run_before_load). Time
 /// passes only when the test says so, for `performance.now`, `Date.now` and
 /// each `setTimeout` with a delay. A `setTimeout` without a delay, or with a
-/// delay of zero, is the real one: it only waits for a turn of the browser.
+/// delay of zero, is the real one: it only waits for a turn of the browser. So
+/// is one of exactly 1000000007 milliseconds, the script limit of the driver of
+/// Safari: Safari sets it with the `setTimeout` of the page.
 /// `visibilityState` is the real one until the test sets it.
 ///
 /// The page has the object `__clock`:
@@ -25,7 +27,7 @@ pub const CLOCK: &str = r"(() => {
     const later = window.setTimeout.bind(window);
     const cancel = window.clearTimeout.bind(window);
     window.setTimeout = (run, delay, ...rest) => {
-        if (!(delay > 0)) return later(run, delay, ...rest);
+        if (!(delay > 0) || delay === 1000000007) return later(run, delay, ...rest);
         timers.set(++id, { at: passed + Number(delay), delay: Number(delay), run, rest });
         return id;
     };

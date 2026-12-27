@@ -5,7 +5,7 @@ use std::path::PathBuf;
 
 use weave_browser_test::{Page, Received, TestServer};
 
-use crate::{browser, open};
+use crate::{browser, note, open};
 
 /// The text of `#loaded`, once the script set it.
 async fn loaded(page: &Page) -> String {
@@ -106,6 +106,39 @@ impl LargeFile {
     }
 }
 
+/// Chooses the file in the field `#photo`.
+///
+/// Safari cannot read a file that safaridriver chooses: it has the name and the
+/// size, and reads no byte (ADR 0029, decision 23). So there the page makes a
+/// file with the same name, size and bytes. The form and the script of Weave
+/// send it as they send a chosen one. A file from the disk is step M5.
+async fn choose(page: &Page, file: &LargeFile, mib: usize) {
+    if browser() != "safari" {
+        page.set_files("#photo", std::slice::from_ref(&file.0))
+            .await;
+        return;
+    }
+    note(&format!(
+        "not a file from the disk, the page makes {} with {mib} MiB (step M5)",
+        file.name()
+    ));
+    page.eval(&format!(
+        "(() => {{
+            const data = new DataTransfer();
+            data.items.add(new File([new Uint8Array({size}).fill(0x5a)], '{name}',
+                {{ type: 'image/jpeg' }}));
+            const field = document.getElementById('photo');
+            field.files = data.files;
+            field.dispatchEvent(new Event('input', {{ bubbles: true }}));
+            field.dispatchEvent(new Event('change', {{ bubbles: true }}));
+            return field.files[0].size;
+        }})()",
+        size = mib * MIB,
+        name = file.name(),
+    ))
+    .await;
+}
+
 impl Drop for LargeFile {
     fn drop(&mut self) {
         let _ = std::fs::remove_file(&self.0);
@@ -121,8 +154,7 @@ async fn a_file_of_10_mib_is_sent_without_a_load() {
     let (server, page) = open("/upload").await;
     let time = loaded(&page).await;
     page.mark_window().await;
-    page.set_files("#photo", std::slice::from_ref(&file.0))
-        .await;
+    choose(&page, &file, 10).await;
     page.click("#send").await;
     page.wait_for("the answer", "!!document.getElementById('received')")
         .await;
@@ -146,21 +178,18 @@ async fn a_file_over_the_limit_says_that_it_was_not_sent() {
     let file = LargeFile::new(21);
     let (_server, page) = open("/upload").await;
     loaded(&page).await;
-    page.set_files("#photo", std::slice::from_ref(&file.0))
-        .await;
+    choose(&page, &file, 21).await;
     page.click("#send").await;
     page.wait_for(
         "the error",
         "!!document.querySelector('form[data-weave-error]')",
     )
     .await;
-    if ["chromium", "firefox"].contains(&browser().as_str()) {
-        page.expect(
-            "the status",
-            "document.querySelector('form').dataset.weaveError === '413'",
-        )
-        .await;
-    }
+    page.expect(
+        "the status",
+        "document.querySelector('form').dataset.weaveError === '413'",
+    )
+    .await;
     page.expect(
         "a text that says it",
         "getComputedStyle(document.querySelector('form'), '::after').content.includes('Not sent')",

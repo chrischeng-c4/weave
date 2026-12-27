@@ -5,7 +5,7 @@ use crate::open;
 /// Reads the manifest and its icons, and writes into `window.found` what each
 /// image shows: its size, its corner, and how far from the middle its mark
 /// reaches, as a part of the width.
-const READ: &str = r"window.found = null;
+const READ: &str = r"(window.found = null,
 (async () => {
     const link = document.querySelector('link[rel=manifest]');
     const answer = await fetch(link.href);
@@ -20,7 +20,9 @@ const READ: &str = r"window.found = null;
         const canvas = document.createElement('canvas');
         canvas.width = image.naturalWidth;
         canvas.height = image.naturalHeight;
-        const context = canvas.getContext('2d');
+        // Safari of a runner refuses to read the pixels of a canvas that it
+        // draws on the GPU.
+        const context = canvas.getContext('2d', { willReadFrequently: true });
         context.drawImage(image, 0, 0);
         const data = context.getImageData(0, 0, canvas.width, canvas.height).data;
         const corner = data.slice(0, 4).join();
@@ -49,8 +51,8 @@ const READ: &str = r"window.found = null;
         theme: document.querySelector('meta[name=theme-color]')?.content,
         icons,
     };
-})().catch(problem => window.found = { problem: String(problem) });
-null";
+})().catch(problem => window.found = { problem: String(problem) }),
+null)";
 
 /// Matrix: manifest and icons. The link, the type, and each icon decodes. The
 /// icons have no frame: their corner is the background color, and the mark

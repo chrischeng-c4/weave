@@ -72,10 +72,21 @@ class CheckBrowser(unittest.TestCase):
         self.assertNotIn("only_chromium", last)
         self.assertEqual(self.browsers[-1], "firefox")
 
+    def test_safari_runs_exactly_the_tests_for_any_browser(self):
+        self.assertIn("Verified 1 tests in safari", self.run_script("safari", self.ALL))
+        last = self.commands[-1]
+        self.assertIn("every", last)
+        self.assertNotIn("two", last)
+        self.assertNotIn("only_chromium", last)
+        self.assertIn("--test-threads=1", last)
+        self.assertEqual(self.browsers[-1], "safari")
+
     def test_a_test_that_did_not_run_is_a_failure(self):
         for browser in ("chromium", "firefox"):
             with self.assertRaisesRegex(SystemExit, "app skipped .*'two'"):
                 self.run_script(browser, self.ALL, skipped=["two"])
+        with self.assertRaisesRegex(SystemExit, "app skipped .*'every'"):
+            self.run_script("safari", self.ALL, skipped=["every"])
 
     def test_an_unknown_marker_is_a_failure(self):
         for marker in ("needs Firefox", "needs chromium", "slow"):
@@ -107,6 +118,8 @@ class CheckBrowser(unittest.TestCase):
     def test_no_test_for_the_browser_is_a_failure(self):
         with self.assertRaisesRegex(SystemExit, "No tests for firefox"):
             self.run_script("firefox", case("only_chromium", "needs Chromium"))
+        with self.assertRaisesRegex(SystemExit, "No tests for safari"):
+            self.run_script("safari", case("two", "needs Chromium or Firefox"))
         with self.assertRaisesRegex(SystemExit, "No tests for chromium"):
             self.run_script("chromium", "")
 
@@ -153,7 +166,7 @@ class CheckBrowser(unittest.TestCase):
 
     def test_an_unknown_browser_is_a_failure(self):
         with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
-            self.run_script("safari", self.ALL)
+            self.run_script("netscape", self.ALL)
 
 
 if __name__ == "__main__":

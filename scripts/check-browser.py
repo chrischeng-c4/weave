@@ -9,12 +9,11 @@ from collections import Counter
 from pathlib import Path
 
 # The markers are the contract in AGENTS.md, with the browsers that run them.
-# Safari comes later: "needs any browser" is for it too. A disabled test target
-# must not silently turn a green job into a partial run.
+# A disabled test target must not silently turn a green job into a partial run.
 MARKERS = {
     "needs Chromium": {"chromium"},
     "needs Chromium or Firefox": {"chromium", "firefox"},
-    "needs any browser": {"chromium", "firefox"},
+    "needs any browser": {"chromium", "firefox", "safari"},
 }
 MARKER = re.compile(r'^\s*#\[ignore(?:\s*=\s*"([^"]*)")?\s*\]', re.M)
 # Each attribute that can ignore a test, in any form. Lines that are only a
@@ -89,7 +88,7 @@ def run(name, expected, browser):
 
 def main(arguments=None):
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--browser", choices=["chromium", "firefox"], default="chromium")
+    parser.add_argument("--browser", choices=["chromium", "firefox", "safari"], default="chromium")
     browser = parser.parse_args(arguments).browser
     os.chdir(Path(__file__).resolve().parents[1])
     os.environ.pop("WEAVE_PKG_DIR", None)  # Test the current checkout's Wasm.

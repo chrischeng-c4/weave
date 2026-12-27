@@ -47,7 +47,7 @@ PageResult::Redirect("/".into()).cookie(request.end_session())
 10. **The name is `__Host-session`,** so a subdomain cannot set it. The browser asks for `Secure`, `Path=/` and no `Domain` with that prefix. It is `HttpOnly` and `SameSite=Lax`, as each cookie of weave.
 11. **`Sessions::name("admin")` gives `__Host-admin`,** for two apps on one host. A name that already starts with `__Host-` is not prefixed again.
 12. **`Sessions::not_secure()` is for development on plain HTTP:** no `Secure` and no prefix.
-13. **Chromium keeps a `Secure` `__Host-` cookie on plain HTTP for `localhost` and `127.0.0.1`.** Checked on 2026-12-20 with headless Google Chrome 159: a response of a local server set the cookie, and the next request on both hosts had it. A `__Host-` cookie without `Secure` was not kept. So development on these hosts needs no `not_secure()` with Chromium. Safari and Firefox were not checked.
+13. **Chromium keeps a `Secure` `__Host-` cookie on plain HTTP for `localhost` and `127.0.0.1`.** Checked on 2026-12-20 with headless Google Chrome 159: a response of a local server set the cookie, and the next request on both hosts had it. A `__Host-` cookie without `Secure` was not kept. So development on these hosts needs no `not_secure()` with Chromium. Safari and Firefox were not checked. Later, Firefox and Safari were measured too ([ADR 0029](0029-browser-qualification.md)): Safari 27.2 did not keep the cookie in a session of safaridriver.
 14. **Several cookies of the name:** the first one that is valid counts: a right signature, not expired, and for a session a value that fits the type. An expired or wrong cookie does not hide a later one. This holds for a signed cookie too.
 
 ### Keys

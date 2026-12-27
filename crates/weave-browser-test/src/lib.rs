@@ -5,7 +5,9 @@
 //! [`TestServer::watch`] and [`Page::open_basic`] are for a test that runs in
 //! any browser (ADR 0029).
 //! The variable
-//! `WEAVE_BROWSER` chooses it: `chromium`, the default, or `firefox`.
+//! `WEAVE_BROWSER` chooses it: `chromium`, the default, `firefox` or `safari`.
+//! Safari starts only when `CI` is set, and has only the pages of
+//! [`Page::open_basic`].
 //!
 //! At most `WEAVE_BROWSER_LIMIT` tests on the computer have a browser at the
 //! same time, and a browser ends when its test program ends (ADR 0034).
@@ -18,8 +20,10 @@
 
 mod bidi;
 mod cdp;
+mod classic;
 mod clock;
 mod driver;
+mod keys;
 mod page;
 mod process;
 mod record;

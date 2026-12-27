@@ -48,9 +48,19 @@ impl Page {
     /// not there or cannot start. Every other method panics when the browser
     /// does not do what the method says, or cannot do it at all.
     pub async fn open() -> Self {
+        // Before a program starts: a test must not run half way.
+        assert!(
+            Driver::chosen() != "safari",
+            "the browser `safari` has only the pages of `Page::open_basic` (ADR 0029): \
+             `Page::open` needs what classic WebDriver does not have"
+        );
+        Self::start(false).await
+    }
+
+    async fn start(basic: bool) -> Self {
         let page = Self {
             driver: Driver::start().await,
-            basic: false,
+            basic,
             timeout: Duration::from_secs(10),
         };
         page.done(page.driver.prepare().await).await;
@@ -61,8 +71,8 @@ impl Page {
     /// browser, with the marker `needs any browser` (ADR 0029).
     ///
     /// The page has only what a driver of each browser can do: `goto`,
-    /// `reload`, `eval`, the waits and checks on it, `click`, `type_into`,
-    /// `press` and `set_files`. Every other method panics, also in Chromium and
+    /// `reload`, `back`, `eval`, the waits and checks on it, `click`,
+    /// `type_into`, `press` and `set_files`. `set_files` panics in Safari. Every other method panics, also in Chromium and
     /// Firefox, so a test cannot start to use what another browser does not
     /// have. [`crate::TestServer::watch`] tells what the page sent.
     ///
@@ -87,9 +97,15 @@ impl Page {
     ///
     /// As [`Page::open`].
     pub async fn open_basic() -> Self {
+        Self::start(true).await
+    }
+
+    #[cfg(test)]
+    pub(crate) fn with_driver(driver: Driver, basic: bool) -> Self {
         Self {
-            basic: true,
-            ..Self::open().await
+            driver,
+            basic,
+            timeout: Duration::from_secs(10),
         }
     }
 
@@ -182,6 +198,17 @@ impl Page {
         self.mark_window().await;
         self.done(self.driver.reload().await).await;
         self.wait_for_load().await;
+    }
+
+    /// Goes back one entry of the history, as the button of the browser does.
+    /// Wait then for what the page shows.
+    ///
+    /// Use it in a test that runs in any browser, and not `history.back()` in
+    /// [`Page::eval`]: Safari loses a script that it gets while it restores a
+    /// page, and then answers no more (ADR 0029).
+    pub async fn back(&self) {
+        self.done(self.driver.back().await).await;
+        self.settle().await;
     }
 
     /// Waits until a page without the mark is loaded.
@@ -501,10 +528,7 @@ impl Page {
                 |problem| format!("(the page cannot be read: {problem})"),
                 |value| value.as_str().unwrap_or_default().to_owned(),
             );
-        format!(
-            "the page: {html}\n{}",
-            self.driver.record("describe").report()
-        )
+        format!("the page: {html}\n{}", self.driver.report())
     }
 }
 
@@ -579,6 +603,10 @@ mod tests {
         // These need the browser, and not the check.
         for (method, part) in [
             (
+                "back",
+                failure_of(true, |page| async move { page.back().await }).await,
+            ),
+            (
                 "eval",
                 failure_of(true, |page| async move {
                     page.eval("1").await;
@@ -614,6 +642,7 @@ mod tests {
         }
         check! {
             "eval": page => page.eval("1").await;
+            "back": page => page.back().await;
             "eval": page => page.wait_for("one", "1").await;
             "eval": page => page.describe().await;
             "app_manifest": page => page.app_manifest().await;
