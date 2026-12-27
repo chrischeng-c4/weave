@@ -347,7 +347,7 @@ What works:
 - The pages of the test server on `127.0.0.1` and on `localhost`, two callbacks of `requestAnimationFrame`, and `document.hasFocus()`.
 - As on macOS, a `Secure` cookie is not kept on plain HTTP.
 
-What is different from Safari on macOS, measured in [one run](https://github.com/chrischeng-c4/weave/actions/runs/52112014230) and [another](https://github.com/chrischeng-c4/weave/actions/runs/52123562224):
+What is different from Safari on macOS, measured in runs [52112014230](https://github.com/chrischeng-c4/weave/actions/runs/52112014230), [52123562224](https://github.com/chrischeng-c4/weave/actions/runs/52123562224) and [52125069051](https://github.com/chrischeng-c4/weave/actions/runs/52125069051):
 
 - **A tap does not end by itself.** After a click the finger stays down, and the page gets no `click`. "Release actions" (`DELETE /session/{id}/actions`) after each click ends it. Other forms of the actions did not.
 - **Keys write no text.** Key actions and `element/value` give `keydown` and `keyup`, and the value of the field stays empty, also after a tap gave it the focus. `Enter` sends a form. `document.execCommand('insertText')` in a script writes text. So no test could type there. With the hardware keyboard of the simulator off, no session started, so that is not measured.
