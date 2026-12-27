@@ -9,6 +9,10 @@ button, input {
 button { padding: 0 1.5rem; margin: 0.5rem 0 }
 label { display: block; margin: 0.5rem 0 }
 input { display: block; width: 100% }
+/* A phone can show no ring for a focus that a script set (M5). */
+input:focus { outline: 3px solid #0f6b4f }
+/* The script of Weave only marks a form that was not sent. */
+form[data-weave-error]::after { content: "Not sent: " attr(data-weave-error); display: block }
 ul { padding-left: 0; list-style: none }
 .pages a { display: block; border-bottom: 1px solid #ccc }
 /* Red, so that a policy that blocks the style of the island is seen (M2). */

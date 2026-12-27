@@ -20,7 +20,9 @@ async fn limit(request: Request, next: Next) -> Response {
     if request.uri().path() == "/upload" {
         return next.run(request).await;
     }
-    // The declared length says it before a byte is read.
+    // The declared length says it before a byte is read. The rest of the body
+    // is not read, so a browser that still sends can show a lost connection in
+    // place of the 413. No form of the app sends that much to these paths.
     if request.body().size_hint().lower() > OTHER as u64 {
         return StatusCode::PAYLOAD_TOO_LARGE.into_response();
     }
