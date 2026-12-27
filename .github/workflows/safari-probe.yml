@@ -7,12 +7,6 @@ on:
 permissions:
   contents: read
 jobs:
-  self-connect:
-    runs-on: macos-26
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - run: python3 scripts/safari_probe.py
   suite:
     runs-on: macos-26
     timeout-minutes: 40
@@ -40,14 +34,6 @@ jobs:
           defaults read /Applications/Safari.app/Contents/Info.plist CFBundleShortVersionString
           /usr/bin/safaridriver --version
       # One test at a time: Safari has one session.
-      - name: A held port through the pipes of the driver
-        if: matrix.job == 1
-        run: |
-          for hold in ::1 127.0.0.1; do
-            echo "=== HOLD $hold"
-            HOLD=$hold cargo test --locked -p qualify --test suite -- --include-ignored --test-threads=1 forms::an_empty 2>&1 | grep -v Compiling | head -60
-          done
-          rm -f /tmp/safari-starts
       - run: |
           for round in $(seq 1 7); do
             echo "=== round $round $(date -u +%T)"

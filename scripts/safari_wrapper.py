@@ -36,5 +36,9 @@ logs = sorted(glob.glob(os.path.expanduser("~/Library/Logs/com.apple.WebDriver/*
               key=os.path.getmtime)
 for log in logs[-1:]:
     run(f"tail -n 60 '{log}' | cut -c1-300")
+run("ps -axo pid,ppid,etime,stat,command | grep -i 'safari\\|webdriver' | grep -v grep | cut -c1-200")
+run("log show --last 20s --style compact --predicate 'process == \"safaridriver\" "
+    "OR eventMessage CONTAINS \"safaridriver\"' | grep -v ' Df ' | head -80 | cut -c1-300")
+run("ls -lT ~/Library/Logs/com.apple.WebDriver | tail -n 4")
 print("DIAG end", flush=True)
 sys.exit(status if status >= 0 else 128 - status)
