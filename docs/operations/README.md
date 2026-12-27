@@ -147,7 +147,8 @@ tests, about Safari on an iPhone, or about a normal window of Safari.
 Do not run Safari tests on your own machine: the driver starts only when `CI`
 is set, because it opens a window.
 
-A start of safaridriver failed twice on the runner, and the cause is not known
+One safaridriver serves a whole test program. A start of it, or of a session,
+has failed on the runner now and then, and the cause is not known
 ([ADR 0029](../adr/0029-browser-qualification.md), "Known failure"). When this
 job fails, read the message first. When a start failed, write the message and
 the link of the run in an issue. `safaridriver stopped at start` has the exit

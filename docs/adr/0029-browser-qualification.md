@@ -94,12 +94,15 @@ On 2026-12-27, on the runner image `macos-26` (macOS 26.7.3, Safari 27.2, safari
 | After a session | Safari stays, also after `DELETE` and after safaridriver was stopped. A new session works, also after Safari was killed. |
 | Back with `event_source` | The page is kept, with an open and with a closed stream. |
 
-**Known failure, cause unknown.** Two starts of a session failed on the runner, each time in the test of the 10 MiB upload:
+**Known failure, cause unknown.** While each test started its own safaridriver, a start failed on the runner now and then, in tests of different pages:
 
 - `POST /session` ended with `connection closed before message completed` ([the first run of the suite](https://github.com/chrischeng-c4/weave/actions/runs/52056624356)).
-- `safaridriver stopped at start`, with no output (the third attempt of [a run](https://github.com/chrischeng-c4/weave/actions/runs/52075957419), after two passes of all 16 tests).
+- `safaridriver stopped at start (exit status: 1)`, with no output, 0.8 s after the start, and without even a file of `--diagnose` ([a run](https://github.com/chrischeng-c4/weave/actions/runs/52084801023), [with diagnostics](https://github.com/chrischeng-c4/weave/actions/runs/52087402167)).
+- `session not created`: it timed out while it looked for or started Safari (the run with diagnostics).
 
-It is not known whether they have one cause. What was tried, on the runner, without a reproduction:
+In 377 starts of one hour there were 2 failures.
+
+What was tried on the runner, without finding the cause:
 
 | Try | Result |
 |---|---|
@@ -109,8 +112,10 @@ It is not known whether they have one cause. What was tried, on the runner, with
 | 87 sessions, each stopped as the guard does it | No failure |
 | `[::1]` held, 150 starts | safaridriver never answered `/status` before it exited |
 | The suite, 8 rounds in one job | 16 of 16 in each |
+| Connections to the port while nothing listens there, 200,000 for each of 5 ports | No connection to itself |
+| The port held, through the pipes of the test driver | The failure shows `Address already in use`. So the silent failure is not a taken port. |
 
-There is no second try in the driver. A `stopped at start` failure says how safaridriver ended (exit code or signal) and what it printed. A failure of `POST /session` has the error and what safaridriver printed, but no exit status. **When the Safari job of `main` fails like this:** write the message, with the exit status when it has one, and the link of the run in an issue. Do not only run the job again.
+Each failure that was seen with its place came right after the test before had stopped its safaridriver and killed its Safari. So one safaridriver for a program (decision 24) does that no more. **This removes a start that was not needed. It is not a second try, and the cause stays unknown.** A failure of the one start, or of a session, can still happen. **When the Safari job of `main` fails like this:** write the message, with the exit status when it has one, and the link of the run in an issue. Do not only run the job again.
 
 ### One interface for several drivers
 
@@ -301,7 +306,10 @@ There is no second try in the driver. A `stopped at start` failure says how safa
 21. **A click is a pointer action at the point, a text and a key are key actions.** A click waits for two callbacks of `requestAnimationFrame` and reads a value that the second one sets, as in Firefox. `type_into` types key by key.
 22. **The session has `pageLoadStrategy: normal`, and "back" is `Page::back`,** the `back` command of WebDriver (measured above). `history.back()` in `eval` can leave the session without an answer. Chromium and Firefox run `history.back()` for it, as before. So `goto`, `reload` and `back` of Safari wait for the load, with the limit of 20 seconds of each command.
 23. **`set_files` panics in Safari,** because a file of safaridriver cannot be read (measured above): a test would send an empty file and could pass. The upload tests make the file in the page in Safari, with `DataTransfer`, and the test prints that the file is not one of the disk. A file that a person chooses stays M5.
-24. **Nothing of a session stays.** One Safari session at a time on a computer: a lock of its own, as for the places of [ADR 0034](0034-browser-limit-and-cleanup.md). Dropping the page deletes the session, also in a panic. safaridriver is in the group of the guard of ADR 0034, so it ends also when the test program is killed. Safari is not a child of safaridriver and stays after it, so the guard also stops the Safari that has `--automation`. That is each such Safari of the user, also one of another tool, which is why this runs only on a runner. A test has one Safari page: a second one would wait for the session of the first.
+24. **One safaridriver for a test program, and one session at a time.** The first test that needs Safari starts safaridriver. It stays, with its place and its guard, until the test program ends or is killed. Then the guard stops it and the Safari that has `--automation`, as for the other browsers ([ADR 0034](0034-browser-limit-and-cleanup.md)). That is each such Safari of the user, also one of another tool, which is why this runs only on a runner. Between two tests nothing stops safaridriver or Safari.
+    - Each page is its own session, and dropping it deletes the session, also in a panic. The next page of the program waits for that. A test has one Safari page: a second one panics, and does not wait for ever.
+    - When safaridriver ended by itself, the test that uses it fails with its exit status and output. The next page starts a new one and says so on standard error. The same after a session that did not start or did not end: such a driver can stay busy. No test is run a second time.
+    - One place for Safari on a computer: a lock of its own. So a second test program waits until the first one ends.
 
 ## The matrix
 
