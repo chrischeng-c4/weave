@@ -71,8 +71,8 @@ impl Page {
     /// browser, with the marker `needs any browser` (ADR 0029).
     ///
     /// The page has only what a driver of each browser can do: `goto`,
-    /// `reload`, `eval`, the waits and checks on it, `click`, `type_into`,
-    /// `press` and `set_files`. Every other method panics, also in Chromium and
+    /// `reload`, `back`, `eval`, the waits and checks on it, `click`,
+    /// `type_into`, `press` and `set_files`. `set_files` panics in Safari. Every other method panics, also in Chromium and
     /// Firefox, so a test cannot start to use what another browser does not
     /// have. [`crate::TestServer::watch`] tells what the page sent.
     ///
@@ -200,9 +200,15 @@ impl Page {
         self.wait_for_load().await;
     }
 
-    /// Goes back one entry of the history.
+    /// Goes back one entry of the history, as the button of the browser does.
+    /// Wait then for what the page shows.
+    ///
+    /// Use it in a test that runs in any browser, and not `history.back()` in
+    /// [`Page::eval`]: Safari loses a script that it gets while it restores a
+    /// page, and then answers no more (ADR 0029).
     pub async fn back(&self) {
-        todo!()
+        self.done(self.driver.back().await).await;
+        self.settle().await;
     }
 
     /// Waits until a page without the mark is loaded.

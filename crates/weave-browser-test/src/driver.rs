@@ -157,6 +157,17 @@ impl Driver {
         on!(self, "reload", each => each.reload().await)
     }
 
+    /// Starts to go back one entry of the history. In Safari the page is the
+    /// one of before when it returns.
+    pub(crate) async fn back(&self) -> Result<(), String> {
+        match self {
+            Self::Classic(classic) => classic.back().await,
+            #[cfg(test)]
+            Self::Nothing => missing("nothing", "back"),
+            _ => self.eval("(history.back(), null)").await.map(drop),
+        }
+    }
+
     /// Whether the browser drew the page after the first call. Ask again after
     /// `false`. The next call after `true` is a first one again.
     pub(crate) async fn is_drawn(&self) -> Result<bool, String> {
@@ -217,7 +228,7 @@ impl Driver {
             // Measured: Safari has the name and the size, and reads no byte.
             Self::Classic(_) => panic!(
                 "the browser `safari` cannot use `set_files`: Safari cannot read a file that \
-                 safaridriver chooses, so a form would send an empty one (ADR 0029, decision 22)"
+                 safaridriver chooses, so a form would send an empty one (ADR 0029, decision 23)"
             ),
             #[cfg(test)]
             Self::Nothing => missing("nothing", "set_files"),
