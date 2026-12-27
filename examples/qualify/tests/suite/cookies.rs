@@ -6,11 +6,12 @@ use axum::Router;
 use axum::extract::Query;
 use axum::response::Html;
 use axum::routing::get;
+use qualify::server::Options;
 use serde::Deserialize;
 use weave_browser_test::{Page, Received, TestServer};
 
 use crate::common::{self, text};
-use crate::{browser, note, serve};
+use crate::{browser, note, serve, watch};
 
 #[derive(Deserialize)]
 struct Outside {
@@ -27,11 +28,20 @@ async fn outside(Query(Outside { to }): Query<Outside>) -> Html<String> {
     ))
 }
 
-async fn watched() -> (TestServer, Page) {
-    let router: Router = common::app("1", None)
-        .into_router()
-        .route("/outside", get(outside));
-    serve(router).await
+/// The names of the session cookie: the one of the app, and the one of
+/// sessions without `Secure`.
+const SECURE: &str = "__Host-session";
+const PLAIN: &str = "session";
+
+/// The app of the tests, or the one whose session cookie Safari keeps on plain
+/// HTTP, with the page of another site.
+fn app(cookie: &str) -> Router {
+    let app = common::app_with(Options {
+        version: Some("1".to_owned()),
+        sessions_not_secure: cookie == PLAIN,
+        ..Options::default()
+    });
+    app.into_router().route("/outside", get(outside))
 }
 
 async fn who(page: &Page, name: &str) {
@@ -45,11 +55,21 @@ async fn sign_in(page: &Page, url: &str) {
     who(page, "Signed in as Ada").await;
 }
 
+async fn sign_in_load_again_and_sign_out(page: &Page, url: &str) {
+    sign_in(page, url).await;
+    page.reload().await;
+    who(page, "Signed in as Ada").await;
+    page.click("#sign-out").await;
+    who(page, "Not signed in").await;
+    page.reload().await;
+    who(page, "Not signed in").await;
+}
+
 /// Safari keeps no `Secure` cookie on `http://127.0.0.1` and
 /// `http://localhost` in a session of safaridriver, not even one without the
-/// name `__Host-` (ADR 0029). So the sign-in does not last there: this is what
-/// the test asserts in Safari. The rest of the cookie row is step M1.
-async fn safari_keeps_no_session(server: &TestServer, page: &Page, url: &str) {
+/// name `__Host-` (ADR 0029). So the sign-in does not last with the cookie of
+/// the app.
+async fn keeps_no_secure_session(server: &TestServer, page: &Page, url: &str) {
     page.goto(url).await;
     who(page, "Not signed in").await;
     page.eval("(window.before = true, null)").await;
@@ -65,22 +85,25 @@ async fn safari_keeps_no_session(server: &TestServer, page: &Page, url: &str) {
     assert_eq!(requests(server, "POST").len(), 1);
     let gets = requests(server, "GET");
     assert_eq!(gets.len(), 2, "{gets:?}");
-    assert!(!has_session(&gets[1]), "Safari kept the cookie: {gets:?}");
-    note("no `Secure` cookie on plain HTTP, so sign-in and sign-out are not checked (step M1)");
+    assert!(!has_session(&gets[1], SECURE), "Safari kept it: {gets:?}");
 }
 
-async fn sign_in_load_again_and_sign_out(server: &TestServer, page: &Page, url: &str) {
-    if browser() == "safari" {
-        safari_keeps_no_session(server, page, url).await;
+/// Sign in, load again and sign out on one of the two hosts. In Safari this is
+/// with sessions without `Secure`, after the check that the cookie of the app
+/// is not kept.
+async fn lasts_and_ends(host: fn(&TestServer, &str) -> String) {
+    let (server, page) = serve(app(SECURE)).await;
+    let url = host(&server, "/cookies");
+    if browser() != "safari" {
+        sign_in_load_again_and_sign_out(&page, &url).await;
         return;
     }
-    sign_in(page, url).await;
-    page.reload().await;
-    who(page, "Signed in as Ada").await;
-    page.click("#sign-out").await;
-    who(page, "Not signed in").await;
-    page.reload().await;
-    who(page, "Not signed in").await;
+    keeps_no_secure_session(&server, &page, &url).await;
+    note("no `Secure` cookie on plain HTTP, so the rest is without `Secure` (step M1)");
+    let server = watch(app(PLAIN)).await;
+    sign_in_load_again_and_sign_out(&page, &host(&server, "/cookies")).await;
+    let gets = requests(&server, "GET");
+    assert!(gets.iter().any(|get| has_session(get, PLAIN)), "{gets:?}");
 }
 
 /// The requests for `/cookies` with this method, in the order of their arrival.
@@ -91,36 +114,39 @@ fn requests(server: &TestServer, method: &str) -> Vec<Received> {
         .collect()
 }
 
-fn has_session(request: &Received) -> bool {
-    request
-        .header("cookie")
-        .is_some_and(|cookie| cookie.contains("__Host-session="))
+fn has_session(request: &Received, name: &str) -> bool {
+    let Some(cookies) = request.header("cookie") else {
+        return false;
+    };
+    cookies
+        .split("; ")
+        .any(|cookie| cookie.split_once('=').is_some_and(|(key, _)| key == name))
 }
 
 /// Matrix: cookie. Sign in, load again and sign out on `127.0.0.1`.
 #[tokio::test]
 #[ignore = "needs any browser"]
 async fn the_cookie_lasts_and_ends_on_the_ip_host() {
-    let (server, page) = watched().await;
-    sign_in_load_again_and_sign_out(&server, &page, &server.url("/cookies")).await;
+    lasts_and_ends(TestServer::url).await;
 }
 
 /// Matrix: cookie. Sign in, load again and sign out on `localhost`.
 #[tokio::test]
 #[ignore = "needs any browser"]
 async fn the_cookie_lasts_and_ends_on_localhost() {
-    let (server, page) = watched().await;
-    sign_in_load_again_and_sign_out(&server, &page, &server.localhost_url("/cookies")).await;
+    lasts_and_ends(TestServer::localhost_url).await;
 }
 
 /// Matrix: cookie, `Lax`. A link from the other site arrives with the session
 /// cookie of the target, a form post from it does not, so it cannot sign out.
 async fn lax(target: fn(&TestServer, &str) -> String, other: fn(&TestServer, &str) -> String) {
-    if browser() == "safari" {
-        note("not checked: there is no `Secure` cookie to send on plain HTTP (step M1)");
-        return;
-    }
-    let (server, page) = watched().await;
+    let cookie = if browser() == "safari" {
+        note("`Lax` with sessions without `Secure`: Safari keeps no other on plain HTTP");
+        PLAIN
+    } else {
+        SECURE
+    };
+    let (server, page) = serve(app(cookie)).await;
     let cookies = target(&server, "/cookies");
     sign_in(&page, &cookies).await;
     let from = other(&server, &format!("/outside?to={cookies}"));
@@ -131,7 +157,7 @@ async fn lax(target: fn(&TestServer, &str) -> String, other: fn(&TestServer, &st
     who(&page, "Signed in as Ada").await;
     let after = requests(&server, "GET");
     assert!(after.len() > seen, "the link asked for the page");
-    assert!(has_session(&after[seen]), "a link sends the cookie");
+    assert!(has_session(&after[seen], cookie), "a link sends the cookie");
 
     page.goto(&from).await;
     page.click("#post").await;
@@ -148,7 +174,10 @@ async fn lax(target: fn(&TestServer, &str) -> String, other: fn(&TestServer, &st
         .collect();
     assert!(!crossed.is_empty(), "the other site posted: {posts:?}");
     for post in crossed {
-        assert!(!has_session(post), "a post from another site has no cookie");
+        assert!(
+            !has_session(post, cookie),
+            "a post from another site has no cookie"
+        );
     }
     page.goto(&cookies).await;
     who(&page, "Signed in as Ada").await;

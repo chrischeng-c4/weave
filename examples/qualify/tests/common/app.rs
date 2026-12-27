@@ -13,13 +13,18 @@ mod pkg;
 /// The app with this version and this script for the head of `/version`, and
 /// with the browser package of this checkout.
 pub fn app(version: &str, version_script: Option<&'static str>) -> App {
-    static PKG: OnceLock<PathBuf> = OnceLock::new();
-    let folder = PKG.get_or_init(|| pkg::build("qualify")).clone();
-    server(Options {
+    app_with(Options {
         version: Some(version.to_owned()),
         version_script,
+        ..Options::default()
     })
-    .package_dir(folder)
+}
+
+/// The app with these options and the browser package of this checkout.
+pub fn app_with(options: Options) -> App {
+    static PKG: OnceLock<PathBuf> = OnceLock::new();
+    let folder = PKG.get_or_init(|| pkg::build("qualify")).clone();
+    server(options).package_dir(folder)
 }
 
 /// Waits until the element `id` has exactly this text.

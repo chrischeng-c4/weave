@@ -4,7 +4,7 @@
 use weave_browser_test::{Page, TestServer};
 
 use crate::common::text;
-use crate::{browser, note, open};
+use crate::{browser, open};
 
 const TICKS: &str = "Number(document.getElementById('ticks').textContent)";
 
@@ -47,18 +47,19 @@ async fn kept(page: &Page) -> bool {
     kept
 }
 
-/// Matrix: bfcache with `event_source`. With an open stream, Chromium keeps the
-/// page, and Firefox loads it again. In both, the stream is open afterwards.
+/// Matrix: bfcache with `event_source`. With an open stream, Chromium and
+/// Safari keep the page, and Firefox loads it again. In each, the stream is open
+/// afterwards.
 #[tokio::test]
 #[ignore = "needs any browser"]
 async fn back_with_an_open_stream_has_a_running_stream() {
     let (server, page) = streaming().await;
     away_and_back(&page).await;
     let kept = kept(&page).await;
-    match browser().as_str() {
-        "chromium" => assert!(kept, "Chromium keeps the page"),
-        "firefox" => assert!(!kept, "Firefox loads the page again"),
-        _ => note(&format!("with an open stream: kept = {kept}")),
+    if browser() == "firefox" {
+        assert!(!kept, "Firefox loads the page again");
+    } else {
+        assert!(kept, "{} keeps the page", browser());
     }
     goes_up(&page).await;
     server.wait_for_received("/api/ticks", 2).await;
@@ -73,16 +74,7 @@ async fn back_with_a_closed_stream_keeps_the_page() {
     page.click("#stop").await;
     let at_stop = ticks(&page).await;
     away_and_back(&page).await;
-    let kept = kept(&page).await;
-    match browser().as_str() {
-        "chromium" | "firefox" => assert!(kept, "{} keeps the page", browser()),
-        _ => note(&format!("with a closed stream: kept = {kept}")),
-    }
-    if !kept {
-        // A page that loads again starts a stream of its own.
-        goes_up(&page).await;
-        return;
-    }
+    assert!(kept(&page).await, "{} keeps the page", browser());
     // A stream that opens again would have an event by now: the server sends
     // one at once.
     page.eval("(window.returned = performance.now(), null)")
