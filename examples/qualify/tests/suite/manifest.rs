@@ -20,7 +20,9 @@ const READ: &str = r"(window.found = null,
         const canvas = document.createElement('canvas');
         canvas.width = image.naturalWidth;
         canvas.height = image.naturalHeight;
-        const context = canvas.getContext('2d');
+        // Safari of a runner refuses to read the pixels of a canvas that it
+        // draws on the GPU.
+        const context = canvas.getContext('2d', { willReadFrequently: true });
         context.drawImage(image, 0, 0);
         const data = context.getImageData(0, 0, canvas.width, canvas.height).data;
         const corner = data.slice(0, 4).join();

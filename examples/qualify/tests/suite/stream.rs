@@ -4,7 +4,7 @@
 use weave_browser_test::{Page, TestServer};
 
 use crate::common::text;
-use crate::{browser, open};
+use crate::{browser, note, open};
 
 const TICKS: &str = "Number(document.getElementById('ticks').textContent)";
 
@@ -58,7 +58,7 @@ async fn back_with_an_open_stream_has_a_running_stream() {
     match browser().as_str() {
         "chromium" => assert!(kept, "Chromium keeps the page"),
         "firefox" => assert!(!kept, "Firefox loads the page again"),
-        other => println!("{other} with an open stream: kept = {kept}"),
+        _ => note(&format!("with an open stream: kept = {kept}")),
     }
     goes_up(&page).await;
     server.wait_for_received("/api/ticks", 2).await;
@@ -76,7 +76,7 @@ async fn back_with_a_closed_stream_keeps_the_page() {
     let kept = kept(&page).await;
     match browser().as_str() {
         "chromium" | "firefox" => assert!(kept, "{} keeps the page", browser()),
-        other => println!("{other} with a closed stream: kept = {kept}"),
+        _ => note(&format!("with a closed stream: kept = {kept}")),
     }
     if !kept {
         // A page that loads again starts a stream of its own.

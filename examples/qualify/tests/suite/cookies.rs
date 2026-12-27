@@ -10,7 +10,7 @@ use serde::Deserialize;
 use weave_browser_test::{Page, Received, TestServer};
 
 use crate::common::{self, text};
-use crate::serve;
+use crate::{browser, note, serve};
 
 #[derive(Deserialize)]
 struct Outside {
@@ -45,7 +45,35 @@ async fn sign_in(page: &Page, url: &str) {
     who(page, "Signed in as Ada").await;
 }
 
-async fn sign_in_load_again_and_sign_out(page: &Page, url: &str) {
+/// Safari keeps no `Secure` cookie on `http://127.0.0.1` and
+/// `http://localhost` in a session of safaridriver, not even one without the
+/// name `__Host-` (ADR 0029). So the sign-in does not last there: this is what
+/// the test asserts in Safari. The rest of the cookie row is step M1.
+async fn safari_keeps_no_session(server: &TestServer, page: &Page, url: &str) {
+    page.goto(url).await;
+    who(page, "Not signed in").await;
+    page.eval("(window.before = true, null)").await;
+    page.click("#sign-in").await;
+    // The page, the post and the page after the redirect.
+    server.wait_for_received("/cookies", 3).await;
+    page.wait_for(
+        "the page after the sign-in",
+        "!window.before && document.readyState === 'complete'",
+    )
+    .await;
+    who(page, "Not signed in").await;
+    assert_eq!(requests(server, "POST").len(), 1);
+    let gets = requests(server, "GET");
+    assert_eq!(gets.len(), 2, "{gets:?}");
+    assert!(!has_session(&gets[1]), "Safari kept the cookie: {gets:?}");
+    note("no `Secure` cookie on plain HTTP, so sign-in and sign-out are not checked (step M1)");
+}
+
+async fn sign_in_load_again_and_sign_out(server: &TestServer, page: &Page, url: &str) {
+    if browser() == "safari" {
+        safari_keeps_no_session(server, page, url).await;
+        return;
+    }
     sign_in(page, url).await;
     page.reload().await;
     who(page, "Signed in as Ada").await;
@@ -74,7 +102,7 @@ fn has_session(request: &Received) -> bool {
 #[ignore = "needs any browser"]
 async fn the_cookie_lasts_and_ends_on_the_ip_host() {
     let (server, page) = watched().await;
-    sign_in_load_again_and_sign_out(&page, &server.url("/cookies")).await;
+    sign_in_load_again_and_sign_out(&server, &page, &server.url("/cookies")).await;
 }
 
 /// Matrix: cookie. Sign in, load again and sign out on `localhost`.
@@ -82,12 +110,16 @@ async fn the_cookie_lasts_and_ends_on_the_ip_host() {
 #[ignore = "needs any browser"]
 async fn the_cookie_lasts_and_ends_on_localhost() {
     let (server, page) = watched().await;
-    sign_in_load_again_and_sign_out(&page, &server.localhost_url("/cookies")).await;
+    sign_in_load_again_and_sign_out(&server, &page, &server.localhost_url("/cookies")).await;
 }
 
 /// Matrix: cookie, `Lax`. A link from the other site arrives with the session
 /// cookie of the target, a form post from it does not, so it cannot sign out.
 async fn lax(target: fn(&TestServer, &str) -> String, other: fn(&TestServer, &str) -> String) {
+    if browser() == "safari" {
+        note("not checked: there is no `Secure` cookie to send on plain HTTP (step M1)");
+        return;
+    }
     let (server, page) = watched().await;
     let cookies = target(&server, "/cookies");
     sign_in(&page, &cookies).await;

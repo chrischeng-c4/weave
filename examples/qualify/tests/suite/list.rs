@@ -3,7 +3,7 @@
 use weave_browser_test::{Page, TestServer};
 
 use crate::common::{self, text};
-use crate::{browser, open, serve};
+use crate::{browser, note, open, serve};
 
 const ORDER: &str = "[...document.querySelectorAll('#rows > li')].map(li => li.dataset.id).join()";
 
@@ -92,7 +92,7 @@ async fn the_policy_keeps_the_component_style_and_blocks_a_style_attribute() {
             assert_eq!(report.directive, "style-src-attr", "{report:?}");
         }
     }
-    println!("the report of {}: {}", browser(), reports[0].directive);
+    note(&format!("the report: {}", reports[0].directive));
     // The component style is what makes it green: without its class, the box is
     // the red of `style.css`.
     page.eval("(document.getElementById('box').className = 'box', null)")
