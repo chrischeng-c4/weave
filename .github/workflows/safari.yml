@@ -5,7 +5,7 @@ name: safari
 
 on:
   push:
-    branches: [main]
+    branches: [main, feat/issue-184-safari-driver] # temporary: the branch, until the merge
   workflow_dispatch:
 
 permissions:
