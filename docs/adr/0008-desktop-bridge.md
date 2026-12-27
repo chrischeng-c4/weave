@@ -115,7 +115,7 @@ The old view stays usable only for a caller that drives `Runtime` itself and ign
 - A signal that an action, a receiver or a hook makes has no scope. It lives as long as the thread. Make signals in `setup`.
 - The API does not give these to an app: subscriptions, menus, dialogs and `wake_is_urgent`.
 - A native menu and a file-open handler are part of `HostConfig`, which the host needs before it makes the app. Their actions must find the state later, for example through a `OnceCell` that the app fills with the value of `with_state`.
-- A list of some hundred rows is built again on each change. Its speed is not measured.
+- A list of some hundred rows is built again on each change. [The cost of one change](../operations/desktop-cost.md) has its numbers.
 - A `Sender` queue has no limit; a producer that is faster than the UI grows it unless it uses `Setup::latest` (`LatestSender`) to keep only the latest value.
 
 ## The first consumer: what the API allows

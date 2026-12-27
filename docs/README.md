@@ -40,6 +40,7 @@
   [The cost of a page on the server](operations/render-cost.md) has the benchmark.
   [Keep the browser file small](operations/small-browser-file.md) also tells how to
   run two apps on one host.
+  [The cost of one change in a desktop app](operations/desktop-cost.md) has its benchmark.
   [A small backend](operations/small-backend.md) says when `App::api` fits, and when an app needs a backend of its own.
   [Checks of soft navigation by hand](operations/soft-navigation-checks.md) has the steps for Safari and a screen reader.
   - [Static file cost](operations/static-cost.md): How to measure the cost of a compressed static file.
