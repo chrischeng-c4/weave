@@ -181,23 +181,26 @@ With one server, or when a short sign-out of some users is no problem, step 1 is
 
 ## Upgrading to v0.26.0
 
-`weave build` now builds an app whose `[lib] name` differs from its package name: it finds the WebAssembly file under the name that Cargo gives it. An app without `[lib] name` needs no change: its files, URLs and server stay the same.
+`weave build` now builds an app whose `[lib] name` differs from its package name: it finds the WebAssembly file under the name that Cargo gives it. An app without `[lib] name` needs no change: its files, URLs and server stay the same. The change is in the `weave` command, so install the one of v0.26.0: `cargo install --git https://github.com/chrischeng-c4/weave --tag v0.26.0 weave-cli --locked`.
 
-A body over `App::body_limit` now gets its 413 in Firefox too ([#235](https://github.com/chrischeng-c4/weave/issues/235)). Before the 413 of a form action, a server function or a route of `App::api`, the server reads and throws away the rest of the body, at most 20 times the limit plus 64 KiB and until `App::timeout`. No code change is needed. Such a request can now use more incoming traffic and lasts until the client has sent the body. When the declared length has more left than that bound, the server reads none of it and answers at once, as before; Firefox then shows a network error. See [ADR 0038](../adr/0038-refused-request-bodies.md).
+`weave build --release` now prints the size of the browser file, and warns above 300,000 bytes with Brotli.
 
-In Firefox, a page load that keeps the page, such as an answer with status 204, no longer ends the post of an enhanced form ([#236](https://github.com/chrischeng-c4/weave/issues/236)). This is corrected for a post whose body fits into the quota of `keepalive`, 64 KiB together with the other `keepalive` requests of the page. A larger post is sent as before, and so is each post of a page that a service worker controls. While a post waits, its body uses the quota, so a `keepalive` request of your own code has less room. A page that has 256 `keepalive` requests of its origin waiting now gets `network` for a post. See [ADR 0011](../adr/0011-server-functions-and-progressive-forms.md), decision 18.
+A body over `App::body_limit` now gets its 413 in Firefox too ([#235](https://github.com/chrischeng-c4/weave/issues/235)). Before the 413 of a form action, a server function or a route of `App::api`, the server reads and throws away the rest of the body, at most 20 times the limit plus 64 KiB and until `App::timeout`. No code change is needed. Such a request can now use more incoming traffic and lasts until the client has sent the body. When the declared length has more left than that bound, the server reads none of it and answers at once, as before; Firefox then shows a network error. An app with `timeout(None)` has no time bound for this. See [ADR 0038](../adr/0038-refused-request-bodies.md).
+
+In Firefox, a page load that keeps the page, such as an answer with status 204, no longer ends the post of an enhanced form ([#236](https://github.com/chrischeng-c4/weave/issues/236)). This is corrected for a post whose body fits into the quota of `keepalive`, 64 KiB together with the other `keepalive` requests of the page. A larger post is sent as before, and so is each post of a page that a service worker controls. While a post waits, its body uses the quota, so a `keepalive` request of your own code has less room. A page that has 256 `keepalive` requests of its origin waiting now gets `network` for a post. If your code wraps `window.fetch`, check it: a wrapper that waits for a task before it calls the real `fetch` makes a post over the quota end with `network`, and it is not sent; one that calls the real `fetch` and then rejects by itself in the same task makes the script send a post twice. See [ADR 0011](../adr/0011-server-functions-and-progressive-forms.md), decision 18.
 
 ### Two apps on one origin
 
 A form that posts to another Weave app on the same origin, or is redirected there, now loads that app as a whole page ([#234](https://github.com/chrischeng-c4/weave/issues/234)). Before, the content of the other app came into the page of the first one. So did a link from an app at the root to an app without `App::package`. The action still runs one time.
 
-- `data-weave-reload` on such a form is no longer needed. It can stay.
-- Update both apps. When the app at the root is new and the one below a prefix is older, a form between them that gets a page, and not a redirect, still needs the attribute.
+- In most cases `data-weave-reload` on such a form is no longer needed. It can stay. [The guide](small-browser-file.md#forms) says when to keep it, for example for a large upload.
+- Update both apps. This matters when one app is at the root, or its prefix is the start of the other one (`/shop` and `/shop/admin`). A form in a page of an older app to the other app still needs the attribute. So does a form from the outer app to an older inner app that answers with a page, and not a redirect.
+- In an app with `App::base_path`, a form that posts to an address outside of the prefix, or is redirected there, now loads that address as a whole page, also when no other Weave app is there.
 - An app below a prefix can now answer 412 to a post from the page of another app, before its middleware runs. The browser then sends the form again by itself, so a log of a proxy shows two posts.
 - A post of an enhanced form now has the header `content-language: x-weave`, and its `referer` is the address of the page, also when the page has the policy `no-referrer`. After a redirect to another origin it has no `referer`.
 - `<meta name="weave-base-path">` has a prefix with other than ASCII characters in its encoded form, `/caf%C3%A9`.
 
-Both scripts of Weave that handle forms and links changed, so their hashes changed. The two that send forms changed once more for [#236](https://github.com/chrischeng-c4/weave/issues/236); the table has the new values. The policy that Weave sets has the new ones. Act only when something else sets the policy: a page that sets `content-security-policy` or `-report-only` itself, a proxy, a middleware, or a recorded page of your tests.
+The scripts of Weave that handle forms and links changed, so their hashes changed; the table has the new values. The policy that Weave sets has the new ones. Act only when something else sets the policy: a page that sets `content-security-policy` or `-report-only` itself, a proxy, a middleware, or a recorded page of your tests.
 
 | Script | Hash in v0.26.0 |
 |---|---|
@@ -234,7 +237,7 @@ These limits stay:
 
 - **The checks of soft navigation by hand in Safari and with a screen reader are not done** ([the steps](soft-navigation-checks.md), [#205](https://github.com/chrischeng-c4/weave/issues/205)).
 - **Not tried:** the small build on Windows, a real phone, and two apps or soft navigation behind a real proxy product.
-- **`App::api` is not tried behind a real reverse proxy, and not in Safari.**
+- **`App::api` is not tried behind a real reverse proxy, and not in Safari.** Its origin check depends on the headers that the proxy sends: see `Security::trust_origin` in [the guide](small-backend.md).
 - **Back and Forward in Firefox:** some cases stay. [Upgrading to v0.24.0](#upgrading-to-v0240) lists them.
 
 ## Upgrading to v0.25.0
