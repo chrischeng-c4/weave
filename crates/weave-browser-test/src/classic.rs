@@ -75,8 +75,10 @@ impl Classic {
     pub(crate) async fn at(driver: &str, limits: Limits) -> Result<Self, String> {
         let wanted = json!({ "capabilities": { "alwaysMatch": {
             "browserName": "safari",
-            // `Page` waits for the load itself.
-            "pageLoadStrategy": "none",
+            // safaridriver waits for a load before it goes on. Without that,
+            // "back" returns while Safari restores the page, and a script then
+            // is lost for good (ADR 0029).
+            "pageLoadStrategy": "normal",
         } } });
         let answer = http::command(driver, "POST", "/session", &wanted, limits.session).await?;
         let id = answer["sessionId"]
@@ -122,6 +124,10 @@ impl Classic {
 
     pub(crate) async fn reload(&self) -> Result<(), String> {
         self.post("/refresh", &json!({})).await.map(drop)
+    }
+
+    pub(crate) async fn back(&self) -> Result<(), String> {
+        self.post("/back", &json!({})).await.map(drop)
     }
 
     pub(crate) async fn is_drawn(&self) -> Result<bool, String> {
