@@ -519,3 +519,25 @@ fn the_old_output_is_back_also_when_cargo_fails() {
     assert!(!out.status.success(), "{out:?}");
     assert_eq!(demo.read("out/index.html"), "old");
 }
+
+#[test]
+fn a_release_static_build_prints_the_browser_file_after_the_static_site() {
+    let demo = Demo::new("release-size");
+    let release = demo.0.join("target/wasm32-unknown-unknown/release");
+    fs::create_dir_all(&release).unwrap();
+    fs::write(release.join("demo_page.wasm"), b"\0asm\x01\0\0\0").unwrap();
+    fs::create_dir_all(demo.0.join("target/release")).unwrap();
+    executable(&demo.0.join("target/release/demo-page"), EXPORTS);
+    let out = demo.build(&["--release", "--wasm-opt", "off"]);
+    succeeds(&out);
+    let text = String::from_utf8_lossy(&out.stdout).into_owned();
+    let lines: Vec<&str> = text.lines().collect();
+    let site = lines
+        .iter()
+        .position(|line| line.starts_with("static site:"))
+        .unwrap_or_else(|| panic!("no static site line in {text}"));
+    assert!(
+        lines[site + 1].starts_with("browser file: raw "),
+        "the size follows the static site line: {text}"
+    );
+}

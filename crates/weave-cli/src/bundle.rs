@@ -45,8 +45,8 @@ pub(crate) enum Mode {
     Release(WasmOpt),
 }
 
-/// Builds the app. A release build of `weave build --release` returns the
-/// WebAssembly file of the published package, after `wasm-opt` (ADR 0017).
+/// Builds the app. With `--release`, returns the WebAssembly file of the
+/// published package, after `wasm-opt` (ADR 0017).
 pub(crate) fn build(project: &Project, mode: Mode) -> Result<Option<PathBuf>> {
     let out = project.package_dir();
     if let Mode::Dev = mode {

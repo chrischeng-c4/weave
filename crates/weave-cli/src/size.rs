@@ -143,6 +143,12 @@ mod tests {
     }
 
     #[test]
+    fn a_file_that_cannot_be_read_is_an_error_and_not_a_panic() {
+        let missing = std::env::temp_dir().join("weave-size-no-such-file-for-the-test");
+        assert!(measure(&missing).is_err());
+    }
+
+    #[test]
     fn measure_gives_the_raw_length_and_the_brotli_length_of_the_file() {
         let dir = std::env::temp_dir().join(format!("weave-size-unit-{}", std::process::id()));
         fs::create_dir_all(&dir).unwrap();
