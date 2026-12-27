@@ -323,3 +323,61 @@ fn a_build_without_release_and_weave_dev_print_no_size_and_write_no_brotli_files
     assert!(!stub.package_dir().join("demo_page.js.br").exists());
     assert!(!stub.package_dir().join("demo_page_bg.wasm.br").exists());
 }
+
+#[test]
+fn brotli_files_are_made_after_wasm_opt() {
+    let stub = Stub::new("after-opt");
+    let before = module(&pattern(50_000));
+    let after = module(&pattern(70_000));
+    stub.wasm("release", &before);
+    let after_path = stub.dir.join("after.wasm");
+    fs::write(&after_path, &after).unwrap();
+
+    let bin = stub.dir.join("bin");
+    fs::create_dir_all(&bin).unwrap();
+    let opt = bin.join("wasm-opt");
+    fs::write(
+        &opt,
+        format!(
+            "#!/bin/sh\nout=\"\"\nwhile [ $# -gt 0 ]; do\n  if [ \"$1\" = \"-o\" ]; then shift; out=\"$1\"; fi\n  shift\ndone\ncp '{}' \"$out\"\n",
+            after_path.display()
+        ),
+    )
+    .unwrap();
+    fs::set_permissions(&opt, fs::Permissions::from_mode(0o755)).unwrap();
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    let mut joined = bin.into_os_string();
+    joined.push(":");
+    joined.push(path);
+
+    let out = Command::new(env!("CARGO_BIN_EXE_weave"))
+        .current_dir(&stub.dir)
+        .env("CARGO", stub.dir.join("cargo"))
+        .env("PATH", joined)
+        .env_remove("WEAVE_PUBLIC_DIR")
+        .env_remove("WEAVE_PKG_DIR")
+        .env_remove("WEAVE_DEV_BUILD")
+        .args([
+            "build",
+            "--release",
+            "--wasm-opt",
+            "require",
+            "--manifest-path",
+        ])
+        .arg(stub.dir.join("Cargo.toml"))
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{}", stderr(&out));
+    let published = fs::read(stub.browser_file()).unwrap();
+    assert_eq!(published, after);
+    let br_path = stub
+        .package_dir()
+        .join(stub.hash())
+        .join("demo_page_bg.wasm.br");
+    let br = fs::read(&br_path).unwrap();
+    assert_eq!(decompress(&br), published);
+    assert_eq!(br.len(), reference_bytes(&published).len());
+    let (raw, brotli) = size_line(&stdout(&out)).expect("a size line");
+    assert_eq!(raw, published.len() as u64);
+    assert_eq!(brotli, br.len() as u64);
+}

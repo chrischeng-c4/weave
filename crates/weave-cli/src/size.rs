@@ -116,7 +116,7 @@ pub(crate) fn report(size: &Size) {
 mod tests {
     use std::fs;
 
-    use super::{Size, line, measure, warning};
+    use super::{Size, compress_package, line, warning};
 
     const DOCS: &str =
         "https://github.com/chrischeng-c4/weave/blob/main/docs/operations/small-browser-file.md";
@@ -181,17 +181,18 @@ mod tests {
     #[test]
     fn a_file_that_cannot_be_read_is_an_error_and_not_a_panic() {
         let missing = std::env::temp_dir().join("weave-size-no-such-file-for-the-test");
-        assert!(measure(&missing).is_err());
+        assert!(compress_package(&missing, &missing.join("app_bg.wasm")).is_err());
     }
 
     #[test]
-    fn measure_gives_the_raw_length_and_the_brotli_length_of_the_file() {
+    fn compress_package_returns_the_raw_and_brotli_length_of_the_wasm_file() {
         let dir = std::env::temp_dir().join(format!("weave-size-unit-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
         let path = dir.join("app_bg.wasm");
         let bytes: Vec<u8> = (0..50_000u32).map(|i| (i % 251) as u8).collect();
         fs::write(&path, &bytes).unwrap();
-        let size = measure(&path).unwrap();
+        let size = compress_package(&dir, &path).unwrap();
         assert_eq!(size.raw, bytes.len() as u64);
         assert_eq!(size.brotli, reference(&bytes));
         fs::remove_dir_all(&dir).unwrap();

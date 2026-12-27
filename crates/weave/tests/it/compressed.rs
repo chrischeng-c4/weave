@@ -590,3 +590,118 @@ async fn a_request_for_the_brotli_name_itself_serves_the_file() {
     assert_eq!(answer.status, StatusCode::OK);
     assert_eq!(answer.plain(), br11);
 }
+
+#[tokio::test]
+async fn a_large_window_brotli_file_is_never_sent_and_falls_back_to_level_6() {
+    let plain = text('p').into_bytes();
+    let expected = reference_br(&plain, "lw.js").await;
+    let params = brotli::enc::BrotliEncoderParams {
+        quality: 11,
+        lgwin: 30,
+        large_window: true,
+        ..Default::default()
+    };
+    let mut large_win = Vec::new();
+    brotli::enc::BrotliCompress(&mut &plain[..], &mut large_win, &params).expect("brotli");
+    assert!(large_win.len() < plain.len());
+
+    let temp = Temp::new("compressed-br-large-window");
+    write_bytes(&temp, "pkg/app.js", &plain);
+    write_bytes(&temp, "pkg/app.js.br", &large_win);
+    let answer = ask(
+        app(&temp).into_router(),
+        Method::GET,
+        "/_weave/app.js",
+        &[("accept-encoding", "br")],
+    )
+    .await;
+    assert_eq!(answer.status, StatusCode::OK);
+    assert_eq!(answer.header("content-encoding"), "br");
+    assert_eq!(answer.plain(), plain);
+    assert_eq!(answer.body, expected);
+}
+
+#[tokio::test]
+async fn public_and_package_with_same_bytes_keep_their_own_entries() {
+    let plain = text('p').into_bytes();
+    let br11 = compress_br(&plain, 11);
+    assert_ne!(br11, compress_br(&plain, 6));
+    let expected = reference_br(&plain, "same.js").await;
+
+    // Order 1: public first, then package with .br.
+    let temp = Temp::new("compressed-same-public-first");
+    write_bytes(&temp, "public/app.js", &plain);
+    write_bytes(&temp, "pkg/app.js", &plain);
+    write_bytes(&temp, "pkg/app.js.br", &br11);
+    let router = app(&temp).into_router();
+    let pub_answer = ask(
+        router.clone(),
+        Method::GET,
+        "/app.js",
+        &[("accept-encoding", "br")],
+    )
+    .await;
+    let pkg_answer = ask(
+        router,
+        Method::GET,
+        "/_weave/app.js",
+        &[("accept-encoding", "br")],
+    )
+    .await;
+    assert_eq!(pub_answer.body, expected);
+    assert_eq!(pkg_answer.body, br11);
+
+    // Order 2: package with .br first, then public.
+    let temp = Temp::new("compressed-same-pkg-first");
+    write_bytes(&temp, "public/app.js", &plain);
+    write_bytes(&temp, "pkg/app.js", &plain);
+    write_bytes(&temp, "pkg/app.js.br", &br11);
+    let router = app(&temp).into_router();
+    let pkg_answer = ask(
+        router.clone(),
+        Method::GET,
+        "/_weave/app.js",
+        &[("accept-encoding", "br")],
+    )
+    .await;
+    let pub_answer = ask(router, Method::GET, "/app.js", &[("accept-encoding", "br")]).await;
+    assert_eq!(pkg_answer.body, br11);
+    assert_eq!(pub_answer.body, expected);
+}
+
+#[tokio::test]
+async fn an_old_package_folder_without_brotli_does_not_hide_a_new_one_with_it() {
+    let plain = text('p').into_bytes();
+    let br11 = compress_br(&plain, 11);
+    assert_ne!(br11, compress_br(&plain, 6));
+    let expected = reference_br(&plain, "oldnew.js").await;
+    let old_hash = "0000000000000001";
+    let new_hash = "0000000000000002";
+
+    let temp = Temp::new("compressed-old-new-pkg");
+    write_bytes(&temp, &format!("pkg/{old_hash}/app.js"), &plain);
+    write_bytes(&temp, &format!("pkg/{new_hash}/app.js"), &plain);
+    write_bytes(&temp, &format!("pkg/{new_hash}/app.js.br"), &br11);
+    write_bytes(&temp, &format!("pkg/{new_hash}/app_bg.wasm"), b"wasm");
+    temp.write(
+        "pkg/weave-manifest.json",
+        &format!(r#"{{"version":1,"package":"app","hash":"{new_hash}","previous":"{old_hash}"}}"#),
+    );
+    let router = app(&temp).into_router();
+    let old_answer = ask(
+        router.clone(),
+        Method::GET,
+        &format!("/_weave/{old_hash}/app.js"),
+        &[("accept-encoding", "br")],
+    )
+    .await;
+    let new_answer = ask(
+        router,
+        Method::GET,
+        &format!("/_weave/{new_hash}/app.js"),
+        &[("accept-encoding", "br")],
+    )
+    .await;
+    assert_eq!(old_answer.body, expected);
+    assert_eq!(new_answer.body, br11);
+}
