@@ -3,7 +3,10 @@
 
 use std::collections::HashMap;
 use std::convert::Infallible;
+use std::fs::File;
 use std::future::ready;
+use std::io::{ErrorKind, Read as _};
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use axum::Router;
@@ -38,7 +41,11 @@ const HASH_HERE: usize = 64 << 10;
 
 /// The bytes of a static file that Weave read, on the answer that sends them.
 #[derive(Clone)]
-pub(crate) struct StaticFile(pub(crate) Bytes);
+pub(crate) struct StaticFile {
+    pub(crate) bytes: Bytes,
+    /// The `.br` file beside a file of `/_weave/` (ADR 0039).
+    pub(crate) brotli: Option<PathBuf>,
+}
 
 /// How much memory and work the cache may use.
 #[derive(Clone, Copy)]
@@ -143,6 +150,8 @@ pub(crate) struct Cache {
     slots: Mutex<Slots>,
     #[cfg(test)]
     encodes: std::sync::atomic::AtomicUsize,
+    #[cfg(test)]
+    brotli_reads: std::sync::atomic::AtomicUsize,
 }
 
 impl Cache {
@@ -154,6 +163,8 @@ impl Cache {
             slots: Mutex::default(),
             #[cfg(test)]
             encodes: std::sync::atomic::AtomicUsize::new(0),
+            #[cfg(test)]
+            brotli_reads: std::sync::atomic::AtomicUsize::new(0),
         })
     }
 
@@ -203,7 +214,7 @@ impl Cache {
             return StatusCode::INTERNAL_SERVER_ERROR.into_response();
         };
         // A middleware can write other bytes: they can be those of one reader.
-        if file.is_some_and(|file| file.0 != plain) {
+        if file.as_ref().is_some_and(|file| file.bytes != plain) {
             return Response::from_parts(parts, Body::from(plain));
         }
         let (mut head, body) = negotiate(&parts.headers, &plain, &accepted)
@@ -215,10 +226,16 @@ impl Cache {
             // that the client accepts.
             return Response::from_parts(head, body);
         };
+        let precompressed = (encoding == "br")
+            .then(|| file.and_then(|file| file.brotli))
+            .flatten();
         let Some(hash) = sha256(plain.clone()).await else {
             return Response::from_parts(parts, Body::from(plain));
         };
-        match self.compressed((hash, encoding), plain.len(), body).await {
+        match self
+            .compressed((hash, encoding), plain.clone(), body, precompressed)
+            .await
+        {
             Some(bytes) => {
                 head.headers
                     .insert(CONTENT_LENGTH, HeaderValue::from(bytes.len()));
@@ -228,10 +245,18 @@ impl Cache {
         }
     }
 
-    /// The kept bytes of `key`, or those of `body`, which one task reads for
-    /// all requests that want them. `None` when that task fails, or when too
-    /// many bytes wait already: then the request is compressed on its own.
-    async fn compressed(self: &Arc<Self>, key: Key, length: usize, body: Body) -> Option<Bytes> {
+    /// The kept bytes of `key`, or those of `precompressed` or `body`, which
+    /// one task reads for all requests that want them. `None` when that task
+    /// fails, or when too many bytes wait already: then the request is
+    /// compressed on its own.
+    async fn compressed(
+        self: &Arc<Self>,
+        key: Key,
+        plain: Bytes,
+        body: Body,
+        precompressed: Option<PathBuf>,
+    ) -> Option<Bytes> {
+        let length = plain.len();
         let (mut ready, task) = {
             let mut slots = self.slots();
             slots.uses += 1;
@@ -254,7 +279,10 @@ impl Cache {
                         key: Some(key),
                         length,
                     };
-                    (ready, Some(compress(unfinished, body, done)))
+                    (
+                        ready,
+                        Some(compress(unfinished, body, plain, precompressed, done)),
+                    )
                 }
             }
         };
@@ -295,6 +323,12 @@ impl Cache {
         self.encodes.load(std::sync::atomic::Ordering::SeqCst)
     }
 
+    /// How many times a `.br` file was checked.
+    #[cfg(test)]
+    fn brotli_reads(&self) -> usize {
+        self.brotli_reads.load(std::sync::atomic::Ordering::SeqCst)
+    }
+
     /// The number and the compressed bytes of the files that are kept.
     #[cfg(test)]
     fn kept(&self) -> (usize, usize) {
@@ -302,23 +336,47 @@ impl Cache {
     }
 }
 
-/// Reads the compressed `body` on a blocking thread, keeps the bytes and gives
-/// them to the requests that wait.
-async fn compress(mut unfinished: Unfinished, body: Body, done: watch::Sender<Option<Bytes>>) {
+/// Reads a verified `.br` file or the compressed `body` on a blocking thread,
+/// keeps the bytes and gives them to the requests that wait.
+async fn compress(
+    mut unfinished: Unfinished,
+    body: Body,
+    plain: Bytes,
+    precompressed: Option<PathBuf>,
+    done: watch::Sender<Option<Bytes>>,
+) {
     let cache = Arc::clone(&unfinished.cache);
     let Ok(_permit) = cache.permits.acquire().await else {
         return;
     };
     let runtime = Handle::current();
-    // The encoder works while the body is read.
-    let read = tokio::task::spawn_blocking(move || runtime.block_on(to_bytes(body, usize::MAX)));
+    #[cfg(test)]
+    let worker = Arc::clone(&cache);
+    let read = tokio::task::spawn_blocking(move || {
+        if let Some(path) = precompressed {
+            #[cfg(test)]
+            worker
+                .brotli_reads
+                .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            match read_brotli(&path, &plain) {
+                Ok(Some(bytes)) => return Ok(Bytes::from(bytes)),
+                Ok(None) => {}
+                Err(reason) => {
+                    eprintln!("weave: {}: {reason}; compressing it", path.display());
+                }
+            }
+        }
+        // The encoder works while the body is read.
+        let bytes = runtime.block_on(to_bytes(body, usize::MAX))?;
+        #[cfg(test)]
+        worker
+            .encodes
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        Ok::<_, axum::Error>(bytes)
+    });
     let Ok(Ok(bytes)) = read.await else {
         return;
     };
-    #[cfg(test)]
-    cache
-        .encodes
-        .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
     if let Some(key) = unfinished.key.take() {
         cache.keep(key, bytes.clone());
     }
@@ -326,6 +384,89 @@ async fn compress(mut unfinished: Unfinished, body: Body, done: watch::Sender<Op
     drop(unfinished);
     // No receiver: each client went away.
     let _ = done.send(Some(bytes));
+}
+
+/// Reads `path` when it is a plain file smaller than `plain` that decompresses
+/// to `plain` with no bytes left over (ADR 0039). `Ok(None)` means no file.
+fn read_brotli(path: &Path, plain: &[u8]) -> Result<Option<Vec<u8>>, &'static str> {
+    let metadata = match std::fs::metadata(path) {
+        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(None),
+        Err(_) => return Err("it cannot be read"),
+        Ok(metadata) => metadata,
+    };
+    // Opening a pipe would block the worker thread.
+    if !metadata.is_file() {
+        return Err("it is not a file");
+    }
+    if metadata.len() >= plain.len() as u64 {
+        return Err("it is not smaller than its file");
+    }
+    let mut bytes = Vec::new();
+    File::open(path)
+        .and_then(|file| file.take(plain.len() as u64).read_to_end(&mut bytes))
+        .map_err(|_| "it cannot be read")?;
+    if bytes.len() >= plain.len() {
+        return Err("it is not smaller than its file");
+    }
+    decompresses_to(&bytes, plain)?;
+    Ok(Some(bytes))
+}
+
+/// Checks that `compressed` decodes to exactly `plain`, stopping on the first
+/// extra or different byte. Checks consumed input directly because
+/// `brotli::Decompressor` misses trailing bytes at its buffer boundary.
+fn decompresses_to(compressed: &[u8], plain: &[u8]) -> Result<(), &'static str> {
+    let mut state = brotli::BrotliState::new(
+        brotli::reader::StandardAlloc::default(),
+        brotli::reader::StandardAlloc::default(),
+        brotli::reader::StandardAlloc::default(),
+    );
+    let mut available_in = compressed.len();
+    let mut input_offset = 0;
+    let mut total_out = 0;
+    let mut done = 0usize;
+    let mut output = [0u8; 4096];
+    loop {
+        let mut available_out = output.len();
+        let mut output_offset = 0;
+        let result = brotli::BrotliDecompressStream(
+            &mut available_in,
+            &mut input_offset,
+            compressed,
+            &mut available_out,
+            &mut output_offset,
+            &mut output,
+            &mut total_out,
+            &mut state,
+        );
+        let chunk = &output[..output_offset];
+        let end = done.saturating_add(chunk.len());
+        if end > plain.len() {
+            return Err("it is larger than its file");
+        }
+        if plain[done..end] != *chunk {
+            return Err("it does not match its file");
+        }
+        done = end;
+        match result {
+            brotli::BrotliResult::ResultSuccess => {
+                if done != plain.len() {
+                    return Err("it does not match its file");
+                }
+                if input_offset != compressed.len() || available_in != 0 {
+                    return Err("it has bytes after its end");
+                }
+                return Ok(());
+            }
+            brotli::BrotliResult::NeedsMoreOutput => continue,
+            brotli::BrotliResult::NeedsMoreInput => {
+                return Err("it ends before the end of its stream");
+            }
+            brotli::BrotliResult::ResultFailure => {
+                return Err("it is not valid Brotli");
+            }
+        }
+    }
 }
 
 /// What the compression of `tower-http` answers for `plain` with these

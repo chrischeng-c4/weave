@@ -753,11 +753,7 @@ async fn suspense_is_complete_and_two_exports_are_the_same() {
 async fn package_brotli_files_are_copied_to_the_static_export() {
     let temp = Temp::new("brotli-package");
     package(&temp, "0123456789abcdef");
-    for file in [
-        "hello.js",
-        "hello_bg.wasm",
-        "snippets/x/inline.js",
-    ] {
+    for file in ["hello.js", "hello_bg.wasm", "snippets/x/inline.js"] {
         temp.write(&format!("pkg/0123456789abcdef/{file}.br"), "br-bytes");
     }
     base(&temp)
@@ -782,11 +778,7 @@ async fn package_brotli_files_are_copied_to_the_static_export() {
             "_weave/0123456789abcdef/snippets/x/inline.js.br",
         ]
     );
-    for file in [
-        "hello.js.br",
-        "hello_bg.wasm.br",
-        "snippets/x/inline.js.br",
-    ] {
+    for file in ["hello.js.br", "hello_bg.wasm.br", "snippets/x/inline.js.br"] {
         assert_eq!(
             out[&format!("_weave/0123456789abcdef/{file}")],
             b"br-bytes",

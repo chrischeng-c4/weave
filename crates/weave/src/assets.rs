@@ -105,7 +105,7 @@ pub(crate) fn router(dir: PathBuf, hash: Option<String>) -> Router {
                 Path::new(&file).components().next() == Some(Component::Normal(hash.as_ref()))
             });
             async move {
-                match read(&dir, &file, &headers).await {
+                match read(&dir, &file, &headers, true).await {
                     Some(mut file) => {
                         if immutable {
                             file.headers_mut()
@@ -127,7 +127,7 @@ pub(crate) async fn public_file(dir: &Path, path: &str, headers: &HeaderMap) -> 
         .decode_utf8()
         .ok()?;
     // A real file with exactly this name wins over a hashed name.
-    if let Some(response) = read(dir, &file, headers).await {
+    if let Some(response) = read(dir, &file, headers, false).await {
         return Some(response);
     }
     for (plain, hash) in unhashed(&file).into_iter().flatten() {
@@ -209,7 +209,7 @@ async fn read_hashed(
         });
         StatusCode::NOT_MODIFIED.into_response()
     } else {
-        file_response(content_type(Path::new(plain)), bytes.into())
+        file_response(content_type(Path::new(plain)), bytes.into(), None)
     };
     let cache = if immutable { IMMUTABLE } else { "no-cache" };
     let headers = response.headers_mut();
@@ -239,9 +239,17 @@ pub(crate) fn public_path(dir: &Path, file: &str) -> Option<PathBuf> {
 
 /// Reads `file` below `dir`. `file` is the decoded text from the URL.
 ///
+/// With `precompressed`, a `.br` file beside `file` can be served instead of
+/// compressing it (ADR 0039).
+///
 /// A matching `if-none-match` returns 304 without reading the body. A wildcard
 /// matches an existing file even if its metadata cannot provide an ETag.
-async fn read(dir: &Path, file: &str, headers: &HeaderMap) -> Option<Response> {
+async fn read(
+    dir: &Path,
+    file: &str,
+    headers: &HeaderMap,
+    precompressed: bool,
+) -> Option<Response> {
     let relative = Path::new(file);
     let path = public_path(dir, file)?;
     let metadata = tokio::fs::metadata(&path).await.ok()?;
@@ -252,8 +260,9 @@ async fn read(dir: &Path, file: &str, headers: &HeaderMap) -> Option<Response> {
     let mut response = if matches(headers, tag.as_ref()) {
         StatusCode::NOT_MODIFIED.into_response()
     } else {
+        let brotli = precompressed.then(|| brotli_path(&path));
         let bytes = tokio::fs::read(path).await.ok()?;
-        file_response(content_type(relative), bytes.into())
+        file_response(content_type(relative), bytes.into(), brotli)
     };
     if let Some(tag) = tag {
         response.headers_mut().insert(ETAG, tag);
@@ -261,11 +270,19 @@ async fn read(dir: &Path, file: &str, headers: &HeaderMap) -> Option<Response> {
     Some(response)
 }
 
+fn brotli_path(path: &Path) -> PathBuf {
+    let mut name = path.as_os_str().to_owned();
+    name.push(".br");
+    PathBuf::from(name)
+}
+
 /// The answer with the bytes of a static file. They can be compressed one
 /// time (ADR 0036).
-fn file_response(content_type: &'static str, bytes: Bytes) -> Response {
+fn file_response(content_type: &'static str, bytes: Bytes, brotli: Option<PathBuf>) -> Response {
     let mut response = ([(CONTENT_TYPE, content_type)], bytes.clone()).into_response();
-    response.extensions_mut().insert(StaticFile(bytes));
+    response
+        .extensions_mut()
+        .insert(StaticFile { bytes, brotli });
     response
 }
 

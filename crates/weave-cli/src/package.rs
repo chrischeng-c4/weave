@@ -156,7 +156,7 @@ fn read_manifest(pkg: &Path) -> (Option<String>, Option<String>) {
 }
 
 /// The files below `dir`, as paths from `root`.
-fn files(root: &Path, dir: &Path, found: &mut Vec<(String, PathBuf)>) -> Result<()> {
+pub(crate) fn files(root: &Path, dir: &Path, found: &mut Vec<(String, PathBuf)>) -> Result<()> {
     let context = || format!("cannot read {}", dir.display());
     for entry in fs::read_dir(dir).with_context(context)? {
         let path = entry.with_context(context)?.path();

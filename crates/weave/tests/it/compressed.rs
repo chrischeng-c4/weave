@@ -407,23 +407,18 @@ async fn a_bad_brotli_file_is_never_sent_and_falls_back_to_level_6() {
     let mut small_larger = small_valid.clone();
     small_larger.resize(small.len() + 10, 0);
 
-    let cases: Vec<(&str, &[u8], &[u8], Option<Vec<u8>>)> = vec![
-        ("other", &small, &small_ref, Some(other_valid)),
-        (
-            "cut",
-            &small,
-            &small_ref,
-            Some(small_valid[..small_valid.len() - 1].to_vec()),
-        ),
-        ("extra", &small, &small_ref, Some(small_extra)),
-        ("garbage", &small, &small_ref, Some(b"not brotli".to_vec())),
-        ("same-size", &small, &small_ref, Some(small_same_size)),
-        ("larger", &small, &small_ref, Some(small_larger)),
-        ("folder", &small, &small_ref, None),
+    let cases = [
+        ("other", Some(other_valid)),
+        ("cut", Some(small_valid[..small_valid.len() - 1].to_vec())),
+        ("extra", Some(small_extra)),
+        ("garbage", Some(b"not brotli".to_vec())),
+        ("same-size", Some(small_same_size)),
+        ("larger", Some(small_larger)),
+        ("folder", None),
     ];
-    for (name, plain, expected, bad) in cases {
+    for (name, bad) in cases {
         let temp = Temp::new(&format!("compressed-bad-{name}"));
-        write_bytes(&temp, "pkg/app.js", plain);
+        write_bytes(&temp, "pkg/app.js", &small);
         match bad {
             Some(bytes) => write_bytes(&temp, "pkg/app.js.br", &bytes),
             None => fs::create_dir_all(temp.join("pkg/app.js.br")).expect("a folder"),
@@ -438,8 +433,8 @@ async fn a_bad_brotli_file_is_never_sent_and_falls_back_to_level_6() {
         .await;
         assert_eq!(answer.status, StatusCode::OK, "{name}");
         assert_eq!(answer.header("content-encoding"), "br", "{name}");
-        assert_eq!(answer.plain(), plain, "{name}");
-        assert_eq!(answer.body, expected, "{name}");
+        assert_eq!(answer.plain(), small, "{name}");
+        assert_eq!(answer.body, small_ref, "{name}");
     }
 
     let large = large_compressible();

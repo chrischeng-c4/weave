@@ -250,8 +250,12 @@ async fn the_server_sends_the_file_with_brotli_at_the_printed_size() {
     let out = stub.weave(&["--release"]);
     assert!(out.status.success(), "{}", stderr(&out));
     let (_, printed) = size_line(&stdout(&out)).expect("a size line");
-    let br_bytes = fs::read(stub.package_dir().join(stub.hash()).join("demo_page_bg.wasm.br"))
-        .expect("a .br file beside the wasm file");
+    let br_bytes = fs::read(
+        stub.package_dir()
+            .join(stub.hash())
+            .join("demo_page_bg.wasm.br"),
+    )
+    .expect("a .br file beside the wasm file");
     assert_eq!(br_bytes.len() as u64, printed);
 
     let app = App::new()

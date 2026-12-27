@@ -1,6 +1,6 @@
 //! The build of an app: the browser package first, then the server.
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::Command;
 
 use anyhow::{Context, Result, bail};
@@ -10,6 +10,7 @@ use crate::optimize::{WasmOpt, optimize};
 use crate::package::{Staging, remove_manifest};
 use crate::profile::{self, Settings};
 use crate::project::{Project, cargo};
+use crate::size::{self, Size};
 
 fn run(mut command: Command, what: &str) -> Result<()> {
     let status = command
@@ -45,9 +46,9 @@ pub(crate) enum Mode {
     Release(WasmOpt),
 }
 
-/// Builds the app. With `--release`, returns the WebAssembly file of the
-/// published package, after `wasm-opt` (ADR 0017).
-pub(crate) fn build(project: &Project, mode: Mode) -> Result<Option<PathBuf>> {
+/// Builds the app. With `--release`, returns the raw and Brotli level 11 size
+/// of the WebAssembly file in the published package (ADR 0039).
+pub(crate) fn build(project: &Project, mode: Mode) -> Result<Option<Size>> {
     let out = project.package_dir();
     if let Mode::Dev = mode {
         // A server must not use the package of an older build.
@@ -101,16 +102,17 @@ pub(crate) fn build(project: &Project, mode: Mode) -> Result<Option<PathBuf>> {
         Mode::Release(wasm_opt) => {
             let staging = Staging::new(out)?;
             bindgen(project, staging.dir())?;
-            if project.release {
+            let size = if project.release {
                 let wasm = staging.dir().join(format!("{package}_bg.wasm"));
                 optimize(&wasm, wasm_opt)?;
-            }
+                Some(size::compress_package(staging.dir(), &wasm)?)
+            } else {
+                None
+            };
             run(cargo_command(project, "build"), "the server")?;
             // Last, so that a failed build leaves the old package in use.
-            let folder = staging.publish(&package)?;
-            Ok(project
-                .release
-                .then(|| folder.join(format!("{package}_bg.wasm"))))
+            let _folder = staging.publish(&package)?;
+            Ok(size)
         }
     }
 }
