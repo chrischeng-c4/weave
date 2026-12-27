@@ -1,14 +1,16 @@
 //! The safaridriver process. Safari opens a window, so it starts only in CI
 //! (ADR 0029).
 
-use std::ffi::OsString;
-use std::io::{BufRead as _, BufReader, Read};
+use std::ffi::{OsStr, OsString};
+use std::io::{BufRead as _, BufReader, Read, Write as _};
 use std::net::TcpListener;
 use std::path::Path;
 use std::process::{Command, Stdio};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, LazyLock, Mutex};
+use std::thread::ThreadId;
 use std::time::Duration;
 
+use tokio::sync::OwnedMutexGuard;
 use tokio::time::Instant;
 
 use super::http;
@@ -32,9 +34,37 @@ const AUTOMATION: &str = "MacOS/Safari .*--automation";
 /// What safaridriver printed, for a failure.
 pub(super) type Output = Arc<Mutex<String>>;
 
-/// Starts safaridriver. It returns the address of the driver.
-pub(super) async fn launch() -> (Process, String, Output) {
-    launch_with(
+/// The safaridriver that the pages of a program share. It starts with the
+/// first page and stays. A `static` is never dropped, so the guard stops it
+/// when the program ends (ADR 0029, decision 24).
+#[derive(Default)]
+pub(super) struct Shared {
+    /// One page at a time. Nothing in it belongs to a runtime: each test has
+    /// its own.
+    running: Arc<tokio::sync::Mutex<Option<Running>>>,
+    /// The thread of the test that has the page.
+    holder: Mutex<Option<ThreadId>>,
+    notes: Mutex<Vec<String>>,
+}
+
+struct Running {
+    process: Process,
+    address: String,
+    output: Output,
+}
+
+/// The one of this program.
+static HERE: LazyLock<Arc<Shared>> = LazyLock::new(Arc::default);
+
+/// The shared driver, for one page. Dropping it gives the driver to the next.
+pub(super) struct Lease {
+    shared: Arc<Shared>,
+    running: OwnedMutexGuard<Option<Running>>,
+}
+
+/// The lease of the driver of this program.
+pub(super) async fn lease() -> Lease {
+    HERE.lease(
         std::env::var_os(PROGRAM.variable),
         std::env::var_os("CI"),
         Path::new(PLACES),
@@ -43,13 +73,54 @@ pub(super) async fn launch() -> (Process, String, Output) {
     .await
 }
 
-/// The safaridriver that the pages of a program share.
-#[derive(Default)]
-pub(super) struct Shared {
-    notes: Mutex<Vec<String>>,
-}
-
 impl Shared {
+    /// Waits until no other page has the driver, and starts it when it does not
+    /// run.
+    pub(super) async fn lease(
+        self: &Arc<Self>,
+        named: Option<OsString>,
+        ci: Option<OsString>,
+        places: &Path,
+        automation: Option<&str>,
+    ) -> Lease {
+        only_in_ci(ci.as_deref());
+        let test = std::thread::current().id();
+        // It would wait for itself.
+        let second = *self.holder.lock().expect("not poisoned") == Some(test);
+        assert!(!second, "a test has one Safari page (ADR 0029)");
+        let mut running = Arc::clone(&self.running).lock_owned().await;
+        if let Some(old) = running.as_mut()
+            && let Some(status) = old.process.ended()
+        {
+            self.say(&format!(
+                "safaridriver ended ({status}), so a new safaridriver starts"
+            ));
+            *running = None;
+        }
+        if running.is_none() {
+            let (process, address, output) = launch_with(named, ci, places, automation).await;
+            *running = Some(Running {
+                process,
+                address,
+                output,
+            });
+        }
+        *self.holder.lock().expect("not poisoned") = Some(test);
+        Lease {
+            shared: Arc::clone(self),
+            running,
+        }
+    }
+
+    /// A line on standard error, also for a test that passes.
+    fn say(&self, text: &str) {
+        let _ = writeln!(std::io::stderr(), "weave-browser-test: {text}");
+        self.notes
+            .lock()
+            .expect("not poisoned")
+            .push(text.to_owned());
+    }
+
     /// What it said on standard error.
     #[cfg(test)]
     pub(super) fn notes(&self) -> Vec<String> {
@@ -57,6 +128,52 @@ impl Shared {
     }
 }
 
+impl Lease {
+    /// The address and the output of the driver.
+    pub(super) fn driver(&self) -> (String, Output) {
+        let running = self.running.as_ref().expect("it runs");
+        (running.address.clone(), Arc::clone(&running.output))
+    }
+
+    /// How the driver ended and what it printed, when it ended by itself.
+    pub(super) fn ended(&mut self) -> Option<String> {
+        let running = self.running.as_mut()?;
+        let status = running.process.ended()?;
+        let output = running.output.lock().expect("not poisoned");
+        Some(format!(
+            "safaridriver ended ({status}). Its output:\n{output}"
+        ))
+    }
+
+    /// Stops a driver that can be busy or gone. The next page starts another.
+    pub(super) fn stop(&mut self, why: &str) {
+        let Some(mut running) = self.running.take() else {
+            return;
+        };
+        let ended = running.process.ended();
+        let ended = ended.map_or_else(String::new, |status| format!(" It had ended ({status})."));
+        self.shared.say(&format!(
+            "stopped safaridriver, because {why}.{ended} The next page starts a new safaridriver"
+        ));
+    }
+}
+
+impl Drop for Lease {
+    fn drop(&mut self) {
+        *self.shared.holder.lock().expect("not poisoned") = None;
+    }
+}
+
+/// Nothing starts without the variable `CI`: Safari opens a window.
+fn only_in_ci(ci: Option<&OsStr>) {
+    assert!(
+        ci.is_some_and(|ci| !["", "0", "false"].iter().any(|no| ci == *no)),
+        "WEAVE_BROWSER=safari opens a window of Safari, so it runs only in CI: \
+         the variable `CI` is not set (ADR 0029)"
+    );
+}
+
+/// Starts safaridriver. It returns the address of the driver.
 pub(super) async fn launch_with(
     named: Option<OsString>,
     ci: Option<OsString>,
@@ -64,11 +181,7 @@ pub(super) async fn launch_with(
     automation: Option<&str>,
 ) -> (Process, String, Output) {
     // Before all other work: nothing starts without it.
-    assert!(
-        ci.is_some_and(|ci| !["", "0", "false"].iter().any(|no| ci == *no)),
-        "WEAVE_BROWSER=safari opens a window of Safari, so it runs only in CI: \
-         the variable `CI` is not set (ADR 0029)"
-    );
+    only_in_ci(ci.as_deref());
     let program = PROGRAM
         .find(named, None, PROGRAM.apps)
         .unwrap_or_else(|problem| panic!("{problem}"));

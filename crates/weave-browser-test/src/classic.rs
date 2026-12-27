@@ -8,11 +8,10 @@ mod safari;
 #[cfg(test)]
 mod tests;
 
+use std::sync::{Mutex, PoisonError};
 use std::time::Duration;
 
 use serde_json::{Value, json};
-
-use crate::process::Process;
 
 /// How long an answer can take.
 #[derive(Clone, Copy)]
@@ -46,41 +45,46 @@ if (!window.__weaveDrawn) return false;
 delete window.__weaveDrawn;
 return true;";
 
-/// A session of a driver. Dropping it ends the session, and then the program of
-/// the driver stops.
+/// A session of a driver. Dropping it ends the session. The program of the
+/// driver stays for the next one.
 pub(crate) struct Classic {
     driver: String,
     /// `/session/<id>`.
     session: String,
     limits: Limits,
-    process: Option<Process>,
+    /// The shared driver, for as long as the session lives.
+    lease: Option<Mutex<safari::Lease>>,
 }
 
 impl Classic {
-    /// Starts safaridriver and a session of Safari.
+    /// A session of Safari, on the safaridriver of this program.
     pub(crate) async fn start() -> Self {
-        let (process, driver, output) = safari::launch().await;
-        let mut classic = Self::session(&driver, Limits::HERE, &output)
-            .await
-            .unwrap_or_else(|problem| panic!("{problem}"));
-        classic.process = Some(process);
-        classic
+        Self::on(safari::lease().await).await
     }
 
-    /// A session on the shared driver.
+    /// A session on a shared driver.
     #[cfg(test)]
     async fn start_on(
-        _shared: &std::sync::Arc<safari::Shared>,
+        shared: &std::sync::Arc<safari::Shared>,
         named: Option<std::ffi::OsString>,
         ci: Option<std::ffi::OsString>,
         places: &std::path::Path,
     ) -> Self {
-        let (process, driver, output) = safari::launch_with(named, ci, places, None).await;
-        let mut classic = Self::session(&driver, Limits::HERE, &output)
-            .await
-            .unwrap_or_else(|problem| panic!("{problem}"));
-        classic.process = Some(process);
-        classic
+        Self::on(shared.lease(named, ci, places, None).await).await
+    }
+
+    async fn on(mut lease: safari::Lease) -> Self {
+        let (driver, output) = lease.driver();
+        match Self::session(&driver, Limits::HERE, &output).await {
+            Ok(mut classic) => {
+                classic.lease = Some(Mutex::new(lease));
+                classic
+            }
+            Err(problem) => {
+                lease.stop("a session did not start");
+                panic!("{problem}");
+            }
+        }
     }
 
     /// The same as [`Classic::at`]. A failure also has what the driver
@@ -120,7 +124,7 @@ impl Classic {
             driver: driver.to_owned(),
             session: format!("/session/{id}"),
             limits,
-            process: None,
+            lease: None,
         };
         classic
             .post("/timeouts", &json!({ "script": SCRIPT }))
@@ -135,7 +139,25 @@ impl Classic {
 
     async fn post(&self, command: &str, body: &Value) -> Result<Value, String> {
         let path = format!("{}{command}", self.session);
-        http::command(&self.driver, "POST", &path, body, self.limits.command).await
+        let answer = http::command(&self.driver, "POST", &path, body, self.limits.command).await;
+        match answer {
+            Ok(value) => Ok(value),
+            Err(problem) => Err(self.with_the_end(problem).await),
+        }
+    }
+
+    /// Adds how the driver ended, when that is why a command failed.
+    async fn with_the_end(&self, problem: String) -> String {
+        let Some(lease) = &self.lease else {
+            return problem;
+        };
+        // The end of the process can come after the end of its connection.
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        let mut lease = lease.lock().unwrap_or_else(PoisonError::into_inner);
+        match lease.ended() {
+            Some(end) => format!("{problem}\n{end}"),
+            None => problem,
+        }
     }
 
     async fn script(&self, script: &str) -> Result<Value, String> {
@@ -234,9 +256,11 @@ impl Drop for Classic {
             });
             if let Ok(Err(problem)) = ended.join() {
                 eprintln!("the session of the driver did not end: {problem}");
+                if let Some(lease) = &mut self.lease {
+                    let lease = lease.get_mut().unwrap_or_else(PoisonError::into_inner);
+                    lease.stop("a session did not end");
+                }
             }
         });
-        // Then the driver stops.
-        self.process = None;
     }
 }
