@@ -162,6 +162,38 @@ impl Started {
     }
 }
 
+impl Started {
+    /// The whole answer to a form that signs in.
+    async fn sign_in(&self) -> String {
+        let mut stream = TcpStream::connect(&self.address)
+            .await
+            .expect("a connection");
+        let request = format!(
+            "POST /cookies HTTP/1.1\r\nhost: {}\r\ncontent-type: {FORM}\r\n\
+             content-length: 0\r\nconnection: close\r\n\r\n",
+            self.address
+        );
+        stream
+            .write_all(request.as_bytes())
+            .await
+            .expect("the request");
+        let mut answer = Vec::new();
+        timeout(Duration::from_secs(30), stream.read_to_end(&mut answer))
+            .await
+            .expect("an answer in time")
+            .expect("the answer");
+        String::from_utf8_lossy(&answer).into_owned()
+    }
+}
+
+/// The `set-cookie` line of an answer.
+fn set_cookie(answer: &str) -> &str {
+    answer
+        .lines()
+        .find(|line| line.to_ascii_lowercase().starts_with("set-cookie: "))
+        .unwrap_or_else(|| panic!("a cookie: {answer}"))
+}
+
 fn body(answer: &str) -> &str {
     answer.split_once("\r\n\r\n").expect("a body").1
 }
@@ -195,4 +227,32 @@ async fn the_program_has_no_test_clock() {
     assert!(!page.contains("clock.js"), "{page}");
     let answer = app.get("/qualify/clock.js").await;
     assert!(answer.starts_with("HTTP/1.1 404"), "{answer}");
+}
+
+/// Sessions without `Secure` are only for the tests: the program that a person
+/// starts keeps the `Secure` cookie with the name `__Host-session`.
+#[tokio::test]
+async fn the_program_keeps_the_secure_session_cookie() {
+    let app = start(None).await;
+    let answer = app.sign_in().await;
+    let cookie = set_cookie(&answer);
+    assert!(cookie.contains(": __Host-session="), "{cookie}");
+    assert!(cookie.contains("; Secure"), "{cookie}");
+}
+
+/// The option of the tests gives the cookie that Safari keeps on plain HTTP.
+#[tokio::test]
+async fn the_option_of_the_tests_takes_secure_from_the_session_cookie() {
+    let app = server(Options {
+        sessions_not_secure: true,
+        ..Options::default()
+    });
+    let request = post("/cookies", FORM, Body::empty());
+    let response = app.into_router().oneshot(request).await.expect("an answer");
+    let cookie = response.headers()[header::SET_COOKIE]
+        .to_str()
+        .expect("a text");
+    assert!(cookie.starts_with("session="), "{cookie}");
+    assert!(!cookie.contains("Secure"), "{cookie}");
+    assert!(cookie.contains("; SameSite=Lax"), "{cookie}");
 }

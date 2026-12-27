@@ -17,6 +17,9 @@ pub struct Options {
     pub version: Option<String>,
     /// A script for the head of `/version`. Only a test gives one.
     pub version_script: Option<&'static str>,
+    /// Sessions without `Secure`. Only a test turns it on: Safari keeps no
+    /// `Secure` cookie on plain HTTP in a session of safaridriver.
+    pub sessions_not_secure: bool,
 }
 
 /// What `/version` shows.
