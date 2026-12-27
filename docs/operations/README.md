@@ -76,6 +76,7 @@ The library must be a `cdylib`: `crate-type` has `"cdylib"` under `[lib]`. A rel
 - A `noindex` of `Site::indexable(false)` reaches the pages as `<meta name="robots">`, but not the files of `public/`. To keep those out too, send `x-robots-tag: noindex` at the host.
 - The host must send `.wasm` as `application/wasm`, or the islands do not start.
 - A file that a page names with [`asset`](../adr/0022-hashed-static-files.md) is written twice: with its hashed name and with its plain name. Set the long `cache-control` only for names with a hash of 16 hex digits before the last extension, or at the end of a name without an extension. A host removes an old hashed file with each new upload, so an open page of the version before can lose a file. Keep the old files for a while when that matters.
+- After `weave build --release`, the export copies the `.br` files beside the files of `_weave/<hash>/` ([ADR 0039](../adr/0039-brotli-files-at-build.md)). These names match what `brotli_static` of nginx and `precompressed` of Caddy look for. A host without such a setting ignores them.
 
 ## Sizes of the WebAssembly files
 
@@ -539,7 +540,7 @@ This matters only to tests that use this crate.
 
 - A page costs the server less CPU time. The HTML is the same, and there is nothing to change. See [the cost of a page on the server](render-cost.md).
 - **A static file is compressed one time,** at its first request, and the compressed bytes stay in the memory of the server. This is for the browser package, the files of `public/` and the files of `weave_surface::assets_router`. An app usually has nothing to change. See [ADR 0036](../adr/0036-compress-static-files-once.md).
-  - Brotli has level 6 for these files. With Brotli, the first request of a file costs more CPU than before, and each new server process compresses again.
+  - Brotli has level 6 for these files. With Brotli, the first request of a file costs more CPU than before, and each new server process compresses again. Since [ADR 0039](../adr/0039-brotli-files-at-build.md), `weave build --release` writes `.br` files with level 11 beside the files of the browser package, and the server reads and verifies them instead of compressing.
   - The server keeps at most 32 MiB of compressed bytes, and 1,024 entries. A file over 8 MiB is not kept: it is compressed for each request, as before.
   - A compressed file that comes from this memory has `content-length`. Before, it was sent in chunks.
   - It is not used in the development mode, with `App::compression(false)`, or for an answer to which a middleware adds a cookie, or which it marks `private`, `no-store`, `vary: cookie` or `vary: *`. It is also not used when a middleware changes the bytes of a file of the package or of `public/`.
