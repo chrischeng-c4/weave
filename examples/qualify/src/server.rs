@@ -61,12 +61,16 @@ pub fn server(options: Options) -> App {
             get(move || async move { ([(CONTENT_TYPE, "text/javascript")], script) }),
         ));
     }
+    let mut sessions = Sessions::new(SigningKey::random());
+    if options.sessions_not_secure {
+        sessions = sessions.not_secure();
+    }
     crate::app()
         .security(Security::new().csp(Csp::new().strict_style_attributes()))
         .web_app(web_app())
         .public_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/public"))
         .version(version)
-        .sessions(Sessions::new(SigningKey::random()))
+        .sessions(sessions)
         .state(page)
         .body_limit(upload_limit::UPLOAD)
         .middleware(upload_limit::wrap)

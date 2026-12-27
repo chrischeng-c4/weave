@@ -2,10 +2,10 @@
 //! (ADR 0029).
 
 use std::ffi::OsString;
-use std::io::{BufRead as _, BufReader};
+use std::io::{BufRead as _, BufReader, Read};
 use std::net::TcpListener;
 use std::path::Path;
-use std::process::{ChildStderr, Command, Stdio};
+use std::process::{Command, Stdio};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -68,12 +68,14 @@ pub(super) async fn launch_with(
     command
         .args(["--port", &port.to_string()])
         .stdin(Stdio::null())
-        .stdout(Stdio::null());
+        .stdout(Stdio::piped());
     let (process, stderr) = Process::spawn(command, &program, new_profile(), slot, automation);
-    let output = drain(stderr);
+    let mut process = process;
+    let output = Output::default();
+    drain(&output, stderr);
+    drain(&output, process.take_stdout());
     let address = format!("127.0.0.1:{port}");
     let end = Instant::now() + Duration::from_secs(30);
-    let mut process = process;
     loop {
         let status = http::command(
             &address,
@@ -104,16 +106,14 @@ pub(super) async fn launch_with(
     }
 }
 
-/// Reads the output of the driver, so that the pipe does not fill up.
-fn drain(stderr: ChildStderr) -> Output {
-    let output = Arc::new(Mutex::new(String::new()));
-    let seen = Arc::clone(&output);
+/// Reads a pipe of the driver, so that it does not fill up.
+fn drain(output: &Output, pipe: impl Read + Send + 'static) {
+    let seen = Arc::clone(output);
     std::thread::spawn(move || {
-        for line in BufReader::new(stderr).lines().map_while(Result::ok) {
+        for line in BufReader::new(pipe).lines().map_while(Result::ok) {
             let mut seen = seen.lock().expect("not poisoned");
             seen.push_str(&line);
             seen.push('\n');
         }
     });
-    output
 }

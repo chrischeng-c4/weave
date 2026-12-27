@@ -60,22 +60,29 @@ impl Classic {
     /// Starts safaridriver and a session of Safari.
     pub(crate) async fn start() -> Self {
         let (process, driver, output) = safari::launch().await;
-        let mut classic = Self::at(&driver, Limits::HERE)
+        let mut classic = Self::session(&driver, Limits::HERE, &output)
             .await
-            .unwrap_or_else(|problem| {
-                let output = output.lock().expect("not poisoned");
-                panic!("{problem}\nthe output of safaridriver:\n{output}")
-            });
+            .unwrap_or_else(|problem| panic!("{problem}"));
         classic.process = Some(process);
         classic
     }
 
-    pub(crate) async fn session(
+    /// The same as [`Classic::at`]. A failure also has what the driver
+    /// printed, for example why it closed the connection.
+    async fn session(
         driver: &str,
         limits: Limits,
-        _output: &safari::Output,
+        output: &safari::Output,
     ) -> Result<Self, String> {
-        Self::at(driver, limits).await
+        match Self::at(driver, limits).await {
+            Ok(classic) => Ok(classic),
+            Err(problem) => {
+                // Its last lines can still be in the pipe.
+                tokio::time::sleep(Duration::from_millis(100)).await;
+                let output = output.lock().expect("not poisoned");
+                Err(format!("{problem}\nthe output of safaridriver:\n{output}"))
+            }
+        }
     }
 
     /// A new session of the driver at this address, for example
