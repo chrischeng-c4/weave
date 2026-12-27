@@ -136,7 +136,8 @@ A test with `needs any browser` opens its page with `Page::open_basic`, which ha
 CI uses the same script in `test: browser`. It finds packages with
 a marked test, runs their suites, and checks each marked test against the
 results. An unknown marker is a failure. The job `test: browser (firefox)`
-runs the script with `--browser firefox`. It does not block a merge yet.
+runs the script with `--browser firefox`. It does not block a merge yet. The hello
+and Surface examples build their Wasm from the current checkout.
 
 The job `test: browser (safari)`, in `.github/workflows/safari.yml`, runs the
 script with `--browser safari` on `macos-26`, on a push to `main` and by hand.
@@ -144,8 +145,13 @@ It does not run on a pull request and does not block a merge. It runs the 16
 tests of `examples/qualify`, one at a time. A pass says nothing about the other
 tests, about Safari on an iPhone, or about a normal window of Safari.
 Do not run Safari tests on your own machine: the driver starts only when `CI`
-is set, because it opens a window. The hello and Surface examples build their Wasm
-from the current checkout.
+is set, because it opens a window.
+
+A start of safaridriver failed twice on the runner, and the cause is not known
+([ADR 0029](../adr/0029-browser-qualification.md), "Known failure"). When this
+job fails, read the message first. For `safaridriver stopped at start`, write
+the exit status in it and the link of the run in an issue. Do not only run the
+job again.
 
 ### Lighthouse
 

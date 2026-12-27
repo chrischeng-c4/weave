@@ -94,7 +94,23 @@ On 2026-12-27, on the runner image `macos-26` (macOS 26.7.3, Safari 27.2, safari
 | After a session | Safari stays, also after `DELETE` and after safaridriver was stopped. A new session works, also after Safari was killed. |
 | Back with `event_source` | The page is kept, with an open and with a closed stream. |
 
-Seen once and not explained: in [the first run of the suite](https://github.com/chrischeng-c4/weave/actions/runs/52056624356), one `POST /session` ended with `connection closed before message completed`. It did not happen in 12 sessions of a probe or in the later runs. There is no second try. A failure of a new session prints what safaridriver wrote.
+**Known failure, cause unknown.** Two starts of a session failed on the runner, each time in the test of the 10 MiB upload:
+
+- `POST /session` ended with `connection closed before message completed` ([the first run of the suite](https://github.com/chrischeng-c4/weave/actions/runs/52056624356)).
+- `safaridriver stopped at start`, with no output (the third attempt of [a run](https://github.com/chrischeng-c4/weave/actions/runs/52075957419), after two passes of all 16 tests).
+
+It is not known whether they have one cause. What was tried, on the runner, without a reproduction:
+
+| Try | Result |
+|---|---|
+| The port held on `127.0.0.1` or `[::1]` before the start | safaridriver exits with status 1 and prints `Unable to start the server: Address already in use`. The failure above had no output. |
+| The port in use as the local port of a client | safaridriver starts |
+| 400 starts and stops, one right after the other | No failure |
+| 87 sessions, each stopped as the guard does it | No failure |
+| `[::1]` held, 150 starts | safaridriver never answered `/status` before it exited |
+| The suite, 8 rounds in one job | 16 of 16 in each |
+
+There is no second try in the driver. The failure says how safaridriver ended (exit code or signal) and what it printed. **When the Safari job of `main` fails like this:** read the exit status in the message, and write it with the link of the run in an issue. Do not only run the job again.
 
 ### One interface for several drivers
 
