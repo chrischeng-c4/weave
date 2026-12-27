@@ -209,6 +209,34 @@ The scripts of `<Suspense>` did not change. These values change when a script ch
 
 [The guide](small-browser-file.md#forms) has the rules, and [ADR 0011](../adr/0011-server-functions-and-progressive-forms.md), decision 17, the reasons.
 
+### Desktop apps
+
+The cost of one change in a desktop app with many tabs now has numbers: see [the cost of one change](desktop-cost.md).
+
+### Surface v0.26.0
+
+Surface moves from v0.25.0 to v0.26.0. Its public Rust API, its HTML, its CSS and its JavaScript do not change, and `wasm-bindgen` stays `=0.2.130`. So no code of an app changes because of Surface.
+
+- Some very long texts could stop an app. They are laid out now, and some other very long texts take much less time. **An app that shows text of other people should update.**
+- `CellGrid` draws a terminal with Chinese text faster.
+
+An app that names Surface crates in its `Cargo.toml` must give each of them the same revision as Weave: `surface`, `surface-app`, `surface-material`, `surface-material-html`, `surface-material-tokens` and `surface-platform`. Use the revision that the root `Cargo.toml` of Weave v0.26.0 names. An app that names no Surface crate has no revision to change.
+
+### Known limits
+
+The limits that "Upgrading to v0.25.0" lists for [#234](https://github.com/chrischeng-c4/weave/issues/234), [#235](https://github.com/chrischeng-c4/weave/issues/235), [#236](https://github.com/chrischeng-c4/weave/issues/236) and [#243](https://github.com/chrischeng-c4/weave/issues/243) are gone, except for these parts:
+
+- **Firefox, a post that does not use `keepalive`:** a post whose body does not fit into the 64 KiB quota, and each post of a page that a service worker controls, still ends when a page load keeps the page, although the server can have got it.
+- **Firefox, a body over the bound of the 413:** when the declared length has more left than 20 times the limit plus 64 KiB, the server reads none of it, and Firefox shows a network error, not 413. The routes of `App::merge`, a 413 of a layer of `App::middleware` and a 413 of a proxy are not covered. [ADR 0038](../adr/0038-refused-request-bodies.md) has the other cases.
+- **Two apps on one origin:** a form between an updated app and an older one can still need `data-weave-reload`: see [Two apps on one origin](#two-apps-on-one-origin).
+
+These limits stay:
+
+- **The checks of soft navigation by hand in Safari and with a screen reader are not done** ([the steps](soft-navigation-checks.md), [#205](https://github.com/chrischeng-c4/weave/issues/205)).
+- **Not tried:** the small build on Windows, a real phone, and two apps or soft navigation behind a real proxy product.
+- **`App::api` is not tried behind a real reverse proxy, and not in Safari.**
+- **Back and Forward in Firefox:** some cases stay. [Upgrading to v0.24.0](#upgrading-to-v0240) lists them.
+
 ## Upgrading to v0.25.0
 
 No code change is needed. An app that does not call `App::api` behaves as before, and its browser file does not change by this.
