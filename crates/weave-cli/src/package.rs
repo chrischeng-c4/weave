@@ -87,8 +87,7 @@ impl Staging {
 
     /// Gives the staging folder the name of its hash and writes the manifest,
     /// last and with a rename. Then removes the packages that are not in use.
-    /// Returns the hash folder, which holds the published package.
-    pub(crate) fn publish(self, package: &str) -> Result<PathBuf> {
+    pub(crate) fn publish(self, package: &str) -> Result<()> {
         let hash = hash(&self.dir)?;
         let (old, older) = read_manifest(&self.pkg);
         let previous = if old.as_deref() == Some(&hash) {
@@ -125,7 +124,7 @@ impl Staging {
         if let Err(error) = clean(&self.pkg, package, &[Some(&hash), previous.as_ref()]) {
             eprintln!("weave: cannot remove an old package: {error:#}");
         }
-        Ok(folder)
+        Ok(())
     }
 }
 

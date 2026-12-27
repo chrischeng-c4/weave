@@ -75,17 +75,6 @@ pub(crate) fn compress_package(dir: &Path, wasm: &Path) -> Result<Size> {
     wasm_size.ok_or_else(|| anyhow!("cannot find {}", wasm.display()))
 }
 
-/// The size of the file at `path`. The file is read and compressed in memory.
-#[cfg(test)]
-pub(crate) fn measure(path: &Path) -> Result<Size> {
-    let bytes = fs::read(path).with_context(|| format!("cannot read {}", path.display()))?;
-    let compressed = compress(&bytes)?;
-    Ok(Size {
-        raw: bytes.len() as u64,
-        brotli: compressed.len() as u64,
-    })
-}
-
 /// The line that `weave build --release` prints. A script can read the numbers.
 pub(crate) fn line(size: &Size) -> String {
     format!(

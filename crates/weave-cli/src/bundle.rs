@@ -111,7 +111,7 @@ pub(crate) fn build(project: &Project, mode: Mode) -> Result<Option<Size>> {
             };
             run(cargo_command(project, "build"), "the server")?;
             // Last, so that a failed build leaves the old package in use.
-            let _folder = staging.publish(&package)?;
+            staging.publish(&package)?;
             Ok(size)
         }
     }

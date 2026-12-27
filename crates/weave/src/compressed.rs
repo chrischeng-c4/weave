@@ -73,8 +73,9 @@ impl Default for Limits {
     }
 }
 
-/// The SHA-256 of the plain bytes, and the encoding.
-type Key = ([u8; 32], HeaderValue);
+/// The SHA-256 of the plain bytes, the encoding, and the path of the possible
+/// `.br` file (`None` for `public/` and Surface, ADR 0039).
+type Key = ([u8; 32], HeaderValue, Option<PathBuf>);
 
 enum Slot {
     /// One task compresses the file.
@@ -233,7 +234,12 @@ impl Cache {
             return Response::from_parts(parts, Body::from(plain));
         };
         match self
-            .compressed((hash, encoding), plain.clone(), body, precompressed)
+            .compressed(
+                (hash, encoding, precompressed.clone()),
+                plain.clone(),
+                body,
+                precompressed,
+            )
             .await
         {
             Some(bytes) => {
@@ -362,7 +368,10 @@ async fn compress(
                 Ok(Some(bytes)) => return Ok(Bytes::from(bytes)),
                 Ok(None) => {}
                 Err(reason) => {
-                    eprintln!("weave: {}: {reason}; compressing it", path.display());
+                    eprintln!(
+                        "weave: {}: {reason}; compressing the file instead",
+                        path.display()
+                    );
                 }
             }
         }
@@ -416,7 +425,7 @@ fn read_brotli(path: &Path, plain: &[u8]) -> Result<Option<Vec<u8>>, &'static st
 /// extra or different byte. Checks consumed input directly because
 /// `brotli::Decompressor` misses trailing bytes at its buffer boundary.
 fn decompresses_to(compressed: &[u8], plain: &[u8]) -> Result<(), &'static str> {
-    let mut state = brotli::BrotliState::new(
+    let mut state = brotli::BrotliState::new_strict(
         brotli::reader::StandardAlloc::default(),
         brotli::reader::StandardAlloc::default(),
         brotli::reader::StandardAlloc::default(),
