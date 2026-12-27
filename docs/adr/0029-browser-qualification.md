@@ -283,7 +283,7 @@ Write down for each step: the date, the device, the version of the system and th
 
 **Before you start**
 
-- Build a release: `weave build --release --manifest-path examples/qualify/Cargo.toml`, then start the server. `/`, the start page, has a link to each page.
+- Build a release: `weave build --release --manifest-path examples/qualify/Cargo.toml`, then start the server with the command that it prints. In this repository, `cargo run -p weave-cli --` runs `weave`. `/`, the start page, has a link to each page.
 - Android: connect the phone with USB debugging, run `adb reverse tcp:3000 tcp:3000`, and open `http://localhost:3000` in Chrome. `localhost` counts as secure, so cookies and the installation work without a certificate.
 - iPhone: open the app on an HTTPS address. An address such as `http://192.168.x.y:3000` is not enough: it is not secure, so the browser drops the `Secure` cookie. Where this address comes from is open ([decision 5 of the maintainer](#decisions-of-the-maintainer)).
 
@@ -304,7 +304,7 @@ Write down for each step: the date, the device, the version of the system and th
 4. Start another word and press Enter to choose it. The counter "Enter outside a composition" counts only a `keydown` of Enter with `isComposing` false and a `keyCode` that is not 229. 0 is right. Both conditions are needed: with the old order of WebKit, the Enter that ends a composition comes after `compositionend`, so `isComposing` is false, and only the `keyCode` 229 shows it. Write down the number.
 On a Mac, do the same in Safari with the input method of the system.
 
-**M5. Forms.** Open `/form`. Write down the text "loaded at …". Send the form empty: the error appears, the focus is on the field with the error, and "loaded at …" is the same. Fill it and send: the message appears once, and "loaded at …" is the same. Open `/upload`, choose a photo from the library and send: the page shows its name and size. On a Mac, turn JavaScript off in Safari and do both again: each answer is a full page.
+**M5. Forms.** Open `/form`. Write down the text "loaded at …". Send the form empty: the error appears, the focus is on the field with the error, and "loaded at …" is the same. Fill it and send: the message appears once, and "loaded at …" is the same. Open `/upload`, choose a photo from the library and send: the page shows its name and size. On a Mac, turn JavaScript off in Safari and do both again: each answer is a full page. The line under "Start page" then says "loaded at: no script ran", and the focus does not move to the field with the error: the script of Weave does that.
 
 **M6. New version.** Start the server with `QUALIFY_VERSION=1` in its environment. The app gives this text to `Version::new`. Without it, a new start of the same build has the same version. Open `/version`. Keep it open for a few seconds. Stop the server and start it again with `QUALIFY_VERSION=2`. Go to the home screen for 90 seconds, come back, and keep the page open. The text "A new version is there" appears after 60 to 90 seconds: Weave asks when the page is shown again and the last question is 60 seconds old, and it wants three equal answers, 30 seconds apart. If the browser loaded the page again, it has the new version already and there is no text: write that down and do the step again with the next number. Tap "Reload": the text is gone.
 
