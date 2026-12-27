@@ -2,18 +2,24 @@
 //! The Brotli level is the one of the server (ADR 0036), so the number is the
 //! number of bytes that a browser gets.
 
-// Stubs until the code commit uses them.
-#![allow(dead_code)]
-
+use std::fs;
 use std::path::Path;
 
-use anyhow::Result;
+use anyhow::{Context, Result};
 
 /// The Brotli level of the server: `LEVEL` in `crates/weave/src/compressed.rs`.
-pub(crate) const BROTLI_LEVEL: u32 = 6;
+const BROTLI_LEVEL: i32 = 6;
+/// The window of the server: tower-http sets only the level, so this is the default of Brotli.
+const BROTLI_WINDOW: i32 = 22;
 
 /// A browser file over this many bytes with Brotli is over the limit (ADR 0035).
-pub(crate) const WARN_ABOVE: u64 = 300_000;
+const WARN_ABOVE: u64 = 300_000;
+
+/// The guide about a small browser file, on GitHub.
+const GUIDE: &str = concat!(
+    env!("CARGO_PKG_REPOSITORY"),
+    "/blob/main/docs/operations/small-browser-file.md"
+);
 
 /// The size of a browser file: its bytes, and the bytes with Brotli.
 #[derive(Debug, PartialEq, Eq)]
@@ -22,16 +28,53 @@ pub(crate) struct Size {
     pub(crate) brotli: u64,
 }
 
-pub(crate) fn measure(_path: &Path) -> Result<Size> {
-    Ok(Size { raw: 0, brotli: 0 })
+/// The size of the file at `path`. The file is read and compressed in memory.
+pub(crate) fn measure(path: &Path) -> Result<Size> {
+    let bytes = fs::read(path).with_context(|| format!("cannot read {}", path.display()))?;
+    let params = brotli::enc::BrotliEncoderParams {
+        quality: BROTLI_LEVEL,
+        lgwin: BROTLI_WINDOW,
+        ..Default::default()
+    };
+    let mut compressed = Vec::new();
+    brotli::enc::BrotliCompress(&mut &bytes[..], &mut compressed, &params)
+        .context("cannot compress the browser file with Brotli")?;
+    Ok(Size {
+        raw: bytes.len() as u64,
+        brotli: compressed.len() as u64,
+    })
 }
 
-pub(crate) fn line(_size: &Size) -> String {
-    String::new()
+/// The line that `weave build --release` prints. A script can read the numbers.
+pub(crate) fn line(size: &Size) -> String {
+    format!(
+        "browser file: raw {} bytes, brotli level {BROTLI_LEVEL} {} bytes",
+        size.raw, size.brotli
+    )
 }
 
-pub(crate) fn warning(_size: &Size) -> Option<String> {
-    None
+/// The warning for a file over the limit, or `None`.
+pub(crate) fn warning(size: &Size) -> Option<String> {
+    (size.brotli > WARN_ABOVE).then(|| {
+        format!(
+            "the browser file is {} bytes with brotli level {BROTLI_LEVEL}, over the limit of {WARN_ABOVE} bytes: see {GUIDE}",
+            size.brotli
+        )
+    })
+}
+
+/// Prints the size of the file at `wasm` and its warning. A file that cannot
+/// be measured gives a warning only: the build has succeeded.
+pub(crate) fn report(wasm: &Path) {
+    match measure(wasm) {
+        Ok(size) => {
+            println!("{}", line(&size));
+            if let Some(text) = warning(&size) {
+                eprintln!("weave: {text}");
+            }
+        }
+        Err(error) => eprintln!("weave: cannot measure the browser file: {error:#}"),
+    }
 }
 
 #[cfg(test)]

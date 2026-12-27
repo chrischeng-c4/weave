@@ -1,6 +1,6 @@
 //! The build of an app: the browser package first, then the server.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use anyhow::{Context, Result, bail};
@@ -45,7 +45,9 @@ pub(crate) enum Mode {
     Release(WasmOpt),
 }
 
-pub(crate) fn build(project: &Project, mode: Mode) -> Result<()> {
+/// Builds the app. A release build of `weave build --release` returns the
+/// WebAssembly file of the published package, after `wasm-opt` (ADR 0017).
+pub(crate) fn build(project: &Project, mode: Mode) -> Result<Option<PathBuf>> {
     let out = project.package_dir();
     if let Mode::Dev = mode {
         // A server must not use the package of an older build.
@@ -93,7 +95,8 @@ pub(crate) fn build(project: &Project, mode: Mode) -> Result<()> {
             bindgen(project, &out)?;
             // Not while Cargo runs, and not while the server of `dev` runs.
             drop(lock);
-            run(cargo_command(project, "build"), "the server")
+            run(cargo_command(project, "build"), "the server")?;
+            Ok(None)
         }
         Mode::Release(wasm_opt) => {
             let staging = Staging::new(out)?;
@@ -104,7 +107,10 @@ pub(crate) fn build(project: &Project, mode: Mode) -> Result<()> {
             }
             run(cargo_command(project, "build"), "the server")?;
             // Last, so that a failed build leaves the old package in use.
-            staging.publish(&package)
+            let folder = staging.publish(&package)?;
+            Ok(project
+                .release
+                .then(|| folder.join(format!("{package}_bg.wasm"))))
         }
     }
 }

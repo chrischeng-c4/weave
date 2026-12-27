@@ -13,6 +13,7 @@ path = "src/main.rs"
 
 [dependencies]
 anyhow = { workspace = true }
+brotli = { workspace = true }
 clap = { workspace = true }
 cli-std = { workspace = true }
 notify = { workspace = true }
@@ -26,7 +27,6 @@ build-stamp = { workspace = true }
 
 [dev-dependencies]
 axum = { workspace = true }
-brotli = { workspace = true }
 tokio = { workspace = true }
 tower = { workspace = true }
 weave = { workspace = true, features = ["ssr"] }
