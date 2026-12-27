@@ -31,7 +31,7 @@ async fn away_and_back(page: &Page) {
     page.click("#other").await;
     page.wait_for("the other page", "!!document.getElementById('other-page')")
         .await;
-    page.eval("(history.back(), null)").await;
+    page.back().await;
     page.wait_for(
         "the page of before",
         "location.pathname === '/stream' && document.readyState === 'complete' \

@@ -129,7 +129,7 @@ async fn a_new_session_asks_for_safari_and_sets_the_script_limit() {
     let asked = body_of(&commands, "POST /session");
     assert_eq!(
         asked["capabilities"]["alwaysMatch"],
-        json!({ "browserName": "safari", "pageLoadStrategy": "none" })
+        json!({ "browserName": "safari", "pageLoadStrategy": "normal" })
     );
     assert_eq!(
         body_of(&commands, "POST /session/S/timeouts"),
@@ -226,6 +226,17 @@ async fn goto_and_reload_are_commands_of_their_own() {
         json!({ "url": "http://a/b" })
     );
     assert_eq!(lines(&commands).last().unwrap(), "POST /session/S/refresh");
+}
+
+/// A script that Safari gets while it restores a page is lost, and its session
+/// answers no more. So "back" is a command of its own, for which safaridriver
+/// waits.
+#[tokio::test]
+async fn back_is_a_command_of_webdriver_and_no_script() {
+    let (classic, commands) = client(|_, _, _| None).await;
+    let page = page(classic);
+    page.back().await;
+    assert_eq!(lines(&commands)[2..], ["POST /session/S/back"]);
 }
 
 #[tokio::test]
