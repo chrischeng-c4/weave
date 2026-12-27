@@ -6,7 +6,7 @@ use std::ffi::OsString;
 use std::io::Write as _;
 use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
-use std::process::{Child, ChildStderr, Command, Stdio};
+use std::process::{Child, ChildStderr, ChildStdout, Command, Stdio};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -187,6 +187,11 @@ impl Process {
             _slot: Some(slot),
         };
         (browser, stderr)
+    }
+
+    /// The standard output of a program whose command has a pipe for it.
+    pub(crate) fn take_stdout(&mut self) -> ChildStdout {
+        self.process.stdout.take().expect("stdout is a pipe")
     }
 
     /// Whether the program ended by itself.
