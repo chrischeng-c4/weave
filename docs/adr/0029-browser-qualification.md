@@ -228,6 +228,24 @@ The facts about Safari and WebKit come from documents and source code, not from 
     - **No report comes for a policy in a `<meta>` element:** a browser ignores `report-uri` there. A header that a browser takes from its cache has the same change, because the server made it.
 14. **The suite needs a page for each risk,** so there is a small app, `examples/qualify`. A person opens the same pages on a phone. The app needs no secret and no network. For the tests, `/version` can load the test clock (`CLOCK`) as a script of the page, because Safari has no script before the page.
 
+    The app is a tool for testers, not a product screen: plain HTML, a small stylesheet, buttons of at least 48 px, and no Surface component. It listens on `127.0.0.1:3000`, or on `WEAVE_ADDR`, as the other examples do. It has no data on disk.
+
+    | Page | What it has |
+    |---|---|
+    | `/` | A link to each page. Each other page has a link back here. |
+    | `/cookies` | A fake sign-in, and the page says so. "Sign in" starts a session for the fixed name "Ada", and "Sign out" ends it. The forms are sent by the browser (`data-weave-reload`). The session cookie is the one of Weave, `__Host-session` with `Secure`. Its key is random for each start of the server, so a restart signs everybody out. |
+    | `/list` | "ready" once the island runs, a button "Add", a counter "Enter outside a composition" and rows with one field each. The list moves its last row to the front each 2 seconds. A coloured box is red by `style.css` and green by the component style of the island. The policy has `strict_style_attributes`. |
+    | `/stream` | A number that goes up with each event of `/api/ticks`, one each second. The page counts them, so a number goes on after a new connection. A line says "not left yet", "kept" (`pageshow` with `persisted`) or "loaded again" (the navigation is `back_forward`). A button "Stop the stream" closes it, for the case of a closed stream. A link "Other page" goes to `/other`. |
+    | `/form` | One field "Message", sent urlencoded by the enhanced form script. An empty field gives 422 with the error. A message gives a redirect to `/form?sent=1`, which says once that it was sent. |
+    | `/upload` | One file field, sent as `multipart/form-data` by the same script. The answer shows the name and the size. The content is not stored. |
+    | `/version` | The version of the page, and an island with `new_version`: the text "A new version is there" and a link "Reload". |
+
+    - `/form` and `/upload` show "loaded at …" with the time to the millisecond. An island outside of `<main>` sets it, so the swap of an enhanced form keeps it, and a load of the page changes it. Without JavaScript the line says that no script ran.
+    - **The limit of a body is 20 MiB only on `/upload`.** `App::body_limit` is one for the whole app, so it is 20 MiB, and a middleware of the app holds each other path to 1 MiB: 413 for a declared length over it, and a body without a length is cut there.
+    - `QUALIFY_VERSION` sets the version (`Version::new`). Without it, the version is `Version::build()`.
+    - The test clock is not a part of the app. The function that makes the app takes a script for the head of `/version`, and only a test gives one. `main.rs` gives none.
+    - The icons are simple images that were made for this app: a full square without a frame, with the mark inside the safe circle of a maskable icon.
+
 ### CI
 
 15. **`test: browser (firefox)`** is a new job on `ubuntu-24.04`, beside the present one. The job of Chromium took 8 minutes on 2026-12-22. The estimate for the Firefox job was 8 to 12 minutes. With all packages ([issue 182](https://github.com/chrischeng-c4/weave/issues/182)) it took 27 minutes on 2026-12-25, 14 of them in the browser tests of `events`. The job of Chromium took 16. Its time limit is 60 minutes. It runs in parallel, so a pull request waits only for the difference. Since [issue 182](https://github.com/chrischeng-c4/weave/issues/182) it runs the tests of all packages, so it also needs the `wasm32-unknown-unknown` target and the same `wasm-opt` as the job of Chromium.
