@@ -67,6 +67,22 @@ impl Classic {
         classic
     }
 
+    /// A session on the shared driver.
+    #[cfg(test)]
+    async fn start_on(
+        _shared: &std::sync::Arc<safari::Shared>,
+        named: Option<std::ffi::OsString>,
+        ci: Option<std::ffi::OsString>,
+        places: &std::path::Path,
+    ) -> Self {
+        let (process, driver, output) = safari::launch_with(named, ci, places, None).await;
+        let mut classic = Self::session(&driver, Limits::HERE, &output)
+            .await
+            .unwrap_or_else(|problem| panic!("{problem}"));
+        classic.process = Some(process);
+        classic
+    }
+
     /// The same as [`Classic::at`]. A failure also has what the driver
     /// printed, for example why it closed the connection.
     async fn session(

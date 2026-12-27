@@ -549,3 +549,301 @@ async fn the_guard_stops_the_automation_process() {
         "the process with the text of the automation"
     );
 }
+
+/// For the fake safaridriver: the folder where it writes what it got, and how
+/// it behaves.
+const FAKE: &str = "WEAVE_TEST_FAKE_SAFARIDRIVER";
+const MODE: &str = "WEAVE_TEST_FAKE_MODE";
+const PORT: &str = "WEAVE_TEST_FAKE_PORT";
+
+/// Not a test by itself: a safaridriver, as a program of its own. It runs until
+/// somebody kills it.
+#[test]
+fn the_fake_safaridriver() {
+    let (Some(folder), Ok(port)) = (std::env::var_os(FAKE), std::env::var(PORT)) else {
+        return;
+    };
+    let folder = PathBuf::from(folder);
+    let mode = std::env::var(MODE).unwrap_or_default();
+    let log = move |line: String| {
+        use std::io::Write as _;
+        let mut file = std::fs::File::options()
+            .create(true)
+            .append(true)
+            .open(folder.join("log"))
+            .unwrap();
+        writeln!(file, "{line}").unwrap();
+    };
+    log(format!("start {}", std::process::id()));
+    let router = Router::new().fallback(move |method: Method, uri: Uri| {
+        let (log, mode) = (log.clone(), mode.clone());
+        async move {
+            let path = uri.path().to_owned();
+            if path != "/status" {
+                log(format!("{method} {path}"));
+            }
+            let session = method == Method::POST && path == "/session";
+            if session && mode == "no session" || method == Method::DELETE && mode == "no end" {
+                let error = json!({ "value": { "error": "unknown error", "message": mode } });
+                return (StatusCode::INTERNAL_SERVER_ERROR, error.to_string());
+            }
+            let value = if session {
+                json!({ "sessionId": "S" })
+            } else {
+                Value::Null
+            };
+            (StatusCode::OK, json!({ "value": value }).to_string())
+        }
+    });
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    runtime.block_on(async move {
+        let listener = tokio::net::TcpListener::bind(format!("127.0.0.1:{port}"))
+            .await
+            .unwrap();
+        axum::serve(listener, router).await.unwrap();
+    });
+}
+
+/// A folder with a program that starts the fake safaridriver.
+struct Fake {
+    folder: PathBuf,
+}
+
+impl Fake {
+    fn new(mode: &str) -> Self {
+        use std::os::unix::fs::PermissionsExt as _;
+        let folder = crate::process::new_profile();
+        let program = folder.join("safaridriver");
+        let script = format!(
+            "#!/bin/sh\necho said by the fake >&2\n\
+             {FAKE}='{}' {MODE}='{mode}' {PORT}=\"$2\" \
+             exec '{}' --exact classic::tests::the_fake_safaridriver --nocapture\n",
+            folder.display(),
+            std::env::current_exe().unwrap().display(),
+        );
+        std::fs::write(&program, script).unwrap();
+        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+        Self { folder }
+    }
+
+    async fn page(&self, shared: &Arc<safari::Shared>) -> Classic {
+        start_on(shared, &self.folder).await
+    }
+
+    fn log(&self) -> Vec<String> {
+        let log = std::fs::read_to_string(self.folder.join("log")).unwrap_or_default();
+        log.lines().map(str::to_owned).collect()
+    }
+
+    /// The process ids of the drivers that started.
+    fn started(&self) -> Vec<String> {
+        let log = self.log().into_iter();
+        log.filter_map(|line| line.strip_prefix("start ").map(str::to_owned))
+            .collect()
+    }
+
+    /// The lines that begin or end a session, without the rest.
+    fn sessions(&self) -> Vec<String> {
+        let log = self.log().into_iter();
+        log.filter(|line| line == "POST /session" || line == "DELETE /session/S")
+            .collect()
+    }
+}
+
+impl Drop for Fake {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.folder);
+    }
+}
+
+async fn start_on(shared: &Arc<safari::Shared>, folder: &std::path::Path) -> Classic {
+    let program = folder.join("safaridriver").into_os_string();
+    let places = folder.join("places");
+    Classic::start_on(shared, Some(program), Some("true".into()), &places).await
+}
+
+fn alive(pid: &str) -> bool {
+    std::process::Command::new("kill")
+        .args(["-0", pid])
+        .stderr(std::process::Stdio::null())
+        .status()
+        .unwrap()
+        .success()
+}
+
+/// Waits until no process has this id.
+fn ends(pid: &str) -> bool {
+    let end = Instant::now() + Duration::from_secs(10);
+    while alive(pid) && Instant::now() < end {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    !alive(pid)
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn two_pages_start_the_program_once() {
+    let fake = Fake::new("");
+    let shared = Arc::default();
+    drop(fake.page(&shared).await);
+    drop(fake.page(&shared).await);
+    assert_eq!(fake.started().len(), 1, "{:?}", fake.log());
+    let once = ["POST /session", "DELETE /session/S"];
+    assert_eq!(fake.sessions(), [once, once].concat());
+    assert!(alive(&fake.started()[0]), "it stays for the next page");
+    assert!(shared.notes().is_empty(), "{:?}", shared.notes());
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_second_page_waits_for_the_end_of_the_first_session() {
+    let fake = Fake::new("");
+    let shared: Arc<safari::Shared> = Arc::default();
+    let first = fake.page(&shared).await;
+    let (other, folder) = (Arc::clone(&shared), fake.folder.clone());
+    // As another test: a thread and a runtime of its own.
+    let second = std::thread::spawn(move || {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        runtime.block_on(async { drop(start_on(&other, &folder).await) });
+    });
+    std::thread::sleep(Duration::from_millis(500));
+    assert_eq!(fake.sessions(), ["POST /session"], "the second one waits");
+    drop(first);
+    second.join().unwrap();
+    let once = ["POST /session", "DELETE /session/S"];
+    assert_eq!(fake.sessions(), [once, once].concat());
+    assert_eq!(fake.started().len(), 1);
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_second_page_of_one_test_panics_and_does_not_wait() {
+    let fake = Fake::new("");
+    let shared: Arc<safari::Shared> = Arc::default();
+    let _first = fake.page(&shared).await;
+    let (other, folder) = (Arc::clone(&shared), fake.folder.clone());
+    let second = tokio::spawn(async move { drop(start_on(&other, &folder).await) });
+    let second = tokio::time::timeout(Duration::from_secs(10), second)
+        .await
+        .expect("it does not wait");
+    let problem = message(second.expect_err("it must not pass"));
+    assert!(problem.contains("one Safari page"), "{problem}");
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn the_page_after_a_panic_works() {
+    let fake = Fake::new("");
+    let shared: Arc<safari::Shared> = Arc::default();
+    let (other, folder) = (Arc::clone(&shared), fake.folder.clone());
+    let failed = tokio::spawn(async move {
+        let _page = start_on(&other, &folder).await;
+        panic!("a test fails");
+    })
+    .await;
+    assert!(failed.is_err());
+    drop(fake.page(&shared).await);
+    assert_eq!(fake.started().len(), 1);
+    assert_eq!(fake.sessions().len(), 4);
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_driver_that_ended_fails_its_page_and_the_next_one_starts_another() {
+    let fake = Fake::new("");
+    let shared: Arc<safari::Shared> = Arc::default();
+    let page = fake.page(&shared).await;
+    let pid = fake.started()[0].clone();
+    let killed = std::process::Command::new("kill")
+        .args(["-KILL", &pid])
+        .status();
+    assert!(killed.unwrap().success());
+    let end = Instant::now() + Duration::from_secs(10);
+    let mut problem = String::new();
+    while !problem.contains("signal: 9") && Instant::now() < end {
+        problem = page.eval("1").await.err().unwrap_or_default();
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert!(problem.contains("signal: 9"), "{problem}");
+    assert!(problem.contains("said by the fake"), "{problem}");
+    drop(page);
+    drop(fake.page(&shared).await);
+    assert_eq!(fake.started().len(), 2);
+    let notes = shared.notes().join("\n");
+    assert!(notes.contains("a new safaridriver"), "{notes}");
+    assert!(notes.contains("signal: 9"), "{notes}");
+}
+
+/// A session that did not start, or did not end, can keep the driver busy.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_failed_session_or_end_stops_the_driver() {
+    for mode in ["no session", "no end"] {
+        let fake = Fake::new(mode);
+        let shared: Arc<safari::Shared> = Arc::default();
+        for _ in 0..2 {
+            let (other, folder) = (Arc::clone(&shared), fake.folder.clone());
+            let page = tokio::spawn(async move { drop(start_on(&other, &folder).await) }).await;
+            assert_eq!(page.is_err(), mode == "no session", "{mode}");
+        }
+        let started = fake.started();
+        assert_eq!(started.len(), 2, "{mode}: {:?}", fake.log());
+        assert!(ends(&started[0]), "{mode}");
+        let notes = shared.notes().join("\n");
+        assert!(notes.contains("stopped safaridriver"), "{mode}: {notes}");
+    }
+}
+
+/// Not a test by itself: a test program with a shared driver.
+#[tokio::test]
+async fn a_program_with_a_shared_driver() {
+    let Some(folder) = std::env::var_os("WEAVE_TEST_SHARED") else {
+        return;
+    };
+    // As a `static`: it is never dropped.
+    let shared: &'static Arc<safari::Shared> = Box::leak(Box::default());
+    drop(start_on(shared, std::path::Path::new(&folder)).await);
+    println!("ready");
+    if std::env::var_os("WEAVE_TEST_WAIT").is_some() {
+        tokio::time::sleep(Duration::from_secs(60)).await;
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn the_driver_ends_with_the_test_program() {
+    use std::io::BufRead as _;
+    for killed in [false, true] {
+        let fake = Fake::new("");
+        let mut command = std::process::Command::new(std::env::current_exe().unwrap());
+        command
+            .args([
+                "classic::tests::a_program_with_a_shared_driver",
+                "--exact",
+                "--nocapture",
+            ])
+            .env("WEAVE_TEST_SHARED", &fake.folder)
+            .stdout(std::process::Stdio::piped());
+        if killed {
+            command.env("WEAVE_TEST_WAIT", "yes");
+        }
+        let mut program = command.spawn().unwrap();
+        let lines = std::io::BufReader::new(program.stdout.take().unwrap()).lines();
+        let mut lines = lines.map_while(Result::ok);
+        let ready = lines.by_ref().any(|line| line.ends_with("ready"));
+        assert!(ready, "killed: {killed}");
+        if killed {
+            program.kill().unwrap();
+        }
+        // The rest of what it prints, so that its pipe stays open.
+        lines.for_each(drop);
+        program.wait().unwrap();
+        assert!(ends(&fake.started()[0]), "killed: {killed}");
+    }
+}

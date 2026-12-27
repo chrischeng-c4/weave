@@ -43,6 +43,20 @@ pub(super) async fn launch() -> (Process, String, Output) {
     .await
 }
 
+/// The safaridriver that the pages of a program share.
+#[derive(Default)]
+pub(super) struct Shared {
+    notes: Mutex<Vec<String>>,
+}
+
+impl Shared {
+    /// What it said on standard error.
+    #[cfg(test)]
+    pub(super) fn notes(&self) -> Vec<String> {
+        self.notes.lock().expect("not poisoned").clone()
+    }
+}
+
 pub(super) async fn launch_with(
     named: Option<OsString>,
     ci: Option<OsString>,
