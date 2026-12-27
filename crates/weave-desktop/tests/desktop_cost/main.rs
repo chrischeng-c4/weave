@@ -37,8 +37,8 @@ fn costs(placement: Placement) -> (u64, u64) {
     (whole.allocations, wake.allocations)
 }
 
-/// The most allocations of each, with room. The numbers of today are in
-/// `docs/operations/desktop-cost.md`.
+/// The most allocations of each, with room for a small change on purpose. The
+/// numbers of today are in `docs/operations/desktop-cost.md`.
 const LIMITS: [(Placement, u64, u64); 2] =
     [(Placement::Spread, 1_100, 3), (Placement::One, 3_100, 3)];
 
@@ -66,40 +66,58 @@ fn a_count_of_allocations_is_the_same_each_time() {
 #[test]
 fn each_change_changes_what_it_says() {
     for placement in [Placement::Spread, Placement::One] {
+        // The tab that `HiddenTitle` writes, by its ID.
+        let hidden = match placement {
+            Placement::Spread => 1,
+            Placement::One => 26,
+        };
         let probe = Rc::new(Probe::default());
         let (mut runtime, sender) = open(27, placement, &probe);
-        let mut after = |change| {
-            assert!(sender.send((change, 1)));
+        let mut serial = 0;
+        // What a change writes: the tabs with a new title, the names of the
+        // elements and the letters of the grid.
+        let mut change = |change| {
+            let before = (probe.titles(), seen(&runtime));
+            serial += 1;
+            assert!(sender.send((change, serial)));
             runtime.wake().expect("a view");
             draw(&mut runtime);
-            seen(&runtime)
+            let after = (probe.titles(), seen(&runtime));
+            let written: Vec<usize> = (0..27).filter(|&n| before.0[n] != after.0[n]).collect();
+            (
+                written,
+                before.1.names != after.1.names,
+                before.1.grid != after.1.grid,
+            )
         };
-        let start = after(Change::Nothing);
-        let hidden = after(Change::HiddenTitle);
-        let shown = after(Change::ShownTitle);
-        let grid = after(Change::Grid);
 
-        // In `One`, the hidden tab is in the row, and the row cuts it off.
+        assert_eq!(change(Change::Nothing), (vec![], false, false));
+        let in_the_tree = placement == Placement::One;
         assert_eq!(
-            hidden.titles == start.titles,
-            placement == Placement::Spread
+            change(Change::HiddenTitle),
+            (vec![hidden], in_the_tree, false)
         );
-        assert!(shown.titles.contains("claude · step 1"));
-        assert_eq!(hidden.grid, start.grid);
-        assert_ne!(grid.grid, shown.grid);
+        assert_eq!(change(Change::ShownTitle), (vec![0], true, false));
+        assert_eq!(change(Change::Grid), (vec![], false, true));
+
+        // The row cuts off the last of 27 tabs, and not the first.
+        let (tabs, fit) = app::row_of_tabs(&runtime);
+        match placement {
+            Placement::Spread => assert_eq!(tabs, 4),
+            Placement::One => assert!(tabs == 27 && fit < 27 && fit > 0),
+        }
     }
 }
 
-#[derive(PartialEq)]
 struct Seen {
     /// The names of all elements.
-    titles: String,
+    names: String,
     grid: String,
 }
 
 fn seen(runtime: &surface_app::Runtime<weave_desktop::WeaveApp>) -> Seen {
     let nodes = runtime.snapshot().dom.nodes;
-    let titles = nodes
+    let names = nodes
         .iter()
         .map(|node| node.name())
         .collect::<Vec<_>>()
@@ -108,5 +126,5 @@ fn seen(runtime: &surface_app::Runtime<weave_desktop::WeaveApp>) -> Seen {
     let id = dom.by_id("terminal-grid-0").expect("the grid");
     let grid = dom.get(id).expect("it is in the DOM");
     let grid = grid.cell_grid_value().expect("a grid").text();
-    Seen { titles, grid }
+    Seen { names, grid }
 }

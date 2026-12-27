@@ -10,7 +10,7 @@ use std::hint::black_box;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-use app::{Change, Placement, Probe, draw, open};
+use app::{Change, Placement, Probe, draw, open, row_of_tabs};
 use surface_app::{Application, Runtime};
 use weave_desktop::{Sender, WeaveApp};
 
@@ -301,4 +301,9 @@ fn main() {
     times(&mut cases);
     counts(&mut cases);
     elements(&mut cases);
+    println!("\nThe row of tabs: how many it has, and how many it does not cut off");
+    for case in cases.iter().filter(|case| case.change == Change::Nothing) {
+        let (tabs, fit) = row_of_tabs(&case.runtime);
+        println!("{} {tabs:>4} {fit:>4}", name(case));
+    }
 }

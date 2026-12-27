@@ -13,8 +13,9 @@ use weave_desktop::testing::{Harness, TestWake};
 use weave_desktop::{Action, Setup, WeaveApp};
 use weave_reactive::{ReadSignal, signal};
 
-/// How long nothing has to come. A slow machine cannot make the test fail.
-const QUIET: Duration = Duration::from_millis(300);
+/// How long nothing has to come. A slow machine cannot make the test fail. A
+/// wake that comes less often than this is not seen.
+const QUIET: Duration = Duration::from_secs(2);
 /// For what has to come. A test that passes does not wait this long.
 const PATIENCE: Duration = Duration::from_secs(30);
 const HOUR: Duration = Duration::from_secs(3600);

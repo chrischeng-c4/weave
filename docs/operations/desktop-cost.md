@@ -105,23 +105,27 @@ so each table says which it is.
 `crates/weave-desktop/tests/desktop_cost/main.rs` runs with the other tests:
 
 - The allocations of a wake that changes nothing and of a build with 100 tabs
-  stay below a limit.
+  stay below a limit. The limits have room on purpose: 1,100 for 986, 3,100 for
+  2,842, and 3 for the 2 of `Application::wake`. So one new allocation passes.
 - An app at rest gets no wake: with no timer, with a timer that is far away and
   after a `load` that ended.
 
-No check depends on how fast the machine is. The check of the rest waits for a
-fixed time and expects that nothing comes; a slow machine cannot make it fail.
+No check depends on how fast the machine is. The check of the rest waits for 2
+seconds and expects that nothing comes; a slow machine cannot make it fail. A
+wake of the real timer thread that comes less often than that is not seen.
 
 ## Results
 
 Measured on 2026-12-27 at the commit that added the benchmark, with Surface
 `19224ac` and Rust 1.99.1, on an Apple M1 Max (10 cores, 64 GB). Other work ran
-on the machine: the load average was about 29 on the 10 cores. The window is
+on the machine: the load average was between 22 and 30 on the 10 cores. The window is
 1440 by 900 and the grid 150 by 46.
 
-The table is the second of two runs. The medians of the first run were within
-about 10% of it, and some 99th percentiles were several times larger. The clock
-reads cost less than the step of the clock.
+The tables are the second of three runs, which had the lowest medians. In the
+other two, the medians of the parts over 10 µs were up to about 15% higher, and
+those of about 1 µs up to about twice as high. Some 99th percentiles were
+several times larger. The clock reads cost less than the step of the clock. The
+allocations were the same in all runs.
 
 In the tables, `spread 27` means 27 tabs shared between the workspaces (4 show)
 and `one 100` means 100 tabs that are all in the row of one workspace, which cuts off
@@ -155,18 +159,26 @@ is a whole `Runtime::wake`: the four before it, measured again together.
 
 Allocations, and in parentheses the KiB that they ask for, of one change in a
 release build. The test build gave the same numbers for the wakes that the test
-counts. A change that is not named gives the numbers of "nothing".
+counts.
 
 | Tabs | Change | wake | view function | weave-desktop | elements | `Runtime::wake` | layout |
 |---|---|---|---|---|---|---|---|
 | spread 27 | nothing | 2 (0.1) | 418 (332) | 3 (0.7) | 367 (879) | 790 (1211) | 870 (334) |
+| spread 27 | hidden title | 3 (0.1) | 418 (332) | 3 (0.7) | 367 (879) | 791 (1211) | 870 (334) |
 | spread 27 | shown title | 3 (0.1) | 418 (332) | 3 (0.7) | 367 (879) | 791 (1211) | 1850 (805) |
+| spread 27 | grid | 5 (431) | 418 (332) | 3 (0.7) | 367 (879) | 793 (1643) | 870 (334) |
 | spread 100 | nothing | 2 (0.1) | 517 (507) | 3 (0.7) | 464 (971) | 986 (1478) | 1077 (418) |
+| spread 100 | hidden title | 3 (0.1) | 517 (507) | 3 (0.7) | 464 (971) | 987 (1478) | 1077 (418) |
 | spread 100 | shown title | 3 (0.1) | 517 (507) | 3 (0.7) | 464 (971) | 987 (1478) | 2063 (905) |
 | spread 100 | grid | 5 (431) | 517 (507) | 3 (0.7) | 464 (971) | 989 (1909) | 1077 (418) |
 | one 27 | nothing | 2 (0.1) | 642 (766) | 3 (0.7) | 600 (1622) | 1247 (2388) | 1332 (531) |
+| one 27 | hidden title | 3 (0.1) | 642 (766) | 3 (0.7) | 600 (1622) | 1248 (2388) | 2141 (958) |
+| one 27 | shown title | 3 (0.1) | 642 (766) | 3 (0.7) | 600 (1622) | 1248 (2388) | 2141 (958) |
+| one 27 | grid | 5 (431) | 642 (766) | 3 (0.7) | 600 (1622) | 1250 (2819) | 1332 (531) |
 | one 100 | nothing | 2 (0.1) | 1445 (2186) | 3 (0.7) | 1392 (3476) | 2842 (5662) | 2938 (1209) |
+| one 100 | hidden title | 3 (0.1) | 1445 (2186) | 3 (0.7) | 1392 (3476) | 2843 (5662) | 3753 (1762) |
 | one 100 | shown title | 3 (0.1) | 1445 (2186) | 3 (0.7) | 1392 (3476) | 2843 (5662) | 3753 (1762) |
+| one 100 | grid | 5 (431) | 1445 (2186) | 3 (0.7) | 1392 (3476) | 2845 (6094) | 2938 (1209) |
 
 A `View<Action>` is 1,520 bytes and a `surface::Node` is 1,024, so a build asks
 for about 1 MiB and more. The 431 KiB of a new grid are the app's: it makes a
@@ -208,6 +220,9 @@ One more tab in the row costs about 4.9 µs in the wake, 2.6 µs in the layout,
 6 elements and 22 allocations. A new title of a tab that the row cuts off costs
 the same layout as one that shows (297 and 296 µs with 27 tabs).
 
+**The row holds more tabs than fit.** At this width, 5 tabs fit: 4 of 4 show with
+27 spread tabs, 5 of 13 with 100 spread tabs, and 5 of 100 in `one 100`.
+
 **Where the time of a build goes** (spread 100): the view function of the app
 60 µs, `weave-desktop` 0.5 µs, the elements of Surface 137 µs.
 
@@ -217,7 +232,9 @@ hour away, and not after a `load` that ended. The tests show it.
 ## Compared with Rusterm
 
 [Rusterm measured its own window](https://github.com/chrischeng-c4/rusterm/issues/329#issuecomment-8056786382)
-with 100 tabs, at 1440 by 900. Divided by its wakes, one wake is about:
+with 100 tabs, 10 in each of 10 workspaces, at 1440 by 900. The row "the tab in
+view alone" has 2.4, 7.8 and 3.9 ms in a second for 11.8 wakes, so one wake is
+about:
 
 | Part | Rusterm | This app, spread 100, new grid |
 |---|---|---|
@@ -228,34 +245,48 @@ with 100 tabs, at 1440 by 900. Divided by its wakes, one wake is about:
 The build and the layout here are 3 to 4 times smaller. These are the likely
 reasons. None of them was measured one by one.
 
-- The made-up app is smaller. It has no inspector, no system meters, no menus,
-  no banners and no icons drawn from paths. Its row shows 13 tabs.
+- The made-up app has fewer elements. It has no inspector, no system meters, no
+  menus, no banners and no icons drawn from paths.
 - Its letters are a fixed cell. Rusterm shapes real text in its layout.
 - Its receiver only makes a grid. That of Rusterm reads the state of its tabs and
   the screen, so its `wake` does much more.
-- Rusterm measured with a load of 111 to 139 on its machine, this page with about
-  29. Rusterm has the processor time of its thread as a mean over the wakes, this
+- Rusterm measured with a load of 111 to 139 on its machine, this page with 22 to
+  30. Rusterm has the processor time of its thread as a mean over the wakes, this
   page has the median of the time on the clock.
 
-The shares are the useful part: in both, the build is the largest of the three.
+The number of tabs in the row is not the reason: Rusterm's row has 10, this one
+13. In both, the build is the largest of the three parts.
 
 ## What could change
 
-For one wake of the made-up app with 100 spread tabs, about 200 µs of wake and
-build and 105 µs of layout. "At most" assumes that the whole part goes away.
-Rusterm counted 11.8 wakes in a second with its tab in view at work: there, 100 µs
-for each wake is 0.12% of a core.
+For one wake of the made-up app with 100 tabs. "At most" assumes that the whole
+part goes away. The rows are in the order of the `spread 100` column. Rusterm
+counted 11.8 wakes in a second with its tab in view at work: there, 100 µs for
+each wake is 0.12% of a core.
 
-| Change | Where | Saves at most, each wake | Worth it |
-|---|---|---|---|
-| No build and no layout after a wake that changed nothing | Surface, and `weave-desktop` must say that nothing changed | 300 µs, only for such a wake (940 µs with 100 tabs in the row) | Only if an app has many such wakes. Rusterm found [at most 2 in a second worth a number](https://github.com/chrischeng-c4/rusterm/issues/329#issuecomment-8056786382): about 0.06% of a core at the sizes of this page. No. |
-| Keep the parts of a view whose signals did not change, their elements too | Surface and `weave-desktop` | 196 µs (the view function and the elements), 640 µs with 100 tabs in the row | Not now. A `View` cannot be cloned or kept, so Surface has to take a kept part first. |
-| Lay out less after a change of text | Surface | 170 µs (274 → 105 µs, when a shown title changes) | A question for Surface. |
-| Make the elements cheaper (smaller `View` and `Node`, fewer allocations for each element) | Surface | 137 µs, 486 µs with 100 tabs in the row | The largest part of the build. A question for Surface, not for Weave. |
-| Build only the tabs that fit in the row | The app | About 7 µs for each tab that is cut off, wake and layout | Only for a row with many more tabs than fit. |
-| Build the view function alone faster, or keep its parts in Weave only | The app, `weave-desktop` | 60 µs | No. Without Surface, the elements of a kept part are still made again. |
-| Fewer allocations in the scope of a view | `weave-desktop`, `weave-reactive` | 0.5 µs and 3 allocations | No. |
-| Less work in `Application::wake` | `weave-desktop`, `weave-reactive` | 0.5 µs and 2 allocations | No. |
+| Change | Where | At most, spread 100 | At most, one 100 | Worth it |
+|---|---|---|---|---|
+| No build and no layout after a wake that changed nothing | Surface, and `weave-desktop` must say that nothing changed | 300 µs | 940 µs | No, see below. |
+| Keep the parts of a view whose signals did not change, their elements too | Surface and `weave-desktop`, and the app splits its state | 196 µs | 640 µs | Not now. A `View` cannot be cloned or kept, so Surface has to take a kept part first. The made-up app has one signal, as Rusterm has, so it would save nothing there as it is. |
+| Lay out less after a change of text | Surface | 170 µs (274 → 105) | 210 µs (533 → 322) | A question for Surface. |
+| Make the elements cheaper (smaller `View` and `Node`, fewer allocations for each element) | Surface | 137 µs | 486 µs | The largest part of the build. A question for Surface, not for Weave. |
+| Build only the tabs that fit in the row | The app | 60 µs (8 tabs cut off) | 710 µs (95 tabs cut off) | Only for a row with many more tabs than fit. |
+| Make only the view function faster | The app | 60 µs | 152 µs | No change in Weave can do it. |
+| Less work in `Application::wake` | `weave-desktop`, `weave-reactive` | 0.5 µs and 2 allocations | 1.2 µs and 2 allocations | No. |
+| Fewer allocations in the scope of a view | `weave-desktop`, `weave-reactive` | 0.5 µs and 3 allocations | 0.9 µs and 3 allocations | No. |
+
+**The wake that changed nothing.** It matters only as often as it comes. Rusterm
+found [these cases](https://github.com/chrischeng-c4/rusterm/issues/329#issuecomment-8056786382):
+
+- In a window that shows, the counts of running commands of other tabs give at
+  most 2 such wakes in a second. Rusterm puts that at about 0.4% of a core. At
+  the sizes of this page it is about 0.06%.
+- In a window that is hidden, to leave out every build and layout would save
+  about 0.2% of a core with 10 tabs at work, 0.6% with 50 and 1.5% with 50 and
+  the tab in view. These wakes mostly do change something.
+
+It is not worth a change in Surface for these numbers, and Rusterm came to the
+same. An app that is woken much more often for nothing would change this.
 
 **So nothing in `weave-desktop` or `weave-reactive` is worth a change for time.**
 Their own part of a wake and a build is about 1 µs of 200. What is large is the

@@ -1,7 +1,7 @@
 //! A made-up app with the shape of Rusterm, for the benchmark and its test.
 //! See `docs/operations/desktop-cost.md`.
 
-use std::cell::Cell as Shared;
+use std::cell::{Cell as Shared, RefCell};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
@@ -65,6 +65,19 @@ pub struct Probe {
     pub counting: Shared<bool>,
     pub time: Shared<Duration>,
     pub cost: Shared<Option<Cost>>,
+    /// Reads the titles of all tabs in the state, for the last app made.
+    pub titles: RefCell<Option<Titles>>,
+}
+
+type Titles = Box<dyn Fn() -> Vec<String>>;
+
+impl Probe {
+    /// The titles of all tabs, also of those that do not show, by their ID.
+    #[allow(dead_code)] // The test reads them, the benchmark does not.
+    pub fn titles(&self) -> Vec<String> {
+        let titles = self.titles.borrow();
+        titles.as_ref().expect("an app")()
+    }
 }
 
 fn grid(serial: u32) -> CellGrid {
@@ -446,6 +459,17 @@ pub fn app(
         move |cx| {
             let (state, set_state): (ReadSignal<Model>, WriteSignal<Model>) =
                 signal(model(total, placement));
+            *probe.titles.borrow_mut() = Some(Box::new(move || {
+                state.with(|model| {
+                    let mut tabs: Vec<&Tab> = model
+                        .workspaces
+                        .iter()
+                        .flat_map(|workspace| &workspace.tabs)
+                        .collect();
+                    tabs.sort_by_key(|tab| tab.id);
+                    tabs.iter().map(|tab| tab.title.clone()).collect()
+                })
+            }));
             let sender = cx.sender(move |(change, serial)| {
                 if change != Change::Nothing {
                     set_state.update(|model| apply(model, change, serial, placement));
@@ -495,4 +519,22 @@ pub fn draw(runtime: &mut Runtime<WeaveApp>) {
         .render_extended(WINDOW.0, WINDOW.1, &mut Cell8x16)
         .expect("a frame");
     std::hint::black_box(frame);
+}
+
+/// The tabs in the row, and those of them that the row does not cut off.
+pub fn row_of_tabs(runtime: &Runtime<WeaveApp>) -> (usize, usize) {
+    let (dom, layout) = (runtime.dom(), runtime.computed().expect("a layout"));
+    let bounds = |id: &str| {
+        let id = dom.by_id(id)?;
+        let node = layout.nodes.iter().find(|node| node.id == id)?;
+        Some(node.bounds)
+    };
+    let strip = bounds("tabs").expect("the row");
+    let end = strip.x + strip.width;
+    // No app here has more than 100 tabs.
+    let tabs: Vec<_> = (0..100)
+        .filter_map(|n| bounds(&format!("session-{n}")))
+        .collect();
+    let fit = tabs.iter().filter(|tab| tab.x + tab.width <= end).count();
+    (tabs.len(), fit)
 }
