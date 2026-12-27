@@ -133,7 +133,7 @@ async fn a_new_session_asks_for_safari_and_sets_the_script_limit() {
     );
     assert_eq!(
         body_of(&commands, "POST /session/S/timeouts"),
-        json!({ "script": 15_000 })
+        json!({ "script": 1_000_000_000 })
     );
 }
 

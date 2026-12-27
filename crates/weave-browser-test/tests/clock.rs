@@ -124,3 +124,22 @@ async fn a_timer_that_is_late_after_a_sleep_does_not_move_the_time_back() {
     )
     .await;
 }
+
+/// The driver of Safari sets such a limit for a script, with the `setTimeout`
+/// of the page. `advance` must not run it.
+#[tokio::test]
+#[ignore = "needs Chromium or Firefox"]
+async fn a_timer_of_a_billion_milliseconds_is_not_one_of_the_clock() {
+    let (_server, page) = open().await;
+    page.eval(
+        "window.__ran = 0; \
+         window.__long = setTimeout(() => __ran++, 1e9);",
+    )
+    .await;
+    page.expect("the clock does not have it", "__clock.timers() === 0")
+        .await;
+    page.eval("__clock.advance(2e9)").await;
+    page.eval(TURN).await;
+    page.expect("it did not run", "__ran === 0").await;
+    page.eval("clearTimeout(__long)").await;
+}
