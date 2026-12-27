@@ -482,7 +482,28 @@ async fn with_ci_the_program_starts() {
     // All that it printed is in the failure.
     assert!(problem.contains("said on stdout"), "{problem}");
     assert!(problem.contains("said on stderr"), "{problem}");
+    assert!(problem.contains("exit status: 0"), "{problem}");
     assert!(marked);
+}
+
+/// A driver can end without a word. The failure then still says how it ended.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_driver_that_ends_says_how() {
+    for (end, said) in [("exit 7", "exit status: 7"), ("kill -9 $$", "signal: 9")] {
+        let (program, _) = marker();
+        std::fs::write(&program, format!("#!/bin/sh\n{end}\n")).unwrap();
+        let folder = program.parent().unwrap().to_owned();
+        let places = folder.join("places");
+        let named = Some(program.into_os_string());
+        let started = tokio::spawn(async move {
+            safari::launch_with(named, Some("true".into()), &places, None).await;
+        })
+        .await;
+        let problem = message(started.expect_err("it is no driver"));
+        assert!(problem.contains(said), "{end}: {problem}");
+        let _ = std::fs::remove_dir_all(folder);
+    }
 }
 
 /// Safari is not a child of its driver, so the guard stops it by its command
