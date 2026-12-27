@@ -40,7 +40,8 @@ def devices():
 def chosen():
     """An iPhone of the newest iOS runtime."""
     found = devices()
-    runtime = max(found, key=lambda k: [int(x) for x in k.split("iOS-")[1].split("-")])
+    wanted = os.environ["PROBE_RUNTIME"]
+    runtime = next(k for k in found if k.endswith("iOS-" + wanted))
     phone = next(d for d in found[runtime] if d["name"].startswith("iPhone"))
     say("chosen", runtime, phone["name"], phone["udid"])
     return phone["udid"]
@@ -52,12 +53,6 @@ def boot():
     sh(f"xcrun simctl bootstatus {udid} -b")
     return udid
 
-
-if sys.argv[1:] == ["boot"]:
-    udid = boot()
-    with open(os.environ["GITHUB_ENV"], "a") as env:
-        env.write(f"PROBE_UDID={udid}\n")
-    raise SystemExit
 
 # --- The server under test ---
 RECEIVED = []
@@ -135,8 +130,10 @@ def driver(port):
     log = open(f"/tmp/driver-{port}.log", "w")
     process = subprocess.Popen(["/usr/bin/safaridriver", "--port", str(port), "--diagnose"],
                                stdout=log, stderr=log)
-    time.sleep(2)
-    say("safaridriver", port, "exit:", process.poll())
+    start = time.time()
+    while call("GET", "/status", port=port, limit=2)[0] != 200 and time.time() - start < 90:
+        time.sleep(1)
+    say("safaridriver", port, "ready after", round(time.time() - start, 1), "s, exit:", process.poll())
     return process
 
 
@@ -246,63 +243,134 @@ def button(label, tap):
     seen(label)
 
 
-def clicks():
-    button("element click", lambda: post(f"/element/{element('#b')}/click", {}))
-    look("after-element-click")
-    for kind in ("mouse", "touch"):
-        for pause in (0, 200):
-            button(f"{kind} actions, pause {pause}", lambda: pointer(kind, *center("#b"), pause))
-    button("two element clicks", lambda: [post(f"/element/{element('#b')}/click", {}) for _ in range(2)])
-    button("element click on the link", lambda: post(f"/element/{element('#a')}/click", {}))
+def state():
+    return js("return {active: document.activeElement.id, value: window.f ? f.value : null, "
+              "events: (window.log || []).map(e => e[0]).join(' ')}")
+
+
+def finger(steps, kind="touch"):
+    post("/actions", {"actions": [{"type": "pointer", "id": "finger", "parameters": {"pointerType": kind}, "actions": steps}]})
+
+
+def down_at(selector):
+    x, y = center(selector)
+    return [{"type": "pointerMove", "duration": 0, "x": x, "y": y}, {"type": "pointerDown", "button": 0}]
+
+
+UP = {"type": "pointerUp", "button": 0}
+PAUSE = {"type": "pause", "duration": 100}
+
+
+def release():
+    status, value, took = call("DELETE", S + "/actions")
+    say("release actions ->", status, took)
+
+
+def click_command(selector="#b"):
+    post(f"/element/{element(selector)}/click", {})
+
+
+def with_release():
+    click_command()
+    release()
+
+
+def split():
+    finger(down_at("#b"))
+    time.sleep(0.2)
+    finger([UP])
+
+
+def pause_after_up():
+    finger(down_at("#b") + [PAUSE, UP, PAUSE])
+
+
+def up_twice():
+    click_command()
+    finger([UP])
+
+
+def thrice(name, tap):
+    """Three taps on the same page. A working way gives three click events."""
+    fresh()
+    for number in (1, 2, 3):
+        tap()
+        time.sleep(1.5)
+        show(f"{name}, after tap {number}", state())
+    look(name.replace(" ", "-"))
 
 
 def typing():
     fresh()
-    post(f"/element/{element('#f')}/value", {"text": "cd"})
-    seen("element value on a field without focus")
-    look("after-element-value")
-    keys("ab")
-    seen("key actions after it")
-    fresh()
     js("f.focus()")
-    seen("focus() in a script")
-    keys("Xy")
-    seen("key actions after focus()")
-
-
-def driver_clear():
-    fresh()
+    keys("ab")
+    time.sleep(1)
+    show("keys after focus(), no tap before", state())
     post(f"/element/{element('#f')}/value", {"text": "cd"})
-    post(f"/element/{element('#f')}/clear", {})
-    seen("clear")
+    time.sleep(1)
+    show("element value, no tap before", state())
+    post("/execute/sync", {"script": "f.focus(); return document.execCommand('insertText', false, 'z')", "args": []})
+    show("execCommand insertText", state())
+    look("typing")
+
+
+def typing_after(tap):
+    fresh()
+    tap()
+    time.sleep(1.5)
+    keys("ab")
+    time.sleep(1)
+    show("keys after a tap on the field", state())
+    look("typing-after-tap")
+
+
+def tap_field():
+    finger(down_at("#f"))
+    time.sleep(0.2)
+    finger([UP])
+    release()
 
 
 sh("mkdir -p /tmp/shots")
 udid = boot()
-look("booted")
 sh(f"xcrun simctl openurl {udid} http://127.0.0.1:{PORT}/warm")
 time.sleep(20)
 show("warm-up reached the server", RECEIVED)
-look("warm")
 process = driver(4555)
-for round_ in ("without Simulator.app", "with Simulator.app"):
-    say(f"############ {round_}")
-    if round_ == "with Simulator.app":
-        sh("open -a Simulator")
-        time.sleep(20)
-    session = None
+
+
+def session_of(label):
+    global S
     for attempt in range(3):
         session = new_session({"safari:deviceUDID": udid}, limit=120)
         if session:
-            break
+            S = f"/session/{session}"
+            say("session for", label)
+            return True
         time.sleep(3)
-    if not session:
-        diagnose()
-        continue
-    S = f"/session/{session}"
-    fresh()
-    look("session")
-    for name, work in [("clicks", clicks), ("typing", typing), ("clear", driver_clear)]:
+    diagnose()
+    return False
+
+
+def round_of(name, work):
+    if session_of(name):
+        fresh()
         step(name, work)
-    call("DELETE", S)
+        call("DELETE", S)
+
+
+say("############ without Simulator.app")
+round_of("typing", typing)
+round_of("release", lambda: thrice("click then release", with_release))
+round_of("split", lambda: thrice("down and up apart", split))
+say("############ with Simulator.app")
+sh("open -a Simulator")
+time.sleep(20)
+round_of("plain", lambda: thrice("plain click", click_command))
+round_of("release, app", lambda: thrice("click then release with app", with_release))
+round_of("split, app", lambda: thrice("down and up apart with app", split))
+round_of("pause", lambda: thrice("pause after up", pause_after_up))
+round_of("up twice", lambda: thrice("click then up", up_twice))
+round_of("typing, app", typing)
+round_of("typing after tap", lambda: typing_after(tap_field))
 process.terminate()

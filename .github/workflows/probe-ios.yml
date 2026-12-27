@@ -11,7 +11,13 @@ permissions:
 jobs:
   probe:
     runs-on: macos-26
-    timeout-minutes: 25
+    timeout-minutes: 18
+    strategy:
+      fail-fast: false
+      matrix:
+        runtime: ["26-5", "26-2"]
+    env:
+      PROBE_RUNTIME: ${{ matrix.runtime }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - run: python3 -u scripts/probe_ios.py
@@ -19,6 +25,6 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
-          name: simulator-screens
+          name: simulator-screens-${{ matrix.runtime }}
           path: /tmp/shots
           retention-days: 3
