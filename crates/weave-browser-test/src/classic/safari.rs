@@ -51,7 +51,7 @@ pub(super) async fn launch_with(
 ) -> (Process, String, Output) {
     // Before all other work: nothing starts without it.
     assert!(
-        ci.is_some_and(|ci| !ci.is_empty()),
+        ci.is_some_and(|ci| !["", "0", "false"].iter().any(|no| ci == *no)),
         "WEAVE_BROWSER=safari opens a window of Safari, so it runs only in CI: \
          the variable `CI` is not set (ADR 0029)"
     );
