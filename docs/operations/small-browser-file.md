@@ -43,8 +43,10 @@ are from the "size profile" of that ADR: `opt-level = "z"` and
    those two numbers. The line has the bytes as plain numbers, so a script can
    read it too.
 
+   This is the output for `hello`, measured on 2026-12-27 (Rust 1.99.1, wasm-opt 133):
+
    ```text
-   browser file: raw 247349 bytes, brotli level 6 128400 bytes
+   browser file: raw 161847 bytes, brotli level 6 62527 bytes
    ```
 
    The file is in the hash folder that `weave-manifest.json` of the package folder
@@ -65,14 +67,16 @@ are from the "size profile" of that ADR: `opt-level = "z"` and
 
 Raw is what the browser compiles, and a compressed size is what it downloads.
 The size is of the `.wasm` file only. The JavaScript that loads it is not in the
-number. The numbers in ADR 0035 are at Brotli level 4. The server of Weave
-compresses this file with Brotli level 6
-([ADR 0036](../adr/0036-compress-static-files-once.md)), so the line `browser file:` shows the number that the server sends.
+number. The tables of ADR 0035 are at Brotli level 4. Where this guide says
+"level 6", the number is at level 6. The server of Weave compresses this file
+with Brotli level 6
+([ADR 0036](../adr/0036-compress-static-files-once.md)), so the line
+`browser file:` shows about the number that the server sends. The server
+compresses in pieces, so its bytes can differ by a few bytes.
 
 ADR 0035 looks at splitting the file again only when a real app passes
-**300 KB with Brotli**, which is 300,000 bytes: a file of exactly 300,000 bytes
-is not over it. A build over that limit prints a warning. Weave does not split
-the file now.
+**300,000 bytes with Brotli**. A file of exactly 300,000 bytes is not over it.
+A build over that limit prints a warning. Weave does not split the file now.
 
 ## What helps, at a glance
 
@@ -158,7 +162,7 @@ now takes effect.
   `opt-level = 3`.
 
 `weave build --release` prints the size of the file: see
-[Measure your file](#measure-your-file). Above 300 KB with Brotli it prints a
+[Measure your file](#measure-your-file). Above 300,000 bytes with Brotli it prints a
 warning, and the build still succeeds.
 
 ## The cost of a dependency
@@ -168,7 +172,7 @@ raw. The table is the cost of one crate in an island. Both are from ADR 0035
 (2026-12-25), with its size profile. The crate numbers also hold one more small
 island.
 
-| Crate, features and what the island calls | Raw | gzip | Brotli |
+| Crate, features and what the island calls | Raw | gzip | Brotli level 4 (ADR 0035) |
 |---|---|---|---|
 | `regex` 1, default features: compile and search | 791 KB | 279 KB | 249 KB |
 | `toml` 0.8, default features: read a table and write it | 194 KB | 84 KB | 82 KB |
