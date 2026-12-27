@@ -1,6 +1,6 @@
 # ADR 0029: browser tests in Firefox and Safari, and the check on phones
 
-Status: accepted (2026-12-23, proposed 2026-12-22, [issue 174](https://github.com/chrischeng-c4/weave/issues/174), epic [168](https://github.com/chrischeng-c4/weave/issues/168)). Built so far: the driver below `Page` and `WEAVE_BROWSER` ([issue 179](https://github.com/chrischeng-c4/weave/issues/179)), and Firefox ([issue 180](https://github.com/chrischeng-c4/weave/issues/180) and [issue 181](https://github.com/chrischeng-c4/weave/issues/181)), and the tests of the workspace in Firefox ([issue 182](https://github.com/chrischeng-c4/weave/issues/182)). The maintainer answered the [questions](#decisions-of-the-maintainer).
+Status: accepted (2026-12-23, proposed 2026-12-22, [issue 174](https://github.com/chrischeng-c4/weave/issues/174), epic [168](https://github.com/chrischeng-c4/weave/issues/168)). Built so far: the driver below `Page` and `WEAVE_BROWSER` ([issue 179](https://github.com/chrischeng-c4/weave/issues/179)), and Firefox ([issue 180](https://github.com/chrischeng-c4/weave/issues/180) and [issue 181](https://github.com/chrischeng-c4/weave/issues/181)), and the tests of the workspace in Firefox ([issue 182](https://github.com/chrischeng-c4/weave/issues/182)), and the tools of decisions 12 and 13 in `weave-browser-test` ([issue 183](https://github.com/chrischeng-c4/weave/issues/183), without the app and the suite). The maintainer answered the [questions](#decisions-of-the-maintainer).
 
 ## Context
 
@@ -213,7 +213,16 @@ The facts about Safari and WebKit come from documents and source code, not from 
 ### A small suite for Safari
 
 12. **Safari does not run the 222 tests.** Too many of them need what classic WebDriver does not have. It runs a small suite, about 15 to 20 tests, one or more for each risk of the matrix. The suite uses only navigation, expressions, clicks, typing and files. It runs in all three browsers.
+    - A test of the suite opens its page with `Page::open_basic`, also in Chromium and Firefox. Such a page has `goto`, `reload`, the expressions and waits (`eval`, `wait_for`, `expect`, `ensure`, `mark_window`, `window_is_marked`, `describe`), `click`, `type_into`, `press` and `set_files`. Every other method panics with the name of the browser and the method, so a test cannot start to use something that Safari does not have. This includes `console`, `violations`, `status`, the requests, `run_before_load`, `disable_javascript`, `set_viewport`, `compose` and `insert_text`. The text of a failed check still shows what the driver recorded.
 13. **The server under test gives what the driver cannot see.** `TestServer` records the requests with their headers, holds or refuses a request to a path, and cuts an answer that is open, such as a stream. It gives its URL with `127.0.0.1` and with `localhost`, which are two sites for a browser. For the violations it adds a `report-uri` of its own to the policy header, which changes the reporting and not the rules. The console of Safari stays unseen, and the record says so.
+    - `TestServer::watch` makes such a server. `TestServer::start` is as before, and on its server the methods below panic.
+    - `received` gives the requests in the order of their arrival: the method, the path with its query, and the headers. `wait_for_received` waits for a number of requests to a path. The reports of the policy are not in it.
+    - `hold` and `refuse` are for a path, with each method and any query. A later rule for a path replaces the one before. `release` sends the held requests to the router and removes all rules. A refused request gets no answer: the server closes the connection, and the page sees a network error.
+    - `cut` closes the connection of each request to a path that the server still answers, or holds, and gives their number. It panics when there is none, so that a test cannot pass without a cut.
+    - **The server closes each connection after one answer.** Chromium sends a request again, without a word, when a connection that it used before closes without an answer ([issue 236](https://github.com/chrischeng-c4/weave/issues/236)). A new connection for each request rules this out, so a refused request fails and is recorded one time. A server of `TestServer::start` keeps its connections.
+    - `localhost_url` gives the URL with `localhost`. The server listens on `127.0.0.1` and, when the machine has it, on `[::1]` with the same port, because a browser can try `::1` first for `localhost`. If another program has the port on `[::1]`, the server takes another port.
+    - `reports` and `wait_for_report` give the reports of the policy: the directive, what was blocked, the page, whether the policy only reports, and the whole report. The server adds its URL to the `report-uri` of each policy of each `content-security-policy` and `content-security-policy-report-only` header. A `report-uri` of the app keeps its URLs and gets one more. **A `report-to` directive is removed**, because a browser that has it ignores `report-uri`. So on this server the app gets no reports through `report-to`. Nothing else in the policy changes.
+    - **No report comes for a policy in a `<meta>` element:** a browser ignores `report-uri` there. A header that a browser takes from its cache has the same change, because the server made it.
 14. **The suite needs a page for each risk,** so there is a small app, `examples/qualify`. A person opens the same pages on a phone. The app needs no secret and no network. For the tests, `/version` can load the test clock (`CLOCK`) as a script of the page, because Safari has no script before the page.
 
 ### CI
@@ -369,7 +378,7 @@ Each one follows the order of `AGENTS.md`: tests first. 1 to 5 are in order. 6 n
 - [ ] A post from the other host arrives without the session cookie, and a link from it arrives with the cookie.
 - [ ] The tests of the suite have the marker `needs any browser`, and `check-browser.py` runs them for `chromium` and `firefox`.
 - [ ] The suite uses only the functions of decision 12. A driver in test mode that has only these runs it.
-- [ ] `TestServer` records requests, holds and refuses a request to a path, cuts an open answer, gives a `localhost` URL, and collects reports of the policy. Each has a test.
+- [x] `TestServer` records requests, holds and refuses a request to a path, cuts an open answer, gives a `localhost` URL, and collects reports of the policy. Each has a test.
 - [ ] After a real "back", the stream is open again. The test asserts the known result of each browser (decision 11).
 
 ### 6. `feat: Safari in CI through safaridriver`
