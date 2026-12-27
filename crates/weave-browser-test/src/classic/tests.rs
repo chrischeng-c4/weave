@@ -1,0 +1,464 @@
+//! The client of classic WebDriver against a driver of its own. No browser is
+//! needed, and no program of Safari starts.
+
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use axum::Router;
+use axum::http::{Method, StatusCode, Uri};
+use serde_json::{Value, json};
+
+use super::{Classic, Limits, safari};
+use crate::driver::Driver;
+use crate::page::Page;
+
+/// What a driver says to one command.
+#[derive(Clone)]
+enum Say {
+    /// A value, with the status 200.
+    Value(Value),
+    /// An error of WebDriver.
+    Error(&'static str, &'static str),
+    /// A body that is no answer of WebDriver.
+    Raw(u16, &'static str),
+    /// Nothing, for ever.
+    Silence,
+}
+
+/// The commands that the driver got: the method, the path and the body.
+type Commands = Arc<Mutex<Vec<(String, String, Value)>>>;
+
+type Script = dyn Fn(&str, &str, &Value) -> Option<Say> + Send + Sync;
+
+/// A driver on a thread of its own, so that it answers also while the test
+/// blocks, for example while a page is dropped. `script` says what it answers;
+/// for `None` it gives the usual answer.
+fn driver(script: impl Fn(&str, &str, &Value) -> Option<Say> + Send + Sync + 'static) -> (String, Commands) {
+    let commands = Commands::default();
+    let seen = Arc::clone(&commands);
+    let script: Arc<Script> = Arc::new(script);
+    let router = Router::new().fallback(move |method: Method, uri: Uri, body: String| {
+        let seen = Arc::clone(&seen);
+        let script = Arc::clone(&script);
+        async move {
+            let body: Value = serde_json::from_str(&body).unwrap_or(Value::Null);
+            let path = uri.path().to_owned();
+            seen.lock()
+                .unwrap()
+                .push((method.to_string(), path.clone(), body.clone()));
+            let say = script(method.as_str(), &path, &body).unwrap_or_else(|| {
+                Say::Value(if method == Method::POST && path == "/session" {
+                    json!({ "sessionId": "S", "capabilities": {} })
+                } else {
+                    Value::Null
+                })
+            });
+            let (status, body) = match say {
+                Say::Value(value) => (StatusCode::OK, json!({ "value": value }).to_string()),
+                Say::Error(error, message) => (
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    json!({ "value": { "error": error, "message": message } }).to_string(),
+                ),
+                Say::Raw(status, body) => (StatusCode::from_u16(status).unwrap(), body.to_owned()),
+                Say::Silence => std::future::pending().await,
+            };
+            (status, body)
+        }
+    });
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = listener.local_addr().unwrap().to_string();
+    listener.set_nonblocking(true).unwrap();
+    std::thread::spawn(move || {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        runtime.block_on(async move {
+            let listener = tokio::net::TcpListener::from_std(listener).unwrap();
+            axum::serve(listener, router).await.unwrap();
+        });
+    });
+    (address, commands)
+}
+
+const SHORT: Limits = Limits {
+    session: Duration::from_millis(500),
+    command: Duration::from_millis(500),
+};
+
+async fn client(script: impl Fn(&str, &str, &Value) -> Option<Say> + Send + Sync + 'static) -> (Classic, Commands) {
+    let (address, commands) = driver(script);
+    let classic = Classic::at(&address, SHORT).await.expect("a session");
+    (classic, commands)
+}
+
+/// The commands as `METHOD path`.
+fn lines(commands: &Commands) -> Vec<String> {
+    commands
+        .lock()
+        .unwrap()
+        .iter()
+        .map(|(method, path, _)| format!("{method} {path}"))
+        .collect()
+}
+
+fn body_of(commands: &Commands, line: &str) -> Value {
+    commands
+        .lock()
+        .unwrap()
+        .iter()
+        .rev()
+        .find(|(method, path, _)| format!("{method} {path}") == line)
+        .unwrap_or_else(|| panic!("no command {line}"))
+        .2
+        .clone()
+}
+
+#[tokio::test]
+async fn a_new_session_asks_for_safari_and_sets_the_script_limit() {
+    let (_classic, commands) = client(|_, _, _| None).await;
+    assert_eq!(lines(&commands), ["POST /session", "POST /session/S/timeouts"]);
+    let asked = body_of(&commands, "POST /session");
+    assert_eq!(
+        asked["capabilities"]["alwaysMatch"],
+        json!({ "browserName": "safari", "pageLoadStrategy": "none" })
+    );
+    assert_eq!(
+        body_of(&commands, "POST /session/S/timeouts"),
+        json!({ "script": 15_000 })
+    );
+}
+
+#[tokio::test]
+async fn a_refused_session_names_the_error_and_the_message() {
+    let (address, commands) = driver(|_, path, _| {
+        (path == "/session").then_some(Say::Error("session not created", "already paired"))
+    });
+    let problem = Classic::at(&address, SHORT).await.err().expect("no session");
+    for part in ["POST /session", "session not created", "already paired"] {
+        assert!(problem.contains(part), "{part}: {problem}");
+    }
+    assert_eq!(lines(&commands), ["POST /session"]);
+}
+
+#[tokio::test]
+async fn an_answer_without_a_session_id_is_a_failure() {
+    let (address, _) = driver(|_, path, _| {
+        (path == "/session").then_some(Say::Value(json!({ "capabilities": {} })))
+    });
+    let problem = Classic::at(&address, SHORT).await.err().expect("no session");
+    assert!(problem.contains("sessionId"), "{problem}");
+}
+
+#[tokio::test]
+async fn an_expression_is_the_body_of_a_script_and_not_given_to_eval() {
+    let (classic, commands) = client(|_, path, _| {
+        path.ends_with("/execute/sync")
+            .then_some(Say::Value(json!([1, "a"])))
+    })
+    .await;
+    assert_eq!(classic.eval("[1, 'a'] // why").await, Ok(json!([1, "a"])));
+    let sent = body_of(&commands, "POST /session/S/execute/sync");
+    assert_eq!(sent["script"], "return (\n[1, 'a'] // why\n);");
+    assert_eq!(sent["args"], json!([]));
+}
+
+#[tokio::test]
+async fn an_error_of_a_command_names_the_command_and_the_error() {
+    let (classic, _) = client(|_, path, _| {
+        path.ends_with("/execute/sync")
+            .then_some(Say::Error("javascript error", "mine is wrong"))
+    })
+    .await;
+    let problem = classic.eval("1").await.unwrap_err();
+    for part in ["execute/sync", "javascript error", "mine is wrong"] {
+        assert!(problem.contains(part), "{part}: {problem}");
+    }
+}
+
+#[tokio::test]
+async fn a_driver_that_gives_no_answer_is_a_failure() {
+    let (classic, _) = client(|_, path, _| path.ends_with("/url").then_some(Say::Silence)).await;
+    let start = Instant::now();
+    let problem = classic.goto("http://a/").await.unwrap_err();
+    assert!(problem.contains("no answer"), "{problem}");
+    assert!(problem.contains("/url"), "{problem}");
+    assert!(start.elapsed() < Duration::from_secs(5), "{problem}");
+}
+
+#[tokio::test]
+async fn an_answer_that_is_no_answer_of_webdriver_is_a_failure() {
+    for (status, body) in [(200, "not json"), (200, "{}"), (404, "")] {
+        let (classic, _) = client(move |_, path, _| {
+            path.ends_with("/execute/sync")
+                .then_some(Say::Raw(status, body))
+        })
+        .await;
+        let problem = classic.eval("1").await.unwrap_err();
+        assert!(problem.contains("execute/sync"), "{status} {body:?}: {problem}");
+    }
+}
+
+#[tokio::test]
+async fn goto_and_reload_are_commands_of_their_own() {
+    let (classic, commands) = client(|_, _, _| None).await;
+    classic.goto("http://a/b").await.unwrap();
+    classic.reload().await.unwrap();
+    assert_eq!(
+        body_of(&commands, "POST /session/S/url"),
+        json!({ "url": "http://a/b" })
+    );
+    assert_eq!(lines(&commands).last().unwrap(), "POST /session/S/refresh");
+}
+
+#[tokio::test]
+async fn a_click_is_a_pointer_action_at_the_point() {
+    let (classic, commands) = client(|_, _, _| None).await;
+    classic.click(&json!([10.5, 20])).await.unwrap();
+    assert_eq!(
+        body_of(&commands, "POST /session/S/actions"),
+        json!({ "actions": [{
+            "type": "pointer", "id": "mouse", "parameters": { "pointerType": "mouse" },
+            "actions": [
+                { "type": "pointerMove", "duration": 0, "x": 10.5, "y": 20 },
+                { "type": "pointerDown", "button": 0 },
+                { "type": "pointerUp", "button": 0 },
+            ],
+        }] })
+    );
+}
+
+fn keys_of(body: &Value) -> Vec<(String, String)> {
+    body["actions"][0]["actions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|action| {
+            (
+                action["type"].as_str().unwrap().to_owned(),
+                action["value"].as_str().unwrap().to_owned(),
+            )
+        })
+        .collect()
+}
+
+fn down_up(keys: &[&str]) -> Vec<(String, String)> {
+    keys.iter()
+        .flat_map(|key| {
+            [
+                ("keyDown".to_owned(), (*key).to_owned()),
+                ("keyUp".to_owned(), (*key).to_owned()),
+            ]
+        })
+        .collect()
+}
+
+#[tokio::test]
+async fn keys_and_text_are_key_actions() {
+    let (classic, commands) = client(|_, _, _| None).await;
+    let actions = "POST /session/S/actions";
+
+    classic.press("Enter").await.unwrap();
+    assert_eq!(keys_of(&body_of(&commands, actions)), down_up(&["\u{e006}"]));
+
+    classic.insert_text("a中").await.unwrap();
+    assert_eq!(keys_of(&body_of(&commands, actions)), down_up(&["a", "中"]));
+
+    // An empty text takes the selected one away.
+    classic.insert_text("").await.unwrap();
+    assert_eq!(keys_of(&body_of(&commands, actions)), down_up(&["\u{e003}"]));
+
+    let problem = classic.press("F13").await.unwrap_err();
+    assert!(problem.contains("F13"), "{problem}");
+    let problem = classic.insert_text("a\nb").await.unwrap_err();
+    assert!(problem.contains("line break"), "{problem}");
+}
+
+/// The script of the sign sets a value after two callbacks of
+/// `requestAnimationFrame`, and says `true` only then.
+#[tokio::test]
+async fn a_drawn_page_is_asked_with_two_animation_frames() {
+    let answers = Arc::new(Mutex::new(vec![true, false]));
+    let (classic, commands) = client(move |_, path, _| {
+        path.ends_with("/execute/sync")
+            .then(|| Say::Value(json!(answers.lock().unwrap().pop().unwrap())))
+    })
+    .await;
+    assert_eq!(classic.is_drawn().await, Ok(false));
+    assert_eq!(classic.is_drawn().await, Ok(true));
+    let script = body_of(&commands, "POST /session/S/execute/sync")["script"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert_eq!(script.matches("requestAnimationFrame").count(), 2, "{script}");
+}
+
+#[tokio::test]
+async fn dropping_the_page_ends_the_session() {
+    let (classic, commands) = client(|_, _, _| None).await;
+    drop(classic);
+    assert_eq!(lines(&commands).last().unwrap(), "DELETE /session/S");
+}
+
+fn page(classic: Classic) -> Page {
+    Page::with_driver(Driver::Classic(classic), true)
+}
+
+/// The session ends also when the test fails while the page is there.
+#[tokio::test]
+async fn a_panic_of_a_test_ends_the_session() {
+    let (classic, commands) = client(|_, _, _| None).await;
+    let failed = tokio::spawn(async move {
+        let page = page(classic);
+        page.ensure(false, "nothing").await;
+    })
+    .await;
+    assert!(failed.is_err());
+    assert_eq!(lines(&commands).last().unwrap(), "DELETE /session/S");
+}
+
+/// A driver that answers the scripts of `Page::click` for a button.
+#[tokio::test]
+async fn a_click_of_a_page_waits_for_a_drawn_page_and_clicks_the_middle() {
+    let (classic, commands) = client(|_, path, body| {
+        let script = body["script"].as_str()?;
+        path.ends_with("/execute/sync").then(|| {
+            if script.contains("getBoundingClientRect") {
+                Say::Value(json!([3, 4]))
+            } else {
+                Say::Value(json!(true))
+            }
+        })
+    })
+    .await;
+    let page = page(classic);
+    page.click("#b").await;
+    let sent = lines(&commands);
+    let drawn = sent.iter().position(|line| line.ends_with("/execute/sync"));
+    let click = sent.iter().position(|line| line.ends_with("/actions"));
+    assert!(drawn < click, "{sent:?}");
+    let pointer = body_of(&commands, "POST /session/S/actions");
+    assert_eq!(pointer["actions"][0]["actions"][0]["x"], 3);
+}
+
+#[tokio::test]
+async fn a_failure_of_a_page_says_that_safari_shows_no_console() {
+    let (classic, _) = client(|_, _, _| None).await;
+    let page = page(classic);
+    let text = page.describe().await;
+    assert!(text.contains("no console"), "{text}");
+}
+
+#[tokio::test]
+async fn set_files_of_safari_panics_and_sends_nothing() {
+    let (classic, commands) = client(|_, _, _| None).await;
+    let page = page(classic);
+    let before = lines(&commands).len();
+    let failed = tokio::spawn(async move {
+        page.set_files("#photo", &[PathBuf::from("/a.jpg")]).await;
+    })
+    .await;
+    let message = failed
+        .expect_err("it must not pass")
+        .into_panic()
+        .downcast::<String>()
+        .expect("a message");
+    assert!(message.contains("`safari` cannot use `set_files`"), "{message}");
+    assert!(message.contains("ADR 0029"), "{message}");
+    // Only the end of the session of the dropped page.
+    assert_eq!(lines(&commands)[before..], ["DELETE /session/S"]);
+}
+
+/// A program that only leaves a mark, and then stops.
+fn marker() -> (PathBuf, PathBuf) {
+    use std::os::unix::fs::PermissionsExt as _;
+    let folder = crate::process::new_profile();
+    let mark = folder.join("started");
+    let program = folder.join("safaridriver");
+    std::fs::write(
+        &program,
+        format!("#!/bin/sh\ntouch '{}'\n", mark.display()),
+    )
+    .unwrap();
+    std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+    (program, mark)
+}
+
+async fn start(ci: Option<&str>) -> (Result<(), String>, bool) {
+    let (program, mark) = marker();
+    let folder = program.parent().unwrap().to_owned();
+    let places = folder.join("places");
+    let ci = ci.map(Into::into);
+    let named = Some(program.into_os_string());
+    let started = tokio::spawn(async move {
+        safari::launch_with(named, ci, &places, None).await;
+    })
+    .await;
+    let result = started.map_err(|problem| {
+        *problem
+            .into_panic()
+            .downcast::<String>()
+            .expect("a message")
+    });
+    let marked = mark.exists();
+    let _ = std::fs::remove_dir_all(folder);
+    (result, marked)
+}
+
+/// Safari opens a window, so it starts only in CI. The program here would
+/// leave a mark.
+#[tokio::test]
+async fn without_ci_nothing_starts() {
+    for ci in [None, Some("")] {
+        let (result, marked) = start(ci).await;
+        let problem = result.expect_err("it must not start");
+        assert!(problem.contains("`CI`"), "{ci:?}: {problem}");
+        assert!(!marked, "{ci:?}: a program started");
+    }
+}
+
+/// The check above is not empty: with `CI` the same program does start.
+#[tokio::test]
+async fn with_ci_the_program_starts() {
+    let (result, marked) = start(Some("true")).await;
+    let problem = result.expect_err("the program is no driver");
+    assert!(problem.contains("stopped at start"), "{problem}");
+    assert!(marked);
+}
+
+/// Safari is not a child of its driver, so the guard stops it by its command
+/// line. The one here is a shell with that text in its arguments.
+#[cfg(unix)]
+#[tokio::test]
+async fn the_guard_stops_the_automation_process() {
+    use std::process::{Command, Stdio};
+
+    let text = format!("weave-test-automation-{}", std::process::id());
+    let mut automation = Command::new("/bin/sh")
+        .args(["-c", "sleep 5; true", &text])
+        .stdout(Stdio::null())
+        .spawn()
+        .unwrap();
+    let folder = crate::process::new_profile();
+    let slot = crate::slots::Slot::acquire(&folder, 1).await;
+    let mut sleeper = Command::new("sleep");
+    sleeper.arg("30");
+    let (process, _stderr) = crate::process::Process::spawn(
+        sleeper,
+        std::path::Path::new("sleep"),
+        crate::process::new_profile(),
+        slot,
+        Some(&text),
+    );
+    drop(process);
+    let end = Instant::now() + Duration::from_secs(10);
+    while automation.try_wait().unwrap().is_none() && Instant::now() < end {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let gone = automation.try_wait().unwrap().is_some();
+    let _ = automation.kill();
+    let _ = automation.wait();
+    let _ = std::fs::remove_dir_all(folder);
+    assert!(gone, "the process with the text of the automation");
+}

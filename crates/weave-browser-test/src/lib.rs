@@ -18,8 +18,10 @@
 
 mod bidi;
 mod cdp;
+mod classic;
 mod clock;
 mod driver;
+mod keys;
 mod page;
 mod process;
 mod record;

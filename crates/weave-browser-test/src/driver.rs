@@ -11,6 +11,7 @@ use serde_json::Value;
 
 use crate::bidi::Bidi;
 use crate::cdp::Cdp;
+use crate::classic::Classic;
 use crate::record::Record;
 
 /// The variable that chooses the browser.
@@ -47,6 +48,8 @@ pub(crate) enum Driver {
     Cdp(Cdp),
     /// Firefox, through WebDriver BiDi.
     Bidi(Bidi),
+    /// Safari, through classic WebDriver.
+    Classic(Classic),
     /// A browser that can do nothing.
     #[cfg(test)]
     Nothing,
@@ -59,6 +62,7 @@ macro_rules! on {
         match $driver {
             Driver::Cdp($each) => $call,
             Driver::Bidi($each) => $call,
+            Driver::Classic(_) => todo!(),
             #[cfg(test)]
             Driver::Nothing => missing("nothing", $method),
         }
@@ -67,6 +71,7 @@ macro_rules! on {
         match $driver {
             Driver::Cdp($cdp) => $call,
             Driver::Bidi(_) => missing("firefox", $method),
+            Driver::Classic(_) => todo!(),
             #[cfg(test)]
             Driver::Nothing => missing("nothing", $method),
         }
@@ -95,6 +100,7 @@ impl Driver {
         match self {
             Self::Cdp(_) => "chromium",
             Self::Bidi(_) => "firefox",
+            Self::Classic(_) => "safari",
             #[cfg(test)]
             Self::Nothing => "nothing",
         }
@@ -148,6 +154,7 @@ impl Driver {
         let answered = match self {
             Self::Cdp(cdp) => cdp.wait_for_events().await,
             Self::Bidi(bidi) => bidi.wait_for_events().await,
+            Self::Classic(_) => todo!(),
             #[cfg(test)]
             Self::Nothing => Ok(()),
         };
@@ -209,6 +216,7 @@ impl Driver {
         match self {
             Self::Cdp(cdp) => cdp.record(),
             Self::Bidi(bidi) => bidi.record(),
+            Self::Classic(_) => todo!(),
             #[cfg(test)]
             Self::Nothing => missing("nothing", method),
         }

@@ -41,14 +41,14 @@ fn is_text(key: char) -> bool {
 }
 
 /// The key of a name such as `Enter`, or of one character.
-pub(super) fn of_key(key: &str) -> Result<char, String> {
+pub(crate) fn of_key(key: &str) -> Result<char, String> {
     if let Some((_, code)) = NAMED.iter().find(|(name, _)| *name == key) {
         return Ok(*code);
     }
     let mut chars = key.chars();
     match (chars.next(), chars.next()) {
         (Some(only), None) if is_text(only) => Ok(only),
-        _ => Err(format!("the driver of Firefox has no key {key:?}")),
+        _ => Err(format!("there is no key {key:?}")),
     }
 }
 
