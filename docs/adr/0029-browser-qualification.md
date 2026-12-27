@@ -86,6 +86,9 @@ On 2026-12-27, on the runner image `macos-26` (macOS 26.7.3, Safari 27.2, safari
 | `execute/sync` | Waits for a promise. A thrown error and a syntax error are `javascript error` with the message. |
 | A strict policy | **It applies to `eval` and `Function` of an injected script,** and the refused call makes a violation report. The script of the command itself runs. |
 | `pageLoadStrategy: none` | `url` returns at once. |
+| `Secure` cookie on plain HTTP | **Not kept,** on `127.0.0.1` and on `localhost`, with and without the name `__Host-` and `SameSite`. A cookie without `Secure` is kept. The release notes of Safari 27 name support on loopback hosts, so this can be the session of safaridriver; a normal window was not measured. |
+| The script limit | Safari sets it with the `setTimeout` of the page. With the test clock in the page, `advance` ran it and the command failed with `timeout`. `script: null` is refused. |
+| Pixels of a canvas | `getImageData` of a canvas with a decoded image fails with `InvalidStateError` on the runner. With `willReadFrequently` it reads the pixels. |
 | Two sessions | The second one fails with `session not created`, also from a second safaridriver. |
 | After a session | Safari stays, also after `DELETE` and after safaridriver was stopped. A new session works, also after Safari was killed. |
 
@@ -273,7 +276,7 @@ On 2026-12-27, on the runner image `macos-26` (macOS 26.7.3, Safari 27.2, safari
 
 ### The client of Safari
 
-19. **Classic WebDriver over the `hyper` client** that the workspace has. Each command is one request. The core takes the address of a driver, so the mock tests run on each computer. A new session has a limit of 60 seconds and each other command 20 seconds, and the script limit of the session is 15 seconds. An error names the command, and the `error` and `message` of WebDriver. No answer is a failure.
+19. **Classic WebDriver over the `hyper` client** that the workspace has. Each command is one request. The core takes the address of a driver, so the mock tests run on each computer. A new session has a limit of 60 seconds and each other command 20 seconds. The script limit of the session is 1e9 milliseconds, because Safari sets it with the `setTimeout` of the page, and `CLOCK` gives such a timer to the browser. An error names the command, and the `error` and `message` of WebDriver. No answer is a failure.
 20. **`eval` takes one expression.** The driver sends `return (<expression>);` as the script of `execute/sync`, because the policy of the page refuses `eval` (measured above) and a refused `eval` adds a violation report. A list of statements is a syntax error there. A test that has one uses the comma operator, in each browser.
 21. **A click is a pointer action at the point, a text and a key are key actions.** A click waits for two callbacks of `requestAnimationFrame` and reads a value that the second one sets, as in Firefox. `type_into` types key by key.
 22. **`set_files` panics in Safari,** because a file of safaridriver cannot be read (measured above): a test would send an empty file and could pass. The upload tests make the file in the page in Safari, with `DataTransfer`, and the test prints that the file is not one of the disk. A file that a person chooses stays M5.
@@ -286,7 +289,7 @@ On 2026-12-27, on the runner image `macos-26` (macOS 26.7.3, Safari 27.2, safari
 | Risk | Chromium | Firefox | Safari on macOS | iOS Safari | Android Chrome |
 |---|---|---|---|---|---|
 | **Hydration** | Exists | Auto, all tests | Auto, suite: no node is replaced, a click works | Manual M2 | Manual M2 |
-| **Cookie:** `__Host-session`, `Secure`, `SameSite=Lax` | Auto, suite: sign in, load again and sign out on both hosts. A link from the other host sends the cookie, a form post from it does not (`Lax`). | Auto, suite | Auto, suite. Safari 27 is the first version that keeps `Secure` cookies on loopback hosts. For an older Safari the document says `not_secure()` or HTTPS. | Manual M1, on HTTPS | Manual M1 |
+| **Cookie:** `__Host-session`, `Secure`, `SameSite=Lax` | Auto, suite: sign in, load again and sign out on both hosts. A link from the other host sends the cookie, a form post from it does not (`Lax`). | Auto, suite | Auto, suite: only that the session is not kept on plain HTTP (measured). Sign-in, sign-out and `Lax`: M1 on a Mac, on HTTPS. | Manual M1, on HTTPS | Manual M1 |
 | **Policy and strict styles** | Exists | Auto, all tests | Auto, suite: the reports of `report-uri`, and the computed style | Manual M2, by eye | Manual M2, by eye |
 | **bfcache with `event_source`** | Exists: a real "back" with `event_source`, and with the stream of `weave dev`. The page must be kept. | Auto, suite. An open stream: the page loads again. A closed stream: the page is kept. | Auto, suite. The test writes down whether the page was kept. | Manual M3 | Manual M3 |
 | **Reconnect of `event_source`** | Exists | Auto, all tests | Auto, suite: the server drops the stream | Manual M3, step 4 | Manual M3, step 4 |
@@ -313,7 +316,7 @@ Write down for each step: the date, the device, the version of the system and th
 - Android: connect the phone with USB debugging, run `adb reverse tcp:3000 tcp:3000`, and open `http://localhost:3000` in Chrome. `localhost` counts as secure, so cookies and the installation work without a certificate.
 - iPhone: open the app on an HTTPS address. An address such as `http://192.168.x.y:3000` is not enough: it is not secure, so the browser drops the `Secure` cookie. Where this address comes from is open ([decision 5 of the maintainer](#decisions-of-the-maintainer)).
 
-**M1. Cookie.** Open `/cookies`. Tap "Sign in". The page shows the name. Load the page again: the name is still there. Close the tab, open the page in a new tab: the name is still there. Tap a link to `/cookies` in another app, for example in a mail or a note: the name is there. Tap "Sign out", load again: no name.
+**M1. Cookie.** On a Mac, Safari needs HTTPS too, until a normal window on `localhost` is checked. Open `/cookies`. Tap "Sign in". The page shows the name. Load the page again: the name is still there. Close the tab, open the page in a new tab: the name is still there. Tap a link to `/cookies` in another app, for example in a mail or a note: the name is there. Tap "Sign out", load again: no name.
 
 **M2. Hydration and styles.** Open `/list`. The text "ready" appears. Tap "Add": one row appears. The coloured box is green. A red box means that the policy blocked the style.
 
