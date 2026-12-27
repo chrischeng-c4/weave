@@ -117,6 +117,8 @@ What was tried on the runner, without finding the cause:
 
 Each failure that was seen with its place came right after the test before had stopped its safaridriver and killed its Safari. So one safaridriver for a program (decision 24) does that no more. **This removes a start that was not needed. It is not a second try, and the cause stays unknown.** A failure of the one start, or of a session, can still happen. **When the Safari job of `main` fails like this:** write the message, with the exit status when it has one, and the link of the run in an issue. Do not only run the job again.
 
+With one safaridriver, [32 rounds of the suite](https://github.com/chrischeng-c4/weave/actions/runs/52094200035), in 4 jobs, had no failure: 512 sessions from 32 starts of safaridriver. A round took 53 to 110 s, and 155 to 235 s before. This does not show that a start can no longer fail: there are far fewer starts.
+
 ### One interface for several drivers
 
 | Option | For | Against |
