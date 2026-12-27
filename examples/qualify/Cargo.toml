@@ -1,0 +1,72 @@
+[package]
+name = "qualify"
+description = "The qualification app of weave: the pages that a person and the browser tests check on each browser (ADR 0029)."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+publish = false
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[[bin]]
+name = "qualify"
+required-features = ["ssr"]
+
+[features]
+default = ["ssr"]
+# The server build.
+ssr = ["weave/ssr", "dep:axum", "dep:futures-util", "dep:http-body", "dep:http-body-util", "dep:tokio"]
+# The browser build: `--no-default-features --features hydrate --lib`, target wasm32.
+hydrate = ["weave/hydrate"]
+
+[dependencies]
+serde = { workspace = true }
+weave = { workspace = true }
+axum = { workspace = true, optional = true }
+futures-util = { workspace = true, optional = true }
+http-body = { workspace = true, optional = true }
+http-body-util = { workspace = true, optional = true }
+tokio = { workspace = true, features = ["time"], optional = true }
+
+# The islands read the clock, the history and the keys. Browser only.
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+js-sys = { workspace = true }
+wasm-bindgen = { workspace = true }
+web-sys = { workspace = true, features = [
+  "KeyboardEvent",
+  "PageTransitionEvent",
+  "Performance",
+  "PerformanceEntry",
+  "PerformanceNavigationTiming",
+  "Window",
+] }
+
+[[test]]
+name = "app"
+required-features = ["ssr"]
+
+[[test]]
+name = "composition"
+required-features = ["ssr"]
+
+[[test]]
+name = "suite"
+path = "tests/suite/main.rs"
+required-features = ["ssr"]
+
+[dev-dependencies]
+futures-util = { workspace = true }
+serde_json = { workspace = true }
+tokio = { workspace = true, features = ["io-util", "macros", "process", "rt-multi-thread", "time"] }
+tower = { workspace = true }
+wasm-bindgen-cli-support = { workspace = true }
+weave-browser-test = { workspace = true }
+
+[build-dependencies]
+weave-build = { workspace = true }
+
+[lints]
+workspace = true
