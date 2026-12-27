@@ -26,6 +26,8 @@ const AGAIN: Duration = Duration::from_millis(10);
 /// of the page.
 pub struct Page {
     driver: Driver,
+    /// Whether the page is one of [`Page::open_basic`].
+    basic: bool,
     /// How long a wait can take.
     pub timeout: Duration,
 }
@@ -48,10 +50,57 @@ impl Page {
     pub async fn open() -> Self {
         let page = Self {
             driver: Driver::start().await,
+            basic: false,
             timeout: Duration::from_secs(10),
         };
         page.done(page.driver.prepare().await).await;
         page
+    }
+
+    /// Starts a browser as [`Page::open`] does, for a test that runs in any
+    /// browser, with the marker `needs any browser` (ADR 0029).
+    ///
+    /// The page has only what a driver of each browser can do: `goto`,
+    /// `reload`, `eval`, the waits and checks on it, `click`, `type_into`,
+    /// `press` and `set_files`. Every other method panics, also in Chromium and
+    /// Firefox, so a test cannot start to use what another browser does not
+    /// have. [`crate::TestServer::watch`] tells what the page sent.
+    ///
+    /// The driver of another browser can type a text key by key. So do not
+    /// depend on the text of `type_into` coming as one input and without key
+    /// events.
+    ///
+    /// ```no_run
+    /// # async fn example(app: axum::Router) {
+    /// use weave_browser_test::{Page, TestServer};
+    ///
+    /// let server = TestServer::watch(app).await;
+    /// let page = Page::open_basic().await;
+    /// page.goto(&server.url("/form")).await;
+    /// page.type_into("#name", "Ada").await;
+    /// page.click("button").await;
+    /// page.wait_for("the message", "!!document.querySelector('.done')").await;
+    /// # }
+    /// ```
+    ///
+    /// # Panics
+    ///
+    /// As [`Page::open`].
+    pub async fn open_basic() -> Self {
+        Self {
+            basic: true,
+            ..Self::open().await
+        }
+    }
+
+    /// Ends the test when a basic page is asked for more than every browser
+    /// can do.
+    fn full(&self, method: &str) {
+        assert!(
+            !self.basic,
+            "the browser `{}` has no `{method}` on a page from `Page::open_basic`",
+            self.driver.name()
+        );
     }
 
     /// The result of the driver. A problem is a failure of the test.
@@ -82,17 +131,20 @@ impl Page {
     /// The web manifest of the page as the browser read it: `url`, `errors`
     /// and `data`, the text of the file.
     pub async fn app_manifest(&self) -> Value {
+        self.full("app_manifest");
         self.done(self.driver.app_manifest().await).await
     }
 
     /// Why the browser would not offer to install the page.
     pub async fn installability_errors(&self) -> Value {
+        self.full("installability_errors");
         self.done(self.driver.installability_errors().await).await
     }
 
     /// Stops the scripts of the page that is open, for example its timers, and
     /// of each page that loads after it.
     pub async fn disable_javascript(&self) {
+        self.full("disable_javascript");
         self.done(self.driver.disable_javascript().await).await;
     }
 
@@ -102,11 +154,13 @@ impl Page {
     /// A `var` and a function of the script are globals of the page. A `let` or
     /// a `const` is one only in Chromium, so set a value on `window` for it.
     pub async fn run_before_load(&self, script: &str) {
+        self.full("run_before_load");
         self.done(self.driver.run_before_load(script).await).await;
     }
 
     /// Sets this tab's viewport in CSS pixels, before or after navigation.
     pub async fn set_viewport(&self, width: u32, height: u32) {
+        self.full("set_viewport");
         self.done(self.driver.set_viewport(width, height).await)
             .await;
         self.wait_for(
@@ -150,7 +204,8 @@ impl Page {
     ///
     /// The value stays while a new page is on its way. To rule out a load
     /// that has started, check also that [`Page::requests`] has no new
-    /// request of the kind `Document`.
+    /// request of the kind `Document`. A page of [`Page::open_basic`] asks
+    /// [`crate::TestServer::received`] instead.
     pub async fn window_is_marked(&self) -> bool {
         self.eval(&format!("{MARK} === true")).await == true
     }
@@ -238,6 +293,7 @@ impl Page {
     /// Writes the text of an open composition of an input method, for example
     /// of a Chinese one, at the cursor of the focused field.
     pub async fn compose(&self, text: &str) {
+        self.full("compose");
         self.done(self.driver.compose(text).await).await;
         self.settle().await;
     }
@@ -245,6 +301,7 @@ impl Page {
     /// Inserts text into the focused field, as one input and without key events.
     /// It ends an open composition.
     pub async fn insert_text(&self, text: &str) {
+        self.full("insert_text");
         self.done(self.driver.insert_text(text).await).await;
         self.settle().await;
     }
@@ -304,11 +361,13 @@ impl Page {
     /// Every request that the page sent, in order. It includes the requests
     /// that were held or failed.
     pub fn requests(&self) -> Vec<Request> {
+        self.full("requests");
         self.driver.record("requests").requests.clone()
     }
 
     /// The posts of [`Page::requests`].
     pub fn posts(&self) -> Vec<Request> {
+        self.full("posts");
         let mut requests = self.requests();
         requests.retain(|request| request.method == "POST");
         requests
@@ -317,6 +376,7 @@ impl Page {
     /// Waits until the page sent at least `count` posts. It does not show that
     /// no other post follows.
     pub async fn wait_for_posts(&self, count: usize) {
+        self.full("wait_for_posts");
         self.wait_until(&format!("{count} posts"), || self.posts().len() >= count)
             .await;
     }
@@ -324,6 +384,7 @@ impl Page {
     /// Waits until the page sent at least `count` requests to a path such as
     /// `/api/tasks`, with any method and query.
     pub async fn wait_for_requests(&self, path: &str, count: usize) {
+        self.full("wait_for_requests");
         self.wait_until(&format!("{count} requests to {path}"), || {
             let record = self.driver.record("requests");
             let sent = record.requests.iter().filter(|sent| sent.is_for(path));
@@ -335,11 +396,13 @@ impl Page {
     /// The requests of [`Page::requests`] that the page stopped before their
     /// end, for example with an `AbortController`.
     pub fn cancelled(&self) -> Vec<Request> {
+        self.full("cancelled");
         self.driver.record("cancelled").cancelled()
     }
 
     /// Waits until the page stopped at least `count` requests.
     pub async fn wait_for_cancelled(&self, count: usize) {
+        self.full("wait_for_cancelled");
         self.wait_until(&format!("{count} cancelled requests"), || {
             self.cancelled().len() >= count
         })
@@ -358,6 +421,7 @@ impl Page {
 
     /// Sets what happens to the posts from now on.
     pub fn on_post(&self, rule: PostRule) {
+        self.full("on_post");
         self.driver.record("on_post").rule = rule;
     }
 
@@ -365,6 +429,7 @@ impl Page {
     /// now on, with each method and any query. It comes before
     /// [`Page::on_post`].
     pub fn on_path(&self, path: &str, rule: PostRule) {
+        self.full("on_path");
         self.driver
             .record("on_path")
             .paths
@@ -373,12 +438,14 @@ impl Page {
 
     /// The same as [`Page::release_requests`].
     pub fn release_posts(&self) {
+        self.full("release_posts");
         self.release_requests();
     }
 
     /// Sends the held requests to the server. New requests are not held: the
     /// rules of [`Page::on_post`] and [`Page::on_path`] are gone.
     pub fn release_requests(&self) {
+        self.full("release_requests");
         self.driver.release_requests();
     }
 
@@ -393,6 +460,7 @@ impl Page {
     /// What a handler does after an `alert`, or after an `XMLHttpRequest` that
     /// is not `async`, can come later in Firefox.
     pub fn console(&self) -> Vec<String> {
+        self.full("console");
         self.driver.record("console").console.clone()
     }
 
@@ -401,11 +469,13 @@ impl Page {
     /// The one of a blocked frame can come a moment later. Wait for it with
     /// [`Page::wait_for_violation`].
     pub fn violations(&self) -> Vec<String> {
+        self.full("violations");
         self.driver.record("violations").violations.clone()
     }
 
     /// Waits until the browser reported a violation.
     pub async fn wait_for_violation(&self) {
+        self.full("wait_for_violation");
         self.wait_until("a violation", || !self.violations().is_empty())
             .await;
     }
@@ -413,6 +483,7 @@ impl Page {
     /// The HTTP status of the last page that the browser loaded. The answer to
     /// a `fetch` of a script does not change it.
     pub fn status(&self) -> Option<u16> {
+        self.full("status");
         self.driver.record("status").document_status
     }
 
@@ -442,13 +513,14 @@ mod tests {
     use super::*;
 
     /// What the page says when it does `action` with a driver that has nothing.
-    async fn failure<F>(action: impl FnOnce(Page) -> F) -> String
+    async fn failure_of<F>(basic: bool, action: impl FnOnce(Page) -> F) -> String
     where
         F: Future<Output = ()> + Send + 'static,
     {
         let page = Page {
             driver: Driver::Nothing,
             timeout: Duration::from_millis(50),
+            basic,
         };
         let problem = tokio::spawn(action(page))
             .await
@@ -457,6 +529,77 @@ mod tests {
             .into_panic()
             .downcast::<String>()
             .expect("a message")
+    }
+
+    async fn failure<F>(action: impl FnOnce(Page) -> F) -> String
+    where
+        F: Future<Output = ()> + Send + 'static,
+    {
+        failure_of(false, action).await
+    }
+
+    /// A page of [`Page::open_basic`] has only what every browser can do.
+    #[tokio::test]
+    async fn a_basic_page_has_no_more_than_every_browser_can_do() {
+        macro_rules! check {
+            ($($method:literal: $page:ident => $action:expr;)*) => {$(
+                let message = failure_of(true, |$page| async move { let _ = $action; }).await;
+                assert_eq!(
+                    message,
+                    format!(
+                        "the browser `nothing` has no `{}` on a page from `Page::open_basic`",
+                        $method
+                    )
+                );
+            )*};
+        }
+        check! {
+            "app_manifest": page => page.app_manifest().await;
+            "installability_errors": page => page.installability_errors().await;
+            "disable_javascript": page => page.disable_javascript().await;
+            "run_before_load": page => page.run_before_load("1").await;
+            "set_viewport": page => page.set_viewport(1, 1).await;
+            "compose": page => page.compose("a").await;
+            "insert_text": page => page.insert_text("a").await;
+            "requests": page => page.requests();
+            "posts": page => page.posts();
+            "wait_for_posts": page => page.wait_for_posts(0).await;
+            "wait_for_requests": page => page.wait_for_requests("/", 0).await;
+            "cancelled": page => page.cancelled();
+            "wait_for_cancelled": page => page.wait_for_cancelled(0).await;
+            "on_post": page => page.on_post(PostRule::Hold);
+            "on_path": page => page.on_path("/", PostRule::Hold);
+            "release_posts": page => page.release_posts();
+            "release_requests": page => page.release_requests();
+            "console": page => page.console();
+            "violations": page => page.violations();
+            "wait_for_violation": page => page.wait_for_violation().await;
+            "status": page => page.status();
+        }
+        // These need the browser, and not the check.
+        for (method, part) in [
+            (
+                "eval",
+                failure_of(true, |page| async move {
+                    page.eval("1").await;
+                })
+                .await,
+            ),
+            (
+                "press",
+                failure_of(true, |page| async move { page.press("a").await }).await,
+            ),
+            (
+                "set_files",
+                failure_of(
+                    true,
+                    |page| async move { page.set_files("input", &[]).await },
+                )
+                .await,
+            ),
+        ] {
+            assert_eq!(part, format!("the browser `nothing` has no `{method}`"));
+        }
     }
 
     /// Each method that needs the browser fails with the names of the browser

@@ -1,7 +1,10 @@
 //! Browser tests of weave. Only tests use this crate.
 //!
 //! [`TestServer`] serves a router on a free local port. [`Page`] is one tab of
-//! its own headless browser, with its own empty profile. The variable
+//! its own headless browser, with its own empty profile.
+//! [`TestServer::watch`] and [`Page::open_basic`] are for a test that runs in
+//! any browser (ADR 0029).
+//! The variable
 //! `WEAVE_BROWSER` chooses it: `chromium`, the default, or `firefox`.
 //!
 //! At most `WEAVE_BROWSER_LIMIT` tests on the computer have a browser at the
@@ -27,4 +30,4 @@ mod web_socket;
 pub use clock::CLOCK;
 pub use page::Page;
 pub use record::{PostRule, Request};
-pub use server::TestServer;
+pub use server::{PolicyReport, Received, TestServer};

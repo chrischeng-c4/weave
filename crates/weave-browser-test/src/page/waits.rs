@@ -16,6 +16,7 @@ use crate::driver::Driver;
 
 fn page(driver: Driver) -> Page {
     Page {
+        basic: false,
         driver,
         timeout: Duration::from_secs(1),
     }
