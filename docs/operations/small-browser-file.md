@@ -37,8 +37,19 @@ are from the "size profile" of that ADR: `opt-level = "z"` and
    weave build --release --wasm-opt require
    ```
 
-4. The command prints a line `browser package:` with a folder. The file is in the
-   hash folder that `weave-manifest.json` of that folder names.
+4. The command prints a line `browser package:` with a folder. It also prints a
+   line `browser file:`, with the size of the WebAssembly file after `wasm-opt`:
+   its raw size, and its size with Brotli level 6, the level of the server. Read
+   those two numbers. The line has the bytes as plain numbers, so a script can
+   read it too.
+
+   ```text
+   browser file: raw 247349 bytes, brotli level 6 128400 bytes
+   ```
+
+   The file is in the hash folder that `weave-manifest.json` of the package folder
+   names. To measure it yourself, for example with another gzip or Brotli level,
+   use these commands:
 
    ```sh
    PKG=target/weave/my-app/pkg   # the folder of the line "browser package:"
@@ -46,18 +57,21 @@ are from the "size profile" of that ADR: `opt-level = "z"` and
    FILE="$PKG/$HASH/my_app_bg.wasm"
    wc -c < "$FILE"                   # raw
    gzip -6 -c < "$FILE" | wc -c      # gzip
-   brotli -q 4 -c < "$FILE" | wc -c  # Brotli
+   brotli -q 6 -c < "$FILE" | wc -c  # Brotli, the level of the server
    ```
 
    `my-app` is the name of the package in `Cargo.toml`. The file name has `_` in
    place of `-`.
 
 Raw is what the browser compiles, and a compressed size is what it downloads.
-ADR 0035 measures with the two levels above. The server of Weave compresses this
-file with Brotli level 6
-([ADR 0036](../adr/0036-compress-static-files-once.md)), so it sends a little
-less than the number at level 4. ADR 0035 looks at splitting the file again only when a real app
-passes **300 KB with Brotli** after the small build below. Weave does not split
+The size is of the `.wasm` file only. The JavaScript that loads it is not in the
+number. The numbers in ADR 0035 are at Brotli level 4. The server of Weave
+compresses this file with Brotli level 6
+([ADR 0036](../adr/0036-compress-static-files-once.md)), so the line `browser file:` shows the number that the server sends.
+
+ADR 0035 looks at splitting the file again only when a real app passes
+**300 KB with Brotli**, which is 300,000 bytes: a file of exactly 300,000 bytes
+is not over it. A build over that limit prints a warning. Weave does not split
 the file now.
 
 ## What helps, at a glance
@@ -143,8 +157,9 @@ now takes effect.
 - A build script that reads `OPT_LEVEL` as a number fails with `"s"`. Set
   `opt-level = 3`.
 
-[Issue 225](https://github.com/chrischeng-c4/weave/issues/225) will make
-`weave build` print the size of the file.
+`weave build --release` prints the size of the file: see
+[Measure your file](#measure-your-file). Above 300 KB with Brotli it prints a
+warning, and the build still succeeds.
 
 ## The cost of a dependency
 
