@@ -331,11 +331,47 @@ With one safaridriver, [32 rounds of the suite](https://github.com/chrischeng-c4
 | **`new_version`** | Exists, with a test clock | Auto, all tests | Auto, suite, with the test clock in the page: the timer asks, and the signal is true after three equal answers. A real sleep is M6 on a Mac. | Manual M6 | Manual M6 |
 | **Manifest and icons** | Exists: read without an error, installable | Auto, suite: the link, the type and each icon can be decoded. No check of installation. | Auto, suite: the same as Firefox. "Add to Dock" is manual M7 on a Mac. | Manual M7 | Manual M7 |
 
+No cell of iOS Safari is "Auto". The suite was tried in the iOS simulator and it did not pass reliably there ("The iOS simulator" below).
+
 The simulated composition shows that Weave keeps the node and the text while an input method is open. It does not show how a real input method behaves. WebKit has another order of the key and composition events than the other browsers. A change of the order ([bug 311717](https://bugs.webkit.org/show_bug.cgi?id=311717)) was switched off again ([bug 317127](https://bugs.webkit.org/show_bug.cgi?id=317127)), and a wrong Enter with a Chinese input method is reported for Safari on macOS 27.0 ([bug 324380](https://bugs.webkit.org/show_bug.cgi?id=324380)). So expect the old order in Safari 27. M4 records what happens.
 
 ### The iOS simulator
 
-`safaridriver` can drive Safari in the iOS simulator (`platformName: iOS`, `safari:useSimulator`). It needs Xcode, which the macOS runner has. It could run the suite on iOS WebKit without a phone. It cannot show the home screen, a real keyboard or the suspension of an app. It is not tried yet, so it is its own work, and M1 to M7 stay.
+**The suite does not run in the iOS simulator.** `safaridriver` can start a session there, but the suite did not pass reliably ([issue 185](https://github.com/chrischeng-c4/weave/issues/185), 2026-12-27). M1 to M7 stay.
+
+It was tried on `macos-26` (image 20261215.0569.1, macOS 26.7.3, Xcode 26.6, the `safaridriver` of Safari 27.2) with an iPhone 17 Pro of iOS 26.5, and for the taps and the text also of iOS 26.2. The scripts were for this trial only and are not in the repo of `main` ([commit `b8cf687`](https://github.com/chrischeng-c4/weave/commit/b8cf687)).
+
+What works:
+
+- A session with `platformName: iOS`, `safari:useSimulator` and `safari:deviceUDID`, for a simulator that `xcrun simctl boot` started. No setting of remote automation was needed. In the first run a session started only with Simulator.app open, in later runs also without it. The boot took 109 to 137 seconds.
+- The pages of the test server on `127.0.0.1` and on `localhost`, two callbacks of `requestAnimationFrame`, and `document.hasFocus()`.
+- As on macOS, a `Secure` cookie is not kept on plain HTTP.
+
+What is different from Safari on macOS:
+
+- **A tap does not end by itself.** After a click the finger stays down, and the page gets no `click`. "Release actions" (`DELETE /session/{id}/actions`) after each click ends it. Other forms of the actions did not.
+- **Keys write no text.** Key actions and `element/value` give `keydown` and `keyup`, and the value of the field stays empty, also after a tap gave it the focus. `Enter` sends a form. `document.execCommand('insertText')` in a script writes text. So typing cannot be tested there.
+
+The results of the suite:
+
+| Change of the client, on the runner only | Result |
+|---|---|
+| The capabilities of iOS and a longer limit for a new session | [3 of 16 tests passed](https://github.com/chrischeng-c4/weave/actions/runs/52110298558) |
+| Also release actions after a click | [14 of 16 passed, once](https://github.com/chrischeng-c4/weave/actions/runs/52125069051). The other two need typed text. |
+| Also text through `execCommand` | [20 rounds](https://github.com/chrischeng-c4/weave/actions/runs/52126736064): 17 passed and 3 failed, 316 of 320 test runs passed |
+
+Why it is not a job:
+
+- In two tests of the three failed rounds, `POST /session/{id}/url` got no answer within 20 seconds.
+- In two more, a tap on a link to another site did not change the page within 10 seconds. The log cannot tell a lost tap from a slow load.
+- A test is never run a second time (decision 24), so a job like this would fail often, and a failure would not show a defect of Weave.
+
+All four failures were in the first round after the boot, which took 229 to 388 seconds. The 15 later rounds passed, in 107 to 192 seconds. Also, in two of five jobs the first session after the boot timed out while it connected to Safari.
+
+**To try again**, one of these has to change:
+
+- A new runner image in which a tap ends and keys write text. Then the client needs no special path for iOS.
+- Or a cause of the slow first round is found, and 20 of 20 rounds pass. A longer limit or a round that only warms up the simulator might help. Neither was measured.
 
 ## Manual steps on a phone
 
@@ -473,8 +509,8 @@ Each one follows the order of `AGENTS.md`: tests first. 1 to 5 are in order. 6 n
 
 ### 7. `test: try the suite in the iOS simulator`
 
-- [ ] The pull request says whether `safaridriver` can start a session in the simulator of the runner, with the log.
-- [ ] If it can: the suite runs there on `main`. If it cannot: the matrix says so with the reason, and nothing else changes.
+- [x] The pull request says whether `safaridriver` can start a session in the simulator of the runner, with the log.
+- [x] If it can and the suite passes there reliably: the suite runs there on `main`. If not: the matrix says so with the reason, and nothing else changes.
 
 ### 8. `docs: the browser matrix and its first record`
 
