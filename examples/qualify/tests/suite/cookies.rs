@@ -104,7 +104,6 @@ async fn lax(target: fn(&TestServer, &str) -> String, other: fn(&TestServer, &st
     page.goto(&from).await;
     page.click("#post").await;
     let origin = other(&server, "");
-    server.wait_for_received("/cookies", 1).await;
     page.wait_for(
         "the answer to the post",
         "location.pathname === '/cookies' && document.readyState === 'complete'",

@@ -38,6 +38,12 @@ async fn only_an_enter_outside_a_composition_counts() {
         .await;
     page.click(ROW).await;
     count(&page, 0).await;
+    // What each Enter was, so that a test of "not counted" sees that it came.
+    page.eval(
+        "window.keys = []; document.addEventListener('keydown', event => { \
+         if (event.key === 'Enter') window.keys.push(event.isComposing) }); null",
+    )
+    .await;
     page.press("Enter").await;
     count(&page, 1).await;
 
@@ -52,6 +58,11 @@ async fn only_an_enter_outside_a_composition_counts() {
         page.press("Enter").await;
     }
     count(&page, 1).await;
+    page.expect(
+        "the Enter of the composition came",
+        "window.keys.join() === 'false,true'",
+    )
+    .await;
     page.insert_text("你").await;
 
     // The old order of WebKit: the Enter that ends a composition comes after

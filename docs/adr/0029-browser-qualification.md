@@ -1,6 +1,6 @@
 # ADR 0029: browser tests in Firefox and Safari, and the check on phones
 
-Status: accepted (2026-12-23, proposed 2026-12-22, [issue 174](https://github.com/chrischeng-c4/weave/issues/174), epic [168](https://github.com/chrischeng-c4/weave/issues/168)). Built so far: the driver below `Page` and `WEAVE_BROWSER` ([issue 179](https://github.com/chrischeng-c4/weave/issues/179)), and Firefox ([issue 180](https://github.com/chrischeng-c4/weave/issues/180) and [issue 181](https://github.com/chrischeng-c4/weave/issues/181)), and the tests of the workspace in Firefox ([issue 182](https://github.com/chrischeng-c4/weave/issues/182)), and the tools of decisions 12 and 13 in `weave-browser-test` ([issue 183](https://github.com/chrischeng-c4/weave/issues/183), without the app and the suite). The maintainer answered the [questions](#decisions-of-the-maintainer).
+Status: accepted (2026-12-23, proposed 2026-12-22, [issue 174](https://github.com/chrischeng-c4/weave/issues/174), epic [168](https://github.com/chrischeng-c4/weave/issues/168)). Built so far: the driver below `Page` and `WEAVE_BROWSER` ([issue 179](https://github.com/chrischeng-c4/weave/issues/179)), and Firefox ([issue 180](https://github.com/chrischeng-c4/weave/issues/180) and [issue 181](https://github.com/chrischeng-c4/weave/issues/181)), and the tests of the workspace in Firefox ([issue 182](https://github.com/chrischeng-c4/weave/issues/182)), and the tools of decisions 12 and 13 in `weave-browser-test`, the app `examples/qualify` and its suite ([issue 183](https://github.com/chrischeng-c4/weave/issues/183)). Safari has no driver yet. The maintainer answered the [questions](#decisions-of-the-maintainer).
 
 ## Context
 
@@ -391,16 +391,16 @@ Each one follows the order of `AGENTS.md`: tests first. 1 to 5 are in order. 6 n
 
 ### 5. `test: a qualification app and suite for every browser`
 
-- [ ] `examples/qualify` has the pages `/cookies`, `/list`, `/stream`, `/form`, `/upload` and `/version`, a manifest and its icons, and the texts that M1 to M7 name.
-- [ ] The suite has a test for each row of the matrix that says "suite", and passes in Chromium and Firefox.
-- [ ] `/upload` takes a photo of a phone: `App::body_limit` is 20 MiB there. A test sends a file of 10 MiB.
-- [ ] `/form` and `/upload` show "loaded at …", set when the page loads. `/list` has the counter of M4. A test outside the suite, with the marker `needs Chromium or Firefox`, sends an Enter inside and outside a composition.
-- [ ] `QUALIFY_VERSION` sets the version of the app. A test starts the app with two values and gets two versions.
-- [ ] A post from the other host arrives without the session cookie, and a link from it arrives with the cookie.
-- [ ] The tests of the suite have the marker `needs any browser`, and `check-browser.py` runs them for `chromium` and `firefox`.
-- [ ] The suite uses only the functions of decision 12. A driver in test mode that has only these runs it.
+- [x] `examples/qualify` has the pages `/cookies`, `/list`, `/stream`, `/form`, `/upload` and `/version`, a manifest and its icons, and the texts that M1 to M7 name.
+- [x] The suite has a test for each row of the matrix that says "suite", and passes in Chromium and Firefox.
+- [x] `/upload` takes a photo of a phone: `App::body_limit` is 20 MiB there. A test sends a file of 10 MiB.
+- [x] `/form` and `/upload` show "loaded at …", set when the page loads. `/list` has the counter of M4. A test outside the suite, with the marker `needs Chromium or Firefox`, sends an Enter inside and outside a composition.
+- [x] `QUALIFY_VERSION` sets the version of the app. A test starts the app with two values and gets two versions.
+- [x] A post from the other host arrives without the session cookie, and a link from it arrives with the cookie.
+- [x] The tests of the suite have the marker `needs any browser`, and `check-browser.py` runs them for `chromium` and `firefox`.
+- [x] The suite uses only the functions of decision 12. A driver in test mode that has only these runs it.
 - [x] `TestServer` records requests, holds and refuses a request to a path, cuts an open answer, gives a `localhost` URL, and collects reports of the policy. Each has a test.
-- [ ] After a real "back", the stream is open again. The test asserts the known result of each browser (decision 11).
+- [x] After a real "back", the stream is open again. The test asserts the known result of each browser (decision 11).
 
 ### 6. `feat: Safari in CI through safaridriver`
 

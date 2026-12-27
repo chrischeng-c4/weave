@@ -87,6 +87,7 @@ jobs:
       - run: cargo check -p approvals --lib --target wasm32-unknown-unknown --no-default-features --features hydrate --locked
       - run: cargo check -p console --lib --target wasm32-unknown-unknown --no-default-features --features hydrate --locked
       - run: cargo check -p todos --lib --target wasm32-unknown-unknown --no-default-features --features hydrate --locked
+      - run: cargo check -p qualify --lib --target wasm32-unknown-unknown --no-default-features --features hydrate --locked
       - run: cargo run --locked -p weave-cli -- build --manifest-path examples/firebase/Cargo.toml
 
   # The tests that drive a real browser. They are ignored in `test-workspace`
