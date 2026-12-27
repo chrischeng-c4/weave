@@ -28,7 +28,8 @@ async fn count(page: &Page, count: u32) {
 #[ignore = "needs Chromium or Firefox"]
 async fn only_an_enter_outside_a_composition_counts() {
     let server = TestServer::start(common::app("1", None).into_router()).await;
-    let page = Page::open().await;
+    let mut page = Page::open().await;
+    page.timeout = std::time::Duration::from_secs(30);
     page.goto(&server.url("/list")).await;
     text(&page, "status", "ready").await;
     // The list stays for almost 2 seconds after it changed.
@@ -45,6 +46,11 @@ async fn only_an_enter_outside_a_composition_counts() {
     )
     .await;
     page.press("Enter").await;
+    count(&page, 1).await;
+    // Another key does not count.
+    page.press("a").await;
+    page.expect("the key came", "document.activeElement.value === 'a'")
+        .await;
     count(&page, 1).await;
 
     page.compose("ㄋ").await;

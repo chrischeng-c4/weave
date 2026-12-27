@@ -5,7 +5,7 @@ use std::path::PathBuf;
 
 use weave_browser_test::{Page, Received, TestServer};
 
-use crate::open;
+use crate::{browser, open};
 
 /// The text of `#loaded`, once the script set it.
 async fn loaded(page: &Page) -> String {
@@ -54,7 +54,8 @@ async fn an_empty_form_shows_the_error_at_the_focused_field() {
     page.expect(
         "the focus on the field with the error",
         "document.activeElement.id === 'message' \
-         && document.activeElement.getAttribute('aria-invalid') === 'true'",
+         && document.activeElement.getAttribute('aria-invalid') === 'true' \
+         && getComputedStyle(document.activeElement).outlineStyle === 'solid'",
     )
     .await;
     same_page(&page, &time).await;
@@ -85,17 +86,17 @@ async fn a_message_is_sent_once_without_a_load() {
     assert_eq!(posts(&server, "/form").len(), 1);
 }
 
-/// A file of 10 MiB in the folder for temporary files. It is removed when the
-/// value is dropped.
+const MIB: usize = 1024 * 1024;
+
+/// A file of this size in the folder for temporary files. It is removed when
+/// the value is dropped.
 struct LargeFile(PathBuf);
 
 impl LargeFile {
-    const BYTES: usize = 10 * 1024 * 1024;
-
-    fn new() -> Self {
-        let name = format!("qualify-upload-{}.jpg", std::process::id());
+    fn new(mib: usize) -> Self {
+        let name = format!("qualify-upload-{mib}-{}.jpg", std::process::id());
         let path = std::env::temp_dir().join(name);
-        std::fs::write(&path, vec![0x5a; Self::BYTES]).expect("a file");
+        std::fs::write(&path, vec![0x5a; mib * MIB]).expect("a file");
         Self(path)
     }
 
@@ -116,7 +117,7 @@ impl Drop for LargeFile {
 #[tokio::test]
 #[ignore = "needs any browser"]
 async fn a_file_of_10_mib_is_sent_without_a_load() {
-    let file = LargeFile::new();
+    let file = LargeFile::new(10);
     let (server, page) = open("/upload").await;
     let time = loaded(&page).await;
     page.mark_window().await;
@@ -125,7 +126,7 @@ async fn a_file_of_10_mib_is_sent_without_a_load() {
     page.click("#send").await;
     page.wait_for("the answer", "!!document.getElementById('received')")
         .await;
-    let answer = format!("Received: {}, {} bytes", file.name(), LargeFile::BYTES);
+    let answer = format!("Received: {}, {} bytes", file.name(), 10 * MIB);
     page.expect(
         "the name and the size",
         &format!("document.getElementById('received').textContent === '{answer}'"),
@@ -135,4 +136,34 @@ async fn a_file_of_10_mib_is_sent_without_a_load() {
     let sent = posts(&server, "/upload");
     assert_eq!(sent.len(), 1);
     assert!(content_type(&sent[0]).starts_with("multipart/form-data"));
+}
+
+/// Matrix: enhanced form, multipart. A file over the limit is not sent, and the
+/// page says so: the script of Weave only marks the form.
+#[tokio::test]
+#[ignore = "needs any browser"]
+async fn a_file_over_the_limit_says_that_it_was_not_sent() {
+    let file = LargeFile::new(21);
+    let (_server, page) = open("/upload").await;
+    loaded(&page).await;
+    page.set_files("#photo", std::slice::from_ref(&file.0))
+        .await;
+    page.click("#send").await;
+    page.wait_for(
+        "the error",
+        "!!document.querySelector('form[data-weave-error]')",
+    )
+    .await;
+    if ["chromium", "firefox"].contains(&browser().as_str()) {
+        page.expect(
+            "the status",
+            "document.querySelector('form').dataset.weaveError === '413'",
+        )
+        .await;
+    }
+    page.expect(
+        "a text that says it",
+        "getComputedStyle(document.querySelector('form'), '::after').content.includes('Not sent')",
+    )
+    .await;
 }

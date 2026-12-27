@@ -108,9 +108,12 @@ async fn the_policy_keeps_the_component_style_and_blocks_a_style_attribute() {
 async fn the_focus_and_the_text_stay_while_the_list_changes() {
     let (server, page) = open("/list").await;
     ready(&server, &page).await;
-    // Right after a change the list stays for almost 2 seconds, so the click
-    // lands on the row that the test asks for.
+    // In this order, the next change moves row 3 from the end to the front, so
+    // it is the row that the list has to move around. Right after a change the
+    // list stays for almost 2 seconds, so the click lands on the row.
     reordered(&page).await;
+    page.wait_for("row 3 at the end", &format!("{ORDER} === '4,1,2,3'"))
+        .await;
     page.type_into("#rows > li[data-id=\"3\"] input", "abc")
         .await;
     page.eval("window.field = document.activeElement; null")

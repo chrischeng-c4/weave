@@ -75,15 +75,23 @@ async fn back_with_a_closed_stream_keeps_the_page() {
     away_and_back(&page).await;
     let kept = kept(&page).await;
     match browser().as_str() {
-        "chromium" | "firefox" => {
-            assert!(kept, "{} keeps the page", browser());
-            page.expect("no new event", &format!("{TICKS} === {at_stop}"))
-                .await;
-            let streams = server.received().into_iter();
-            assert_eq!(streams.filter(|sent| sent.path == "/api/ticks").count(), 1);
-        }
+        "chromium" | "firefox" => assert!(kept, "{} keeps the page", browser()),
         other => println!("{other} with a closed stream: kept = {kept}"),
     }
+    if !kept {
+        // A page that loads again starts a stream of its own.
+        goes_up(&page).await;
+        return;
+    }
+    // A stream that opens again would have an event by now: the server sends
+    // one at once.
+    page.eval("window.returned = performance.now(); null").await;
+    page.wait_for("2 seconds", "performance.now() - window.returned > 2000")
+        .await;
+    page.expect("no new event", &format!("{TICKS} === {at_stop}"))
+        .await;
+    let streams = server.received().into_iter();
+    assert_eq!(streams.filter(|sent| sent.path == "/api/ticks").count(), 1);
 }
 
 /// Matrix: reconnect of `event_source`. The server drops the stream, and the
@@ -93,10 +101,11 @@ async fn back_with_a_closed_stream_keeps_the_page() {
 async fn a_cut_stream_connects_again_and_the_number_goes_on() {
     let (server, page) = streaming().await;
     let before = ticks(&page).await;
+    page.mark_window().await;
     assert!(server.cut("/api/ticks") >= 1);
     server.wait_for_received("/api/ticks", 2).await;
     page.wait_for("new events", &format!("{TICKS} >= {before} + 2"))
         .await;
-    page.expect("still the same page", "!!document.getElementById('how')")
+    page.ensure(page.window_is_marked().await, "still the same page")
         .await;
 }
