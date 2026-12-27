@@ -206,70 +206,53 @@ def step(name, work):
         say(f"{name} failed", traceback.format_exc())
 
 
+SEND = """
+const done = arguments[0];
+fetch('/post', {method: 'POST', body: new FormData(document.getElementById('f'))})
+  .then(a => done(a.status), e => done(String(e)));
+"""
+
+
 def main():
     server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     url = f"http://127.0.0.1:{server.server_port}"
+    driver = Driver(4480)
+    session = Session(driver, driver.new_session(pageLoadStrategy="none")["sessionId"])
 
-    def automation():
-        return shell("pgrep -f 'MacOS/Safari .*--automation'")
-
-    for round_ in range(4):
-        print(f"=== round {round_}", flush=True)
-        driver = Driver(4480 + round_)
-        value = driver.new_session(pageLoadStrategy="none")
-        if failed(value):
-            say("session", value)
-            continue
-        say("webSocketUrl in the answer", value["capabilities"].get("webSocketUrl", "absent"))
-        session = Session(driver, value["sessionId"])
-        session.load(url + "/")
-        say("Safari automation", automation())
-
-        folder = tempfile.mkdtemp()
-        say("folder mode", oct(os.stat(folder).st_mode))
-        paths = []
-        for name, size in (("large.jpg", 21 * 1024 * 1024), ("small.txt", 3)):
-            path = os.path.join(folder, name)
+    places = {
+        "TMPDIR, private folder": (tempfile.gettempdir(), 0o700),
+        "TMPDIR, open folder": (tempfile.gettempdir(), 0o755),
+        "/tmp, private folder": ("/tmp", 0o700),
+        "/tmp, open folder": ("/tmp", 0o755),
+        "the runner temp, open folder": (os.environ["RUNNER_TEMP"], 0o755),
+        "the home folder": (os.path.expanduser("~"), 0o755),
+    }
+    say("TMPDIR mode", shell("ls -lde \"$TMPDIR\" \"$TMPDIR/..\""))
+    for name, (parent, mode) in places.items():
+        for size in (1000, 10 * 1024 * 1024):
+            folder = tempfile.mkdtemp(dir=parent)
+            os.chmod(folder, mode)
+            path = os.path.join(folder, "photo.jpg")
             with open(path, "wb") as file:
                 file.write(b"Z" * size)
             os.chmod(path, 0o644)
-            paths.append(path)
-        element = session.find("#file")
-        session.seen()
-        start = time.time()
-        say("send a world-readable file", session.call(
-            "POST", f"/element/{element}/value", {"text": paths[0]}))
-        say("choosing seconds", round(time.time() - start, 2))
-        time.sleep(0.5)
-        files = "return [...document.getElementById('file').files].map(f => [f.name, f.size])"
-        say("chosen", session.sync(files))
-        say("events", session.seen())
-        posts = len(Handler.posts)
-        session.call("POST", f"/element/{session.find('#send')}/click", {})
-        time.sleep(5)
-        say("posted", Handler.posts[posts:])
-        session.load(url + "/")
-        element = session.find("#file")
-        session.call("POST", f"/element/{element}/value", {"text": paths[0]})
-        session.call("POST", f"/element/{element}/value", {"text": paths[1]})
-        say("a second choice, without multiple", session.sync(files))
-        session.sync("document.getElementById('file').multiple = true")
-        say("two files at once", session.call(
-            "POST", f"/element/{element}/value", {"text": "\n".join(paths)}))
-        say("chosen with multiple", session.sync(files))
-        session.seen()
-        say("clear", session.call("POST", f"/element/{element}/clear", {}))
-        say("after clear", [session.sync(files), session.seen()])
-
-        if round_ % 2 == 0:
-            say("delete", session.call("DELETE", ""))
-        driver.process.kill()
-        driver.process.wait()
-        say("kill Safari", shell("pkill -KILL -f 'MacOS/Safari .*--automation'"))
-        time.sleep(1)
-        say("Safari automation after the kill", automation())
-        processes("after the kill")
+            for way in ("submit", "fetch"):
+                session.load(url + "/")
+                answer = session.call(
+                    "POST", f"/element/{session.find('#file')}/value", {"text": path})
+                posts = len(Handler.posts)
+                if way == "submit":
+                    session.call("POST", f"/element/{session.find('#send')}/click", {})
+                    time.sleep(3)
+                    sent = [n for _, n in Handler.posts[posts:]]
+                else:
+                    status = session.call(
+                        "POST", "/execute/async", {"script": SEND, "args": []})
+                    sent = [status] + [n for _, n in Handler.posts[posts:]]
+                say(f"{name}, {size} bytes, {way}", [answer, sent])
+    session.call("DELETE", "")
+    driver.process.kill()
 
 
 main()
