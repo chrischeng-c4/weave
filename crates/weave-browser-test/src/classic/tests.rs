@@ -465,7 +465,7 @@ async fn start(ci: Option<&str>) -> (Result<(), String>, bool) {
 /// leave a mark.
 #[tokio::test]
 async fn without_ci_nothing_starts() {
-    for ci in [None, Some("")] {
+    for ci in [None, Some(""), Some("0"), Some("false")] {
         let (result, marked) = start(ci).await;
         let problem = result.expect_err("it must not start");
         assert!(problem.contains("`CI`"), "{ci:?}: {problem}");
@@ -494,7 +494,8 @@ async fn the_guard_stops_the_automation_process() {
 
     let text = format!("weave-test-automation-{}", std::process::id());
     let mut automation = Command::new("/bin/sh")
-        .args(["-c", "sleep 5; true", &text])
+        // It never ends by itself.
+        .args(["-c", "while :; do sleep 1; done", &text])
         .stdout(Stdio::null())
         .spawn()
         .unwrap();
@@ -514,9 +515,16 @@ async fn the_guard_stops_the_automation_process() {
     while automation.try_wait().unwrap().is_none() && Instant::now() < end {
         std::thread::sleep(Duration::from_millis(20));
     }
-    let gone = automation.try_wait().unwrap().is_some();
+    let signal = automation
+        .try_wait()
+        .unwrap()
+        .and_then(|status| std::os::unix::process::ExitStatusExt::signal(&status));
     let _ = automation.kill();
     let _ = automation.wait();
     let _ = std::fs::remove_dir_all(folder);
-    assert!(gone, "the process with the text of the automation");
+    assert_eq!(
+        signal,
+        Some(9),
+        "the process with the text of the automation"
+    );
 }
