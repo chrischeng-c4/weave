@@ -88,10 +88,10 @@ pub(super) async fn launch_with(
         if status.is_ok() {
             return (process, address, output);
         }
-        let problem = if process.has_ended() {
-            "stopped at start"
+        let problem = if let Some(status) = process.ended() {
+            format!("stopped at start ({status})")
         } else if Instant::now() > end {
-            "gave no answer in 30 seconds"
+            "gave no answer in 30 seconds".to_owned()
         } else {
             tokio::time::sleep(Duration::from_millis(50)).await;
             continue;
