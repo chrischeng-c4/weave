@@ -626,7 +626,7 @@ pub async fn action(request: PageRequest) -> PageResult {
 **State.** `app().state(value)` stores one value for each type. `request.state::<T>()` reads it in a page, an action, the 404 page and the error page. The type must be `Clone + Send + Sync + 'static`. Use an `Arc` for a database pool or a list.
 
 **Cookies.** `request.cookie(name)` reads a cookie. `PageResult::cookie(Cookie::new(name, value))` sets one. A cookie is `HttpOnly; Secure; SameSite=Lax; Path=/` at the start. Change that with `.path(..)`, `.max_age(..)`, `.same_site(..)`, `.script_readable()` and `.not_secure()`. `Cookie::remove(name)` removes one: give it the same path. A name or a path that cannot be sent makes the page an error. `SameSite=None` needs `Secure`.
-A cookie with `Secure` may not work on a plain HTTP address that is not `localhost`, and Safari may drop it on `localhost` too. Use `.not_secure()` on your own machine only.
+A cookie with `Secure` may not work on a plain HTTP address that is not `localhost`. Safari 27.2 did not keep it on `localhost` or `127.0.0.1` either. This was measured in a session of safaridriver; a normal window was not measured. Use `.not_secure()` on your own machine only.
 A cookie of `request.cookie` is not signed or encrypted. Do not trust its value: it comes from the client. For a value that the client must not change, sign it, or use a session.
 
 **Sessions and signed cookies.** Give the app a key, then start a session in an action:
@@ -667,7 +667,7 @@ PageResult::Redirect("/".into()).cookie(request.end_session())
 - **A copy of the cookie works until it expires**, also after the user signs out. To end a session at once, keep an ID in it and look it up.
 - A GET must not change data: `SameSite=Lax` sends the cookie with a link from another site. The routes of `App::api` have the check of the origin for the other methods. The routes of `App::merge` have none.
 - A server function can read a session but cannot start or end one: use an action.
-- `Sessions::not_secure()` is for development on plain HTTP. Chromium keeps the session on `localhost` without it; Safari and Firefox were not checked. `SigningKey::random()` is for tests and development.
+- `Sessions::not_secure()` is for development on plain HTTP. Chromium and Firefox keep the session on `localhost` without it. Safari 27.2 did not, in a session of safaridriver; a normal window was not measured. `SigningKey::random()` is for tests and development.
 - To change the key, see [operations](docs/operations/README.md#the-key-of-the-sessions).
 
 The reasons are in [ADR 0020](docs/adr/0020-sessions-and-signed-cookies.md). The example is `/account` in `examples/guide`.

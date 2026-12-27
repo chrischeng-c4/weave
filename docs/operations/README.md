@@ -125,18 +125,26 @@ The test program looks for `firefox` in `PATH`, then for the application on macO
 
 A new test has the marker `needs Chromium or Firefox`. It has `needs Chromium` only when it needs a function that only Chromium has, and a comment above the marker names it, or when it shows a large defect with its own issue, which the comment names ([ADR 0029](../adr/0029-browser-qualification.md), decision 8).
 
-| Marker | Chromium | Firefox | Safari, later |
+| Marker | Chromium | Firefox | Safari |
 |---|---|---|---|
 | `#[ignore = "needs Chromium"]` | yes | no | no |
 | `#[ignore = "needs Chromium or Firefox"]` | yes | yes | no |
 | `#[ignore = "needs any browser"]` | yes | yes | yes |
 
-A test with `needs any browser` opens its page with `Page::open_basic`, which has only what a driver of Safari will have, and takes its server from `TestServer::watch`, which records the requests and the reports of the content security policy ([ADR 0029](../adr/0029-browser-qualification.md), decisions 12 and 13).
+A test with `needs any browser` opens its page with `Page::open_basic`, which has only what the driver of Safari has, and takes its server from `TestServer::watch`, which records the requests and the reports of the content security policy ([ADR 0029](../adr/0029-browser-qualification.md), decisions 12 and 13).
 
 CI uses the same script in `test: browser`. It finds packages with
 a marked test, runs their suites, and checks each marked test against the
 results. An unknown marker is a failure. The job `test: browser (firefox)`
-runs the script with `--browser firefox`. It does not block a merge yet. The hello and Surface examples build their Wasm
+runs the script with `--browser firefox`. It does not block a merge yet.
+
+The job `test: browser (safari)`, in `.github/workflows/safari.yml`, runs the
+script with `--browser safari` on `macos-26`, on a push to `main` and by hand.
+It does not run on a pull request and does not block a merge. It runs the 16
+tests of `examples/qualify`, one at a time. A pass says nothing about the other
+tests, about Safari on an iPhone, or about a normal window of Safari.
+Do not run Safari tests on your own machine: the driver starts only when `CI`
+is set, because it opens a window. The hello and Surface examples build their Wasm
 from the current checkout.
 
 ### Lighthouse
@@ -1125,9 +1133,10 @@ server rendering it includes the response status, body and headers.
 | `WEAVE_ADDR` | The address the server listens on. | `127.0.0.1:3000` |
 | `WEAVE_PKG_DIR` | The folder with the `.wasm` file and its loader. | `pkg` |
 | `WEAVE_PUBLIC_DIR` | The folder with the static files of the app. | `public` |
-| `WEAVE_BROWSER` | Only for the browser tests: which browser runs them, `chromium` or `firefox`. Another value is an error. | `chromium` |
+| `WEAVE_BROWSER` | Only for the browser tests: which browser runs them, `chromium`, `firefox` or `safari`. Another value is an error. `safari` needs `CI`. | `chromium` |
 | `WEAVE_CHROMIUM` | Only for the browser tests: the browser program. | an installed Chromium or Google Chrome |
 | `WEAVE_FIREFOX` | Only for the browser tests: the program of Firefox. | an installed Firefox |
+| `WEAVE_SAFARIDRIVER` | Only for the browser tests: the program of safaridriver. | `/usr/bin/safaridriver` |
 | `WEAVE_BROWSER_LIMIT` | Only for the browser tests: how many tests on the computer can have a browser at the same time. | a quarter of the cores, at least 2 |
 | `WEAVE_STATIC_DIR` | `weave::serve` writes the static files into this folder and returns. `weave build --static` sets it. | not set |
 | `WEAVE_STATIC_START_SECS` | How long `weave build --static` waits for the export to start. | `60` |
