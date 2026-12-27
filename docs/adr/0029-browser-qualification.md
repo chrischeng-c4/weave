@@ -339,18 +339,19 @@ The simulated composition shows that Weave keeps the node and the text while an 
 
 **The suite does not run in the iOS simulator.** `safaridriver` can start a session there, but the suite did not pass reliably ([issue 185](https://github.com/chrischeng-c4/weave/issues/185), 2026-12-27). M1 to M7 stay.
 
-It was tried on `macos-26` (image 20261215.0569.1, macOS 26.7.3, Xcode 26.6, the `safaridriver` of Safari 27.2) with an iPhone 17 Pro of iOS 26.5, and for the taps and the text also of iOS 26.2. The scripts were for this trial only and are not in the repo of `main` ([commit `b8cf687`](https://github.com/chrischeng-c4/weave/commit/b8cf687)).
+It was tried on `macos-26` (image 20261215.0569.1, macOS 26.7.3, Xcode 26.6, the `safaridriver` of Safari 27.2) with an iPhone 17 Pro of iOS 26.5, and for the taps and the text also of iOS 26.2. The scripts were for this trial only and are not on `main`. The last one, of the 20 rounds, is in [commit `b8cf687`](https://github.com/chrischeng-c4/weave/commit/b8cf687), and the earlier ones are in the commits before it.
 
 What works:
 
-- A session with `platformName: iOS`, `safari:useSimulator` and `safari:deviceUDID`, for a simulator that `xcrun simctl boot` started. No setting of remote automation was needed. In the first run a session started only with Simulator.app open, in later runs also without it. The boot took 109 to 137 seconds.
+- A session with `platformName: iOS`, `safari:useSimulator` and `safari:deviceUDID`, for a simulator that `xcrun simctl boot` started. No setting of remote automation was needed. A session also started when the script had not opened Simulator.app, although the first tries of the first run failed like that. The 20 rounds ran with Simulator.app open. The boot took 72 to 135 seconds.
 - The pages of the test server on `127.0.0.1` and on `localhost`, two callbacks of `requestAnimationFrame`, and `document.hasFocus()`.
 - As on macOS, a `Secure` cookie is not kept on plain HTTP.
 
-What is different from Safari on macOS:
+What is different from Safari on macOS, measured in [one run](https://github.com/chrischeng-c4/weave/actions/runs/52112014230) and [another](https://github.com/chrischeng-c4/weave/actions/runs/52123562224):
 
 - **A tap does not end by itself.** After a click the finger stays down, and the page gets no `click`. "Release actions" (`DELETE /session/{id}/actions`) after each click ends it. Other forms of the actions did not.
-- **Keys write no text.** Key actions and `element/value` give `keydown` and `keyup`, and the value of the field stays empty, also after a tap gave it the focus. `Enter` sends a form. `document.execCommand('insertText')` in a script writes text. So typing cannot be tested there.
+- **Keys write no text.** Key actions and `element/value` give `keydown` and `keyup`, and the value of the field stays empty, also after a tap gave it the focus. `Enter` sends a form. `document.execCommand('insertText')` in a script writes text. So no test could type there. With the hardware keyboard of the simulator off, no session started, so that is not measured.
+- **A file can be chosen.** The page can read a file of the host that `element/value` chose ([first run](https://github.com/chrischeng-c4/weave/actions/runs/52110298558)).
 
 The results of the suite:
 
@@ -360,18 +361,17 @@ The results of the suite:
 | Also release actions after a click | [14 of 16 passed, once](https://github.com/chrischeng-c4/weave/actions/runs/52125069051). The other two need typed text. |
 | Also text through `execCommand` | [20 rounds](https://github.com/chrischeng-c4/weave/actions/runs/52126736064): 17 passed and 3 failed, 316 of 320 test runs passed |
 
+The 20 rounds were five jobs at the same time, each with one boot and then four rounds. No test, session of a test or round was tried again. Only the preparation after the boot tried the first session until one started.
+
 Why it is not a job:
 
-- In two tests of the three failed rounds, `POST /session/{id}/url` got no answer within 20 seconds.
-- In two more, a tap on a link to another site did not change the page within 10 seconds. The log cannot tell a lost tap from a slow load.
+- Two of the four failures: `POST /session/{id}/url` got no answer within 20 seconds.
+- The other two: a tap on a link to another site did not change the page within 10 seconds. The log cannot tell a lost tap from a slow load.
 - A test is never run a second time (decision 24), so a job like this would fail often, and a failure would not show a defect of Weave.
 
-All four failures were in the first round after the boot, which took 229 to 388 seconds. The 15 later rounds passed, in 107 to 192 seconds. Also, in two of five jobs the first session after the boot timed out while it connected to Safari.
+All four failures were in the first round after a boot: three of the five first rounds failed. A first round took 229 to 388 seconds. The 15 later rounds passed, in 107 to 192 seconds. A job would run only a first round. Also, in two of the five jobs the first session after the boot timed out while it connected to Safari.
 
-**To try again**, one of these has to change:
-
-- A new runner image in which a tap ends and keys write text. Then the client needs no special path for iOS.
-- Or a cause of the slow first round is found, and 20 of 20 rounds pass. A longer limit or a round that only warms up the simulator might help. Neither was measured.
+**To try again,** 20 of 20 rounds have to pass, with no test run a second time. A new runner image might help, and one in which a tap ends and keys write text would also remove two special paths of the client. A longer limit, or a first round that only warms up the simulator, might help too. None of this was measured.
 
 ## Manual steps on a phone
 
