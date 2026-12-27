@@ -103,14 +103,14 @@ It is not known whether they have one cause. What was tried, on the runner, with
 
 | Try | Result |
 |---|---|
-| The port held on `127.0.0.1` or `[::1]` before the start | safaridriver exits with status 1 and prints `Unable to start the server: Address already in use`. The failure above had no output. |
+| The port held on `127.0.0.1` or `[::1]` before the start | safaridriver exits with status 1 and prints `Unable to start the server: Address already in use`. The `stopped at start` failure had no output. |
 | The port in use as the local port of a client | safaridriver starts |
 | 400 starts and stops, one right after the other | No failure |
 | 87 sessions, each stopped as the guard does it | No failure |
 | `[::1]` held, 150 starts | safaridriver never answered `/status` before it exited |
 | The suite, 8 rounds in one job | 16 of 16 in each |
 
-There is no second try in the driver. The failure says how safaridriver ended (exit code or signal) and what it printed. **When the Safari job of `main` fails like this:** read the exit status in the message, and write it with the link of the run in an issue. Do not only run the job again.
+There is no second try in the driver. A `stopped at start` failure says how safaridriver ended (exit code or signal) and what it printed. A failure of `POST /session` has the error and what safaridriver printed, but no exit status. **When the Safari job of `main` fails like this:** write the message, with the exit status when it has one, and the link of the run in an issue. Do not only run the job again.
 
 ### One interface for several drivers
 

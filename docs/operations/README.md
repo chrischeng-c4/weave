@@ -149,9 +149,9 @@ is set, because it opens a window.
 
 A start of safaridriver failed twice on the runner, and the cause is not known
 ([ADR 0029](../adr/0029-browser-qualification.md), "Known failure"). When this
-job fails, read the message first. For `safaridriver stopped at start`, write
-the exit status in it and the link of the run in an issue. Do not only run the
-job again.
+job fails, read the message first. When a start failed, write the message and
+the link of the run in an issue. `safaridriver stopped at start` has the exit
+status in it. Do not only run the job again.
 
 ### Lighthouse
 
