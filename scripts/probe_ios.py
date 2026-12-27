@@ -71,7 +71,7 @@ PAGE = """<!doctype html><meta name=viewport content="width=device-width">
 window.log = [];
 for (const t of ["pointerdown","mousedown","mouseup","click","touchstart","touchend","keydown",
                  "beforeinput","input","keyup","compositionstart"])
-  addEventListener(t, e => log.push([t, e.isTrusted, e.key || e.pointerType || e.inputType || ""]), true);
+  addEventListener(t, e => log.push([t, e.isTrusted, e.key || e.pointerType || e.inputType || "", e.target.id || "", Math.round(performance.now())]), true);
 window.shows = [];
 addEventListener("pageshow", e => shows.push(e.persisted));
 if (location.search === "?stream") window.source = new EventSource("/events");
@@ -179,47 +179,6 @@ def diagnose():
     sh("cat /tmp/driver-4555.log | tail -40")
 
 
-sh("sw_vers; xcodebuild -version; xcode-select -p; uname -m")
-sh("/usr/bin/safaridriver --version")
-sh("xcrun simctl list runtimes")
-for runtime, found in devices().items():
-    say(runtime, [d["name"] for d in found])
-processes("before anything")
-
-process = driver(4555)
-say("=== 1. no boot, no device named")
-first = new_session({})
-if first:
-    processes("with the first session")
-    call("DELETE", f"/session/{first}")
-    processes("after its DELETE")
-else:
-    diagnose()
-
-sh("xcrun simctl shutdown all")
-say("=== 2. booted with simctl, device named by UDID")
-start = time.time()
-udid = boot()
-say(f"boot to usable: {time.time() - start:.1f} s")
-session = new_session({"safari:deviceUDID": udid})
-if not session:
-    diagnose()
-    say("=== 3. with Simulator.app open")
-    sh("open -a Simulator")
-    time.sleep(20)
-    session = new_session({"safari:deviceUDID": udid})
-if not session:
-    diagnose()
-    say("=== 4. device type only")
-    session = new_session({"safari:deviceType": "iPhone"})
-if not session:
-    diagnose()
-    say("NO SESSION")
-    raise SystemExit
-
-S = f"/session/{session}"
-
-
 def post(command, body):
     status, value, took = call("POST", S + command, body)
     if status != 200:
@@ -252,119 +211,98 @@ def step(name, work):
         say(traceback.format_exc())
 
 
-def connect():
-    for host in ("127.0.0.1", "localhost"):
-        post("/url", {"url": f"http://{host}:{PORT}/"})
-        show(host, js("return [location.href, document.title]"))
-    show("server got", RECEIVED)
-
-
-def state():
-    show("state", js("return [navigator.userAgent, innerWidth, innerHeight, devicePixelRatio, document.hasFocus(), document.visibilityState, navigator.maxTouchPoints]"))
-    show("two rAF", js("return new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(()=>r(true))))"))
-
-
-def clicks():
-    for name in ("element", "mouse", "touch"):
-        js("log.length=0; document.activeElement.blur()")
-        if name == "element":
-            post(f"/element/{element('#b')}/click", {})
-        else:
-            x, y = center("#b")
-            post("/actions", {"actions": [{"type": "pointer", "id": name, "parameters": {"pointerType": name}, "actions": [
-                {"type": "pointerMove", "duration": 0, "x": x, "y": y},
-                {"type": "pointerDown", "button": 0}, {"type": "pointerUp", "button": 0}]}]})
-        time.sleep(0.5)
-        show(f"click by {name}", js("return [log, document.activeElement.id]"))
-
 
 def keys(text):
     actions = [a for k in text for a in ({"type": "keyDown", "value": k}, {"type": "keyUp", "value": k})]
     post("/actions", {"actions": [{"type": "key", "id": "keyboard", "actions": actions}]})
 
 
-def typing():
-    x, y = center("#f")
-    post("/actions", {"actions": [{"type": "pointer", "id": "mouse", "parameters": {"pointerType": "mouse"}, "actions": [
-        {"type": "pointerMove", "duration": 0, "x": x, "y": y},
-        {"type": "pointerDown", "button": 0}, {"type": "pointerUp", "button": 0}]}]})
-    show("focus after click in field", js("return [document.activeElement.id, innerHeight, visualViewport.height]"))
-    js("log.length=0")
-    keys("aé中")
-    show("key actions", js("return [f.value, log]"))
-    js("f.select()")
-    keys("z")
-    show("replace selection", js("return f.value"))
-    post(f"/element/{element('#f')}/value", {"text": "cd"})
-    show("element value", js("return f.value"))
-    before = len(RECEIVED)
-    keys("\ue007")
+def look(name):
+    sh(f"xcrun simctl io {udid} screenshot /tmp/shots/{name}.png")
+
+
+def fresh():
+    post("/url", {"url": f"http://127.0.0.1:{PORT}/"})
     time.sleep(2)
-    show("after Enter", [js("return document.title"), RECEIVED[before:]])
 
 
-def back():
-    for query in ("", "?stream"):
-        post("/url", {"url": f"http://127.0.0.1:{PORT}/{query}"})
-        time.sleep(1)
-        js("window.mark = 1")
-        post(f"/element/{element('#a')}/click", {})
-        time.sleep(2)
-        show("on other", js("return document.title"))
-        post("/back", {})
-        time.sleep(2)
-        show(f"back {query}", js("return [location.href, window.mark || null, window.shows, window.source ? source.readyState : null]"))
+def pointer(kind, x, y, pause=0):
+    steps = [{"type": "pointerMove", "duration": 0, "x": x, "y": y}, {"type": "pointerDown", "button": 0}]
+    if pause:
+        steps.append({"type": "pause", "duration": pause})
+    steps.append({"type": "pointerUp", "button": 0})
+    post("/actions", {"actions": [{"type": "pointer", "id": kind, "parameters": {"pointerType": kind}, "actions": steps}]})
 
 
-def cookies():
-    for host in ("127.0.0.1", "localhost"):
-        post("/url", {"url": f"http://{host}:{PORT}/set"})
-        post("/url", {"url": f"http://{host}:{PORT}/echo"})
-        show(f"{host} sent", RECEIVED[-1]["cookie"])
-        show(f"{host} document.cookie", js("return document.cookie"))
+def seen(label):
+    for wait in (1, 5):
+        time.sleep(wait)
+        show(f"{label}, {wait} s more", js("return [document.title, document.activeElement.id, window.f ? f.value : null, window.log]"))
 
 
-def file():
-    post("/url", {"url": f"http://127.0.0.1:{PORT}/"})
-    path = Path("probe.txt").resolve()
-    path.write_text("hello")
-    post(f"/element/{element('#file')}/value", {"text": str(path)})
-    show("file", js("const f=document.querySelector('#file').files[0]; return f ? f.text().then(t=>[f.name,f.size,t], e=>[f.name,f.size,String(e)]) : null"))
+def button(label, tap):
+    fresh()
+    tap()
+    seen(label)
 
 
-def second():
-    show("second session, same driver", new_session({"safari:deviceUDID": udid}, limit=90))
-    other = driver(4556)
-    extra = new_session({"safari:deviceUDID": udid}, port=4556, limit=90)
-    show("second session, second driver", extra)
-    if extra:
-        call("DELETE", f"/session/{extra}", port=4556)
-    other.kill()
-    show("first still answers", js("return 1"))
+def clicks():
+    button("element click", lambda: post(f"/element/{element('#b')}/click", {}))
+    look("after-element-click")
+    for kind in ("mouse", "touch"):
+        for pause in (0, 200):
+            button(f"{kind} actions, pause {pause}", lambda: pointer(kind, *center("#b"), pause))
+    button("two element clicks", lambda: [post(f"/element/{element('#b')}/click", {}) for _ in range(2)])
+    button("element click on the link", lambda: post(f"/element/{element('#a')}/click", {}))
 
 
-for name, work in [("connect", connect), ("state", state), ("clicks", clicks), ("typing", typing),
-                   ("back", back), ("cookies", cookies), ("file", file), ("second session", second)]:
-    step(name, work)
+def typing():
+    fresh()
+    post(f"/element/{element('#f')}/value", {"text": "cd"})
+    seen("element value on a field without focus")
+    look("after-element-value")
+    keys("ab")
+    seen("key actions after it")
+    fresh()
+    js("f.focus()")
+    seen("focus() in a script")
+    keys("Xy")
+    seen("key actions after focus()")
 
-processes("with the session")
-js(f"document.cookie = 'left=1; max-age=600'")
-show("DELETE", call("DELETE", S)[:2])
-time.sleep(3)
-processes("after DELETE")
 
-say("=== later sessions, and what stays between them")
-for i in range(5):
-    again = new_session({"safari:deviceUDID": udid}, limit=120)
-    if not again:
+def driver_clear():
+    fresh()
+    post(f"/element/{element('#f')}/value", {"text": "cd"})
+    post(f"/element/{element('#f')}/clear", {})
+    seen("clear")
+
+
+sh("mkdir -p /tmp/shots")
+udid = boot()
+look("booted")
+sh(f"xcrun simctl openurl {udid} http://127.0.0.1:{PORT}/warm")
+time.sleep(20)
+show("warm-up reached the server", RECEIVED)
+look("warm")
+process = driver(4555)
+for round_ in ("without Simulator.app", "with Simulator.app"):
+    say(f"############ {round_}")
+    if round_ == "with Simulator.app":
+        sh("open -a Simulator")
+        time.sleep(20)
+    session = None
+    for attempt in range(3):
+        session = new_session({"safari:deviceUDID": udid}, limit=120)
+        if session:
+            break
+        time.sleep(3)
+    if not session:
         diagnose()
-        break
-    S = f"/session/{again}"
-    post("/url", {"url": f"http://127.0.0.1:{PORT}/"})
-    show("cookie of the session before", js("return document.cookie"))
-    js("document.cookie = 'left=1; max-age=600'")
-    show("DELETE", call("DELETE", S)[2])
-
+        continue
+    S = f"/session/{session}"
+    fresh()
+    look("session")
+    for name, work in [("clicks", clicks), ("typing", typing), ("clear", driver_clear)]:
+        step(name, work)
+    call("DELETE", S)
 process.terminate()
-time.sleep(3)
-processes("after safaridriver was stopped")
