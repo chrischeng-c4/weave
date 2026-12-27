@@ -43,10 +43,10 @@ are from the "size profile" of that ADR: `opt-level = "z"` and
    writes beside the file when it is smaller. Read those two numbers. The line
    has the bytes as plain numbers, so a script can read it too.
 
-   The earlier output at Brotli level 6 for `hello`, measured on 2026-12-27 (Rust 1.99.1, wasm-opt 133):
+   This is the output for `hello`, measured on 2026-12-28 (Rust 1.99.1, wasm-opt 133):
 
    ```text
-   browser file: raw 161847 bytes, brotli level 6 62527 bytes
+   browser file: raw 162089 bytes, brotli level 11 56529 bytes
    ```
 
    The file is in the hash folder that `weave-manifest.json` of the package folder
@@ -68,11 +68,13 @@ are from the "size profile" of that ADR: `opt-level = "z"` and
 Raw is what the browser compiles, and a compressed size is what it downloads.
 The size is of the `.wasm` file only. The JavaScript that loads it is not in the
 number. The tables of ADR 0035 are at Brotli level 4. Where this guide says
-"level 6", the number is at level 6. For a release build, the server sends the
-verified `.br` file written at Brotli level 11
+"level 6", the number is at level 6. For a release build, the server usually
+sends the verified `.br` file written at Brotli level 11
 ([ADR 0039](../adr/0039-brotli-files-at-build.md)). When that file is missing
-or fails the check, the server compresses it with Brotli level 6
-([ADR 0036](../adr/0036-compress-static-files-once.md)).
+or fails the check, when the plain file is over 8 MiB, when more than 32 MiB
+wait in the cache, or when a middleware changed the answer or marked it with a
+cookie, `private` or `no-store`, the `.br` file is not used and the server
+compresses as before ([ADR 0036](../adr/0036-compress-static-files-once.md)).
 
 ADR 0035 looks at splitting the file again only when a real app passes
 **300,000 bytes with Brotli**. A file of exactly 300,000 bytes is not over it.

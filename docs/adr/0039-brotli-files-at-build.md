@@ -12,14 +12,15 @@ Status: accepted (2026-12-28, [issue 240](https://github.com/chrischeng-c4/weave
 
 1. **`weave build --release` writes `<file>.br` beside each file of the staging folder,** after `wasm-opt` and before `Staging::publish`: the JavaScript, the WebAssembly and the files of `snippets/`. It uses Brotli level 11 and window 22. It writes no `.br` file when the compressed bytes are not smaller than the file. A build without `--release` and `weave dev` write none.
 2. **The `.br` files are part of the hash of the package folder,** like every other file in it. A folder with a damaged `.br` file does not match its hash, and the next build replaces it.
-3. **The line `browser file:` reports what a browser downloads.** It now names Brotli level 11 and prints the length of the compressed bytes from that same compression, with no second compression. The warning limit stays 300,000 bytes.
-4. **Only the cache of ADR 0036 uses a `.br` file.** On a miss for Brotli, its single task looks for `<file>.br` beside the file that was read, and reads it instead of compressing. Everything else stays the same: the key, the negotiation by `tower-http`, `etag`, `vary`, `cache-control`, the limits, one task for many concurrent requests, and gzip.
+3. **The line `browser file:` reports what a browser downloads.** It now names Brotli level 11 and prints the length of the compressed bytes from that same compression, with no second compression. When the file does not become smaller, no `.br` file is written, and the line still has the length of level 11. The warning limit stays 300,000 bytes.
+4. **Only the cache of ADR 0036 uses a `.br` file.** On a miss for Brotli, its single task looks for `<file>.br` beside the file that was read, and reads it instead of compressing. The cache key is the SHA-256 of the plain bytes, the encoding, and the path of the possible `.br` file (`None` for `public/` and Surface). So a file of `/_weave/` and the same bytes from `public/` or from an older package folder without a `.br` file each have their own entry; the bytes still decide whether an entry is right. Everything else stays the same: the negotiation by `tower-http`, `etag`, `vary`, `cache-control`, the limits, one task for many concurrent requests, and gzip.
 5. **A `.br` file belongs to its file when it decompresses to the exact bytes that the server read.** The server verifies that once per cache entry, on a blocking thread. No list, timestamp or name is trusted. The check enforces these limits:
    - The path must be a plain file (opening a pipe would block).
    - Its size must be smaller than the plain file, and the read is capped below that size.
+   - Decoding uses `BrotliState::new_strict`, which rejects large-window streams that browsers cannot read (not in RFC 7932).
    - Decoding compares bytes as it produces them, and stops as soon as the output is longer than the plain file or a byte differs.
    - A stream that ends early, or that has bytes after its end, is refused. Because `brotli::Decompressor` does not report every case of bytes after the end (for example, right at its buffer boundary), the server decodes with `BrotliDecompressStream` and checks that all input bytes were consumed.
-6. **When the check fails, the server compresses with level 6 as before,** and writes one line to standard error with the name of the file. A missing `.br` file is normal and writes nothing.
+6. **When the check fails, the server compresses with level 6 as before,** and writes one line to standard error naming the `.br` file and stating that it compresses the file instead. A missing `.br` file is normal and writes nothing.
 7. **Only the files of `/_weave/` use `.br` files.** `App::compression(false)` and the development mode have no cache, so they never use a `.br` file.
 8. **A request for a `.br` name itself** receives the file like any other file of the folder. Nothing points to it.
 9. **`brotli` becomes an optional dependency of `weave`, enabled only by the `ssr` feature.** The browser target (`hydrate`) does not depend on it. `brotli` is already in `Cargo.lock` through `tower-http`, so `Cargo.lock` gets no new package.
@@ -62,6 +63,7 @@ Measured on 2026-12-28 on an Apple silicon Mac, with `examples/surface-showcase`
 - A static export copies the hash folder, so it includes the `.br` files beside their plain files. The names match what `brotli_static` of nginx and `precompressed` of Caddy look for. A host without that setting ignores them.
 - The server reads and verifies a `.br` file once per cache entry; later requests serve it from memory.
 - A new server process verifies the `.br` file again when the first request arrives.
+- A `.br` file is not used when the plain file is over 8 MiB, when more than 32 MiB of plain bytes are waiting in the cache, or for an answer that a middleware changed or marked with a cookie, `private`, `no-store`, `vary: cookie` or `vary: *`. Those answers are compressed as before.
 
 ## Not in this work
 

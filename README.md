@@ -1223,6 +1223,7 @@ The reasons are in [ADR 0003](docs/adr/0003-firebase-crate.md).
 - [ADR 0035: the size of the WebAssembly file, and when to split it](docs/adr/0035-wasm-size-and-splitting.md)
 - [ADR 0036: a static file is compressed one time](docs/adr/0036-compress-static-files-once.md)
 - [ADR 0037: a small backend, for the web (built) and for desktop apps (accepted, not built)](docs/adr/0037-small-backend.md)
+- [ADR 0038: the rest of a body that is too large](docs/adr/0038-refused-request-bodies.md)
 - [ADR 0039: `weave build --release` writes Brotli 11 files for the browser package](docs/adr/0039-brotli-files-at-build.md)
 - [Contributing](CONTRIBUTING.md)
 

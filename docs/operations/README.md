@@ -195,6 +195,14 @@ With one server, or when a short sign-out of some users is no problem, step 1 is
 
 **When the key leaked,** use `Sessions::new(new)` at once, without `also_accept`. All users are signed out.
 
+## Upgrading to v0.27.0
+
+`weave build --release` now writes `<file>.br` with Brotli level 11 (window 22) beside each file of the browser package that becomes smaller, and the server reads and verifies those files instead of compressing them ([ADR 0039](../adr/0039-brotli-files-at-build.md)).
+
+- **The `browser file:` line changed.** It now prints `brotli level 11` in place of `brotli level 6`. Update any script that reads `brotli level 6`.
+- **The 300,000-byte warning now compares Brotli level 11,** matching the bytes that a browser downloads from a release build.
+- **The package folder and a static export hold `.br` files** beside the package files. A deployment tool that copies only `.js` and `.wasm` leaves them out, which is safe: the server falls back to level 6 compression.
+
 ## Upgrading to v0.26.0
 
 `weave build` now builds an app whose `[lib] name` differs from its package name: it finds the WebAssembly file under the name that Cargo gives it. An app without `[lib] name` needs no change: its files, URLs and server stay the same. The change is in the `weave` command, so install the one of v0.26.0: `cargo install --git https://github.com/chrischeng-c4/weave --tag v0.26.0 weave-cli --locked`.
@@ -540,7 +548,7 @@ This matters only to tests that use this crate.
 
 - A page costs the server less CPU time. The HTML is the same, and there is nothing to change. See [the cost of a page on the server](render-cost.md).
 - **A static file is compressed one time,** at its first request, and the compressed bytes stay in the memory of the server. This is for the browser package, the files of `public/` and the files of `weave_surface::assets_router`. An app usually has nothing to change. See [ADR 0036](../adr/0036-compress-static-files-once.md).
-  - Brotli has level 6 for these files. With Brotli, the first request of a file costs more CPU than before, and each new server process compresses again. Since [ADR 0039](../adr/0039-brotli-files-at-build.md), `weave build --release` writes `.br` files with level 11 beside the files of the browser package, and the server reads and verifies them instead of compressing.
+  - Brotli has level 6 for these files. With Brotli, the first request of a file costs more CPU than before, and each new server process compresses again.
   - The server keeps at most 32 MiB of compressed bytes, and 1,024 entries. A file over 8 MiB is not kept: it is compressed for each request, as before.
   - A compressed file that comes from this memory has `content-length`. Before, it was sent in chunks.
   - It is not used in the development mode, with `App::compression(false)`, or for an answer to which a middleware adds a cookie, or which it marks `private`, `no-store`, `vary: cookie` or `vary: *`. It is also not used when a middleware changes the bytes of a file of the package or of `public/`.
