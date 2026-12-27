@@ -109,7 +109,7 @@ impl LargeFile {
 /// Chooses the file in the field `#photo`.
 ///
 /// Safari cannot read a file that safaridriver chooses: it has the name and the
-/// size, and reads no byte (ADR 0029, decision 22). So there the page makes a
+/// size, and reads no byte (ADR 0029, decision 23). So there the page makes a
 /// file with the same name, size and bytes. The form and the script of Weave
 /// send it as they send a chosen one. A file from the disk is step M5.
 async fn choose(page: &Page, file: &LargeFile, mib: usize) {
