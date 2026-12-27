@@ -54,6 +54,18 @@ def boot():
     return udid
 
 
+if sys.argv[1:] == ["boot"]:
+    udid = boot()
+    sh(f"xcrun simctl openurl {udid} http://127.0.0.1:9/")
+    sh("open -a Simulator")
+    # The first start of safaridriver on a runner was slow (25 to 28 s).
+    warm = subprocess.Popen(["/usr/bin/safaridriver", "--port", "4556"])
+    time.sleep(40)
+    warm.terminate()
+    with open(os.environ["GITHUB_ENV"], "a") as env:
+        env.write(f"PROBE_UDID={udid}\n")
+    raise SystemExit
+
 # --- The server under test ---
 RECEIVED = []
 PAGE = """<!doctype html><meta name=viewport content="width=device-width">
@@ -300,42 +312,43 @@ def thrice(name, tap):
     look(name.replace(" ", "-"))
 
 
-def typing():
-    fresh()
-    js("f.focus()")
-    keys("ab")
-    time.sleep(1)
-    show("keys after focus(), no tap before", state())
-    post(f"/element/{element('#f')}/value", {"text": "cd"})
-    time.sleep(1)
-    show("element value, no tap before", state())
-    post("/execute/sync", {"script": "f.focus(); return document.execCommand('insertText', false, 'z')", "args": []})
-    show("execCommand insertText", state())
-    look("typing")
+def submitted():
+    return [r for r in RECEIVED if r["method"] == "POST"][-1:]
 
 
-def typing_after(tap):
+def after_tap(name, tap):
     fresh()
     tap()
-    time.sleep(1.5)
+    release()
+    time.sleep(1)
+    show(f"{name}: after the tap", state())
+    look(f"{name}-focused")
     keys("ab")
     time.sleep(1)
-    show("keys after a tap on the field", state())
-    look("typing-after-tap")
+    show(f"{name}: after key actions", state())
+    post(f"/element/{element('#f')}/value", {"text": "cd"})
+    time.sleep(1)
+    show(f"{name}: after element value", state())
+    keys("\ue007")
+    time.sleep(3)
+    show(f"{name}: Enter posted", submitted())
 
 
-def tap_field():
-    finger(down_at("#f"))
-    time.sleep(0.2)
-    finger([UP])
+def link_and_back():
+    fresh()
+    post(f"/element/{element('#a')}/click", {})
     release()
+    time.sleep(3)
+    show("link click then release: title", js("return document.title"))
+    post("/back", {})
+    time.sleep(3)
+    show("back: title and pageshow", js("return [document.title, window.shows]"))
 
 
 sh("mkdir -p /tmp/shots")
 udid = boot()
 sh(f"xcrun simctl openurl {udid} http://127.0.0.1:{PORT}/warm")
 time.sleep(20)
-show("warm-up reached the server", RECEIVED)
 process = driver(4555)
 
 
@@ -359,18 +372,12 @@ def round_of(name, work):
         call("DELETE", S)
 
 
-say("############ without Simulator.app")
-round_of("typing", typing)
-round_of("release", lambda: thrice("click then release", with_release))
-round_of("split", lambda: thrice("down and up apart", split))
-say("############ with Simulator.app")
 sh("open -a Simulator")
 time.sleep(20)
-round_of("plain", lambda: thrice("plain click", click_command))
-round_of("release, app", lambda: thrice("click then release with app", with_release))
-round_of("split, app", lambda: thrice("down and up apart with app", split))
-round_of("pause", lambda: thrice("pause after up", pause_after_up))
-round_of("up twice", lambda: thrice("click then up", up_twice))
-round_of("typing, app", typing)
-round_of("typing after tap", lambda: typing_after(tap_field))
+round_of("element click", lambda: after_tap("element click", lambda: post(f"/element/{element('#f')}/click", {})))
+round_of("touch", lambda: after_tap("touch", lambda: finger(down_at("#f") + [UP])))
+round_of("link", link_and_back)
+sh("killall Simulator; defaults write com.apple.iphonesimulator ConnectHardwareKeyboard -bool false; open -a Simulator")
+time.sleep(20)
+round_of("no hardware keyboard", lambda: after_tap("no-hardware-keyboard", lambda: post(f"/element/{element('#f')}/click", {})))
 process.terminate()
