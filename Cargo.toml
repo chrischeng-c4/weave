@@ -3,7 +3,7 @@ resolver = "2"
 members = ["crates/*", "examples/approvals", "examples/console", "examples/desktop", "examples/events", "examples/firebase", "examples/guide", "examples/hello", "examples/lib-name", "examples/qualify", "examples/surface-showcase", "examples/todos"]
 
 [workspace.package]
-version = "0.25.0"
+version = "0.26.0"
 edition = "2024"
 license = "MIT"
 authors = ["Faberline contributors"]
@@ -31,12 +31,12 @@ cli-std = { git = "https://github.com/faberline/core", tag = "v0.5.0" }
 
 # Surface, for the desktop and HTML bridges and examples. This is the only
 # place with the Surface revision: change it here.
-surface = { git = "https://github.com/chrischeng-c4/surface", rev = "19224accc5ae03fa0fe1ddbaa8a6bd0a31168920" }
-surface-app = { git = "https://github.com/chrischeng-c4/surface", rev = "19224accc5ae03fa0fe1ddbaa8a6bd0a31168920" }
-surface-material = { git = "https://github.com/chrischeng-c4/surface", rev = "19224accc5ae03fa0fe1ddbaa8a6bd0a31168920" }
-surface-material-html = { git = "https://github.com/chrischeng-c4/surface", rev = "19224accc5ae03fa0fe1ddbaa8a6bd0a31168920" }
-surface-material-tokens = { git = "https://github.com/chrischeng-c4/surface", rev = "19224accc5ae03fa0fe1ddbaa8a6bd0a31168920" }
-surface-platform = { git = "https://github.com/chrischeng-c4/surface", rev = "19224accc5ae03fa0fe1ddbaa8a6bd0a31168920" }
+surface = { git = "https://github.com/chrischeng-c4/surface", rev = "a764d70136d16533dde36c7f1848c527291a4609" }
+surface-app = { git = "https://github.com/chrischeng-c4/surface", rev = "a764d70136d16533dde36c7f1848c527291a4609" }
+surface-material = { git = "https://github.com/chrischeng-c4/surface", rev = "a764d70136d16533dde36c7f1848c527291a4609" }
+surface-material-html = { git = "https://github.com/chrischeng-c4/surface", rev = "a764d70136d16533dde36c7f1848c527291a4609" }
+surface-material-tokens = { git = "https://github.com/chrischeng-c4/surface", rev = "a764d70136d16533dde36c7f1848c527291a4609" }
+surface-platform = { git = "https://github.com/chrischeng-c4/surface", rev = "a764d70136d16533dde36c7f1848c527291a4609" }
 
 # Server.
 base64 = "0.23"
