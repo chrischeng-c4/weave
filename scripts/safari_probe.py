@@ -207,180 +207,69 @@ def step(name, work):
 
 
 def main():
-    say("system", shell("sw_vers -productVersion"))
-    say("Safari", shell("defaults read /Applications/Safari.app/Contents/Info.plist "
-                        "CFBundleShortVersionString"))
-    say("safaridriver", shell("/usr/bin/safaridriver --version"))
-    say("CI", os.environ.get("CI", ""))
-
     server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     url = f"http://127.0.0.1:{server.server_port}"
 
-    driver = Driver(4455)
-    value = driver.new_session(webSocketUrl=True, pageLoadStrategy="none")
-    if failed(value):
-        say("session without --enable", value)
-        say("sudo safaridriver --enable", shell("sudo /usr/bin/safaridriver --enable"))
-        value = driver.new_session(webSocketUrl=True, pageLoadStrategy="none")
-    else:
-        say("session without --enable", "works")
-    say("capabilities", value)
-    session = Session(driver, value["sessionId"])
-    processes("one session")
+    def automation():
+        return shell("pgrep -f 'MacOS/Safari .*--automation'")
 
-    def bidi():
-        address = value["capabilities"].get("webSocketUrl")
-        say("webSocketUrl", address)
-        if isinstance(address, str):
-            say("session.status", websocket_call(
-                address, json.dumps({"id": 1, "method": "session.status", "params": {}})))
-
-    def focus():
+    for round_ in range(4):
+        print(f"=== round {round_}", flush=True)
+        driver = Driver(4480 + round_)
+        value = driver.new_session(pageLoadStrategy="none")
+        if failed(value):
+            say("session", value)
+            continue
+        say("webSocketUrl in the answer", value["capabilities"].get("webSocketUrl", "absent"))
+        session = Session(driver, value["sessionId"])
         session.load(url + "/")
-        say("focus and visibility", session.sync(
-            "return [document.hasFocus(), document.visibilityState, innerWidth, innerHeight]"))
-        say("two animation frames", session.sync(
-            "window.drawn = false; requestAnimationFrame(() => requestAnimationFrame("
-            "() => window.drawn = true)); return true"))
-        time.sleep(0.5)
-        say("drawn after 0.5 s", session.sync("return window.drawn"))
-        say("a promise in execute/sync", session.sync(
-            "return new Promise(done => setTimeout(() => done(42), 300))"))
-        say("a promise in execute/async", session.call("POST", "/execute/async", {
-            "script": "const done = arguments[0]; setTimeout(() => done(43), 300)",
-            "args": []}))
-        say("undefined", session.sync("return undefined"))
-        say("a thrown error", session.sync("throw new Error('mine')"))
-        say("a rejected promise", session.sync("return Promise.reject(new Error('mine'))"))
-        say("a syntax error", session.sync("return ("))
-        say("an element", session.sync("return document.body"))
-        say("indirect eval", session.sync("return (0, eval)(arguments[0])", "1 + 1"))
+        say("Safari automation", automation())
 
-    def clicks():
-        session.load(url + "/")
-        session.seen()
-        say("element click", session.call("POST", f"/element/{session.find('#b')}/click", {}))
-        time.sleep(0.5)
-        say("events of element click", session.seen())
-        x, y = session.centre("#b")
-        say("centre", [x, y])
-        say("actions click with floats", session.pointer(x, y))
-        time.sleep(0.5)
-        say("events of actions click, floats", session.seen())
-        say("actions click with integers", session.pointer(int(x), int(y)))
-        time.sleep(0.5)
-        say("events of actions click, integers", session.seen())
-        say("release actions", session.call("DELETE", "/actions"))
-        say("focus after click", session.sync("return document.activeElement.id"))
-
-    def typing():
-        for way in ("element", "actions"):
-            session.load(url + "/")
-            session.sync("t.value = 'old'; t.focus(); t.select()")
-            session.seen()
-            if way == "element":
-                answer = session.call(
-                    "POST", f"/element/{session.find('#t')}/value", {"text": "aé中"})
-            else:
-                answer = session.keys("aé中")
-            say(f"type with {way}", answer)
-            time.sleep(0.5)
-            say(f"value after {way}", session.sync("return t.value"))
-            say(f"events of {way} typing", session.seen())
-            posts = len(Handler.posts)
-            session.sync("window.__old = true; t.focus()")
-            if way == "element":
-                session.call("POST", f"/element/{session.find('#t')}/value", {"text": "\ue007"})
-            else:
-                session.keys("\ue007")
-            time.sleep(1)
-            say(f"Enter with {way} submits", len(Handler.posts) - posts)
-
-    def files():
-        session.load(url + "/")
-        with tempfile.NamedTemporaryFile(suffix=".jpg", delete=False) as file:
-            file.write(b"Z" * (10 * 1024 * 1024))
+        folder = tempfile.mkdtemp()
+        say("folder mode", oct(os.stat(folder).st_mode))
+        paths = []
+        for name, size in (("large.jpg", 21 * 1024 * 1024), ("small.txt", 3)):
+            path = os.path.join(folder, name)
+            with open(path, "wb") as file:
+                file.write(b"Z" * size)
+            os.chmod(path, 0o644)
+            paths.append(path)
         element = session.find("#file")
         session.seen()
-        say("send keys to a file input", session.call(
-            "POST", f"/element/{element}/value", {"text": file.name}))
-        time.sleep(0.5)
-        say("chosen files", session.sync(
-            "return [...document.getElementById('file').files].map(f => [f.name, f.size])"))
-        say("events of choosing", session.seen())
-        posts = len(Handler.posts)
-        say("click send", session.call("POST", f"/element/{session.find('#send')}/click", {}))
-        time.sleep(3)
-        say("posted with the file", Handler.posts[posts:])
-        session.load(url + "/")
-        element = session.find("#file")
-        session.call("POST", f"/element/{element}/value", {"text": file.name})
-        say("clear a file input", session.call("POST", f"/element/{element}/clear", {}))
-        say("files after clear", session.sync("return document.getElementById('file').files.length"))
-        say("send keys of a missing file", session.call(
-            "POST", f"/element/{element}/value", {"text": "/no/such/file"}))
-        os.unlink(file.name)
-
-    def loading():
-        session.load(url + "/")
-        session.sync("window.__old = true")
         start = time.time()
-        say("go to a slow page", session.go(url + "/slow"))
-        say("go returned after seconds", round(time.time() - start, 2))
-        say("execute while loading", session.sync("return [!!window.__old, document.readyState]"))
-        say("execute answered after seconds", round(time.time() - start, 2))
+        say("send a world-readable file", session.call(
+            "POST", f"/element/{element}/value", {"text": paths[0]}))
+        say("choosing seconds", round(time.time() - start, 2))
+        time.sleep(0.5)
+        files = "return [...document.getElementById('file').files].map(f => [f.name, f.size])"
+        say("chosen", session.sync(files))
+        say("events", session.seen())
+        posts = len(Handler.posts)
+        session.call("POST", f"/element/{session.find('#send')}/click", {})
         time.sleep(5)
-        say("reload", session.call("POST", "/refresh", {}))
-        say("back to the start", session.go(url + "/"))
+        say("posted", Handler.posts[posts:])
+        session.load(url + "/")
+        element = session.find("#file")
+        session.call("POST", f"/element/{element}/value", {"text": paths[0]})
+        session.call("POST", f"/element/{element}/value", {"text": paths[1]})
+        say("a second choice, without multiple", session.sync(files))
+        session.sync("document.getElementById('file').multiple = true")
+        say("two files at once", session.call(
+            "POST", f"/element/{element}/value", {"text": "\n".join(paths)}))
+        say("chosen with multiple", session.sync(files))
+        session.seen()
+        say("clear", session.call("POST", f"/element/{element}/clear", {}))
+        say("after clear", [session.sync(files), session.seen()])
+
+        if round_ % 2 == 0:
+            say("delete", session.call("DELETE", ""))
+        driver.process.kill()
+        driver.process.wait()
+        say("kill Safari", shell("pkill -KILL -f 'MacOS/Safari .*--automation'"))
         time.sleep(1)
-
-    def second_session():
-        say("second session, same driver", driver.new_session())
-        other = Driver(4456)
-        value = other.new_session()
-        say("second session, second driver", value)
-        if not failed(value):
-            processes("two sessions")
-            other.call("DELETE", f"/session/{value['sessionId']}")
-        other.process.kill()
-        other.process.wait()
-        say("first session still works", session.sync("return location.href"))
-
-    for name, work in [("bidi", bidi), ("focus", focus), ("clicks", clicks), ("typing", typing),
-                       ("files", files), ("loading", loading), ("second", second_session)]:
-        step(name, work)
-
-    say("delete session", session.call("DELETE", ""))
-    time.sleep(3)
-    processes("after delete session")
-    say("command after delete", session.sync("return 1"))
-
-    def killed(signal_name, port):
-        def work():
-            one = Driver(port)
-            value = one.new_session()
-            Session(one, value["sessionId"]).go(url + "/")
-            processes(f"before {signal_name}")
-            getattr(one.process, signal_name)()
-            one.process.wait(timeout=30)
-            time.sleep(5)
-            processes(f"after {signal_name} of safaridriver")
-            two = Driver(port + 1)
-            value = two.new_session()
-            say(f"session after {signal_name}", value if failed(value) else "works")
-            if not failed(value):
-                two.call("DELETE", f"/session/{value['sessionId']}")
-            two.process.terminate()
-            two.process.wait(timeout=30)
-        return work
-
-    driver.process.terminate()
-    driver.process.wait(timeout=30)
-    step("kill with SIGTERM", killed("terminate", 4460))
-    step("kill with SIGKILL", killed("kill", 4470))
-    time.sleep(3)
-    processes("at the end")
+        say("Safari automation after the kill", automation())
+        processes("after the kill")
 
 
 main()
