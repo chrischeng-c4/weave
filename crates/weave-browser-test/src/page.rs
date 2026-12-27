@@ -93,6 +93,15 @@ impl Page {
         }
     }
 
+    #[cfg(test)]
+    pub(crate) fn with_driver(driver: Driver, basic: bool) -> Self {
+        Self {
+            driver,
+            basic,
+            timeout: Duration::from_secs(10),
+        }
+    }
+
     /// Ends the test when a basic page is asked for more than every browser
     /// can do.
     fn full(&self, method: &str) {

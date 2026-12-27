@@ -141,6 +141,16 @@ pub(crate) struct Process {
 }
 
 impl Process {
+    pub(crate) fn spawn(
+        _command: Command,
+        _program: &Path,
+        _profile: PathBuf,
+        _slot: Slot,
+        _automation: Option<&str>,
+    ) -> (Self, ChildStderr) {
+        todo!()
+    }
+
     /// Starts the browser. It returns the address that the browser prints
     /// after `before`.
     pub(crate) async fn start(

@@ -2,7 +2,6 @@
 
 mod events;
 mod firefox;
-mod keys;
 mod socket;
 mod value;
 
@@ -532,7 +531,7 @@ impl Bidi {
     }
 
     pub(crate) async fn press(&self, key: &str) -> Result<(), String> {
-        let key = keys::of_key(key)?.to_string();
+        let key = crate::keys::of_key(key)?.to_string();
         self.end_old_composition().await?;
         // Firefox drops the key then, and says nothing.
         if self.is_composing().await? {
