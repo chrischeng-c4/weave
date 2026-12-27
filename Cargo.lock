@@ -4734,6 +4734,8 @@ name = "weave-cli"
 version = "0.25.0"
 dependencies = [
  "anyhow",
+ "axum",
+ "brotli",
  "build-stamp",
  "clap",
  "cli-std",
@@ -4742,7 +4744,9 @@ dependencies = [
  "sha2 0.11.3",
  "tokio",
  "toml",
+ "tower",
  "wasm-bindgen-cli-support",
+ "weave",
  "weave-browser-test",
 ]
 

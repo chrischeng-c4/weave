@@ -25,7 +25,11 @@ wasm-bindgen-cli-support = { workspace = true }
 build-stamp = { workspace = true }
 
 [dev-dependencies]
+axum = { workspace = true }
+brotli = { workspace = true }
 tokio = { workspace = true }
+tower = { workspace = true }
+weave = { workspace = true, features = ["ssr"] }
 weave-browser-test = { workspace = true }
 
 [lints]

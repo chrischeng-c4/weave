@@ -1,0 +1,281 @@
+//! `weave build --release` prints the size of the browser file (issue 225): the
+//! raw size and the size with Brotli level 6, the level of the server. The
+//! server sends the same file with `br` at about that size (ADR 0036).
+#![cfg(unix)]
+
+use std::fs;
+use std::os::unix::fs::PermissionsExt as _;
+use std::path::PathBuf;
+use std::process::{Command, Output};
+
+use axum::body::{Body, to_bytes};
+use axum::http::header::{ACCEPT_ENCODING, CONTENT_ENCODING};
+use axum::http::{Request, StatusCode};
+use tower::ServiceExt as _;
+use weave::App;
+
+const DOCS: &str =
+    "https://github.com/chrischeng-c4/weave/blob/main/docs/operations/small-browser-file.md";
+
+/// A folder with a stub of Cargo and the app `demo-page`, whose library is `demo_page`.
+struct Stub {
+    dir: PathBuf,
+}
+
+impl Stub {
+    fn new(case: &str) -> Self {
+        let dir = std::env::temp_dir().join(format!("weave-size-{case}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(dir.join("target")).unwrap();
+        let dir = dir.canonicalize().unwrap();
+        fs::write(dir.join("Cargo.toml"), "[package]").unwrap();
+        let metadata = serde_json::json!({
+            "target_directory": dir.join("target"),
+            "workspace_root": dir,
+            "packages": [{
+                "name": "demo-page",
+                "manifest_path": dir.join("Cargo.toml"),
+                "targets": [
+                    {"name": "demo_page", "kind": ["cdylib", "rlib"], "crate_types": ["cdylib", "rlib"]},
+                    {"name": "demo-page", "kind": ["bin"], "crate_types": ["bin"]},
+                ],
+            }],
+        });
+        fs::write(dir.join("metadata.json"), metadata.to_string()).unwrap();
+        let cargo = dir.join("cargo");
+        fs::write(
+            &cargo,
+            "#!/bin/sh\ncase \"$1\" in\n    metadata) cat metadata.json ;;\n    build|rustc) ;;\n    *) exit 64 ;;\nesac\n",
+        )
+        .unwrap();
+        fs::set_permissions(&cargo, fs::Permissions::from_mode(0o755)).unwrap();
+        Self { dir }
+    }
+
+    /// Writes the WebAssembly file that Cargo would write for `profile`.
+    fn wasm(&self, profile: &str, bytes: &[u8]) {
+        let folder = self.dir.join("target/wasm32-unknown-unknown").join(profile);
+        fs::create_dir_all(&folder).unwrap();
+        fs::write(folder.join("demo_page.wasm"), bytes).unwrap();
+    }
+
+    fn weave(&self, extra: &[&str]) -> Output {
+        Command::new(env!("CARGO_BIN_EXE_weave"))
+            .current_dir(&self.dir)
+            .env("CARGO", self.dir.join("cargo"))
+            .env_remove("WEAVE_PUBLIC_DIR")
+            .env_remove("WEAVE_PKG_DIR")
+            .env_remove("WEAVE_DEV_BUILD")
+            .arg("build")
+            .args(extra)
+            .arg("--manifest-path")
+            .arg(self.dir.join("Cargo.toml"))
+            .output()
+            .unwrap()
+    }
+
+    fn package_dir(&self) -> PathBuf {
+        self.dir.join("target/weave/demo-page/pkg")
+    }
+
+    /// The hash folder that the manifest of the package names.
+    fn hash(&self) -> String {
+        let text = fs::read_to_string(self.package_dir().join("weave-manifest.json")).unwrap();
+        let manifest: serde_json::Value = serde_json::from_str(&text).unwrap();
+        manifest["hash"].as_str().unwrap().to_owned()
+    }
+
+    /// The browser file that the server serves, as the build left it.
+    fn browser_file(&self) -> PathBuf {
+        self.package_dir()
+            .join(self.hash())
+            .join("demo_page_bg.wasm")
+    }
+}
+
+impl Drop for Stub {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.dir);
+    }
+}
+
+/// A WebAssembly module with one custom section that holds `content`.
+fn module(content: &[u8]) -> Vec<u8> {
+    let mut section = vec![3];
+    section.extend_from_slice(b"pad");
+    section.extend_from_slice(content);
+    let mut out = b"\0asm\x01\0\0\0".to_vec();
+    out.push(0);
+    out.extend(leb128(section.len()));
+    out.extend(section);
+    out
+}
+
+fn leb128(mut n: usize) -> Vec<u8> {
+    let mut out = Vec::new();
+    loop {
+        let byte = (n & 0x7f) as u8;
+        n >>= 7;
+        if n == 0 {
+            out.push(byte);
+            return out;
+        }
+        out.push(byte | 0x80);
+    }
+}
+
+/// Content that Brotli makes small.
+fn pattern(len: usize) -> Vec<u8> {
+    (0..len).map(|i| (i % 97) as u8).collect()
+}
+
+/// Content that Brotli does not make smaller.
+fn noise(len: usize) -> Vec<u8> {
+    let mut state = 0x2545_f491_u32;
+    (0..len)
+        .map(|_| {
+            state ^= state << 13;
+            state ^= state >> 17;
+            state ^= state << 5;
+            state as u8
+        })
+        .collect()
+}
+
+/// The Brotli size with the level of the server and the default window.
+fn reference(bytes: &[u8]) -> u64 {
+    let params = brotli::enc::BrotliEncoderParams {
+        quality: 6,
+        ..Default::default()
+    };
+    let mut out = Vec::new();
+    brotli::enc::BrotliCompress(&mut &bytes[..], &mut out, &params).unwrap();
+    out.len() as u64
+}
+
+fn stdout(out: &Output) -> String {
+    String::from_utf8_lossy(&out.stdout).into_owned()
+}
+
+fn stderr(out: &Output) -> String {
+    String::from_utf8_lossy(&out.stderr).into_owned()
+}
+
+/// The numbers of the line `browser file: raw N bytes, brotli level 6 M bytes`.
+fn size_line(text: &str) -> Option<(u64, u64)> {
+    let line = text
+        .lines()
+        .find(|line| line.starts_with("browser file:"))?;
+    let rest = line.strip_prefix("browser file: raw ")?;
+    let (raw, rest) = rest.split_once(" bytes, brotli level 6 ")?;
+    let brotli = rest.strip_suffix(" bytes")?;
+    Some((raw.parse().ok()?, brotli.parse().ok()?))
+}
+
+#[test]
+fn a_release_build_prints_the_raw_and_the_brotli_size_of_the_file() {
+    let stub = Stub::new("print");
+    stub.wasm("release", &module(&pattern(60_000)));
+    let out = stub.weave(&["--release"]);
+    assert!(out.status.success(), "{}", stderr(&out));
+    let text = stdout(&out);
+    let lines: Vec<&str> = text.lines().collect();
+    let package = lines
+        .iter()
+        .position(|line| line.starts_with("browser package:"))
+        .unwrap_or_else(|| panic!("no browser package line in {text}"));
+    assert!(
+        lines[package + 1].starts_with("browser file:"),
+        "the size is printed after the browser package line: {text}"
+    );
+
+    let (raw, brotli) = size_line(&text).unwrap_or_else(|| panic!("no size line in {text}"));
+    let bytes = fs::read(stub.browser_file()).unwrap();
+    assert_eq!(
+        raw,
+        bytes.len() as u64,
+        "the raw size is the length of the file"
+    );
+    assert_eq!(
+        brotli,
+        reference(&bytes),
+        "the Brotli size is the size at level 6"
+    );
+}
+
+#[tokio::test]
+async fn the_server_sends_the_file_with_brotli_at_the_printed_size() {
+    let stub = Stub::new("server");
+    stub.wasm("release", &module(&pattern(60_000)));
+    let out = stub.weave(&["--release"]);
+    assert!(out.status.success(), "{}", stderr(&out));
+    let (_, printed) = size_line(&stdout(&out)).expect("a size line");
+
+    let app = App::new()
+        .package("demo_page")
+        .package_dir(stub.package_dir())
+        .into_router();
+    let request = Request::get(format!("/_weave/{}/demo_page_bg.wasm", stub.hash()))
+        .header(ACCEPT_ENCODING, "br")
+        .body(Body::empty())
+        .unwrap();
+    let response = app.oneshot(request).await.unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(response.headers()[CONTENT_ENCODING], "br");
+    let sent = to_bytes(response.into_body(), usize::MAX)
+        .await
+        .unwrap()
+        .len() as u64;
+
+    // The server compresses in pieces, so the bytes can differ a little (1% at most).
+    assert!(
+        sent.abs_diff(printed) * 100 <= printed,
+        "the server sends {sent} bytes, the build printed {printed}"
+    );
+}
+
+#[test]
+fn a_browser_file_over_the_limit_warns_and_the_build_succeeds() {
+    let stub = Stub::new("warn");
+    stub.wasm("release", &module(&noise(400_000)));
+    let out = stub.weave(&["--release"]);
+    assert!(out.status.success(), "{}", stderr(&out));
+    let (_, brotli) = size_line(&stdout(&out)).expect("a size line");
+    assert!(
+        brotli > 300_000,
+        "the test file is over the limit: {brotli}"
+    );
+    let warning = stderr(&out);
+    assert!(
+        warning
+            .lines()
+            .any(|line| line.starts_with("weave:") && line.contains(DOCS)),
+        "{warning}"
+    );
+}
+
+#[test]
+fn a_build_without_release_and_weave_dev_print_no_size() {
+    let stub = Stub::new("no-size");
+    stub.wasm("debug", &module(&pattern(60_000)));
+    let out = stub.weave(&[]);
+    assert!(out.status.success(), "{}", stderr(&out));
+    assert!(!stdout(&out).contains("browser file:"), "{}", stdout(&out));
+
+    let server = stub.dir.join("target/debug/demo-page");
+    fs::create_dir_all(server.parent().unwrap()).unwrap();
+    fs::write(&server, "#!/bin/sh\nexit 0\n").unwrap();
+    fs::set_permissions(&server, fs::Permissions::from_mode(0o755)).unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_weave"))
+        .current_dir(&stub.dir)
+        .env("CARGO", stub.dir.join("cargo"))
+        .env_remove("WEAVE_PUBLIC_DIR")
+        .env_remove("WEAVE_PKG_DIR")
+        .env_remove("WEAVE_DEV_BUILD")
+        .args(["dev", "--no-watch", "--manifest-path"])
+        .arg(stub.dir.join("Cargo.toml"))
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{}", stderr(&out));
+    assert!(!stdout(&out).contains("browser file:"), "{}", stdout(&out));
+}
