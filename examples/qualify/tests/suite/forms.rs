@@ -185,17 +185,11 @@ async fn a_file_over_the_limit_says_that_it_was_not_sent() {
         "!!document.querySelector('form[data-weave-error]')",
     )
     .await;
-    let status = page
-        .eval("document.querySelector('form').dataset.weaveError")
-        .await;
-    note(&format!("the status of the form over the limit: {status}"));
-    if ["chromium", "firefox"].contains(&browser().as_str()) {
-        page.expect(
-            "the status",
-            "document.querySelector('form').dataset.weaveError === '413'",
-        )
-        .await;
-    }
+    page.expect(
+        "the status",
+        "document.querySelector('form').dataset.weaveError === '413'",
+    )
+    .await;
     page.expect(
         "a text that says it",
         "getComputedStyle(document.querySelector('form'), '::after').content.includes('Not sent')",
