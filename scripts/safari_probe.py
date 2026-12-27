@@ -356,82 +356,42 @@ def main():
     driver = Driver(4490)
     session = Session(driver, driver.new_session(pageLoadStrategy="none")["sessionId"])
 
-    for name, value in (
-        ("__Host- Secure", "__Host-a=1; Path=/; Secure; HttpOnly; SameSite=Lax"),
-        ("Secure", "b=1; Path=/; Secure; HttpOnly; SameSite=Lax"),
-        ("plain", "c=1; Path=/; HttpOnly; SameSite=Lax"),
-        ("__Host- Secure, no SameSite", "__Host-d=1; Path=/; Secure"),
-    ):
-        for host in (ip, local):
-            More.sets = value
-            More.cookies.clear()
-            session.call("DELETE", "/cookie")
-            session.load(host + "/")
-            session.call("POST", f"/element/{session.find('#b')}/click", {})
-            time.sleep(2)
-            say(f"cookie {name} on {host.split('/')[2].split(':')[0]}, after the redirect",
-                More.cookies[:])
-            More.cookies.clear()
-            session.load(host + "/read")
-            say("  on a later load", More.cookies[:])
-            say("  cookies of the driver", session.call("GET", "/cookie"))
-
     print("=== clock", flush=True)
+    say("timeouts null", session.call("POST", "/timeouts", {"script": None}))
+    say("timeouts now", session.call("GET", "/timeouts"))
     session.load(ip + "/clock")
-    say("delays before", session.sync("return window.__clock.delays()"))
-    say("delays again", session.sync("return window.__clock.delays()"))
-    say("a promise, delays", session.sync(
-        "return new Promise(d => d(window.__clock.delays()))"))
-    start = time.time()
+    say("delays", session.sync("return window.__clock.delays()"))
     say("advance", session.sync("return window.__clock.advance(300000)"))
-    say("advance seconds", round(time.time() - start, 2))
-    session.load(ip + "/clock")
-    say("advance, not as the last step", session.sync(
-        "window.__clock.advance(300000); return 1"))
-    session.load(ip + "/clock")
-    say("advance later", session.sync(
-        "queueMicrotask(() => window.__clock.advance(300000)); return 2"))
-    session.load(ip + "/clock")
-    say("who calls setTimeout", session.sync(
-        "const seen = []; const fake = window.setTimeout;"
-        "window.setTimeout = (f, d, ...r) => { seen.push([d, String(new Error().stack).slice(0, 300)]);"
-        " return fake(f, d, ...r); }; window.__seen = seen; return 1"))
-    say("seen at the next command", session.sync("return window.__seen"))
-
+    say("delays after", session.sync("return window.__clock.delays()"))
+    say("a promise", session.sync("return new Promise(d => queueMicrotask(() => d(3)))"))
+    start = time.time()
+    say("a script that never ends, with a client limit", "")
+    try:
+        say("answer", driver.call("POST", session.base + "/execute/sync",
+                                  {"script": "return new Promise(() => {})", "args": []}, timeout=10))
+    except OSError as error:
+        say("no answer", str(error))
+    say("the next command", session.sync("return 1"))
+    say("seconds", round(time.time() - start, 2))
+    session.call("POST", "/timeouts", {"script": 30000})
     print("=== manifest", flush=True)
     session.load(ip + "/manifest")
     steps = {
-        "decode": "const i = new Image(); i.src = '/icon.png'; return i.decode().then(() => [i.naturalWidth], e => String(e))",
-        "decode in the page": "const i = new Image(); i.src = '/icon.png'; document.body.append(i); return i.decode().then(() => [i.naturalWidth], e => String(e))",
-        "onload": "const i = new Image(); i.src = '/icon.png'; return new Promise(d => { i.onload = () => { const c = document.createElement('canvas'); c.width = 192; c.height = 192; const x = c.getContext('2d'); x.drawImage(i, 0, 0); d([...x.getImageData(0, 0, 1, 1).data]) }; i.onerror = () => d('error') })",
+        "drawImage": "x.drawImage(i, 0, 0); return 'ok'",
+        "getImageData": "x.drawImage(i, 0, 0); return [...x.getImageData(0, 0, 1, 1).data]",
+        "getImageData of nothing": "return [...x.getImageData(0, 0, 1, 1).data]",
+        "getImageData whole": "x.drawImage(i, 0, 0); return x.getImageData(0, 0, 192, 192).data.length",
+        "getImageData willReadFrequently": "const y = document.createElement('canvas').getContext('2d', {willReadFrequently: true}); y.drawImage(i, 0, 0); return [...y.getImageData(0, 0, 1, 1).data]",
+        "createImageBitmap": "return createImageBitmap(i).then(b => [b.width])",
     }
-    for name, script in steps.items():
-        say(name, session.sync(script))
-    say("the whole read", session.sync("return (\n" + READ + "\n);"))
-    time.sleep(3)
-    say("found", session.sync("return window.found"))
+    for name, step in steps.items():
+        say(name, session.sync(
+            "const i = new Image(); i.src = '/icon.png'; return i.decode().then(() => {"
+            "const c = document.createElement('canvas'); c.width = 192; c.height = 192;"
+            "const x = c.getContext('2d');"
+            "try { " + step + " } catch (e) { return String(e) + ' ' + e.stack } })"))
     session.call("DELETE", "")
     driver.process.kill()
-    driver.process.wait()
-    subprocess.run(["pkill", "-KILL", "-f", "MacOS/Safari .*--automation"])
-
-    print("=== sessions in a row", flush=True)
-    for wait in (False, True):
-        for round_ in range(6):
-            driver = Driver(4500 + round_ + 10 * wait)
-            value = driver.new_session(pageLoadStrategy="none")
-            say(f"wait={wait} round {round_}", value if failed(value) else "works")
-            if not failed(value):
-                driver.call("DELETE", f"/session/{value['sessionId']}")
-            driver.process.kill()
-            driver.process.wait()
-            subprocess.run(["pkill", "-KILL", "-f", "MacOS/Safari .*--automation"])
-            if wait:
-                start = time.time()
-                while subprocess.run(["pgrep", "-f", "MacOS/Safari .*--automation"],
-                                     capture_output=True).returncode == 0:
-                    time.sleep(0.05)
-                say("  gone after seconds", round(time.time() - start, 2))
 
 
 main()
