@@ -131,6 +131,8 @@ A new test has the marker `needs Chromium or Firefox`. It has `needs Chromium` o
 | `#[ignore = "needs Chromium or Firefox"]` | yes | yes | no |
 | `#[ignore = "needs any browser"]` | yes | yes | yes |
 
+A test with `needs any browser` opens its page with `Page::open_basic`, which has only what a driver of Safari will have, and takes its server from `TestServer::watch`, which records the requests and the reports of the content security policy ([ADR 0029](../adr/0029-browser-qualification.md), decisions 12 and 13).
+
 CI uses the same script in `test: browser`. It finds packages with
 a marked test, runs their suites, and checks each marked test against the
 results. An unknown marker is a failure. The job `test: browser (firefox)`
