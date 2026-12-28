@@ -36,7 +36,11 @@ impl Layout {
 /// Converts a layout function into a [`Layout`].
 ///
 /// The two supported forms are `fn(View) -> View` and
-/// `fn(View, &PageRequest) -> View`.
+/// `fn(View, &PageRequest) -> View`. A closure with written parameter types
+/// also works.
+///
+/// Do not implement this trait in an app: future versions may add methods to
+/// it.
 #[diagnostic::on_unimplemented(
     message = "a layout must be `fn(View) -> View` or `fn(View, &PageRequest) -> View`",
     label = "expected `fn(View) -> View` or `fn(View, &PageRequest) -> View`"

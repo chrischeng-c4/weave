@@ -175,7 +175,7 @@ impl App {
     }
 
     /// Adds a page. `path` uses the axum syntax, for example `/blog/{slug}`.
-    /// The page uses the layout that [`App::layout`] sets.
+    /// The page uses the layout that [`App::layout`] or [`App::layout_with`] sets.
     #[must_use]
     pub fn route<H, F, R>(mut self, path: &str, page: H) -> Self
     where
