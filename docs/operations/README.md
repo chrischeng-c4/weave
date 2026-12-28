@@ -203,6 +203,35 @@ With one server, or when a short sign-out of some users is no problem, step 1 is
 - **The 300,000-byte warning now compares Brotli level 11,** matching the bytes that a browser downloads from a release build.
 - **The package folder and a static export hold `.br` files** beside the package files. A deployment tool that copies only `.js` and `.wasm` leaves them out, which is safe: the server falls back to level 6 compression.
 
+Install the `weave` command of v0.27.0:
+
+```sh
+cargo install --git https://github.com/chrischeng-c4/weave --tag v0.27.0 weave-cli --locked
+```
+
+The scripts for forms and links did not change since v0.26.0, so their hashes stay the same as in [the v0.26.0 table](#two-apps-on-one-origin).
+
+### Surface v0.27.0
+
+All changes in Surface v0.27.0 are in desktop (canvas) drawing. The HTML components, the public Rust API and `wasm-bindgen` (`=0.2.130`) do not change. See [Changes after v0.26.0](https://github.com/chrischeng-c4/surface/blob/e51cb2cd20f14b21634c0f33a52fe832ed71e0b8/docs/consuming.md#changes-after-v0260) in Surface for the full details.
+
+- **Default text and added fonts** (surface issue 670): with bundled fonts, an app that adds a face such as Menlo sees its default text return to the bundled Noto Sans CJK TC, and widths change. An app that adds no font does not change. To keep the added face, name its family with `FontFamily::Named("Menlo".into())` in `TextStyle`.
+- **Accents over their own letter** (surface issue 676): combining accents on letters such as `ź` and `ć` now stand over or under their own letter instead of the next character.
+- **Scrollbars and focus rings of Material components** (surface issue 653): scrollbars use the content color of their surface (`on_surface`, or `inverse_on_surface` on a plain tooltip) instead of a fixed dark color. A scrolling Basic dialog keeps its content clear of the bar. A panel that can take focus (a dialog, sheet, picker or menu panel) no longer shows a focus ring after a pointer click on its padding; keyboard and assistive focus still do.
+- **Character grids after adding a font:** after `add_font`, `add_shared_font` or `add_font_file`, `CellGrid` draws all rows with the added font, including rows drawn before.
+
+An app that names Surface crates in its `Cargo.toml` must give each of them the same revision as Weave: `surface`, `surface-app`, `surface-material`, `surface-material-html`, `surface-material-tokens` and `surface-platform`. Copy the revision from the root `Cargo.toml` of Weave v0.27.0. An app that names no Surface crate has no revision to change.
+
+### Known limits
+
+The limits listed in [Upgrading to v0.26.0](#upgrading-to-v0260) remain: this release does not change them.
+
+New in this release:
+
+- **Safari tests run only in an automation window** on a macOS runner (`examples/qualify`). A normal Safari window, a real iPhone and an Android phone are not tried yet.
+- **The iOS simulator is not reliable,** so there is no automatic job for it ([ADR 0029](../adr/0029-browser-qualification.md#the-ios-simulator)).
+- **`brotli_static` of nginx and `precompressed` of Caddy were not tried** with the `.br` files of a static export.
+
 ## Upgrading to v0.26.0
 
 `weave build` now builds an app whose `[lib] name` differs from its package name: it finds the WebAssembly file under the name that Cargo gives it. An app without `[lib] name` needs no change: its files, URLs and server stay the same. The change is in the `weave` command, so install the one of v0.26.0: `cargo install --git https://github.com/chrischeng-c4/weave --tag v0.26.0 weave-cli --locked`.
