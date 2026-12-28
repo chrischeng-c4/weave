@@ -79,6 +79,7 @@ fn menu_layout(page: View, request: &PageRequest) -> View {
         })
         .collect();
     let seen = request.path().to_owned();
+    let query = request.query("q").unwrap_or_default().to_owned();
     let user = request
         .session::<User>()
         .map(|user| user.name)
@@ -87,7 +88,7 @@ fn menu_layout(page: View, request: &PageRequest) -> View {
         <html lang="en">
             <head><meta charset="utf-8"/><title>"Console"</title></head>
             <body>
-                <header data-layout-path=seen data-layout-user=user>
+                <header data-layout-path=seen data-layout-query=query data-layout-user=user>
                     <nav><ul>{links}</ul></nav>
                 </header>
                 <main data-weave-shell="console">{page}</main>
@@ -101,6 +102,12 @@ async fn existing_layout_and_untyped_closure_and_empty_page_keep_working() {
     fn plain_layout(page: View) -> View {
         view! { <div class="plain">{page}</div> }
     }
+    fn outer_plain(page: View) -> View {
+        view! { <div class="outer">{page}</div> }
+    }
+    fn inner_plain(page: View) -> View {
+        view! { <div class="inner">{page}</div> }
+    }
     let app = App::new()
         .layout(plain_layout)
         .route("/", |_: PageRequest| async {
@@ -112,12 +119,33 @@ async fn existing_layout_and_untyped_closure_and_empty_page_keep_working() {
                 view! { <p>"bare"</p> }
             },
             &[],
+        )
+        .page(
+            "/nested",
+            |_: PageRequest| async {
+                view! { <p>"nested"</p> }
+            },
+            &[outer_plain, inner_plain],
         );
     let (status, body) = get_from(app, "/").await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(
         body,
         "<!DOCTYPE html><div class=\"plain\"><p>home</p></div>"
+    );
+
+    let nested_app = App::new().page(
+        "/nested",
+        |_: PageRequest| async {
+            view! { <p>"nested"</p> }
+        },
+        &[outer_plain, inner_plain],
+    );
+    let (status, body) = get_from(nested_app, "/nested").await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        body,
+        "<!DOCTYPE html><div class=\"outer\"><div class=\"inner\"><p>nested</p></div></div>"
     );
 
     let closure_app = App::new()
@@ -178,18 +206,33 @@ async fn layout_with_request_renders_menu_aria_current_and_base_path() {
 
 #[tokio::test]
 async fn nested_layouts_mix_both_forms_and_share_the_same_request() {
+    #[derive(Clone)]
+    struct Label(&'static str);
+    #[derive(Clone)]
+    struct Ext(&'static str);
+
     fn outer(page: View, request: &PageRequest) -> View {
         let info = format!(
             "{}:{}",
             request.path(),
             request.query("q").unwrap_or_default()
         );
+        let param = request.param("slug").unwrap_or_default().to_owned();
+        let state = request.state::<Label>().map_or("", |l| l.0).to_owned();
+        let ext = request.extension::<Ext>().map_or("", |e| e.0).to_owned();
         view! {
             <html>
                 <head><title>"Outer"</title></head>
                 <body>
                     <Head><meta name="outer" content="yes"/></Head>
-                    <div id="outer" data-req=info data-hdr=request.header("x-mark").unwrap_or("").to_owned()>
+                    <div
+                        id="outer"
+                        data-req=info
+                        data-hdr=request.header("x-mark").unwrap_or("").to_owned()
+                        data-param=param
+                        data-state=state
+                        data-ext=ext
+                    >
                         {page}
                     </div>
                 </body>
@@ -208,9 +251,19 @@ async fn nested_layouts_mix_both_forms_and_share_the_same_request() {
             request.path(),
             request.query("q").unwrap_or_default()
         );
+        let param = request.param("slug").unwrap_or_default().to_owned();
+        let state = request.state::<Label>().map_or("", |l| l.0).to_owned();
+        let ext = request.extension::<Ext>().map_or("", |e| e.0).to_owned();
         view! {
             <Head><title>"Inner"</title></Head>
-            <div id="inner" data-req=info data-hdr=request.header("x-mark").unwrap_or("").to_owned()>
+            <div
+                id="inner"
+                data-req=info
+                data-hdr=request.header("x-mark").unwrap_or("").to_owned()
+                data-param=param
+                data-state=state
+                data-ext=ext
+            >
                 {page}
             </div>
         }
@@ -230,8 +283,17 @@ async fn nested_layouts_mix_both_forms_and_share_the_same_request() {
     ];
     let app = App::new()
         .base_path_nested("/sub")
-        .page_with("/docs", page, &layouts);
-    let (status, _, body) = fetch(app, "/sub/docs?q=abc", &[("x-mark", "42")]).await;
+        .state(Label("app-state"))
+        .middleware(|router| {
+            router.layer(axum::middleware::from_fn(
+                |mut request: axum::extract::Request, next: axum::middleware::Next| async move {
+                    request.extensions_mut().insert(Ext("req-ext"));
+                    next.run(request).await
+                },
+            ))
+        })
+        .page_with("/docs/{slug}", page, &layouts);
+    let (status, _, body) = fetch(app, "/sub/docs/intro?q=abc", &[("x-mark", "42")]).await;
     let body = String::from_utf8(body).expect("UTF-8");
     assert_eq!(status, StatusCode::OK);
     assert!(body.contains("<title>Page</title>"), "{body}");
@@ -248,9 +310,13 @@ async fn nested_layouts_mix_both_forms_and_share_the_same_request() {
     let inner_pos = body.find("id=\"inner\"").expect("inner");
     let page_pos = body.find("id=\"page\"").expect("page");
     assert!(outer_pos < middle_pos && middle_pos < inner_pos && inner_pos < page_pos);
-    assert!(body.contains("id=\"outer\" data-req=\"/docs:abc\" data-hdr=\"42\""));
-    assert!(body.contains("id=\"inner\" data-req=\"/docs:abc\" data-hdr=\"42\""));
-    assert!(body.contains("id=\"page\" data-path=\"/docs\""));
+    assert!(body.contains(
+        "id=\"outer\" data-req=\"/docs/intro:abc\" data-hdr=\"42\" data-param=\"intro\" data-state=\"app-state\" data-ext=\"req-ext\""
+    ), "{body}");
+    assert!(body.contains(
+        "id=\"inner\" data-req=\"/docs/intro:abc\" data-hdr=\"42\" data-param=\"intro\" data-state=\"app-state\" data-ext=\"req-ext\""
+    ), "{body}");
+    assert!(body.contains("id=\"page\" data-path=\"/docs/intro\""));
 }
 
 #[tokio::test]
@@ -278,15 +344,44 @@ async fn not_found_and_error_pages_pass_the_failed_request_to_root_layout() {
             .route("/gone", returns_not_found)
             .route("/fail", returns_error)
             .route("/panic", panics)
+            .route("/reports", returns_not_found)
+            .route("/settings", returns_error)
             .not_found(missing)
             .error(error_page)
     };
 
-    for (path, expected_status, expected_req_path) in [
-        ("/team/missing", StatusCode::NOT_FOUND, "/missing"),
-        ("/team/gone", StatusCode::NOT_FOUND, "/gone"),
-        ("/team/fail", StatusCode::INTERNAL_SERVER_ERROR, "/fail"),
-        ("/team/panic", StatusCode::INTERNAL_SERVER_ERROR, "/panic"),
+    for (path, expected_status, expected_req_path, expected_current) in [
+        (
+            "/team/missing?q=why",
+            StatusCode::NOT_FOUND,
+            "/missing",
+            None,
+        ),
+        ("/team/gone?q=why", StatusCode::NOT_FOUND, "/gone", None),
+        (
+            "/team/fail?q=why",
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "/fail",
+            None,
+        ),
+        (
+            "/team/panic?q=why",
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "/panic",
+            None,
+        ),
+        (
+            "/team/reports?q=why",
+            StatusCode::NOT_FOUND,
+            "/reports",
+            Some("href=\"/team/reports\" aria-current=\"page\">Reports</a>"),
+        ),
+        (
+            "/team/settings?q=why",
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "/settings",
+            Some("href=\"/team/settings\" aria-current=\"page\">Settings</a>"),
+        ),
     ] {
         let (status, body) = get_from(app(), path).await;
         assert_eq!(status, expected_status, "{path}");
@@ -295,9 +390,19 @@ async fn not_found_and_error_pages_pass_the_failed_request_to_root_layout() {
             "{path}: {body}"
         );
         assert!(
-            !body.contains("aria-current=\"page\""),
-            "no menu link should be current on {path}: {body}"
+            body.contains("data-layout-query=\"why\""),
+            "query missing on {path}: {body}"
         );
+        match expected_current {
+            Some(link) => {
+                assert_eq!(body.matches("aria-current=\"page\"").count(), 1, "{body}");
+                assert!(body.contains(link), "missing {link} in {body}");
+            }
+            None => assert!(
+                !body.contains("aria-current=\"page\""),
+                "no menu link should be current on {path}: {body}"
+            ),
+        }
         assert!(body.contains("href=\"/team/reports\""), "{path}: {body}");
     }
 }
@@ -576,8 +681,43 @@ async fn layout_with_request_panic_matches_existing_layout_panic() {
         .expect_err("page layout panic unwinds request");
     assert!(err.is_panic(), "{err}");
 
+    let router_404 = App::new()
+        .layout_with(panicking)
+        .not_found(|_: PageRequest| async {
+            view! { <p>"404"</p> }
+        })
+        .into_router();
+    let req = Request::builder()
+        .method(Method::GET)
+        .uri("/missing")
+        .body(Body::empty())
+        .unwrap();
+    let err = tokio::spawn(async move { router_404.oneshot(req).await })
+        .await
+        .expect_err("404 layout panic unwinds request");
+    assert!(err.is_panic(), "{err}");
+
+    let router_error = App::new()
+        .layout_with(panicking)
+        .route("/fail", |_: PageRequest| async {
+            PageResult::Error("boom".to_owned())
+        })
+        .error(|_: PageRequest| async {
+            view! { <p>"500"</p> }
+        })
+        .into_router();
+    let req = Request::builder()
+        .method(Method::GET)
+        .uri("/fail")
+        .body(Body::empty())
+        .unwrap();
+    let err = tokio::spawn(async move { router_error.oneshot(req).await })
+        .await
+        .expect_err("error layout panic unwinds request");
+    assert!(err.is_panic(), "{err}");
+
     // Confirm a non-panicking request still works identically.
-    let (status, _) = send(
+    let (status, _, _) = send(
         App::new()
             .layout_with(menu_layout)
             .route("/", |_: PageRequest| async {
@@ -585,17 +725,26 @@ async fn layout_with_request_panic_matches_existing_layout_panic() {
             }),
         "/",
     )
-    .await
-    .pipe(|(s, _, b)| (s, b));
+    .await;
     assert_eq!(status, StatusCode::OK);
 }
 
-trait Pipe: Sized {
-    fn pipe<R>(self, f: impl FnOnce(Self) -> R) -> R {
-        f(self)
-    }
+#[tokio::test]
+async fn layout_with_accepts_a_prebuilt_layout() {
+    let layout: weave::Layout = menu_layout.into_layout();
+    let app = App::new()
+        .layout_with(layout)
+        .route("/", |_: PageRequest| async {
+            view! { <p>"ok"</p> }
+        });
+    let (status, body) = get_from(app, "/").await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(body.contains("data-layout-path=\"/\""), "{body}");
+    assert!(
+        body.contains("aria-current=\"page\">Overview</a>"),
+        "{body}"
+    );
 }
-impl<T> Pipe for T {}
 
 pub(super) struct GeneratedApp(PathBuf);
 
