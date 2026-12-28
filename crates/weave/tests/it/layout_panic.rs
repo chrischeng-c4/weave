@@ -130,7 +130,9 @@ async fn page_layout_and_island_panics_give_error_page_without_headers_or_cookie
             )
             .page_with(
                 "/layout-req",
-                |_: PageRequest| async { view! { <p>"ok"</p> } },
+                |_: PageRequest| async {
+                    view! { <p>"ok"</p> }
+                },
                 &[panicking_layout_with_request.into_layout()],
             )
             .route("/island", |_: PageRequest| async {
@@ -190,7 +192,9 @@ async fn action_layout_and_island_panics_give_error_page_and_keep_saved_state() 
             .layout(shell)
             .page_with(
                 "/layout",
-                |_: PageRequest| async { view! { <form method="post"></form> } },
+                |_: PageRequest| async {
+                    view! { <form method="post"></form> }
+                },
                 &[panicking_layout.into_layout()],
             )
             .action("/layout", move |_: PageRequest| {
@@ -219,13 +223,17 @@ async fn action_layout_and_island_panics_give_error_page_and_keep_saved_state() 
             .error(custom_error)
     };
 
-    for (path, expected_saved, secret) in [("/layout", 1, SECRET_LAYOUT), ("/island", 2, SECRET_ISLAND)]
+    for (path, expected_saved, secret) in
+        [("/layout", 1, SECRET_LAYOUT), ("/island", 2, SECRET_ISLAND)]
     {
         let (status, headers, body) = post(app(Arc::clone(&saved)), path, &[FORM], "a=1").await;
         assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR, "{path}");
         assert!(body.contains("Custom error page"), "{path}: {body}");
         assert!(!body.contains(secret), "{path}: {body}");
-        assert!(!headers.contains_key("x-action-mark"), "{path}: {headers:?}");
+        assert!(
+            !headers.contains_key("x-action-mark"),
+            "{path}: {headers:?}"
+        );
         assert!(!headers.contains_key(SET_COOKIE), "{path}: {headers:?}");
         assert_eq!(saved.load(Ordering::SeqCst), expected_saved, "{path}");
     }
@@ -279,7 +287,9 @@ async fn error_page_layout_and_island_panics_give_builtin_500_without_retry() {
     let app = App::new()
         .state(Arc::clone(&layout_calls))
         .layout_with(counting_panicking_layout)
-        .route("/", |_: PageRequest| async { view! { <p>"ok"</p> } })
+        .route("/", |_: PageRequest| async {
+            view! { <p>"ok"</p> }
+        })
         .error({
             let error_calls = Arc::clone(&error_calls);
             move |_: PageRequest| {
@@ -292,7 +302,10 @@ async fn error_page_layout_and_island_panics_give_builtin_500_without_retry() {
         });
     let (status, _, body) = send(app, "/").await;
     assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
-    assert!(body.contains("<h1>500 Internal server error</h1>"), "{body}");
+    assert!(
+        body.contains("<h1>500 Internal server error</h1>"),
+        "{body}"
+    );
     assert!(!body.contains(SECRET_LAYOUT), "{body}");
     assert_eq!(error_calls.load(Ordering::SeqCst), 1);
     assert_eq!(layout_calls.load(Ordering::SeqCst), 2);
@@ -317,7 +330,10 @@ async fn error_page_layout_and_island_panics_give_builtin_500_without_retry() {
         });
     let (status, headers, body) = send(app, "/fail").await;
     assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
-    assert!(body.contains("<h1>500 Internal server error</h1>"), "{body}");
+    assert!(
+        body.contains("<h1>500 Internal server error</h1>"),
+        "{body}"
+    );
     assert!(!body.contains(SECRET_ISLAND), "{body}");
     assert!(!headers.contains_key("x-err-mark"), "{headers:?}");
     assert!(!headers.contains_key(SET_COOKIE), "{headers:?}");
@@ -332,10 +348,14 @@ async fn base_path_handles_layout_and_island_panics() {
                 .layout(shell)
                 .page_with(
                     "/layout",
-                    |_: PageRequest| async { view! { <p>"ok"</p> } },
+                    |_: PageRequest| async {
+                        view! { <p>"ok"</p> }
+                    },
                     &[panicking_layout.into_layout()],
                 )
-                .route("/island", |_: PageRequest| async { view! { <BoomIsland/> } })
+                .route("/island", |_: PageRequest| async {
+                    view! { <BoomIsland/> }
+                })
                 .error(custom_error);
             if nested {
                 app.base_path_nested("/team")
@@ -349,7 +369,11 @@ async fn base_path_handles_layout_and_island_panics() {
             (format!("{prefix}/island"), SECRET_ISLAND),
         ] {
             let (status, _, body) = send(build(), &path).await;
-            assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR, "nested={nested} {path}");
+            assert_eq!(
+                status,
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "nested={nested} {path}"
+            );
             assert!(body.contains("Custom error page"), "{body}");
             assert!(!body.contains(secret), "{body}");
         }
@@ -358,12 +382,23 @@ async fn base_path_handles_layout_and_island_panics() {
 
 #[tokio::test]
 async fn streamed_page_catches_panics_before_first_byte_and_keeps_late_part_rule() {
+    struct OnDrop(Arc<AtomicUsize>);
+    impl Drop for OnDrop {
+        fn drop(&mut self) {
+            self.0.fetch_add(1, Ordering::SeqCst);
+        }
+    }
     let started = Arc::new(AtomicUsize::new(0));
+    let dropped = Arc::new(AtomicUsize::new(0));
     let gate = Arc::new(watch::Sender::new(false));
-    let build = |started: Arc<AtomicUsize>, gate: Arc<watch::Sender<bool>>| {
+    let build = |started: Arc<AtomicUsize>,
+                 dropped: Arc<AtomicUsize>,
+                 gate: Arc<watch::Sender<bool>>| {
         let s1 = Arc::clone(&started);
+        let d1 = Arc::clone(&dropped);
         let g1 = Arc::clone(&gate);
         let s2 = Arc::clone(&started);
+        let d2 = Arc::clone(&dropped);
         let g2 = Arc::clone(&gate);
         App::new()
             .layout(shell)
@@ -371,9 +406,11 @@ async fn streamed_page_catches_panics_before_first_byte_and_keeps_late_part_rule
                 "/layout",
                 move |_: PageRequest| {
                     let s = Arc::clone(&s1);
+                    let d = Arc::clone(&d1);
                     let g = Arc::clone(&g1);
                     async move {
                         let slow = async move {
+                            let _drop = OnDrop(d);
                             s.fetch_add(1, Ordering::SeqCst);
                             let mut rx = g.subscribe();
                             rx.wait_for(|open| *open).await.expect("gate");
@@ -386,9 +423,11 @@ async fn streamed_page_catches_panics_before_first_byte_and_keeps_late_part_rule
             )
             .route("/island", move |_: PageRequest| {
                 let s = Arc::clone(&s2);
+                let d = Arc::clone(&d2);
                 let g = Arc::clone(&g2);
                 async move {
                     let slow = async move {
+                        let _drop = OnDrop(d);
                         s.fetch_add(1, Ordering::SeqCst);
                         let mut rx = g.subscribe();
                         rx.wait_for(|open| *open).await.expect("gate");
@@ -410,23 +449,51 @@ async fn streamed_page_catches_panics_before_first_byte_and_keeps_late_part_rule
             .error(custom_error)
     };
 
-    for (path, secret) in [("/layout", SECRET_LAYOUT), ("/island", SECRET_ISLAND)] {
-        let (status, _, body) = send(build(Arc::clone(&started), Arc::clone(&gate)), path).await;
+    for (path, secret, expected_started, expected_dropped) in [
+        ("/layout", SECRET_LAYOUT, 0, 0),
+        ("/island", SECRET_ISLAND, 1, 1),
+    ] {
+        started.store(0, Ordering::SeqCst);
+        dropped.store(0, Ordering::SeqCst);
+        let (status, _, body) = send(
+            build(
+                Arc::clone(&started),
+                Arc::clone(&dropped),
+                Arc::clone(&gate),
+            ),
+            path,
+        )
+        .await;
         assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR, "{path}");
         assert!(body.contains("Custom error page"), "{path}: {body}");
         assert!(!body.contains("<weave-suspense"), "{path}: {body}");
         assert!(!body.contains("<weave-part"), "{path}: {body}");
         assert!(!body.contains(secret), "{path}: {body}");
-        assert_eq!(started.load(Ordering::SeqCst), 0, "{path}");
+        // Layout panics run before the first poll; island panics run after the
+        // first poll and drop the pending boundary before sending any bytes.
+        assert_eq!(started.load(Ordering::SeqCst), expected_started, "{path}");
+        assert_eq!(dropped.load(Ordering::SeqCst), expected_dropped, "{path}");
     }
 
-    let (status, _, body) = send(build(Arc::clone(&started), Arc::clone(&gate)), "/late").await;
+    let (status, _, body) = send(
+        build(
+            Arc::clone(&started),
+            Arc::clone(&dropped),
+            Arc::clone(&gate),
+        ),
+        "/late",
+    )
+    .await;
     assert_eq!(status, StatusCode::OK);
     assert!(body.contains(">part failed</weave-part>"), "{body}");
     assert!(!body.contains("secret-late-part"), "{body}");
 
     let (status, _, body) = send(
-        build(Arc::clone(&started), Arc::clone(&gate)),
+        build(
+            Arc::clone(&started),
+            Arc::clone(&dropped),
+            Arc::clone(&gate),
+        ),
         "/ready-boundary",
     )
     .await;
@@ -477,11 +544,17 @@ async fn static_export_reports_layout_and_island_panic_reason() {
         .layout(shell)
         .page_with(
             "/layout",
-            |_: PageRequest| async { view! { <p>"ok"</p> } },
+            |_: PageRequest| async {
+                view! { <p>"ok"</p> }
+            },
             &[panicking_layout.into_layout()],
         )
-        .route("/island", |_: PageRequest| async { view! { <BoomIsland/> } })
-        .not_found(|_: PageRequest| async { view! { <BoomIsland/> } })
+        .route("/island", |_: PageRequest| async {
+            view! { <BoomIsland/> }
+        })
+        .not_found(|_: PageRequest| async {
+            view! { <BoomIsland/> }
+        })
         .static_site(StaticSite::new())
         .export(&out)
         .await
@@ -503,7 +576,10 @@ async fn static_export_reports_layout_and_island_panic_reason() {
         .find(|line| line.starts_with("/404.html:"))
         .unwrap_or_else(|| panic!("missing problem for /404.html: {problems:?}"));
     assert!(not_found_line.contains("500"), "{not_found_line}");
-    assert!(!not_found_line.contains("the request panicked"), "{not_found_line}");
+    assert!(
+        !not_found_line.contains("the request panicked"),
+        "{not_found_line}"
+    );
     assert!(!not_found_line.contains(SECRET_ISLAND), "{not_found_line}");
 }
 
@@ -521,14 +597,20 @@ fn stderr_logs_one_line_with_path_and_reason_without_panic_message() {
                     .layout(shell)
                     .page_with(
                         "/bad-layout",
-                        |_: PageRequest| async { view! { <p>"ok"</p> } },
+                        |_: PageRequest| async {
+                            view! { <p>"ok"</p> }
+                        },
                         &[panicking_layout.into_layout()],
                     )
                     .route("/bad-island", |_: PageRequest| async {
                         view! { <BoomIsland/> }
                     })
-                    .not_found(|_: PageRequest| async { view! { <BoomIsland/> } })
-                    .error(|_: PageRequest| async { view! { <BoomIsland/> } })
+                    .not_found(|_: PageRequest| async {
+                        view! { <BoomIsland/> }
+                    })
+                    .error(|_: PageRequest| async {
+                        view! { <BoomIsland/> }
+                    })
             };
             let _ = send(app(), "/bad-layout").await;
             let _ = send(app(), "/bad-island").await;
@@ -604,7 +686,9 @@ async fn panic_leaves_no_styles_open_island_or_signals_on_same_thread() {
             })
             .page_with(
                 "/panic-layout",
-                |_: PageRequest| async { view! { <div class=panic_style::late><BoomDuringRenderIsland/></div> } },
+                |_: PageRequest| async {
+                    view! { <div class=panic_style::late><BoomDuringRenderIsland/></div> }
+                },
                 &[panicking_layout.into_layout()],
             )
             .error(clean_error)
@@ -651,8 +735,14 @@ async fn panic_leaves_no_styles_open_island_or_signals_on_same_thread() {
             "{path}"
         );
         assert!(err_body.contains(&hashed_style), "{path}: {err_body}");
-        assert!(err_body.contains("data-shared=\"clean\""), "{path}: {err_body}");
-        assert!(!err_body.contains("secret-leaked-shared"), "{path}: {err_body}");
+        assert!(
+            err_body.contains("data-shared=\"clean\""),
+            "{path}: {err_body}"
+        );
+        assert!(
+            !err_body.contains("secret-leaked-shared"),
+            "{path}: {err_body}"
+        );
 
         let next = router
             .clone()
