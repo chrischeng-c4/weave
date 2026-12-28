@@ -2,7 +2,6 @@
 //! answer that the cache does not take stays plain.
 
 use std::future::Future as _;
-use std::io::Read as _;
 use std::task::Poll;
 
 use axum::body::Body;
@@ -48,7 +47,10 @@ fn route(
                         .append(*name, axum::http::HeaderValue::from_static(value));
                 }
                 if let Some(bytes) = marked {
-                    response.extensions_mut().insert(StaticFile(bytes));
+                    response.extensions_mut().insert(StaticFile {
+                        bytes,
+                        brotli: None,
+                    });
                 }
                 response
             }
@@ -410,4 +412,456 @@ async fn accept_encoding_is_read_as_before() {
         let answer = ask(router.clone(), Method::GET, "/file", Some(accept)).await;
         assert_eq!(answer.status, StatusCode::NOT_ACCEPTABLE, "{accept}");
     }
+}
+
+fn route_with_brotli(path: &str, body: Bytes, brotli: PathBuf) -> Router {
+    Router::new().route(
+        path,
+        get(move || {
+            let (body, brotli) = (body.clone(), brotli.clone());
+            async move {
+                let mut response = ([(CONTENT_TYPE, "text/css")], body.clone()).into_response();
+                response.extensions_mut().insert(StaticFile {
+                    bytes: body,
+                    brotli: Some(brotli),
+                });
+                response
+            }
+        }),
+    )
+}
+
+fn compress_br(bytes: &[u8], quality: i32) -> Vec<u8> {
+    let params = brotli::enc::BrotliEncoderParams {
+        quality,
+        lgwin: 22,
+        ..Default::default()
+    };
+    let mut out = Vec::new();
+    brotli::enc::BrotliCompress(&mut &bytes[..], &mut out, &params).expect("brotli");
+    out
+}
+
+fn large_compressible() -> Bytes {
+    let mut state = 0x9e37_79b9_u32;
+    let mut out = Vec::with_capacity(24_000);
+    for i in 0..24_000usize {
+        if i % 3 == 0 {
+            out.push((i % 26) as u8 + b'a');
+        } else {
+            state ^= state << 13;
+            state ^= state >> 17;
+            state ^= state << 5;
+            out.push((state & 0x3f) as u8 + b' ');
+        }
+    }
+    Bytes::from(out)
+}
+
+fn temp_dir(name: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!("weave-compressed-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).expect("temp dir");
+    dir
+}
+
+#[tokio::test]
+async fn a_valid_brotli_file_uses_zero_compressions() {
+    let dir = temp_dir("valid");
+    let plain = text(1);
+    let br11 = compress_br(&plain, 11);
+    let path = dir.join("file.br");
+    std::fs::write(&path, &br11).expect("write");
+    let cache = cache();
+    let router = cache.wrap(route_with_brotli("/file", plain.clone(), path));
+    for _ in 0..2 {
+        let answer = br(&router, "/file").await;
+        assert_eq!(answer.status, StatusCode::OK);
+        assert_eq!(answer.header(CONTENT_ENCODING), "br");
+        assert_eq!(answer.header(CONTENT_LENGTH), br11.len().to_string());
+        assert_eq!(answer.body, br11);
+        assert_eq!(answer.plain(), plain);
+    }
+    assert_eq!(cache.encodes(), 0);
+    assert_eq!(cache.brotli_reads(), 1);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn fifty_first_requests_read_the_brotli_file_once() {
+    let dir = temp_dir("fifty");
+    let plain = text(1);
+    let br11 = compress_br(&plain, 11);
+    let path = dir.join("file.br");
+    std::fs::write(&path, &br11).expect("write");
+    let cache = cache();
+    let router = cache.wrap(route_with_brotli("/file", plain, path));
+    let asks: Vec<_> = (0..50)
+        .map(|_| {
+            let router = router.clone();
+            tokio::spawn(async move { br(&router, "/file").await })
+        })
+        .collect();
+    for task in asks {
+        let answer = task.await.expect("a task");
+        assert_eq!(answer.header(CONTENT_ENCODING), "br");
+        assert_eq!(answer.body, br11);
+    }
+    assert_eq!(cache.encodes(), 0);
+    assert_eq!(cache.brotli_reads(), 1);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
+async fn each_bad_brotli_file_compresses_once_with_level_6() {
+    let dir = temp_dir("bad");
+    let small = text(1);
+    let small_valid = compress_br(&small, 11);
+    let other_valid = compress_br(&text(2), 11);
+    let mut small_extra = small_valid.clone();
+    small_extra.push(0);
+    let mut same_size = small_valid.clone();
+    same_size.resize(small.len(), 0);
+    let mut larger = small_valid.clone();
+    larger.resize(small.len() + 10, 0);
+
+    let cases: Vec<(&str, Bytes, Option<Vec<u8>>)> = vec![
+        ("other", small.clone(), Some(other_valid)),
+        (
+            "cut",
+            small.clone(),
+            Some(small_valid[..small_valid.len() - 1].to_vec()),
+        ),
+        ("extra", small.clone(), Some(small_extra)),
+        ("garbage", small.clone(), Some(b"not brotli".to_vec())),
+        ("same-size", small.clone(), Some(same_size)),
+        ("larger", small.clone(), Some(larger)),
+        ("folder", small.clone(), None),
+        ("empty", small.clone(), Some(Vec::new())),
+    ];
+    for (name, plain, bad) in cases {
+        let path = dir.join(format!("{name}.br"));
+        match bad {
+            Some(bytes) => std::fs::write(&path, bytes).expect("write"),
+            None => std::fs::create_dir_all(&path).expect("folder"),
+        }
+        let cache = cache();
+        let router = cache.wrap(route_with_brotli("/file", plain.clone(), path));
+        let answer = br(&router, "/file").await;
+        assert_eq!(answer.status, StatusCode::OK, "{name}");
+        assert_eq!(answer.header(CONTENT_ENCODING), "br", "{name}");
+        assert_eq!(answer.plain(), plain, "{name}");
+        assert_eq!(cache.brotli_reads(), 1, "{name}");
+        assert_eq!(cache.encodes(), 1, "{name}");
+    }
+
+    let large = large_compressible();
+    let large_valid = compress_br(&large, 11);
+    assert!(large_valid.len() > 4096, "{}", large_valid.len());
+    let mut large_extra = large_valid;
+    large_extra.push(0x42);
+    assert!(large_extra.len() < large.len());
+    let path = dir.join("large-extra.br");
+    std::fs::write(&path, &large_extra).expect("write");
+    let cache = cache();
+    let router = cache.wrap(route_with_brotli("/file", large.clone(), path));
+    let answer = br(&router, "/file").await;
+    assert_eq!(answer.status, StatusCode::OK);
+    assert_eq!(answer.header(CONTENT_ENCODING), "br");
+    assert_eq!(answer.plain(), large);
+    assert_eq!(cache.brotli_reads(), 1);
+    assert_eq!(cache.encodes(), 1);
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
+async fn a_brotli_file_that_decompresses_to_more_than_its_plain_file_is_refused() {
+    let dir = temp_dir("bomb");
+    let shorter = Bytes::from(vec![b'a'; 1024]);
+    let longer = Bytes::from(vec![b'a'; 20_000]);
+    let compressed_longer = compress_br(&longer, 11);
+    assert!(compressed_longer.len() < shorter.len());
+    let path = dir.join("bomb.br");
+    std::fs::write(&path, &compressed_longer).expect("write");
+    let cache = cache();
+    let router = cache.wrap(route_with_brotli("/file", shorter.clone(), path));
+    let answer = br(&router, "/file").await;
+    assert_eq!(answer.status, StatusCode::OK);
+    assert_eq!(answer.header(CONTENT_ENCODING), "br");
+    assert_eq!(answer.plain(), shorter);
+    assert_eq!(cache.brotli_reads(), 1);
+    assert_eq!(cache.encodes(), 1);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
+async fn a_brotli_file_is_ignored_when_the_client_accepts_only_gzip() {
+    let dir = temp_dir("gzip");
+    let plain = text(1);
+    let path = dir.join("file.br");
+    std::fs::write(&path, compress_br(&plain, 11)).expect("write");
+    let cache = cache();
+    let router = cache.wrap(route_with_brotli("/file", plain.clone(), path));
+    let answer = ask(router, Method::GET, "/file", Some("gzip")).await;
+    assert_eq!(answer.header(CONTENT_ENCODING), "gzip");
+    assert_eq!(answer.plain(), plain);
+    assert_eq!(cache.brotli_reads(), 0);
+    assert_eq!(cache.encodes(), 1);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn decompresses_to_refuses_trailing_bytes_at_4096_byte_boundary() {
+    // Search for a deterministic input whose level-11 Brotli stream is exactly
+    // 4096 bytes, matching the default decoder buffer boundary.
+    let mut state = 0x1234_5678_u32;
+    let mut base = Vec::with_capacity(20_000);
+    for i in 0..20_000usize {
+        if i % 4 == 0 {
+            base.push((i % 19) as u8 + b'a');
+        } else {
+            state ^= state << 13;
+            state ^= state >> 17;
+            state ^= state << 5;
+            base.push((state & 0x3f) as u8 + b'0');
+        }
+    }
+    let mut lo = 4_000usize;
+    let mut hi = base.len();
+    while lo < hi {
+        let mid = (lo + hi) / 2;
+        if compress_br(&base[..mid], 11).len() < 4096 {
+            lo = mid + 1;
+        } else {
+            hi = mid;
+        }
+    }
+    let mut found = None;
+    for len in lo.saturating_sub(20)..=(lo + 20).min(base.len()) {
+        let plain = &base[..len];
+        let compressed = compress_br(plain, 11);
+        if compressed.len() == 4096 {
+            found = Some((plain.to_vec(), compressed));
+            break;
+        }
+    }
+    let (plain, valid) = found.expect("an input compressing to exactly 4096 bytes");
+    assert_eq!(valid.len(), 4096);
+    assert!(decompresses_to(&valid, &plain).is_ok());
+    let mut with_one = valid.clone();
+    with_one.push(0);
+    assert_eq!(
+        decompresses_to(&with_one, &plain),
+        Err("it has bytes after its end")
+    );
+    let mut with_many = valid;
+    with_many.extend_from_slice(&[0u8; 4097]);
+    assert_eq!(
+        decompresses_to(&with_many, &plain),
+        Err("it has bytes after its end")
+    );
+}
+
+fn compress_large_window(bytes: &[u8]) -> Vec<u8> {
+    let params = brotli::enc::BrotliEncoderParams {
+        quality: 11,
+        lgwin: 30,
+        large_window: true,
+        ..Default::default()
+    };
+    let mut out = Vec::new();
+    brotli::enc::BrotliCompress(&mut &bytes[..], &mut out, &params).expect("brotli");
+    out
+}
+
+fn short_noise(len: usize) -> Bytes {
+    let mut state = 0x2545_f491_u32;
+    let bytes: Vec<u8> = (0..len)
+        .map(|_| {
+            state ^= state << 13;
+            state ^= state >> 17;
+            state ^= state << 5;
+            state as u8
+        })
+        .collect();
+    Bytes::from(bytes)
+}
+
+#[tokio::test]
+async fn a_large_window_brotli_file_is_refused() {
+    let dir = temp_dir("large-window");
+    let plain = text(1);
+    let large_win = compress_large_window(&plain);
+    assert!(large_win.len() < plain.len());
+    let path = dir.join("large-window.br");
+    std::fs::write(&path, &large_win).expect("write");
+    let cache = cache();
+    let router = cache.wrap(route_with_brotli("/file", plain.clone(), path));
+    let answer = br(&router, "/file").await;
+    assert_eq!(answer.status, StatusCode::OK);
+    assert_eq!(answer.header(CONTENT_ENCODING), "br");
+    assert_eq!(answer.plain(), plain);
+    assert_ne!(answer.body, large_win);
+    assert_eq!(cache.brotli_reads(), 1);
+    assert_eq!(cache.encodes(), 1);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
+async fn a_brotli_file_of_only_a_prefix_is_refused() {
+    let dir = temp_dir("prefix");
+    let plain = text(1);
+    let prefix = &plain[..plain.len() / 2];
+    let prefix_br = compress_br(prefix, 11);
+    assert!(prefix_br.len() < plain.len());
+    assert_eq!(
+        decompresses_to(&prefix_br, &plain),
+        Err("it does not match its file")
+    );
+    let path = dir.join("prefix.br");
+    std::fs::write(&path, &prefix_br).expect("write");
+    let cache = cache();
+    let router = cache.wrap(route_with_brotli("/file", plain.clone(), path));
+    let answer = br(&router, "/file").await;
+    assert_eq!(answer.status, StatusCode::OK);
+    assert_eq!(answer.header(CONTENT_ENCODING), "br");
+    assert_eq!(answer.plain(), plain);
+    assert_eq!(cache.brotli_reads(), 1);
+    assert_eq!(cache.encodes(), 1);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
+async fn a_valid_brotli_file_that_is_not_smaller_is_refused() {
+    let dir = temp_dir("not-smaller");
+    let plain = short_noise(128);
+    let valid = compress_br(&plain, 11);
+    assert!(
+        valid.len() >= plain.len(),
+        "{} < {}",
+        valid.len(),
+        plain.len()
+    );
+    // Must be a valid stream so only the size checks refuse it.
+    assert!(decompresses_to(&valid, &plain).is_ok());
+    let path = dir.join("not-smaller.br");
+    std::fs::write(&path, &valid).expect("write");
+    assert_eq!(
+        read_brotli(&path, &plain),
+        Err("it is not smaller than its file")
+    );
+    let cache = cache();
+    let router = cache.wrap(route_with_brotli("/file", plain.clone(), path));
+    let answer = br(&router, "/file").await;
+    assert_eq!(answer.status, StatusCode::OK);
+    assert_eq!(answer.header(CONTENT_ENCODING), "br");
+    assert_eq!(answer.plain(), plain);
+    assert_eq!(cache.brotli_reads(), 1);
+    assert_eq!(cache.encodes(), 1);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_named_pipe_brotli_file_is_refused_without_blocking() {
+    let dir = temp_dir("fifo");
+    let pipe = dir.join("file.br");
+    let status = std::process::Command::new("mkfifo")
+        .arg(&pipe)
+        .status()
+        .expect("mkfifo");
+    assert!(status.success());
+    let plain = text(1);
+    let (tx, rx) = std::sync::mpsc::channel();
+    let pipe_for_thread = pipe.clone();
+    std::thread::spawn(move || {
+        let _ = tx.send(read_brotli(&pipe_for_thread, &plain));
+    });
+    let result = rx
+        .recv_timeout(std::time::Duration::from_secs(2))
+        .expect("read_brotli blocked on a named pipe");
+    assert_eq!(result, Err("it is not a file"));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn read_brotli_returns_each_reason() {
+    let dir = temp_dir("reasons");
+    let plain = text(1);
+    let valid = compress_br(&plain, 11);
+    let other = compress_br(&text(2), 11);
+    let prefix = compress_br(&plain[..plain.len() / 2], 11);
+    let mut longer_plain = plain.to_vec();
+    longer_plain.push(b'!');
+    let longer = compress_br(&longer_plain, 11);
+    let mut extra = valid.clone();
+    extra.push(0);
+    let invalid = (0u8..=255)
+        .map(|b| vec![b, 0xff, 0x00, 0x80, 0x40, 0x20, 0x10, 0x08])
+        .find(|bytes| decompresses_to(bytes, &plain) == Err("it is not valid Brotli"))
+        .expect("an invalid Brotli byte sequence");
+    let large_win = compress_large_window(&plain);
+    let noise_plain = short_noise(128);
+    let not_smaller = compress_br(&noise_plain, 11);
+    assert!(not_smaller.len() >= noise_plain.len());
+
+    let missing = dir.join("missing.br");
+    assert_eq!(read_brotli(&missing, &plain), Ok(None));
+
+    let good = dir.join("good.br");
+    std::fs::write(&good, &valid).expect("write");
+    assert_eq!(read_brotli(&good, &plain), Ok(Some(valid.clone())));
+
+    let folder = dir.join("folder.br");
+    std::fs::create_dir_all(&folder).expect("folder");
+    assert_eq!(read_brotli(&folder, &plain), Err("it is not a file"));
+
+    let cases = [
+        (
+            "not-smaller",
+            noise_plain.as_ref(),
+            not_smaller,
+            "it is not smaller than its file",
+        ),
+        (
+            "empty",
+            plain.as_ref(),
+            Vec::new(),
+            "it ends before the end of its stream",
+        ),
+        (
+            "cut",
+            plain.as_ref(),
+            valid[..valid.len() - 1].to_vec(),
+            "it ends before the end of its stream",
+        ),
+        ("extra", plain.as_ref(), extra, "it has bytes after its end"),
+        ("other", plain.as_ref(), other, "it does not match its file"),
+        (
+            "prefix",
+            plain.as_ref(),
+            prefix,
+            "it does not match its file",
+        ),
+        (
+            "longer",
+            plain.as_ref(),
+            longer,
+            "it is larger than its file",
+        ),
+        ("invalid", plain.as_ref(), invalid, "it is not valid Brotli"),
+        (
+            "large-window",
+            plain.as_ref(),
+            large_win,
+            "it is not valid Brotli",
+        ),
+    ];
+    for (name, target, bytes, expected) in cases {
+        let path = dir.join(format!("{name}.br"));
+        std::fs::write(&path, bytes).expect("write");
+        assert_eq!(read_brotli(&path, target), Err(expected), "{name}");
+    }
+    let _ = std::fs::remove_dir_all(&dir);
 }

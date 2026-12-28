@@ -7,7 +7,10 @@ the router in the same process. It uses no network and no browser.
 ## Run it
 
 It needs a folder with a built browser package. `weave build --release` makes
-one; give the folder that has `<name>_bg.wasm`.
+one; give the folder that has `<name>_bg.wasm` (and its `.br` files from
+[ADR 0039](../adr/0039-brotli-files-at-build.md)). When the `.br` file is
+present and valid, `first_cpu_ms` includes reading and verifying it instead of
+compressing with Brotli level 6.
 
 ```sh
 cargo bench -p weave --bench static_cost -- --package-dir <folder> --file wasm --encoding br

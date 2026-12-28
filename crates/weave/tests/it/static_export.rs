@@ -750,6 +750,44 @@ async fn suspense_is_complete_and_two_exports_are_the_same() {
 }
 
 #[tokio::test]
+async fn package_brotli_files_are_copied_to_the_static_export() {
+    let temp = Temp::new("brotli-package");
+    package(&temp, "0123456789abcdef");
+    for file in ["hello.js", "hello_bg.wasm", "snippets/x/inline.js"] {
+        temp.write(&format!("pkg/0123456789abcdef/{file}.br"), "br-bytes");
+    }
+    base(&temp)
+        .package("hello")
+        .with_islands()
+        .package_dir(temp.join("pkg"))
+        .route("/", text)
+        .export(temp.join("site"))
+        .await
+        .expect("the export");
+    let out = files(&temp.join("site"));
+    assert_eq!(
+        out.keys()
+            .filter(|name| name.starts_with("_weave/"))
+            .collect::<Vec<_>>(),
+        [
+            "_weave/0123456789abcdef/hello.js",
+            "_weave/0123456789abcdef/hello.js.br",
+            "_weave/0123456789abcdef/hello_bg.wasm",
+            "_weave/0123456789abcdef/hello_bg.wasm.br",
+            "_weave/0123456789abcdef/snippets/x/inline.js",
+            "_weave/0123456789abcdef/snippets/x/inline.js.br",
+        ]
+    );
+    for file in ["hello.js.br", "hello_bg.wasm.br", "snippets/x/inline.js.br"] {
+        assert_eq!(
+            out[&format!("_weave/0123456789abcdef/{file}")],
+            b"br-bytes",
+            "{file}"
+        );
+    }
+}
+
+#[tokio::test]
 async fn a_page_that_loads_a_package_without_a_manifest_is_a_problem() {
     let temp = Temp::new("no-manifest");
     temp.write("pkg/hello.js", "js");

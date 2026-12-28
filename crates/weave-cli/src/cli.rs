@@ -114,18 +114,18 @@ pub(crate) fn run() -> Result<()> {
             let out = export
                 .then(|| static_site::output(&project, out.as_deref()))
                 .transpose()?;
-            let wasm = bundle::build(&project, Mode::Release(wasm_opt))?;
+            let size = bundle::build(&project, Mode::Release(wasm_opt))?;
             if let Some(out) = out {
                 static_site::export(&project, &out)?;
                 println!("static site: {}", out.display());
-                if let Some(wasm) = &wasm {
-                    size::report(wasm);
+                if let Some(size) = &size {
+                    size::report(size);
                 }
                 return Ok(());
             }
             println!("browser package: {}", project.package_dir().display());
-            if let Some(wasm) = &wasm {
-                size::report(wasm);
+            if let Some(size) = &size {
+                size::report(size);
             }
             println!("server: {}", project.server_binary().display());
             println!(

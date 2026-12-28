@@ -13,6 +13,7 @@ default = []
 ssr = [
     "dep:axum",
     "dep:base64",
+    "dep:brotli",
     "dep:form_urlencoded",
     "dep:futures-util",
     "dep:getrandom",
@@ -41,6 +42,7 @@ weave-reactive = { workspace = true }
 weave-view = { workspace = true }
 axum = { workspace = true, optional = true }
 base64 = { workspace = true, optional = true }
+brotli = { workspace = true, optional = true }
 form_urlencoded = { workspace = true, optional = true }
 futures-util = { workspace = true, optional = true }
 getrandom = { workspace = true, optional = true }

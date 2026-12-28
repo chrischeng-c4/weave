@@ -87,8 +87,7 @@ impl Staging {
 
     /// Gives the staging folder the name of its hash and writes the manifest,
     /// last and with a rename. Then removes the packages that are not in use.
-    /// Returns the hash folder, which holds the published package.
-    pub(crate) fn publish(self, package: &str) -> Result<PathBuf> {
+    pub(crate) fn publish(self, package: &str) -> Result<()> {
         let hash = hash(&self.dir)?;
         let (old, older) = read_manifest(&self.pkg);
         let previous = if old.as_deref() == Some(&hash) {
@@ -125,7 +124,7 @@ impl Staging {
         if let Err(error) = clean(&self.pkg, package, &[Some(&hash), previous.as_ref()]) {
             eprintln!("weave: cannot remove an old package: {error:#}");
         }
-        Ok(folder)
+        Ok(())
     }
 }
 
@@ -156,7 +155,7 @@ fn read_manifest(pkg: &Path) -> (Option<String>, Option<String>) {
 }
 
 /// The files below `dir`, as paths from `root`.
-fn files(root: &Path, dir: &Path, found: &mut Vec<(String, PathBuf)>) -> Result<()> {
+pub(crate) fn files(root: &Path, dir: &Path, found: &mut Vec<(String, PathBuf)>) -> Result<()> {
     let context = || format!("cannot read {}", dir.display());
     for entry in fs::read_dir(dir).with_context(context)? {
         let path = entry.with_context(context)?.path();
@@ -248,6 +247,22 @@ mod tests {
         assert_eq!(of("one", "a.js"), of("again", "a.js"));
         assert_ne!(of("one", "a.js"), of("name", "b.js"));
         assert_ne!(of("one", "a.js"), of("folder", "snippets/a.js"));
+        fs::remove_dir_all(&base).unwrap();
+    }
+
+    #[test]
+    fn the_hash_includes_brotli_files() {
+        let base = std::env::temp_dir().join(format!("weave-hash-br-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+        fs::create_dir_all(&base).unwrap();
+        fs::write(base.join("a.js"), "same").unwrap();
+        let without = hash(&base).unwrap();
+        fs::write(base.join("a.js.br"), "br-one").unwrap();
+        let first = hash(&base).unwrap();
+        fs::write(base.join("a.js.br"), "br-two").unwrap();
+        let second = hash(&base).unwrap();
+        assert_ne!(without, first);
+        assert_ne!(first, second);
         fs::remove_dir_all(&base).unwrap();
     }
 }

@@ -41,7 +41,7 @@ Sizes and CPU time of the `brotli` and `gzip` programs on 2026-12-25, on an Appl
 | At the start | No request waits. | A host that scales to zero pays it at each cold start, also for files that nobody asks for, before or beside the first page. The server would have to walk `public/`, which has no size limit, and it does not know the routes of `App::merge`. |
 | By `weave build` | No CPU on the server. Level 11 makes the WebAssembly file 11% smaller than level 6. | Level 11 is too slow for the two ways above. A file of `public/` can change after the build, so the server must check that a `.br` file belongs to its file. The files of Surface are not files of the build. It changes `weave-cli`. |
 
-`weave build` can add files with level 11 later. The server then takes such a file when it belongs to the present bytes, and it keeps this cache for all other files. That needs its own design and issue.
+`weave build` can add files with level 11 later. The server then takes such a file when it belongs to the present bytes, and it keeps this cache for all other files. That needs its own design and issue. [ADR 0039](0039-brotli-files-at-build.md) adds this for the browser package.
 
 ## Measured in the server
 

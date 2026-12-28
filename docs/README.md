@@ -35,6 +35,8 @@
   - [ADR 0035](adr/0035-wasm-size-and-splitting.md): The size of the WebAssembly file, and when to split it (accepted)
   - [ADR 0036](adr/0036-compress-static-files-once.md): A static file is compressed one time (accepted)
   - [ADR 0037](adr/0037-small-backend.md): A small backend, for the web (built) and for desktop apps (accepted, not built)
+  - [ADR 0038](adr/0038-refused-request-bodies.md): The rest of a body that is too large (accepted)
+  - [ADR 0039](adr/0039-brotli-files-at-build.md): `weave build --release` writes Brotli 11 files for the browser package (accepted)
 - [domain/](domain/): the rules of each part of the framework.
 - [operations/](operations/): how to build and run an app.
   [The cost of a page on the server](operations/render-cost.md) has the benchmark.

@@ -69,7 +69,7 @@ The rules and the cases that are not supported are in [ADR 0035](docs/adr/0035-w
 
 With `--release`, `weave build` also makes the WebAssembly file smaller with `wasm-opt` of [binaryen](https://github.com/WebAssembly/binaryen), when it is in `PATH`. `--wasm-opt require` makes it an error when it is not, and `--wasm-opt off` skips it. See [ADR 0017](docs/adr/0017-hashed-browser-package.md).
 
-With `--release`, `weave build` also prints a line `browser file:` with the size of the WebAssembly file, after `wasm-opt`: its raw size and its size with Brotli level 6, the level of the server. It is the size of the `.wasm` file only, without the JavaScript. Above 300,000 bytes with Brotli it prints a warning, with a link to [the guide about a small browser file](docs/operations/small-browser-file.md). The build still succeeds. A build without `--release` and `weave dev` print no size ([ADR 0035](docs/adr/0035-wasm-size-and-splitting.md)).
+With `--release`, `weave build` also writes `<file>.br` with Brotli level 11 beside each file of the browser package that becomes smaller, and prints a line `browser file:` with the raw size of the WebAssembly file (after `wasm-opt`) and its size with Brotli level 11. It is the size of the `.wasm` file only, without the JavaScript. Above 300,000 bytes with Brotli it prints a warning, with a link to [the guide about a small browser file](docs/operations/small-browser-file.md). The build still succeeds. A build without `--release` and `weave dev` print no size and write no `.br` files ([ADR 0035](docs/adr/0035-wasm-size-and-splitting.md), [ADR 0039](docs/adr/0039-brotli-files-at-build.md)).
 
 ## An app
 
@@ -150,7 +150,7 @@ Rules of the routes:
 - A file in `public/` is served from the root of the site. A page has priority over a file. When a route with a parameter matches the path and its page returns `PageResult::NotFound`, the server sends the file. The server does not serve a file with a name that starts with `.`.
 - A static file and a file of the browser package have an `etag`. The tag comes from the size and the modification time of the file. A request with that tag in `if-none-match` gets the status 304 without a body.
 - Write `href=asset("/style.css")` to name a file of `public/` by its content: see [Cached static files](#cached-static-files).
-- The server compresses a response with Brotli or gzip when the request accepts it, and sends `vary: accept-encoding`. It does not compress an image, except SVG. A static file of at most 8 MiB is compressed one time, at its first request (not in the development mode), and at most 32 MiB of compressed files stay in memory ([ADR 0036](docs/adr/0036-compress-static-files-once.md)). Turn it off with `App::compression(false)`, for example when a proxy in front of the server compresses.
+- The server compresses a response with Brotli or gzip when the request accepts it, and sends `vary: accept-encoding`. It does not compress an image, except SVG. A static file of at most 8 MiB is compressed one time, at its first request (not in the development mode), and at most 32 MiB of compressed files stay in memory ([ADR 0036](docs/adr/0036-compress-static-files-once.md)). For a file of the browser package, the server reads and verifies a `.br` file written by `weave build --release` instead of compressing ([ADR 0039](docs/adr/0039-brotli-files-at-build.md)). Turn it off with `App::compression(false)`, for example when a proxy in front of the server compresses.
 - Add your own axum routes with `App::api(router)`, for [a small backend](#a-small-backend), or with `App::merge(router)`, without the rules of Weave. The compression applies to them. It does not apply to a route that you add after `App::into_router`.
 - Serve an app behind a subpath reverse proxy with `App::base_path("/prefix")` (routes stay at `/` while asset URLs, redirects, `<meta name="weave-base-path">`, `#[server]` calls and `request.href(...)` include the prefix), or use `App::base_path_nested("/prefix")` to nest the axum router under `/prefix` directly for local testing.
 
@@ -1223,6 +1223,8 @@ The reasons are in [ADR 0003](docs/adr/0003-firebase-crate.md).
 - [ADR 0035: the size of the WebAssembly file, and when to split it](docs/adr/0035-wasm-size-and-splitting.md)
 - [ADR 0036: a static file is compressed one time](docs/adr/0036-compress-static-files-once.md)
 - [ADR 0037: a small backend, for the web (built) and for desktop apps (accepted, not built)](docs/adr/0037-small-backend.md)
+- [ADR 0038: the rest of a body that is too large](docs/adr/0038-refused-request-bodies.md)
+- [ADR 0039: `weave build --release` writes Brotli 11 files for the browser package](docs/adr/0039-brotli-files-at-build.md)
 - [Contributing](CONTRIBUTING.md)
 
 ## License

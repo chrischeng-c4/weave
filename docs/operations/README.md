@@ -76,6 +76,7 @@ The library must be a `cdylib`: `crate-type` has `"cdylib"` under `[lib]`. A rel
 - A `noindex` of `Site::indexable(false)` reaches the pages as `<meta name="robots">`, but not the files of `public/`. To keep those out too, send `x-robots-tag: noindex` at the host.
 - The host must send `.wasm` as `application/wasm`, or the islands do not start.
 - A file that a page names with [`asset`](../adr/0022-hashed-static-files.md) is written twice: with its hashed name and with its plain name. Set the long `cache-control` only for names with a hash of 16 hex digits before the last extension, or at the end of a name without an extension. A host removes an old hashed file with each new upload, so an open page of the version before can lose a file. Keep the old files for a while when that matters.
+- After `weave build --release`, the export copies the `.br` files beside the files of `_weave/<hash>/` ([ADR 0039](../adr/0039-brotli-files-at-build.md)). These names match what `brotli_static` of nginx and `precompressed` of Caddy look for. A host without such a setting ignores them.
 
 ## Sizes of the WebAssembly files
 
@@ -193,6 +194,14 @@ openssl rand -base64 32
 With one server, or when a short sign-out of some users is no problem, step 1 is not needed.
 
 **When the key leaked,** use `Sessions::new(new)` at once, without `also_accept`. All users are signed out.
+
+## Upgrading to v0.27.0
+
+`weave build --release` now writes `<file>.br` with Brotli level 11 (window 22) beside each file of the browser package that becomes smaller, and the server reads and verifies those files instead of compressing them ([ADR 0039](../adr/0039-brotli-files-at-build.md)).
+
+- **The `browser file:` line changed.** It now prints `brotli level 11` in place of `brotli level 6`. Update any script that reads `brotli level 6`.
+- **The 300,000-byte warning now compares Brotli level 11,** matching the bytes that a browser downloads from a release build.
+- **The package folder and a static export hold `.br` files** beside the package files. A deployment tool that copies only `.js` and `.wasm` leaves them out, which is safe: the server falls back to level 6 compression.
 
 ## Upgrading to v0.26.0
 

@@ -39,14 +39,14 @@ are from the "size profile" of that ADR: `opt-level = "z"` and
 
 4. The command prints a line `browser package:` with a folder. It also prints a
    line `browser file:`, with the size of the WebAssembly file after `wasm-opt`:
-   its raw size, and its size with Brotli level 6, the level of the server. Read
-   those two numbers. The line has the bytes as plain numbers, so a script can
-   read it too.
+   its raw size, and its size with Brotli level 11, which `weave build --release`
+   writes beside the file when it is smaller. Read those two numbers. The line
+   has the bytes as plain numbers, so a script can read it too.
 
-   This is the output for `hello`, measured on 2026-12-27 (Rust 1.99.1, wasm-opt 133):
+   This is the output for `hello`, measured on 2026-12-28 (Rust 1.99.1, wasm-opt 133):
 
    ```text
-   browser file: raw 161847 bytes, brotli level 6 62527 bytes
+   browser file: raw 162089 bytes, brotli level 11 56529 bytes
    ```
 
    The file is in the hash folder that `weave-manifest.json` of the package folder
@@ -59,7 +59,7 @@ are from the "size profile" of that ADR: `opt-level = "z"` and
    FILE="$PKG/$HASH/my_app_bg.wasm"
    wc -c < "$FILE"                   # raw
    gzip -6 -c < "$FILE" | wc -c      # gzip
-   brotli -q 6 -c < "$FILE" | wc -c  # Brotli, the level of the server
+   brotli -q 11 -c < "$FILE" | wc -c # Brotli, the level of the release build
    ```
 
    `my-app` is the name of the package in `Cargo.toml`. The file name has `_` in
@@ -68,11 +68,13 @@ are from the "size profile" of that ADR: `opt-level = "z"` and
 Raw is what the browser compiles, and a compressed size is what it downloads.
 The size is of the `.wasm` file only. The JavaScript that loads it is not in the
 number. The tables of ADR 0035 are at Brotli level 4. Where this guide says
-"level 6", the number is at level 6. The server of Weave compresses this file
-with Brotli level 6
-([ADR 0036](../adr/0036-compress-static-files-once.md)), so the line
-`browser file:` shows about the number that the server sends. The server
-compresses in pieces, so its bytes can differ by a few bytes.
+"level 6", the number is at level 6. For a release build, the server usually
+sends the verified `.br` file written at Brotli level 11
+([ADR 0039](../adr/0039-brotli-files-at-build.md)). When that file is missing
+or fails the check, when the plain file is over 8 MiB, when more than 32 MiB
+wait in the cache, or when a middleware changed the answer or marked it with a
+cookie, `private` or `no-store`, the `.br` file is not used and the server
+compresses as before ([ADR 0036](../adr/0036-compress-static-files-once.md)).
 
 ADR 0035 looks at splitting the file again only when a real app passes
 **300,000 bytes with Brotli**. A file of exactly 300,000 bytes is not over it.

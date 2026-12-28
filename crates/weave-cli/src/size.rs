@@ -1,15 +1,17 @@
-//! The size of the browser file that `weave build --release` prints (issue 225).
-//! The Brotli level is the one of the server (ADR 0036), so the number is the
-//! number of bytes that a browser gets.
+//! The Brotli files and the size line of `weave build --release` (ADR 0039).
+//! Level 11 and window 22 are used once at build time; the server serves the
+//! verified `.br` bytes instead of compressing.
 
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, anyhow};
 
-/// The Brotli level of the server: `LEVEL` in `crates/weave/src/compressed.rs`.
-const BROTLI_LEVEL: i32 = 6;
-/// The window of the server: tower-http sets only the level, so this is the default of Brotli.
+use crate::package;
+
+/// The Brotli level of `weave build --release` (ADR 0039).
+const BROTLI_LEVEL: i32 = 11;
+/// The default Brotli window, matching the server and `tower-http`.
 const BROTLI_WINDOW: i32 = 22;
 
 /// A browser file over this many bytes with Brotli is over the limit (ADR 0035).
@@ -28,9 +30,8 @@ pub(crate) struct Size {
     pub(crate) brotli: u64,
 }
 
-/// The size of the file at `path`. The file is read and compressed in memory.
-pub(crate) fn measure(path: &Path) -> Result<Size> {
-    let bytes = fs::read(path).with_context(|| format!("cannot read {}", path.display()))?;
+/// Compresses `bytes` with Brotli level 11 and window 22.
+fn compress(bytes: &[u8]) -> Result<Vec<u8>> {
     let params = brotli::enc::BrotliEncoderParams {
         quality: BROTLI_LEVEL,
         lgwin: BROTLI_WINDOW,
@@ -39,10 +40,39 @@ pub(crate) fn measure(path: &Path) -> Result<Size> {
     let mut compressed = Vec::new();
     brotli::enc::BrotliCompress(&mut &bytes[..], &mut compressed, &params)
         .context("cannot compress the browser file with Brotli")?;
-    Ok(Size {
-        raw: bytes.len() as u64,
-        brotli: compressed.len() as u64,
-    })
+    Ok(compressed)
+}
+
+fn brotli_path(path: &Path) -> PathBuf {
+    let mut name = path.as_os_str().to_owned();
+    name.push(".br");
+    PathBuf::from(name)
+}
+
+/// Writes `<file>.br` beside each file below `dir` that becomes smaller with
+/// Brotli level 11 (ADR 0039). Returns the size of `wasm` from that same
+/// compression, with no second compression.
+pub(crate) fn compress_package(dir: &Path, wasm: &Path) -> Result<Size> {
+    let mut found = Vec::new();
+    package::files(dir, dir, &mut found)?;
+    found.sort();
+    let mut wasm_size = None;
+    for (_, path) in found {
+        let bytes = fs::read(&path).with_context(|| format!("cannot read {}", path.display()))?;
+        let compressed = compress(&bytes)?;
+        if compressed.len() < bytes.len() {
+            let out = brotli_path(&path);
+            fs::write(&out, &compressed)
+                .with_context(|| format!("cannot write {}", out.display()))?;
+        }
+        if path == wasm {
+            wasm_size = Some(Size {
+                raw: bytes.len() as u64,
+                brotli: compressed.len() as u64,
+            });
+        }
+    }
+    wasm_size.ok_or_else(|| anyhow!("cannot find {}", wasm.display()))
 }
 
 /// The line that `weave build --release` prints. A script can read the numbers.
@@ -63,17 +93,11 @@ pub(crate) fn warning(size: &Size) -> Option<String> {
     })
 }
 
-/// Prints the size of the file at `wasm` and its warning. A file that cannot
-/// be measured gives a warning only: the build has succeeded.
-pub(crate) fn report(wasm: &Path) {
-    match measure(wasm) {
-        Ok(size) => {
-            println!("{}", line(&size));
-            if let Some(text) = warning(&size) {
-                eprintln!("weave: {text}");
-            }
-        }
-        Err(error) => eprintln!("weave: cannot measure the browser file: {error:#}"),
+/// Prints the size of the browser file and its warning.
+pub(crate) fn report(size: &Size) {
+    println!("{}", line(size));
+    if let Some(text) = warning(size) {
+        eprintln!("weave: {text}");
     }
 }
 
@@ -81,15 +105,16 @@ pub(crate) fn report(wasm: &Path) {
 mod tests {
     use std::fs;
 
-    use super::{Size, line, measure, warning};
+    use super::{Size, compress_package, line, warning};
 
     const DOCS: &str =
         "https://github.com/chrischeng-c4/weave/blob/main/docs/operations/small-browser-file.md";
 
-    /// The Brotli size with the level of the server and the default window.
+    /// The Brotli size with level 11 and window 22.
     fn reference(bytes: &[u8]) -> u64 {
         let params = brotli::enc::BrotliEncoderParams {
-            quality: 6,
+            quality: 11,
+            lgwin: 22,
             ..Default::default()
         };
         let mut out = Vec::new();
@@ -101,11 +126,11 @@ mod tests {
     fn the_line_has_the_raw_and_the_brotli_size_in_bytes() {
         let size = Size {
             raw: 370_314,
-            brotli: 129_835,
+            brotli: 115_477,
         };
         assert_eq!(
             line(&size),
-            "browser file: raw 370314 bytes, brotli level 6 129835 bytes"
+            "browser file: raw 370314 bytes, brotli level 11 115477 bytes"
         );
     }
 
@@ -145,19 +170,52 @@ mod tests {
     #[test]
     fn a_file_that_cannot_be_read_is_an_error_and_not_a_panic() {
         let missing = std::env::temp_dir().join("weave-size-no-such-file-for-the-test");
-        assert!(measure(&missing).is_err());
+        assert!(compress_package(&missing, &missing.join("app_bg.wasm")).is_err());
     }
 
     #[test]
-    fn measure_gives_the_raw_length_and_the_brotli_length_of_the_file() {
+    fn compress_package_returns_the_raw_and_brotli_length_of_the_wasm_file() {
         let dir = std::env::temp_dir().join(format!("weave-size-unit-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
         let path = dir.join("app_bg.wasm");
         let bytes: Vec<u8> = (0..50_000u32).map(|i| (i % 251) as u8).collect();
         fs::write(&path, &bytes).unwrap();
-        let size = measure(&path).unwrap();
+        let size = compress_package(&dir, &path).unwrap();
         assert_eq!(size.raw, bytes.len() as u64);
         assert_eq!(size.brotli, reference(&bytes));
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn compress_package_writes_brotli_for_smaller_files_and_snippets() {
+        let dir = std::env::temp_dir().join(format!("weave-size-pkg-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(dir.join("snippets/x")).unwrap();
+        let text: Vec<u8> = (0..5_000u32).map(|i| (i % 64) as u8 + b'a').collect();
+        let mut state = 0x2545_f491_u32;
+        let noise: Vec<u8> = (0..2_000)
+            .map(|_| {
+                state ^= state << 13;
+                state ^= state >> 17;
+                state ^= state << 5;
+                state as u8
+            })
+            .collect();
+        let wasm = dir.join("app_bg.wasm");
+        fs::write(&wasm, &text).unwrap();
+        fs::write(dir.join("app.js"), &text).unwrap();
+        fs::write(dir.join("snippets/x/inline.js"), &text).unwrap();
+        fs::write(dir.join("noise.bin"), &noise).unwrap();
+
+        let size = super::compress_package(&dir, &wasm).unwrap();
+        assert_eq!(size.raw, text.len() as u64);
+        assert_eq!(size.brotli, reference(&text));
+        for rel in ["app_bg.wasm.br", "app.js.br", "snippets/x/inline.js.br"] {
+            let br = fs::read(dir.join(rel)).unwrap();
+            assert_eq!(br.len() as u64, reference(&text), "{rel}");
+        }
+        assert!(!dir.join("noise.bin.br").exists());
         fs::remove_dir_all(&dir).unwrap();
     }
 }

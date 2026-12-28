@@ -1,9 +1,10 @@
-//! `weave build --release` prints the size of the browser file (issue 225): the
-//! raw size and the size with Brotli level 6, the level of the server. The
-//! server sends the same file with `br` at about that size (ADR 0036).
+//! `weave build --release` writes Brotli level 11 `.br` files beside the
+//! browser package files and prints the size of the browser file (ADR 0039).
+//! The server sends the exact `.br` bytes at the first request.
 #![cfg(unix)]
 
 use std::fs;
+use std::io::Read as _;
 use std::os::unix::fs::PermissionsExt as _;
 use std::path::PathBuf;
 use std::process::{Command, Output};
@@ -142,15 +143,24 @@ fn noise(len: usize) -> Vec<u8> {
         .collect()
 }
 
-/// The Brotli size with the level of the server and the default window.
-fn reference(bytes: &[u8]) -> u64 {
+/// The Brotli bytes with level 11 and window 22 (ADR 0039).
+fn reference_bytes(bytes: &[u8]) -> Vec<u8> {
     let params = brotli::enc::BrotliEncoderParams {
-        quality: 6,
+        quality: 11,
+        lgwin: 22,
         ..Default::default()
     };
     let mut out = Vec::new();
     brotli::enc::BrotliCompress(&mut &bytes[..], &mut out, &params).unwrap();
-    out.len() as u64
+    out
+}
+
+fn decompress(bytes: &[u8]) -> Vec<u8> {
+    let mut out = Vec::new();
+    brotli::Decompressor::new(bytes, 4096)
+        .read_to_end(&mut out)
+        .expect("valid brotli");
+    out
 }
 
 fn stdout(out: &Output) -> String {
@@ -161,13 +171,13 @@ fn stderr(out: &Output) -> String {
     String::from_utf8_lossy(&out.stderr).into_owned()
 }
 
-/// The numbers of the line `browser file: raw N bytes, brotli level 6 M bytes`.
+/// The numbers of the line `browser file: raw N bytes, brotli level 11 M bytes`.
 fn size_line(text: &str) -> Option<(u64, u64)> {
     let line = text
         .lines()
         .find(|line| line.starts_with("browser file:"))?;
     let rest = line.strip_prefix("browser file: raw ")?;
-    let (raw, rest) = rest.split_once(" bytes, brotli level 6 ")?;
+    let (raw, rest) = rest.split_once(" bytes, brotli level 11 ")?;
     let brotli = rest.strip_suffix(" bytes")?;
     Some((raw.parse().ok()?, brotli.parse().ok()?))
 }
@@ -198,9 +208,39 @@ fn a_release_build_prints_the_raw_and_the_brotli_size_of_the_file() {
     );
     assert_eq!(
         brotli,
-        reference(&bytes),
-        "the Brotli size is the size at level 6"
+        reference_bytes(&bytes).len() as u64,
+        "the Brotli size is the size at level 11"
     );
+}
+
+#[test]
+fn a_release_build_writes_brotli_11_files_beside_each_package_file() {
+    let stub = Stub::new("br-files");
+    stub.wasm("release", &module(&pattern(60_000)));
+    let out = stub.weave(&["--release"]);
+    assert!(out.status.success(), "{}", stderr(&out));
+    let folder = stub.package_dir().join(stub.hash());
+    for file in ["demo_page.js", "demo_page_bg.wasm"] {
+        let plain = fs::read(folder.join(file)).unwrap();
+        let expected = reference_bytes(&plain);
+        assert!(expected.len() < plain.len(), "{file} should shrink");
+        let br_path = folder.join(format!("{file}.br"));
+        let actual = fs::read(&br_path).unwrap_or_else(|e| panic!("{}: {e}", br_path.display()));
+        assert_eq!(decompress(&actual), plain, "{file}");
+        assert_eq!(actual.len(), expected.len(), "{file}");
+    }
+}
+
+#[test]
+fn a_file_that_does_not_shrink_gets_no_brotli_file() {
+    let stub = Stub::new("no-shrink");
+    stub.wasm("release", &module(&noise(400_000)));
+    let out = stub.weave(&["--release"]);
+    assert!(out.status.success(), "{}", stderr(&out));
+    let folder = stub.package_dir().join(stub.hash());
+    assert!(!folder.join("demo_page_bg.wasm.br").exists());
+    let (_, brotli) = size_line(&stdout(&out)).expect("a size line");
+    assert!(brotli > 300_000, "{brotli}");
 }
 
 #[tokio::test]
@@ -210,6 +250,13 @@ async fn the_server_sends_the_file_with_brotli_at_the_printed_size() {
     let out = stub.weave(&["--release"]);
     assert!(out.status.success(), "{}", stderr(&out));
     let (_, printed) = size_line(&stdout(&out)).expect("a size line");
+    let br_bytes = fs::read(
+        stub.package_dir()
+            .join(stub.hash())
+            .join("demo_page_bg.wasm.br"),
+    )
+    .expect("a .br file beside the wasm file");
+    assert_eq!(br_bytes.len() as u64, printed);
 
     let app = App::new()
         .package("demo_page")
@@ -222,16 +269,8 @@ async fn the_server_sends_the_file_with_brotli_at_the_printed_size() {
     let response = app.oneshot(request).await.unwrap();
     assert_eq!(response.status(), StatusCode::OK);
     assert_eq!(response.headers()[CONTENT_ENCODING], "br");
-    let sent = to_bytes(response.into_body(), usize::MAX)
-        .await
-        .unwrap()
-        .len() as u64;
-
-    // The server compresses in pieces, so the bytes can differ a little (1% at most).
-    assert!(
-        sent.abs_diff(printed) * 100 <= printed,
-        "the server sends {sent} bytes, the build printed {printed}"
-    );
+    let sent = to_bytes(response.into_body(), usize::MAX).await.unwrap();
+    assert_eq!(sent.as_ref(), br_bytes.as_slice());
 }
 
 #[test]
@@ -255,12 +294,15 @@ fn a_browser_file_over_the_limit_warns_and_the_build_succeeds() {
 }
 
 #[test]
-fn a_build_without_release_and_weave_dev_print_no_size() {
+fn a_build_without_release_and_weave_dev_print_no_size_and_write_no_brotli_files() {
     let stub = Stub::new("no-size");
     stub.wasm("debug", &module(&pattern(60_000)));
     let out = stub.weave(&[]);
     assert!(out.status.success(), "{}", stderr(&out));
     assert!(!stdout(&out).contains("browser file:"), "{}", stdout(&out));
+    let folder = stub.package_dir().join(stub.hash());
+    assert!(!folder.join("demo_page.js.br").exists());
+    assert!(!folder.join("demo_page_bg.wasm.br").exists());
 
     let server = stub.dir.join("target/debug/demo-page");
     fs::create_dir_all(server.parent().unwrap()).unwrap();
@@ -278,4 +320,64 @@ fn a_build_without_release_and_weave_dev_print_no_size() {
         .unwrap();
     assert!(out.status.success(), "{}", stderr(&out));
     assert!(!stdout(&out).contains("browser file:"), "{}", stdout(&out));
+    assert!(!stub.package_dir().join("demo_page.js.br").exists());
+    assert!(!stub.package_dir().join("demo_page_bg.wasm.br").exists());
+}
+
+#[test]
+fn brotli_files_are_made_after_wasm_opt() {
+    let stub = Stub::new("after-opt");
+    let before = module(&pattern(50_000));
+    let after = module(&pattern(70_000));
+    stub.wasm("release", &before);
+    let after_path = stub.dir.join("after.wasm");
+    fs::write(&after_path, &after).unwrap();
+
+    let bin = stub.dir.join("bin");
+    fs::create_dir_all(&bin).unwrap();
+    let opt = bin.join("wasm-opt");
+    fs::write(
+        &opt,
+        format!(
+            "#!/bin/sh\nout=\"\"\nwhile [ $# -gt 0 ]; do\n  if [ \"$1\" = \"-o\" ]; then shift; out=\"$1\"; fi\n  shift\ndone\ncp '{}' \"$out\"\n",
+            after_path.display()
+        ),
+    )
+    .unwrap();
+    fs::set_permissions(&opt, fs::Permissions::from_mode(0o755)).unwrap();
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    let mut joined = bin.into_os_string();
+    joined.push(":");
+    joined.push(path);
+
+    let out = Command::new(env!("CARGO_BIN_EXE_weave"))
+        .current_dir(&stub.dir)
+        .env("CARGO", stub.dir.join("cargo"))
+        .env("PATH", joined)
+        .env_remove("WEAVE_PUBLIC_DIR")
+        .env_remove("WEAVE_PKG_DIR")
+        .env_remove("WEAVE_DEV_BUILD")
+        .args([
+            "build",
+            "--release",
+            "--wasm-opt",
+            "require",
+            "--manifest-path",
+        ])
+        .arg(stub.dir.join("Cargo.toml"))
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{}", stderr(&out));
+    let published = fs::read(stub.browser_file()).unwrap();
+    assert_eq!(published, after);
+    let br_path = stub
+        .package_dir()
+        .join(stub.hash())
+        .join("demo_page_bg.wasm.br");
+    let br = fs::read(&br_path).unwrap();
+    assert_eq!(decompress(&br), published);
+    assert_eq!(br.len(), reference_bytes(&published).len());
+    let (raw, brotli) = size_line(&stdout(&out)).expect("a size line");
+    assert_eq!(raw, published.len() as u64);
+    assert_eq!(brotli, br.len() as u64);
 }
