@@ -202,6 +202,7 @@ A layout can now take `&PageRequest` as a second argument: `pub fn layout(page: 
 - **Existing layouts need no change.** `pub fn layout(page: View) -> View` keeps compiling and behaves as before.
 - **`App::layout` and `App::page` keep their signatures.** New code uses `weave::Layout`, `App::layout_with` and `App::page_with` when passing either layout form.
 - **`weave-build` emits `layout_with` and `page_with`.** Build your app with the matching `weave` and `weave-build` versions.
+- **Two new exports in `weave`: `Layout` and `IntoLayout`.** An app that uses `use weave::*` together with another glob import that defines `Layout` must name the one it means.
 - **No script or browser package change.** The inline script hashes stay the same as in v0.27.0. Layouts run only on the server.
 - **Move shared shells into `_layout.rs`.** A layout that takes `&PageRequest` can call `request.href(...)`, write `aria-current="page"`, and read `request.session()`. The layout receives the same `request.path()` as the page (without the base path).
 

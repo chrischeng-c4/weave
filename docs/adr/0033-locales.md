@@ -4,7 +4,7 @@ Status: accepted (2026-12-25, [issue 173](https://github.com/chrischeng-c4/weave
 
 ## Context
 
-- Weave chooses no `lang` and no `dir`. A layout writes `<html lang="en">` by hand, and it does not get the request. A page can set the value of one request with `<Head><html lang="de"/></Head>`.
+- Weave chooses no `lang` and no `dir`. A layout writes `<html lang="en">` by hand; it can take the request since [ADR 0040](0040-layout-request.md), though Weave still picks no locale for it. A page can set the value of one request with `<Head><html lang="de"/></Head>`.
 - An island gets only its props. There is no context that a page gives to its views. An app can pass the locale and the texts as props today.
 - The [hydration](0012-true-hydration-and-v04-reactivity.md) does not compare a static text. When the server and the island have two languages, the page keeps the text of the server and says nothing. A text in a closure gets the value of the browser. So a mix of languages is silent.
 - A page has no `vary` for a language, and it has a `cache-control` only when it belongs to a session or a post. A cache in front of the server can give one language to everybody.

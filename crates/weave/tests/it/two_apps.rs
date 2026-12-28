@@ -480,7 +480,7 @@ async fn a_form_post_passes_the_origin_check() {
     }
 }
 
-/// The prefix of an app, for its layout: a layout has no request.
+/// The prefix of an app, for a layout that takes only the page (ADR 0040).
 const BASE: &str = "/shop";
 
 fn layout(page: View) -> View {

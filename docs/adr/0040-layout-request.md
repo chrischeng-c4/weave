@@ -44,18 +44,18 @@ A page that forgot the call lost its menu and shell.
 
 4. **Add `weave::Layout`, `App::layout_with` and `App::page_with`.**
    - `weave::Layout` holds either `fn(View) -> View` or `fn(View, &PageRequest) -> View`.
-   - `App::layout_with` takes a `Layout` (through a trait with one implementation for each function signature).
+   - `App::layout_with` takes a `Layout` (through the `IntoLayout` trait, with one implementation for each function signature).
    - `App::page_with` takes a slice of `Layout` values.
    - `weave-build` emits `.layout_with(...)` and `.page_with(...)`.
    - A function with the wrong signature fails to compile with a message that names both forms.
 
-5. **The request is passed directly from `html()` without cloning.** Layouts run only on the server; the browser (`hydrate`) target adds nothing.
+5. **The layouts receive a reference to the request copy that `html()` already has.** The server already cloned the request before this change; calling layouts adds no extra clone. Layouts run only on the server; the browser (`hydrate`) target adds nothing.
 
 6. **A layout stays synchronous, and panic behavior stays the same.** It is not `async` and cannot load data. Data for the shell comes from the session or an island.
 
 7. **Effect on each part:**
    - **Nested layouts:** each layout receives the same `&PageRequest`, and the two forms can be mixed on the same page.
-   - **404 and error pages:** the root layout receives the request that failed. `request.path()` is the requested address, so no menu link is current.
+   - **404 and error pages:** the root layout receives the request that failed. `request.path()` is the requested address, so a menu link is current only when that address is in the menu.
    - **Actions:** the layout receives the request of the POST. As in a page, a session cookie that the action just set is not in it yet.
    - **Static export (`StaticSite`):** the layout receives the export request, with the path of the page and without cookies.
    - **Streamed pages:** no change. The layout runs before the first byte, as before.
@@ -64,7 +64,7 @@ A page that forgot the call lost its menu and shell.
 
 ## The ways that were compared
 
-| | A. The request (`&PageRequest`) | B. Function returning current path | C. A small struct (`path` + `href`) | D. As today (wrapper called by each page) |
+| | A. The request (`&PageRequest`) | B. Functions that know the request, such as `weave::href` | C. A small struct (`path` + `href`) | D. As today (wrapper called by each page) |
 |---|---|---|---|---|
 | Existing layouts `fn(View) -> View` | No change | No change | No change | No change |
 | Menu with `href` and `aria-current` | Yes | Yes | Yes | Yes, but a page can forget the call |
@@ -83,7 +83,6 @@ Option C is too small as soon as the shell names the user.
 - Apps with existing `fn(View) -> View` layouts keep compiling without edits.
 - `weave-build` emits `layout_with` and `page_with`, so apps compiled with a newer `weave-build` need the matching `weave` version.
 - No inline script changes and no extra code in the browser (`hydrate`) build.
-- Because layouts are plain functions without data loading, `html()` passes the existing `&PageRequest` reference with no extra clone.
 
 ## Not in this work
 

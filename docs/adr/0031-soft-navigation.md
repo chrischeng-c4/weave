@@ -66,7 +66,7 @@ main[aria-busy="true"] { opacity: .6; transition: opacity .2s .15s }
 ### Turning it on
 
 1. **`<main data-weave-shell="name">` turns it on, and says which shell the page has.** Only links of such a page are enhanced, and only an answer with the same shell is swapped. The name is any text of the app. A page without the attribute is as today.
-   - Before [ADR 0040](0040-layout-request.md), a layout got only its page (`fn(View) -> View`), and the place that writes the shell is also the place that knows its name. A layout can now take `&PageRequest` as a second argument.
+   - The place that writes the shell also names it. A layout can take the request as a second argument ([ADR 0040](0040-layout-request.md)).
    - The attribute counts on the first `<main>` that is outside of an island and of a `<Suspense>`. It does nothing on a later one, inside an island and inside a `<Suspense>`, and the server reports that on the standard error stream. A `<main>` in one of these does not count as the first, so the script finds the region by its shell key (decision 5) and not as the first `<main>`. `<Suspense>` means its content, also when it is ready at once or comes as a late part, and its fallback. Otherwise the speed of the server would decide whether the page has a shell.
 
 | Option | Why not, or why |
@@ -112,7 +112,7 @@ main[aria-busy="true"] { opacity: .6; transition: opacity .2s .15s }
 
    **What Weave itself adds to a page is not in the frame,** because it depends on the page: the loader of the islands, the scripts and the `<noscript>` style of a page that streams, the rules for `weave-island` and `weave-suspense`, and the component styles. The address of the package counts on each page, also on one without an island. Under strict style attributes, a marked page of an app with islands has the rule for `weave-island` from the start. The script sets the `display` of a `<weave-suspense>`, as the form script does.
 
-   **The session counts because another tab can change the user.** Without it, a click would put the content of the new user into the shell of the old one. An app with a login of its own must do the same. A layout can take `&PageRequest` ([ADR 0040](0040-layout-request.md)), or a page can use `Head` to set an attribute of the document: `<Head><html data-user=key/></Head>`. The value is a text that differs for each user and role, and that everybody who sees the page may read.
+   **The session counts because another tab can change the user.** Without it, a click would put the content of the new user into the shell of the old one. An app with a login of its own must do the same. A layout that takes `&PageRequest` ([ADR 0040](0040-layout-request.md)) or a page can use `Head` to set an attribute of the document: `<Head><html data-user=key/></Head>`. The value is a text that differs for each user and role, and that everybody who sees the page may read.
 
    **A part of the frame is also a text of its own, the shell key:** a hash of the name, the base path, the HMAC of the session and the attributes of `<html>` and `<body>`, and for a response that changes the session also of the new value (decision 6). The server writes it on the marked `<main>`, as `data-weave-shell-key`, also when the page has no frame. Forms use it (decision 22). The script reads the key of the page one time, when it starts, because a swap replaces `<main>` and not the shell.
 
