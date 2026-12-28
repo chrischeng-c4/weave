@@ -53,6 +53,8 @@ A page that forgot the call lost its menu and shell.
 
 6. **A layout stays synchronous, and panic behavior stays the same.** It is not `async` and cannot load data. Data for the shell comes from the session or an island.
 
+   Since [issue 273](https://github.com/chrischeng-c4/weave/issues/273), a panic in a layout or in an island outside `<Suspense>` becomes the error page instead of unwinding the request task.
+
 7. **Effect on each part:**
    - **Nested layouts:** each layout receives the same `&PageRequest`, and the two forms can be mixed on the same page.
    - **404 and error pages:** the root layout receives the request that failed. `request.path()` is the requested address, so a menu link is current only when that address is in the menu.

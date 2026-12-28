@@ -25,7 +25,7 @@ const TOPICS: &[Topic] = &[
 - `src/routes/index.rs` is `/`. `src/routes/about.rs` is `/about`. `src/routes/blog/[slug].rs` is `/blog/{slug}`.\n\
 - A route file has `pub async fn page(request: PageRequest) -> View` (or `-> PageResult`).\n\
 - `src/routes/docs/[...path].rs` is `/docs/{*path}`: the rest of the path, with at least one part. Read it with `request.param(\"path\")`.\n\
-- A page function can return `Result<View, E>`. For `Err` and for a panic the browser gets the error page with the status 500, not the message.\n\
+- A page function can return `Result<View, E>`. For `Err`, and for a panic in the page function, a layout or an island outside `<Suspense>`, the browser gets the error page with the status 500 (or the built-in page if the error or 404 page fails there), not the message.\n\
 - A page sets a response header with `PageResult::from(view).header(\"cache-control\", \"no-store\")`. A second call adds a second header.\n\
 - `src/routes/_layout.rs` has `pub fn layout(page: View) -> View`, or `pub fn layout(page: View, request: &PageRequest) -> View` when it needs the request (`request.href`, `request.path`, `request.session`). It wraps every page.\n\
 - A `_layout.rs` in a folder below `src/routes` wraps the pages of that folder. The layout of the outer folder wraps it.\n\

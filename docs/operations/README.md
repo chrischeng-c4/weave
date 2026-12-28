@@ -205,6 +205,7 @@ A layout can now take `&PageRequest` as a second argument: `pub fn layout(page: 
 - **Two new exports in `weave`: `Layout` and `IntoLayout`.** An app that uses `use weave::*` together with another glob import that defines `Layout` must name the one it means.
 - **No script or browser package change.** The inline script hashes stay the same as in v0.27.0. Layouts run only on the server.
 - **Move shared shells into `_layout.rs`.** A layout that takes `&PageRequest` can call `request.href(...)`, write `aria-current="page"`, and read `request.session()`. The layout receives the same `request.path()` as the page (without the base path).
+- **A layout or an island that panics now gives the error page ([#273](https://github.com/chrischeng-c4/weave/issues/273)).** Before, the request task unwound and the browser got no answer. Now a panic in a layout or in an island outside `<Suspense>` logs one line with the path and returns the 500 error page without the headers or cookies of the page. When the 404 page or the error page fails there, the server returns the built-in 404 or 500 page without trying again. A static export reports the page with the reason `a layout or an island panicked`.
 
 ## Upgrading to v0.27.0
 
