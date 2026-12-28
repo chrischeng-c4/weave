@@ -225,3 +225,18 @@ async fn a_shared_action_can_only_be_installed_on_a_registered_page() {
     assert_eq!(status, StatusCode::OK);
     assert!(body.contains("<p>A&amp;B</p>"));
 }
+
+#[tokio::test]
+async fn a_panicking_layout_unwinds_the_request() {
+    fn panicking_layout(_page: weave::View) -> weave::View {
+        panic!("layout boom");
+    }
+    let router = App::new()
+        .layout(panicking_layout)
+        .route("/", |_: PageRequest| async { view! { <p>"ok"</p> } })
+        .into_router();
+    let request = Request::get("/").body(Body::empty()).unwrap();
+    let joined = tokio::spawn(async move { router.oneshot(request).await }).await;
+    let error = joined.expect_err("a panicking layout unwinds the request task");
+    assert!(error.is_panic(), "{error}");
+}

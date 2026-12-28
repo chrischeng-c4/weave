@@ -4723,6 +4723,7 @@ dependencies = [
  "wasm-bindgen-futures",
  "weave",
  "weave-async",
+ "weave-build",
  "weave-macros",
  "weave-reactive",
  "weave-surface",

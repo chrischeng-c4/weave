@@ -13,6 +13,7 @@ mod drain;
 mod events;
 mod foreign;
 mod frame;
+mod layout_request;
 mod links;
 mod package;
 mod response_edges;
@@ -1333,7 +1334,10 @@ fn view_macro_has_no_lint_warnings() {
 
 #[test]
 fn view_macro_reports_errors() {
-    trybuild::TestCases::new().compile_fail("tests/compile_fail/*.rs");
+    let cases = trybuild::TestCases::new();
+    cases.compile_fail("tests/compile_fail/*.rs");
+    let _generated = layout_request::check_generated_app_compiles(&cases);
+    drop(cases);
 }
 
 /// The headers that every response has at the start.

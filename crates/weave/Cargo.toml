@@ -105,6 +105,7 @@ todos = { path = "../../examples/todos" }
 tower = { workspace = true }
 trybuild = { workspace = true }
 weave = { path = ".", features = ["ssr"] }
+weave-build = { workspace = true }
 # The benchmarks have a page with components of Surface and serve its files.
 weave-surface = { workspace = true, features = ["html", "ssr"] }
 
