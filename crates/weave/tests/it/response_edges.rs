@@ -233,7 +233,9 @@ async fn a_panicking_layout_unwinds_the_request() {
     }
     let router = App::new()
         .layout(panicking_layout)
-        .route("/", |_: PageRequest| async { view! { <p>"ok"</p> } })
+        .route("/", |_: PageRequest| async {
+            view! { <p>"ok"</p> }
+        })
         .into_router();
     let request = Request::get("/").body(Body::empty()).unwrap();
     let joined = tokio::spawn(async move { router.oneshot(request).await }).await;

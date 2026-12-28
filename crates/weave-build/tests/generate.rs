@@ -446,7 +446,7 @@ fn the_rs_suffix_only_belongs_to_files_and_catch_all_files_keep_their_dots() {
     app.write("src/routes/.draft.v2/index.rs", "");
     app.write("src/routes/docs/ignored.rs.bak", "");
     let code = generate_to_string(app.root(), "app").unwrap();
-    assert!(code.contains(".page(\"/docs/{*rest}\""), "{code}");
+    assert!(code.contains(".page_with(\"/docs/{*rest}\""), "{code}");
     assert!(!code.contains(".draft"));
     assert!(!code.contains("ignored"));
     app.write("src/routes/docs.rs/index.rs", "pub fn page() {}");

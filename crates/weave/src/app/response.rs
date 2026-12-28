@@ -150,7 +150,7 @@ async fn html(
     let page = weave_view::take_head(&mut view);
     let mut steps = Vec::with_capacity(layouts.len());
     for layout in layouts.iter().rev() {
-        view = layout(view);
+        view = layout.apply(view, request);
         steps.push(weave_view::take_head(&mut view));
     }
     let mut head: Vec<View> = steps.into_iter().rev().flatten().collect();
@@ -423,7 +423,7 @@ pub(super) async fn special(
         }
         _ => return None,
     };
-    let layouts: Vec<Layout> = shared.layout.into_iter().collect();
+    let layouts: Vec<Layout> = shared.layout.iter().cloned().collect();
     let meta = meta.as_deref();
     let asked = asked.with_headers(&headers, &again.headers, shared);
     let page = html(view, &layouts, meta, &again, shared, deadline, asked).await;

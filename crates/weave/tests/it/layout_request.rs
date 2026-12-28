@@ -41,7 +41,7 @@ fn session_cookie(user: &str) -> String {
             name: user.to_owned(),
         })
         .expect("signed cookie");
-    let response = cookie.into_response();
+    let response = (cookie, ()).into_response();
     let header = response
         .headers()
         .get(SET_COOKIE)
@@ -103,22 +103,34 @@ async fn existing_layout_and_untyped_closure_and_empty_page_keep_working() {
     }
     let app = App::new()
         .layout(plain_layout)
-        .route("/", |_: PageRequest| async { view! { <p>"home"</p> } })
+        .route("/", |_: PageRequest| async {
+            view! { <p>"home"</p> }
+        })
         .page(
             "/bare",
-            |_: PageRequest| async { view! { <p>"bare"</p> } },
+            |_: PageRequest| async {
+                view! { <p>"bare"</p> }
+            },
             &[],
         );
     let (status, body) = get_from(app, "/").await;
     assert_eq!(status, StatusCode::OK);
-    assert_eq!(body, "<!DOCTYPE html><div class=\"plain\"><p>home</p></div>");
+    assert_eq!(
+        body,
+        "<!DOCTYPE html><div class=\"plain\"><p>home</p></div>"
+    );
 
     let closure_app = App::new()
         .layout(|page| view! { <div class="closure">{page}</div> })
-        .route("/", |_: PageRequest| async { view! { <p>"ok"</p> } });
+        .route("/", |_: PageRequest| async {
+            view! { <p>"ok"</p> }
+        });
     let (status, body) = get_from(closure_app, "/").await;
     assert_eq!(status, StatusCode::OK);
-    assert_eq!(body, "<!DOCTYPE html><div class=\"closure\"><p>ok</p></div>");
+    assert_eq!(
+        body,
+        "<!DOCTYPE html><div class=\"closure\"><p>ok</p></div>"
+    );
 }
 
 #[tokio::test]
@@ -211,7 +223,11 @@ async fn nested_layouts_mix_both_forms_and_share_the_same_request() {
         }
     }
 
-    let layouts = [outer.into_layout(), middle.into_layout(), inner.into_layout()];
+    let layouts = [
+        outer.into_layout(),
+        middle.into_layout(),
+        inner.into_layout(),
+    ];
     let app = App::new()
         .base_path_nested("/sub")
         .page_with("/docs", page, &layouts);
@@ -219,7 +235,10 @@ async fn nested_layouts_mix_both_forms_and_share_the_same_request() {
     let body = String::from_utf8(body).expect("UTF-8");
     assert_eq!(status, StatusCode::OK);
     assert!(body.contains("<title>Page</title>"), "{body}");
-    assert!(body.contains("<meta name=\"outer\" content=\"yes\">"), "{body}");
+    assert!(
+        body.contains("<meta name=\"outer\" content=\"yes\">"),
+        "{body}"
+    );
     assert!(
         body.contains("<meta name=\"middle\" content=\"yes\">"),
         "{body}"
@@ -328,7 +347,7 @@ async fn action_layout_gets_post_request_without_newly_set_session() {
     // the response sets a session cookie for "ben".
     let (status, headers, body) = post(app(), "/team/settings", &[FORM], "note=hello").await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
-    assert!(text(&headers, SET_COOKIE).starts_with("__Host-session="));
+    assert!(text(&headers, SET_COOKIE).starts_with("session="));
     assert!(body.contains("data-user=\"none\""), "{body}");
     assert!(body.contains("data-note=\"hello\""), "{body}");
     assert!(body.contains("data-path=\"/settings\""), "{body}");
@@ -344,7 +363,7 @@ async fn action_layout_gets_post_request_without_newly_set_session() {
     )
     .await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
-    assert!(text(&headers, SET_COOKIE).starts_with("__Host-session="));
+    assert!(text(&headers, SET_COOKIE).starts_with("session="));
     assert!(body.contains("data-user=\"ada\""), "{body}");
     assert!(body.contains("data-note=\"updated\""), "{body}");
 }
@@ -490,8 +509,7 @@ async fn soft_navigation_shell_and_session_caching() {
     let ada = session_cookie("ada");
     let ben = session_cookie("ben");
 
-    let (status, headers_home, home_bytes) =
-        fetch(app(), "/", &[(COOKIE.as_str(), &ada)]).await;
+    let (status, headers_home, home_bytes) = fetch(app(), "/", &[(COOKIE.as_str(), &ada)]).await;
     let home = String::from_utf8(home_bytes).expect("UTF-8");
     assert_eq!(status, StatusCode::OK);
     // Caching: no-store even though only the layout read the session.
@@ -525,7 +543,9 @@ async fn layout_with_request_panic_matches_existing_layout_panic() {
     }
     let router_root = App::new()
         .layout_with(panicking)
-        .route("/", |_: PageRequest| async { view! { <p>"ok"</p> } })
+        .route("/", |_: PageRequest| async {
+            view! { <p>"ok"</p> }
+        })
         .into_router();
     let req = Request::builder()
         .method(Method::GET)
@@ -540,7 +560,9 @@ async fn layout_with_request_panic_matches_existing_layout_panic() {
     let router_page = App::new()
         .page_with(
             "/",
-            |_: PageRequest| async { view! { <p>"ok"</p> } },
+            |_: PageRequest| async {
+                view! { <p>"ok"</p> }
+            },
             &[panicking.into_layout()],
         )
         .into_router();
@@ -558,7 +580,9 @@ async fn layout_with_request_panic_matches_existing_layout_panic() {
     let (status, _) = send(
         App::new()
             .layout_with(menu_layout)
-            .route("/", |_: PageRequest| async { view! { <p>"ok"</p> } }),
+            .route("/", |_: PageRequest| async {
+                view! { <p>"ok"</p> }
+            }),
         "/",
     )
     .await

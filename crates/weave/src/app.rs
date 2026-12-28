@@ -24,6 +24,7 @@ use weave_view::View;
 
 use crate::asset_url::Assets;
 use crate::frame::Reported;
+use crate::layout::{IntoLayout, Layout};
 use crate::page::{PageRequest, PageResult};
 use crate::security::Security;
 use crate::server_fn::ServerFnRoute;
@@ -36,7 +37,6 @@ use crate::{base_path, dev};
 
 type PageFuture = Pin<Box<dyn Future<Output = PageResult> + Send>>;
 type Handler = Arc<dyn Fn(PageRequest) -> PageFuture + Send + Sync>;
-type Layout = fn(View) -> View;
 type Middleware = Box<dyn FnOnce(Router) -> Router + Send + Sync>;
 
 /// How long the page functions of a request may run, at the start.
@@ -193,10 +193,35 @@ impl App {
     }
 
     /// Adds a page with its own layouts, from the outside to the inside.
-    /// The generated function `app()` uses it: a `_layout.rs` in a folder of
-    /// `src/routes` wraps the pages of that folder.
+    /// For layouts that can also take `&PageRequest`, use [`App::page_with`].
     #[must_use]
     pub fn page<H, F, R>(mut self, path: &str, page: H, layouts: &[fn(View) -> View]) -> Self
+    where
+        H: Fn(PageRequest) -> F + Send + Sync + 'static,
+        F: Future<Output = R> + Send + 'static,
+        R: Into<PageResult>,
+    {
+        self.routes.push(Route {
+            path: path.to_owned(),
+            handler: handler(page),
+            action: None,
+            layouts: Some(
+                layouts
+                    .iter()
+                    .copied()
+                    .map(IntoLayout::into_layout)
+                    .collect(),
+            ),
+        });
+        self
+    }
+
+    /// Adds a page with its own layouts, from the outside to the inside.
+    /// Each entry is a [`Layout`] built from either `fn(View) -> View` or
+    /// `fn(View, &PageRequest) -> View` (ADR 0040). The generated function
+    /// `app()` calls it.
+    #[must_use]
+    pub fn page_with<H, F, R>(mut self, path: &str, page: H, layouts: &[Layout]) -> Self
     where
         H: Fn(PageRequest) -> F + Send + Sync + 'static,
         F: Future<Output = R> + Send + 'static,
@@ -303,7 +328,17 @@ impl App {
     /// and the error page, usually with `<html>` and `<body>`.
     #[must_use]
     pub fn layout(mut self, layout: fn(View) -> View) -> Self {
-        self.layout = Some(layout);
+        self.layout = Some(layout.into_layout());
+        self
+    }
+
+    /// Sets the layout that wraps each page of [`App::route`], the 404 page
+    /// and the error page. Accepts either `fn(View) -> View` or
+    /// `fn(View, &PageRequest) -> View` through [`IntoLayout`] (ADR 0040).
+    /// The generated function `app()` calls it.
+    #[must_use]
+    pub fn layout_with<M>(mut self, layout: impl IntoLayout<M>) -> Self {
+        self.layout = Some(layout.into_layout());
         self
     }
 

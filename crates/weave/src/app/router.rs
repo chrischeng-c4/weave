@@ -183,7 +183,7 @@ impl App {
         } in self.routes
         {
             let layouts: Arc<[Layout]> = layouts
-                .unwrap_or_else(|| self.layout.into_iter().collect())
+                .unwrap_or_else(|| shared.layout.iter().cloned().collect())
                 .into();
             // The name of the route in a message.
             let name: Arc<str> = path.as_str().into();

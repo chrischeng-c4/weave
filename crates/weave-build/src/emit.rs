@@ -32,17 +32,19 @@ fn route_modules(out: &mut String, indent: usize, folder: &Folder) {
     }
 }
 
-/// One `.page(…)` call for each page. `layouts` are the layout functions of
-/// the folders above, from the outside to the inside.
+/// One `.page_with(…)` call for each page. `layouts` are the layout functions
+/// of the folders above, from the outside to the inside.
 fn route_calls(out: &mut String, prefix: &str, folder: &Folder, layouts: &[String]) {
     let mut layouts = layouts.to_vec();
     if folder.layout.is_some() {
-        layouts.push(format!("{prefix}::r#_layout::layout"));
+        layouts.push(format!(
+            "::weave::IntoLayout::into_layout({prefix}::r#_layout::layout)"
+        ));
     }
     for page in &folder.pages {
         let _ = writeln!(
             out,
-            "        .page({:?}, {prefix}::r#{}::page, &[{}])",
+            "        .page_with({:?}, {prefix}::r#{}::page, &[{}])",
             page.pattern,
             page.module,
             layouts.join(", ")
@@ -114,7 +116,7 @@ pub(crate) fn app(
         out.push_str("        .with_islands()\n");
     }
     if routes.layout.is_some() {
-        out.push_str("        .layout(routes::r#_layout::layout)\n");
+        out.push_str("        .layout_with(routes::r#_layout::layout)\n");
     }
     if routes.not_found.is_some() {
         out.push_str("        .not_found(routes::r#_404::page)\n");
