@@ -213,7 +213,7 @@ The scripts for forms and links did not change since v0.26.0, so their hashes st
 
 ### Surface v0.27.0
 
-All changes in Surface v0.27.0 are in desktop (canvas) drawing. The HTML components, the public Rust API and `wasm-bindgen` (`=0.2.130`) do not change. See [Changes after v0.26.0](https://github.com/chrischeng-c4/surface/blob/e51cb2cd20f14b21634c0f33a52fe832ed71e0b8/docs/consuming.md#changes-after-v0260) in Surface for the full details.
+All changes in Surface v0.27.0 are in desktop (canvas) drawing. The HTML components, the public Rust API and `wasm-bindgen` (`=0.2.130`) do not change. If you serve your own copies of the Surface stylesheet, take the stylesheet and the script from v0.27.0: only the first line of the stylesheet changed, naming the new version. See [Upgrading to v0.27.0](https://github.com/chrischeng-c4/surface/blob/v0.27.0/docs/consuming.md#upgrading-to-v0270) in Surface for the full details.
 
 - **Default text and added fonts** (surface issue 670): with bundled fonts, an app that adds a face such as Menlo sees its default text return to the bundled Noto Sans CJK TC, and widths change. An app that adds no font does not change. To keep the added face, name its family with `FontFamily::Named("Menlo".into())` in `TextStyle`.
 - **Accents over their own letter** (surface issue 676): combining accents on letters such as `ź` and `ć` now stand over or under their own letter instead of the next character.
