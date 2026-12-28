@@ -331,8 +331,7 @@ Weave does not add the prefix to a link that a view writes as text. So
 `<a href="/cart">` in `/shop` leaves the app. Write the addresses of the app so:
 
 - In a page, use `request.href("/cart")`.
-- In a layout, which has no request, use
-  `href=weave::join_base_path(crate::BASE, "/cart")`.
+- In a layout, use `request.href("/cart")` when the layout takes `&PageRequest` ([ADR 0040](../adr/0040-layout-request.md)), or `href=weave::join_base_path(crate::BASE, "/cart")` when it stays `fn(View) -> View`.
 - For a file of `public/`, use `asset("/style.css")`.
 
 Each layout also needs a `<head>` ([ADR 0010](../adr/0010-base-path.md)).

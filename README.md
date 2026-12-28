@@ -769,7 +769,7 @@ With `<main data-weave-shell="name">`, a click, Back and Forward replace only `<
 - Not props of a shell island that depend on the page. The island does not start again.
 - Stylesheets and scripts, in the `<head>` of the layout. Another set of them, or a `<style>` or a script that runs in `<main>`, loads a whole page. A script in a late part does not run after a click.
 
-**Where to write it.** A layout can write the shell when the shell needs nothing from the request. A layout gets only the page (`fn(View) -> View`), so it cannot add a base path to a link or write `aria-current`. Then write one function that takes the request, and call it from each page, as [`shell.rs`](examples/console/src/shell.rs) does. A page that does not call it has no shell and loads as a whole page. [Issue 239](https://github.com/chrischeng-c4/weave/issues/239) is about a layout that knows the request.
+**Where to write it.** Put the shell in `_layout.rs`. A layout can take `&PageRequest` as a second argument (`fn(View, &PageRequest) -> View`) to add the base path to links, write `aria-current`, and read the session ([ADR 0040](docs/adr/0040-layout-request.md)), as [`examples/console`](examples/console) does. A layout that needs nothing from the request can stay `fn(View) -> View`.
 
 **Sign-in and users**
 
@@ -1225,6 +1225,7 @@ The reasons are in [ADR 0003](docs/adr/0003-firebase-crate.md).
 - [ADR 0037: a small backend, for the web (built) and for desktop apps (accepted, not built)](docs/adr/0037-small-backend.md)
 - [ADR 0038: the rest of a body that is too large](docs/adr/0038-refused-request-bodies.md)
 - [ADR 0039: `weave build --release` writes Brotli 11 files for the browser package](docs/adr/0039-brotli-files-at-build.md)
+- [ADR 0040: a layout can take the request](docs/adr/0040-layout-request.md)
 - [Contributing](CONTRIBUTING.md)
 
 ## License

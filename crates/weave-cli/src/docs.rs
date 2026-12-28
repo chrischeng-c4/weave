@@ -27,7 +27,7 @@ const TOPICS: &[Topic] = &[
 - `src/routes/docs/[...path].rs` is `/docs/{*path}`: the rest of the path, with at least one part. Read it with `request.param(\"path\")`.\n\
 - A page function can return `Result<View, E>`. For `Err` and for a panic the browser gets the error page with the status 500, not the message.\n\
 - A page sets a response header with `PageResult::from(view).header(\"cache-control\", \"no-store\")`. A second call adds a second header.\n\
-- `src/routes/_layout.rs` has `pub fn layout(page: View) -> View`. It wraps every page.\n\
+- `src/routes/_layout.rs` has `pub fn layout(page: View) -> View`, or `pub fn layout(page: View, request: &PageRequest) -> View` when it needs the request (`request.href`, `request.path`, `request.session`). It wraps every page.\n\
 - A `_layout.rs` in a folder below `src/routes` wraps the pages of that folder. The layout of the outer folder wraps it.\n\
 - `src/routes/_404.rs` and `src/routes/_error.rs` have the same `page` function as a route. They are the pages for the status 404 and 500.\n\
 - `public/<file>` is served as `/<file>`. A page has priority over a file. A page that returns `PageResult::NotFound` gives the file its turn, so a route `/{name}` does not hide the files.\n\

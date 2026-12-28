@@ -37,6 +37,7 @@
   - [ADR 0037](adr/0037-small-backend.md): A small backend, for the web (built) and for desktop apps (accepted, not built)
   - [ADR 0038](adr/0038-refused-request-bodies.md): The rest of a body that is too large (accepted)
   - [ADR 0039](adr/0039-brotli-files-at-build.md): `weave build --release` writes Brotli 11 files for the browser package (accepted)
+  - [ADR 0040](adr/0040-layout-request.md): A layout can take the request (accepted)
 - [domain/](domain/): the rules of each part of the framework.
 - [operations/](operations/): how to build and run an app.
   [The cost of a page on the server](operations/render-cost.md) has the benchmark.

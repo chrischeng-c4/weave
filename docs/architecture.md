@@ -85,7 +85,7 @@ my-app/
   build.rs                weave_build::generate();
   src/lib.rs              weave::app!();
   src/main.rs             weave::serve(my_app::app()).await
-  src/routes/_layout.rs   pub fn layout(page: View) -> View
+  src/routes/_layout.rs   pub fn layout(page: View) -> View  (or: page: View, req: &PageRequest)
   src/routes/_404.rs      pub async fn page(req: PageRequest) -> View            → status 404
   src/routes/_error.rs    pub async fn page(req: PageRequest) -> View            → status 500
   src/routes/index.rs     pub async fn page(req: PageRequest) -> PageResult      → /
@@ -106,8 +106,8 @@ The examples are `examples/hello` (the smallest app), `examples/lib-name` (a lib
    - `mod islands`, with one module for each island file;
    - `mod server`, when `src/server/` exists, with modules holding `#[server]` functions;
    - `ISLANDS`, the table from island name to the function that builds it from JSON;
-   - `fn app()`, only for feature `ssr`. It registers the root layout, the 404 page, the error page, each route (with its `action` when present), and every discovered `#[server]` function via `App::server_fn`.
-     Each route gets the list of its layouts, from the root folder to its own folder;
+   - `fn app()`, only for feature `ssr`. It registers the root layout (`App::layout_with`), the 404 page, the error page, each route (`App::page_with`, with its `action` when present), and every discovered `#[server]` function via `App::server_fn`.
+     Each route gets the list of its layouts, from the root folder to its own folder; each layout can be `fn(View) -> View` or `fn(View, &PageRequest) -> View` ([ADR 0040](adr/0040-layout-request.md));
    - the `wasm32` start function, which mounts the islands.
 3. `weave::app!()` includes that file at the crate root.
 
@@ -125,7 +125,7 @@ The examples are `examples/hello` (the smallest app), `examples/lib-name` (a lib
 1. axum matches the path and calls the page function with a `PageRequest`. The page functions of the request have one deadline (`App::timeout`). A function that is not done by then becomes an error.
 2. The page returns a `PageResult`: a view, a redirect, "not found" or an error. A panic in the page function becomes an error. The result can carry response headers. The server sets them on the response for a view, a redirect and the 404 page. It can also carry `Metadata`.
    A redirect of the site takes only a path, and an external redirect only an `http` or `https` URL. Another target is an error.
-3. The layouts wrap the view, from the folder of the page out to the root.
+3. The layouts wrap the view, from the folder of the page out to the root. Each layout that takes a second argument receives the same `&PageRequest` as the page without cloning ([ADR 0040](adr/0040-layout-request.md)).
 4. After the page and after each layout, the server takes the `Head` nodes out of the tree. Their order is: the root layout, the inner layouts, the page. The elements of `Metadata` come before the ones of the page.
 5. `weave_view::render_with_head` walks the tree and writes HTML. Text and attribute values are escaped. At the `<head>` element it adds the `Head` items. The last item of a kind replaces the earlier ones, so the page wins over the metadata and the layouts. The exceptions are `og:locale:alternate`, which is kept by its language, and `theme-color`: the renderer keeps the items of each `Head` apart, and the last source that has a `theme-color` gives all of them, one for each `media` ([ADR 0025](adr/0025-web-app-manifest.md)). A document without `<head>` cannot hold the metadata, and the server says so on the standard error stream.
 6. At an island node the renderer opens a scope, runs the island function, writes
