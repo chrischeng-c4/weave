@@ -905,4 +905,140 @@ mod tests {
         let ids: Vec<&str> = streamed.rendered.sheets.iter().map(|s| s.id()).collect();
         assert_eq!(ids, vec!["clean001"]);
     }
+
+    struct DropMark(Arc<AtomicBool>);
+    impl Drop for DropMark {
+        fn drop(&mut self) {
+            self.0.store(true, Ordering::SeqCst);
+        }
+    }
+
+    #[test]
+    fn panicking_island_body_releases_its_scope() {
+        for nested in [false, true] {
+            let cleaned = Arc::new(AtomicBool::new(false));
+            let dropped = Arc::new(AtomicBool::new(false));
+            let cleaned_flag = Arc::clone(&cleaned);
+            let dropped_flag = Arc::clone(&dropped);
+            let inner = View::Island(Island {
+                name: "BodyBoom",
+                props: String::new(),
+                body: Box::new(move || {
+                    let _ = weave_reactive::signal(DropMark(dropped_flag));
+                    weave_reactive::on_cleanup(move || cleaned_flag.store(true, Ordering::SeqCst));
+                    panic!("island body panic");
+                }),
+            });
+            let view = if nested {
+                View::Island(Island {
+                    name: "Outer",
+                    props: String::new(),
+                    body: Box::new(move || inner),
+                })
+            } else {
+                inner
+            };
+            let result = catch_unwind(AssertUnwindSafe(|| render(view)));
+            assert!(result.is_err(), "nested={nested}");
+            assert!(!in_island(), "nested={nested}: in_island must be false");
+            assert!(
+                cleaned.load(Ordering::SeqCst),
+                "nested={nested}: island cleanup must run when body panics"
+            );
+            assert!(
+                dropped.load(Ordering::SeqCst),
+                "nested={nested}: island signals must be removed when body panics"
+            );
+        }
+    }
+
+    #[test]
+    fn normal_render_disposes_outer_and_nested_island_scopes_once() {
+        use std::sync::atomic::AtomicUsize;
+
+        let outer_cleanups = Arc::new(AtomicUsize::new(0));
+        let nested_cleanups = Arc::new(AtomicUsize::new(0));
+        let outer_dropped = Arc::new(AtomicBool::new(false));
+        let nested_dropped = Arc::new(AtomicBool::new(false));
+        let oc = Arc::clone(&outer_cleanups);
+        let nc = Arc::clone(&nested_cleanups);
+        let od = Arc::clone(&outer_dropped);
+        let nd = Arc::clone(&nested_dropped);
+
+        let view = View::Island(Island {
+            name: "Outer",
+            props: String::new(),
+            body: Box::new(move || {
+                let _ = weave_reactive::signal(DropMark(od));
+                weave_reactive::on_cleanup(move || {
+                    oc.fetch_add(1, Ordering::SeqCst);
+                });
+                View::Island(Island {
+                    name: "Inner",
+                    props: String::new(),
+                    body: Box::new(move || {
+                        let _ = weave_reactive::signal(DropMark(nd));
+                        weave_reactive::on_cleanup(move || {
+                            nc.fetch_add(1, Ordering::SeqCst);
+                        });
+                        View::Text(Cow::Borrowed("ok"))
+                    }),
+                })
+            }),
+        });
+        let rendered = render(view);
+        assert!(rendered.html.contains("ok"), "{}", rendered.html);
+        assert_eq!(outer_cleanups.load(Ordering::SeqCst), 1);
+        assert_eq!(nested_cleanups.load(Ordering::SeqCst), 1);
+        assert!(outer_dropped.load(Ordering::SeqCst));
+        assert!(nested_dropped.load(Ordering::SeqCst));
+    }
+
+    #[test]
+    fn island_cleanup_runs_while_in_island_is_true() {
+        for should_panic in [false, true] {
+            let saw_in_island = Arc::new(AtomicBool::new(false));
+            let flag = Arc::clone(&saw_in_island);
+            let view = View::Island(Island {
+                name: "Probe",
+                props: String::new(),
+                body: Box::new(move || {
+                    weave_reactive::on_cleanup(move || {
+                        flag.store(in_island(), Ordering::SeqCst);
+                    });
+                    if should_panic {
+                        View::Dynamic(Box::new(|| panic!("render boom")))
+                    } else {
+                        View::Text(Cow::Borrowed("ok"))
+                    }
+                }),
+            });
+            let result = catch_unwind(AssertUnwindSafe(|| render(view)));
+            assert_eq!(result.is_err(), should_panic);
+            assert!(
+                saw_in_island.load(Ordering::SeqCst),
+                "should_panic={should_panic}: in_island() must be true during cleanup"
+            );
+            assert!(
+                !in_island(),
+                "should_panic={should_panic}: in_island() must be false after render"
+            );
+        }
+    }
+
+    #[test]
+    fn style_used_outside_render_does_not_leak_into_next_render() {
+        Class::__new("leak-leak0001", &LEAK_SHEET).load();
+        let view = View::Element(Element {
+            tag: Cow::Borrowed("p"),
+            attrs: vec![(
+                Cow::Borrowed("class"),
+                Class::__new("clean-clean001", &CLEAN_SHEET).into_attr(),
+            )],
+            children: Vec::new(),
+        });
+        let rendered = render(view);
+        let ids: Vec<&str> = rendered.sheets.iter().map(|s| s.id()).collect();
+        assert_eq!(ids, vec!["clean001"]);
+    }
 }

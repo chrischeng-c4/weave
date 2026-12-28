@@ -227,7 +227,7 @@ async fn a_shared_action_can_only_be_installed_on_a_registered_page() {
 }
 
 #[tokio::test]
-async fn a_panicking_layout_unwinds_the_request() {
+async fn a_panicking_layout_gives_the_error_page() {
     fn panicking_layout(_page: weave::View) -> weave::View {
         panic!("layout boom");
     }

@@ -764,3 +764,242 @@ async fn panic_leaves_no_styles_open_island_or_signals_on_same_thread() {
         assert_eq!(next_headers, fresh_headers, "{path}");
     }
 }
+
+struct ScopeDropMark;
+
+thread_local! {
+    static SCOPE_CLEANED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    static SCOPE_DROPPED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+impl Drop for ScopeDropMark {
+    fn drop(&mut self) {
+        SCOPE_DROPPED.set(true);
+    }
+}
+
+fn reset_scope_flags() {
+    SCOPE_CLEANED.set(false);
+    SCOPE_DROPPED.set(false);
+}
+
+#[island]
+fn BodyPanicIsland() -> View {
+    let _ = signal(ScopeDropMark);
+    weave::on_cleanup(|| SCOPE_CLEANED.set(true));
+    panic!("{SECRET_ISLAND}");
+}
+
+#[island]
+fn NestedBodyPanicIsland() -> View {
+    view! { <div><BodyPanicIsland/></div> }
+}
+
+#[island]
+fn CleanupPanicIsland() -> View {
+    let _ = signal(ScopeDropMark);
+    weave::on_cleanup(|| panic!("secret-cleanup-panic-273"));
+    view! { <p>"ok"</p> }
+}
+
+#[island]
+fn CleanupAndRenderPanicIsland() -> View {
+    let _ = signal(ScopeDropMark);
+    weave::on_cleanup(|| panic!("secret-cleanup-panic-273"));
+    let boom = View::Dynamic(Box::new(|| panic!("{SECRET_ISLAND_RENDER}")));
+    view! { <div>{boom}</div> }
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn a_panicking_island_body_releases_its_scope_on_page_and_suspense() {
+    let app = || {
+        App::new()
+            .layout(shell)
+            .route("/outer", |_: PageRequest| async {
+                view! { <BodyPanicIsland/> }
+            })
+            .route("/nested", |_: PageRequest| async {
+                view! { <NestedBodyPanicIsland/> }
+            })
+            .route("/suspense-outer", |_: PageRequest| async {
+                view! { <Suspense fallback="…" content={async { view! { <BodyPanicIsland/> } }} error="part failed"/> }
+            })
+            .route("/suspense-nested", |_: PageRequest| async {
+                view! { <Suspense fallback="…" content={async { view! { <NestedBodyPanicIsland/> } }} error="part failed"/> }
+            })
+            .error(custom_error)
+    };
+
+    for (path, expected_status, expected_text) in [
+        (
+            "/outer",
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "Custom error page",
+        ),
+        (
+            "/nested",
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "Custom error page",
+        ),
+        ("/suspense-outer", StatusCode::OK, "part failed"),
+        ("/suspense-nested", StatusCode::OK, "part failed"),
+    ] {
+        reset_scope_flags();
+        let (status, _, body) = send(app(), path).await;
+        assert_eq!(status, expected_status, "{path}");
+        assert!(body.contains(expected_text), "{path}: {body}");
+        assert!(!body.contains(SECRET_ISLAND), "{path}: {body}");
+        assert!(SCOPE_CLEANED.get(), "{path}: cleanup must run");
+        assert!(SCOPE_DROPPED.get(), "{path}: signal must be dropped");
+    }
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn a_panicking_cleanup_in_a_page_or_suspense_still_releases_signals() {
+    let app = || {
+        App::new()
+            .layout(shell)
+            .route("/page", |_: PageRequest| async {
+                view! { <CleanupPanicIsland/> }
+            })
+            .route("/suspense", |_: PageRequest| async {
+                view! { <Suspense fallback="…" content={async { view! { <CleanupPanicIsland/> } }} error="part failed"/> }
+            })
+            .error(custom_error)
+    };
+
+    for (path, expected_status, expected_text) in [
+        (
+            "/page",
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "Custom error page",
+        ),
+        ("/suspense", StatusCode::OK, "part failed"),
+    ] {
+        reset_scope_flags();
+        let (status, _, body) = send(app(), path).await;
+        assert_eq!(status, expected_status, "{path}");
+        assert!(body.contains(expected_text), "{path}: {body}");
+        assert!(!body.contains("secret-cleanup-panic-273"), "{path}: {body}");
+        assert!(SCOPE_DROPPED.get(), "{path}: signal must be dropped");
+    }
+}
+
+#[test]
+fn a_cleanup_that_panics_during_unwind_does_not_abort() {
+    const CHILD: &str = "WEAVE_CLEANUP_UNWIND_CHILD";
+    if std::env::var_os(CHILD).is_some() {
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .expect("runtime");
+        rt.block_on(async {
+            let app = || {
+                App::new()
+                    .layout(shell)
+                    .route("/page", |_: PageRequest| async {
+                        view! { <CleanupAndRenderPanicIsland/> }
+                    })
+                    .route("/suspense", |_: PageRequest| async {
+                        view! { <Suspense fallback="…" content={async { view! { <CleanupAndRenderPanicIsland/> } }} error="part failed"/> }
+                    })
+                    .route("/clean", |_: PageRequest| async {
+                        view! { <p>"clean ok"</p> }
+                    })
+                    .error(custom_error)
+            };
+            let router = app().into_router();
+            for (path, expected_status, expected_text) in [
+                ("/page", StatusCode::INTERNAL_SERVER_ERROR, "Custom error page"),
+                ("/suspense", StatusCode::OK, "part failed"),
+                ("/clean", StatusCode::OK, "clean ok"),
+            ] {
+                reset_scope_flags();
+                let res = router
+                    .clone()
+                    .oneshot(Request::get(path).body(Body::empty()).unwrap())
+                    .await
+                    .expect("response");
+                assert_eq!(res.status(), expected_status, "{path}");
+                let body = String::from_utf8(
+                    res.into_body()
+                        .collect()
+                        .await
+                        .expect("bytes")
+                        .to_bytes()
+                        .to_vec(),
+                )
+                .expect("utf-8");
+                assert!(body.contains(expected_text), "{path}: {body}");
+                assert!(!body.contains("secret-cleanup-panic-273"), "{path}: {body}");
+                assert!(!body.contains(SECRET_ISLAND_RENDER), "{path}: {body}");
+                if path != "/clean" {
+                    assert!(SCOPE_DROPPED.get(), "{path}: signal must be dropped");
+                }
+            }
+        });
+        return;
+    }
+
+    let out = std::process::Command::new(std::env::current_exe().expect("test binary"))
+        .env(CHILD, "1")
+        .args([
+            "--exact",
+            "layout_panic::a_cleanup_that_panics_during_unwind_does_not_abort",
+            "--nocapture",
+        ])
+        .output()
+        .expect("run child");
+    assert!(out.status.success(), "{out:?}");
+}
+
+#[tokio::test]
+async fn head_and_action_preserve_asked_when_layout_panics() {
+    let head_app = App::new()
+        .streaming(false)
+        .timeout(None)
+        .layout(shell)
+        .page_with(
+            "/layout",
+            |_: PageRequest| async {
+                view! { <p>"ok"</p> }
+            },
+            &[panicking_layout.into_layout()],
+        )
+        .error(|_: PageRequest| async {
+            view! { <Suspense fallback="loading" content={std::future::pending::<View>()}/> }
+        });
+    let (status, _, body) =
+        tokio::time::timeout(std::time::Duration::from_secs(5), head(head_app, "/layout"))
+            .await
+            .expect("HEAD error page must not wait for pending suspense");
+    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
+    assert!(body.is_empty(), "{body}");
+
+    let action_app = App::new()
+        .streaming(true)
+        .timeout(None)
+        .layout(shell)
+        .page_with(
+            "/action",
+            |_: PageRequest| async {
+                view! { <form method="post"></form> }
+            },
+            &[panicking_layout.into_layout()],
+        )
+        .action("/action", |_: PageRequest| async {
+            view! { <p>"saved"</p> }
+        })
+        .error(|_: PageRequest| async {
+            view! { <Suspense fallback="loading" content={async { "error ready" }}/> }
+        });
+    let (status, _, body) = tokio::time::timeout(
+        std::time::Duration::from_secs(5),
+        post(action_app, "/action", &[FORM], "a=1"),
+    )
+    .await
+    .expect("action error page must answer promptly");
+    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
+    assert!(body.contains("error ready"), "{body}");
+    assert!(!body.contains(SECRET_LAYOUT), "{body}");
+}
