@@ -69,9 +69,38 @@ struct Dispose(Option<weave_reactive::Scope>);
 #[cfg(not(target_arch = "wasm32"))]
 impl Drop for Dispose {
     fn drop(&mut self) {
-        if let Some(scope) = self.0.take() {
+        let Some(scope) = self.0.take() else {
+            return;
+        };
+        if std::thread::panicking() {
+            let _ = catch_unwind(AssertUnwindSafe(|| scope.dispose()));
+        } else {
             scope.dispose();
         }
+    }
+}
+
+/// Runs an island's body inside its own reactive scope and disposes the scope
+/// on exit or unwind.
+fn write_island_body(body: impl FnOnce() -> View, state: &mut State<'_>, text: Text) {
+    #[cfg(target_arch = "wasm32")]
+    {
+        let (body, scope) = weave_reactive::scope(body);
+        write(body, state, text);
+        scope.dispose();
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        // Make the scope and its guard before running `body`, so a panic inside
+        // `body` still disposes the scope.
+        let ((), scope) = weave_reactive::scope(|| {});
+        let _scope = Dispose(Some(scope));
+        let body = _scope
+            .0
+            .as_ref()
+            .expect("scope exists until drop")
+            .with(body);
+        write(body, state, text);
     }
 }
 
@@ -295,8 +324,6 @@ fn render_state<'a>(
         // A class outside a renderer can leave a file behind.
         #[cfg(not(target_arch = "wasm32"))]
         style::clear_used();
-        #[cfg(not(target_arch = "wasm32"))]
-        let _clear = ClearUsed(true);
         match part {
             #[cfg(not(target_arch = "wasm32"))]
             Some(error) => {
@@ -380,12 +407,7 @@ fn write(view: View, state: &mut State<'_>, text: Text) {
             if state.in_island {
                 // An island inside an island renders inline without a nested
                 // `<weave-island>` wrapper, matching browser behaviour.
-                let (body, scope) = weave_reactive::scope(island.body);
-                #[cfg(not(target_arch = "wasm32"))]
-                let _scope = Dispose(Some(scope));
-                write(body, state, text);
-                #[cfg(target_arch = "wasm32")]
-                scope.dispose();
+                write_island_body(island.body, state, text);
             } else {
                 state.prev_was_text = false;
                 let out = &mut state.rendered;
@@ -403,12 +425,7 @@ fn write(view: View, state: &mut State<'_>, text: Text) {
                 state.prev_was_text = false;
                 #[cfg(not(target_arch = "wasm32"))]
                 let _inside = InIsland::enter();
-                let (body, scope) = weave_reactive::scope(island.body);
-                #[cfg(not(target_arch = "wasm32"))]
-                let _scope = Dispose(Some(scope));
-                write(body, state, Text::Escaped);
-                #[cfg(target_arch = "wasm32")]
-                scope.dispose();
+                write_island_body(island.body, state, Text::Escaped);
                 state.in_island = false;
                 state.prev_was_text = false;
                 state.rendered.html.push_str("</weave-island>");
