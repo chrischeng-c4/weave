@@ -32,6 +32,8 @@ pub mod http;
 #[cfg(feature = "ssr")]
 mod icon;
 #[cfg(feature = "ssr")]
+mod layout;
+#[cfg(feature = "ssr")]
 mod links;
 #[cfg(feature = "ssr")]
 mod metadata;
@@ -71,6 +73,8 @@ pub use base_path::{join_base_path, normalize_base_path};
 #[cfg(feature = "ssr")]
 pub use cookie::{Cookie, SameSite};
 pub use event_source::{EventSource, SourceEvent, SourceState, event_source};
+#[cfg(feature = "ssr")]
+pub use layout::{IntoLayout, Layout};
 #[cfg(feature = "ssr")]
 pub use metadata::{Metadata, escape_json_ld};
 pub use new_version::new_version;

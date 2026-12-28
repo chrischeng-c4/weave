@@ -74,13 +74,13 @@ fn generates_routes_layouts_actions_islands_and_server_fns() {
     assert!(code.contains("pub mod r#_404;"), "{code}");
     assert!(code.contains("pub mod r#_error;"), "{code}");
     assert!(
-        code.contains(".layout(routes::r#_layout::layout)"),
+        code.contains(".layout_with(") && code.contains("routes::r#_layout::layout"),
         "{code}"
     );
     assert!(code.contains(".not_found(routes::r#_404::page)"), "{code}");
     assert!(code.contains(".error(routes::r#_error::page)"), "{code}");
     assert!(
-        code.contains(".page(\"/\", routes::r#index::page"),
+        code.contains(".page_with(\"/\", routes::r#index::page"),
         "{code}"
     );
     assert!(
@@ -91,7 +91,7 @@ fn generates_routes_layouts_actions_islands_and_server_fns() {
         code.contains("routes::r#posts::r#_layout::layout"),
         "{code}"
     );
-    assert!(code.contains(".page(\"/posts/{id}\""), "{code}");
+    assert!(code.contains(".page_with(\"/posts/{id}\""), "{code}");
     assert!(!code.contains("_ignored"), "{code}");
     assert!(!code.contains("secret"), "{code}");
     assert!(!code.contains("hidden"), "{code}");
@@ -392,7 +392,7 @@ fn an_incomplete_crate_root_keeps_the_independent_route_scan() {
     app.write("src/lib.rs", "mod routes; fn broken(");
     app.write("src/routes/help.rs", "pub fn page() {}");
     let code = generate_to_string(app.root(), "app").unwrap();
-    assert!(code.contains(".page(\"/help\""), "{code}");
+    assert!(code.contains(".page_with(\"/help\""), "{code}");
 }
 
 #[test]
@@ -446,7 +446,7 @@ fn the_rs_suffix_only_belongs_to_files_and_catch_all_files_keep_their_dots() {
     app.write("src/routes/.draft.v2/index.rs", "");
     app.write("src/routes/docs/ignored.rs.bak", "");
     let code = generate_to_string(app.root(), "app").unwrap();
-    assert!(code.contains(".page(\"/docs/{*rest}\""), "{code}");
+    assert!(code.contains(".page_with(\"/docs/{*rest}\""), "{code}");
     assert!(!code.contains(".draft"));
     assert!(!code.contains("ignored"));
     app.write("src/routes/docs.rs/index.rs", "pub fn page() {}");
@@ -467,7 +467,7 @@ fn route_paths_and_module_names_share_the_same_file_segment() {
         ("/users/{id}", "r#users::r#p_id"),
         ("/media/{*rest}", "r#media::r#r_rest"),
     ] {
-        let entry = format!(r#".page("{path}", routes::{module}::page"#);
+        let entry = format!(r#".page_with("{path}", routes::{module}::page"#);
         assert_eq!(code.matches(&entry).count(), 1, "{code}");
     }
 }

@@ -4,7 +4,6 @@
 use weave::{Head, HeadProps, PageRequest, PageResult, View, view};
 
 use crate::session::{login, to_sign_in};
-use crate::shell::console;
 use crate::store::Notes;
 
 /// The most characters of a note.
@@ -51,8 +50,7 @@ pub async fn page(request: PageRequest) -> PageResult {
     let Some(login) = login(&request) else {
         return to_sign_in();
     };
-    let page = form(&request, &login.user, "", false);
-    console(&request, &login, page).into()
+    form(&request, &login.user, "", false).into()
 }
 
 pub async fn action(request: PageRequest) -> PageResult {
@@ -68,7 +66,7 @@ pub async fn action(request: PageRequest) -> PageResult {
     let note = request.form("note").unwrap_or_default().trim().to_owned();
     if note.is_empty() || note.chars().count() > LONGEST {
         let page = form(&request, &login.user, &note, true);
-        return PageResult::from(console(&request, &login, page)).status(422);
+        return PageResult::from(page).status(422);
     }
     if let Some(notes) = request.state::<Notes>() {
         notes.set(&login.user, &note);

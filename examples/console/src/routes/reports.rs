@@ -5,7 +5,6 @@ use std::time::Duration;
 use weave::{Head, HeadProps, PageRequest, PageResult, Suspense, SuspenseProps, View, view};
 
 use crate::session::{login, to_sign_in};
-use crate::shell::console;
 
 /// Stands for a slow query. It gets the user from the page, which checked the
 /// session.
@@ -19,10 +18,10 @@ pub async fn page(request: PageRequest) -> PageResult {
         return to_sign_in();
     };
     let content = report(login.user.clone());
-    let page = view! {
+    view! {
         <Head><title>"Reports - Console"</title></Head>
         <h1>"Reports"</h1>
         <Suspense fallback={view! { <p id="loading">"Loading the report…"</p> }} content={content}/>
-    };
-    console(&request, &login, page).into()
+    }
+    .into()
 }

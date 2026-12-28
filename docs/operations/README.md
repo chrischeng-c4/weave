@@ -195,6 +195,17 @@ With one server, or when a short sign-out of some users is no problem, step 1 is
 
 **When the key leaked,** use `Sessions::new(new)` at once, without `also_accept`. All users are signed out.
 
+## Upgrading to v0.28.0
+
+A layout can now take `&PageRequest` as a second argument: `pub fn layout(page: View, request: &PageRequest) -> View` ([ADR 0040](../adr/0040-layout-request.md)).
+
+- **Existing layouts need no change.** `pub fn layout(page: View) -> View` keeps compiling and behaves as before.
+- **`App::layout` and `App::page` keep their signatures.** New code uses `weave::Layout`, `App::layout_with` and `App::page_with` when passing either layout form.
+- **`weave-build` emits `layout_with` and `page_with`.** Build your app with the matching `weave` and `weave-build` versions.
+- **Two new exports in `weave`: `Layout` and `IntoLayout`.** An app that uses `use weave::*` together with another glob import that defines `Layout` must name the one it means.
+- **No script or browser package change.** The inline script hashes stay the same as in v0.27.0. Layouts run only on the server.
+- **Move shared shells into `_layout.rs`.** A layout that takes `&PageRequest` can call `request.href(...)`, write `aria-current="page"`, and read `request.session()`. The layout receives the same `request.path()` as the page (without the base path).
+
 ## Upgrading to v0.27.0
 
 `weave build --release` now writes `<file>.br` with Brotli level 11 (window 22) beside each file of the browser package that becomes smaller, and the server reads and verifies those files instead of compressing them ([ADR 0039](../adr/0039-brotli-files-at-build.md)).

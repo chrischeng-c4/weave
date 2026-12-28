@@ -1,0 +1,19 @@
+error[E0277]: a layout must be `fn(View) -> View` or `fn(View, &PageRequest) -> View`
+ --> tests/compile_fail/layout_async.rs:8:36
+  |
+8 |     let _ = App::new().layout_with(async_layout);
+  |                        ----------- ^^^^^^^^^^^^ expected `fn(View) -> View` or `fn(View, &PageRequest) -> View`
+  |                        |
+  |                        required by a bound introduced by this call
+  |
+  = help: the trait `IntoLayout<_>` is not implemented for fn item `for<'a> fn(weave::View, &'a PageRequest) -> impl Future<Output = weave::View> {async_layout}`
+help: the trait `IntoLayout<weave::Layout>` is implemented for `weave::Layout`
+ --> src/layout.rs
+  |
+  | impl IntoLayout<Layout> for Layout {
+  | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+note: required by a bound in `App::layout_with`
+ --> src/app.rs
+  |
+  |     pub fn layout_with<M>(mut self, layout: impl IntoLayout<M>) -> Self {
+  |                                                  ^^^^^^^^^^^^^ required by this bound in `App::layout_with`

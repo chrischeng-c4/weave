@@ -16,7 +16,7 @@ use weave::asset;
 view! { <link rel="stylesheet" href=asset("/style.css")/> }   // /style.0123456789abcdef.css
 ```
 
-1. **`asset(path)` gives a value for an attribute.** A layout gets no request, so the server finds the URL while it writes the HTML, and adds the base path. `PageRequest::asset(path)` gives the same URL as a `String`, for a prop of an island or for JSON.
+1. **`asset(path)` gives a value for an attribute.** A layout can have only the page (see [ADR 0040](0040-layout-request.md) for layouts that take the request), so the server finds the URL while it writes the HTML, and adds the base path. `PageRequest::asset(path)` gives the same URL as a `String`, for a prop of an island or for JSON.
 2. **It is explicit.** Weave does not rewrite a plain `href="/style.css"`.
 
 ### The URL

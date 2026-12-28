@@ -226,6 +226,8 @@ async fn the_page_for_an_unknown_path_shows_the_shell_only_to_who_is_signed_in()
     let router = router();
     let unknown = get(&router, "/nothing", "").await;
     assert_eq!(unknown.status, StatusCode::NOT_FOUND);
+    assert_eq!(unknown.text.matches("<main").count(), 1, "{}", unknown.text);
+    assert!(!unknown.text.contains("<nav"), "{}", unknown.text);
     assert_eq!(of_main(&unknown.text, "data-weave-shell"), None);
     assert!(!unknown.text.contains("Sign out"));
     let ada = sign_in(&router, "ada").await;
