@@ -6,15 +6,13 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
-use axum::body::Body;
 use axum::http::header::{CACHE_CONTROL, COOKIE, SET_COOKIE};
-use axum::http::{Method, Request, StatusCode};
+use axum::http::StatusCode;
 use axum::response::IntoResponse as _;
 use serde::{Deserialize, Serialize};
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::watch;
-use tower::ServiceExt as _;
 use weave::{
     App, Head, HeadProps, IntoLayout, PageRequest, PageResult, Sessions, SigningKey, StaticSite,
     Suspense, SuspenseProps, View, view,
@@ -646,75 +644,62 @@ async fn layout_with_request_panic_matches_existing_layout_panic() {
     fn panicking(_page: View, _request: &PageRequest) -> View {
         panic!("layout with request boom");
     }
-    let router_root = App::new()
-        .layout_with(panicking)
-        .route("/", |_: PageRequest| async {
-            view! { <p>"ok"</p> }
-        })
-        .into_router();
-    let req = Request::builder()
-        .method(Method::GET)
-        .uri("/")
-        .body(Body::empty())
-        .unwrap();
-    let err = tokio::spawn(async move { router_root.oneshot(req).await })
-        .await
-        .expect_err("root layout panic unwinds request");
-    assert!(err.is_panic(), "{err}");
+    let (status, _, body) = send(
+        App::new()
+            .layout_with(panicking)
+            .route("/", |_: PageRequest| async {
+                view! { <p>"ok"</p> }
+            }),
+        "/",
+    )
+    .await;
+    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
+    assert!(body.contains("500 Internal server error"), "{body}");
+    assert!(!body.contains("layout with request boom"), "{body}");
 
-    let router_page = App::new()
-        .page_with(
+    let (status, _, body) = send(
+        App::new().page_with(
             "/",
             |_: PageRequest| async {
                 view! { <p>"ok"</p> }
             },
             &[panicking.into_layout()],
-        )
-        .into_router();
-    let req = Request::builder()
-        .method(Method::GET)
-        .uri("/")
-        .body(Body::empty())
-        .unwrap();
-    let err = tokio::spawn(async move { router_page.oneshot(req).await })
-        .await
-        .expect_err("page layout panic unwinds request");
-    assert!(err.is_panic(), "{err}");
+        ),
+        "/",
+    )
+    .await;
+    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
+    assert!(body.contains("500 Internal server error"), "{body}");
+    assert!(!body.contains("layout with request boom"), "{body}");
 
-    let router_404 = App::new()
-        .layout_with(panicking)
-        .not_found(|_: PageRequest| async {
-            view! { <p>"404"</p> }
-        })
-        .into_router();
-    let req = Request::builder()
-        .method(Method::GET)
-        .uri("/missing")
-        .body(Body::empty())
-        .unwrap();
-    let err = tokio::spawn(async move { router_404.oneshot(req).await })
-        .await
-        .expect_err("404 layout panic unwinds request");
-    assert!(err.is_panic(), "{err}");
+    let (status, _, body) = send(
+        App::new()
+            .layout_with(panicking)
+            .not_found(|_: PageRequest| async {
+                view! { <p>"404"</p> }
+            }),
+        "/missing",
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert!(body.contains("404 Not found"), "{body}");
+    assert!(!body.contains("layout with request boom"), "{body}");
 
-    let router_error = App::new()
-        .layout_with(panicking)
-        .route("/fail", |_: PageRequest| async {
-            PageResult::Error("boom".to_owned())
-        })
-        .error(|_: PageRequest| async {
-            view! { <p>"500"</p> }
-        })
-        .into_router();
-    let req = Request::builder()
-        .method(Method::GET)
-        .uri("/fail")
-        .body(Body::empty())
-        .unwrap();
-    let err = tokio::spawn(async move { router_error.oneshot(req).await })
-        .await
-        .expect_err("error layout panic unwinds request");
-    assert!(err.is_panic(), "{err}");
+    let (status, _, body) = send(
+        App::new()
+            .layout_with(panicking)
+            .route("/fail", |_: PageRequest| async {
+                PageResult::Error("boom".to_owned())
+            })
+            .error(|_: PageRequest| async {
+                view! { <p>"500"</p> }
+            }),
+        "/fail",
+    )
+    .await;
+    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
+    assert!(body.contains("500 Internal server error"), "{body}");
+    assert!(!body.contains("layout with request boom"), "{body}");
 
     // Confirm a non-panicking request still works identically.
     let (status, _, _) = send(

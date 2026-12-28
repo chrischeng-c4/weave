@@ -773,3 +773,95 @@ fn is_raw_or_rcdata(tag: &str) -> bool {
         || tag.eq_ignore_ascii_case("script")
         || tag.eq_ignore_ascii_case("style")
 }
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod tests {
+    use std::panic::{AssertUnwindSafe, catch_unwind};
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    use super::*;
+    use crate::into_view::IntoAttr;
+    use crate::island::Island;
+    use crate::style::Class;
+
+    static LEAK_SHEET: StyleSheet = StyleSheet::__new("leak0001", ".leak-leak0001 { color: red; }");
+    static CLEAN_SHEET: StyleSheet =
+        StyleSheet::__new("clean001", ".clean-clean001 { color: blue; }");
+
+    fn load_and_panic() -> AttrValue {
+        AttrValue::Dynamic(Box::new(|| {
+            Class::__new("leak-leak0001", &LEAK_SHEET).load();
+            panic!("dynamic panic after style load");
+        }))
+    }
+
+    #[test]
+    fn panicking_island_restores_in_island_and_disposes_scope() {
+        let cleaned = Arc::new(AtomicBool::new(false));
+        let cleaned_flag = Arc::clone(&cleaned);
+        let view = View::Island(Island {
+            name: "Boom",
+            props: String::new(),
+            body: Box::new(move || {
+                weave_reactive::on_cleanup(move || cleaned_flag.store(true, Ordering::SeqCst));
+                View::Dynamic(Box::new(|| panic!("island render panic")))
+            }),
+        });
+        let result = catch_unwind(AssertUnwindSafe(|| render(view)));
+        assert!(result.is_err());
+        assert!(!in_island(), "in_island must be false after island panic");
+        assert!(
+            cleaned.load(Ordering::SeqCst),
+            "island scope must be disposed after render panic"
+        );
+    }
+
+    #[test]
+    fn panicking_dynamic_attr_clears_used_stylesheets() {
+        let view = View::Element(Element {
+            tag: Cow::Borrowed("p"),
+            attrs: vec![(Cow::Borrowed("class"), load_and_panic())],
+            children: Vec::new(),
+        });
+        let result = catch_unwind(AssertUnwindSafe(|| render(view)));
+        assert!(result.is_err());
+        let mut leftover = Vec::new();
+        style::take_used(&mut leftover);
+        assert!(
+            leftover.is_empty(),
+            "style::USED retained sheets after panic: {leftover:?}"
+        );
+    }
+
+    #[test]
+    fn suspense_error_view_does_not_receive_sheet_from_panicking_dynamic_attr() {
+        let bad = View::Element(Element {
+            tag: Cow::Borrowed("p"),
+            attrs: vec![(Cow::Borrowed("class"), load_and_panic())],
+            children: Vec::new(),
+        });
+        let error = View::Element(Element {
+            tag: Cow::Borrowed("p"),
+            attrs: vec![(
+                Cow::Borrowed("class"),
+                Class::__new("clean-clean001", &CLEAN_SHEET).into_attr(),
+            )],
+            children: Vec::new(),
+        });
+        let view = View::Suspense(crate::suspense::SuspenseView {
+            state: crate::suspense::State::Ready {
+                content: Box::new(bad),
+                error: Some(Box::new(error)),
+            },
+        });
+        let mut next = 0_usize;
+        let mut id = move || {
+            next += 1;
+            format!("b-{next}")
+        };
+        let streamed = render_streamed(view, Vec::new(), Vec::new(), false, &mut id);
+        let ids: Vec<&str> = streamed.rendered.sheets.iter().map(|s| s.id()).collect();
+        assert_eq!(ids, vec!["clean001"]);
+    }
+}
