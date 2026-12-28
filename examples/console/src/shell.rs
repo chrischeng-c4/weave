@@ -1,8 +1,7 @@
 //! All around the content of a page of the console.
 //!
-//! It is a function and not a layout, because it needs the request: a layout
-//! gets only the page (`fn(View) -> View`), so it cannot add the base path to a
-//! link or say which page is shown.
+//! `routes/_layout.rs` calls [`console`] when the visitor is signed in and the
+//! path is not `/login` (ADR 0040).
 
 use weave::{PageRequest, View, view};
 
