@@ -155,3 +155,42 @@ fn nested_shared_initialization_does_not_carry_values_into_another_request() {
         });
     }
 }
+
+#[test]
+fn disposing_a_scope_removes_its_signals_when_a_cleanup_panics() {
+    struct DropMark(Rc<Cell<bool>>);
+    impl Drop for DropMark {
+        fn drop(&mut self) {
+            self.0.set(true);
+        }
+    }
+
+    let dropped = Rc::new(Cell::new(false));
+    let first_ran = Rc::new(Cell::new(false));
+    let dropped_mark = Rc::clone(&dropped);
+    let first_flag = Rc::clone(&first_ran);
+
+    let (write, owner) = scope(|| {
+        let (_, write) = signal(DropMark(dropped_mark));
+        on_cleanup(move || first_flag.set(true));
+        on_cleanup(|| panic!("cleanup boom"));
+        write
+    });
+
+    let result = catch_unwind(AssertUnwindSafe(|| owner.dispose()));
+    assert!(result.is_err());
+    assert!(
+        !first_ran.get(),
+        "earlier cleanup should be dropped without running after a later cleanup panics"
+    );
+    assert!(
+        dropped.get(),
+        "scope signals must be removed even when a cleanup panics"
+    );
+    assert!(
+        catch_unwind(AssertUnwindSafe(
+            || write.set(DropMark(Rc::new(Cell::new(false))))
+        ))
+        .is_err()
+    );
+}

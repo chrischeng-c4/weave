@@ -227,18 +227,20 @@ async fn a_shared_action_can_only_be_installed_on_a_registered_page() {
 }
 
 #[tokio::test]
-async fn a_panicking_layout_unwinds_the_request() {
+async fn a_panicking_layout_gives_the_error_page() {
     fn panicking_layout(_page: weave::View) -> weave::View {
         panic!("layout boom");
     }
-    let router = App::new()
-        .layout(panicking_layout)
-        .route("/", |_: PageRequest| async {
-            view! { <p>"ok"</p> }
-        })
-        .into_router();
-    let request = Request::get("/").body(Body::empty()).unwrap();
-    let joined = tokio::spawn(async move { router.oneshot(request).await }).await;
-    let error = joined.expect_err("a panicking layout unwinds the request task");
-    assert!(error.is_panic(), "{error}");
+    let (status, _, body) = send(
+        App::new()
+            .layout(panicking_layout)
+            .route("/", |_: PageRequest| async {
+                view! { <p>"ok"</p> }
+            }),
+        "/",
+    )
+    .await;
+    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
+    assert!(body.contains("500 Internal server error"), "{body}");
+    assert!(!body.contains("layout boom"), "{body}");
 }

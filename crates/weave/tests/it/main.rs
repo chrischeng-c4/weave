@@ -13,6 +13,7 @@ mod drain;
 mod events;
 mod foreign;
 mod frame;
+mod layout_panic;
 mod layout_request;
 mod links;
 mod package;

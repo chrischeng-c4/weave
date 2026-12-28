@@ -54,6 +54,7 @@ fn in_address(base_path: &str) -> String {
 /// The names of the special pages in a message.
 pub(super) const NOT_FOUND_PAGE: &str = "the 404 page";
 const ERROR_PAGE: &str = "the error page";
+const RENDER_PANIC: &str = "a layout or an island panicked";
 
 /// What the response depends on, beside the page.
 #[derive(Clone, Copy)]
@@ -145,103 +146,110 @@ async fn html(
     shared: &Shared,
     deadline: Option<Instant>,
     asked: Asked<'_>,
-) -> Page {
-    let (path, assets) = (request.path.as_str(), &request.assets);
-    let page = weave_view::take_head(&mut view);
-    let mut steps = Vec::with_capacity(layouts.len());
-    for layout in layouts.iter().rev() {
-        view = layout.apply(view, request);
-        steps.push(weave_view::take_head(&mut view));
-    }
-    let mut head: Vec<View> = steps.into_iter().rev().flatten().collect();
-    if !shared.base_path.is_empty() {
-        head.push(
-            el("meta")
-                .attr("name", "weave-base-path")
-                .attr("content", in_address(&shared.base_path))
-                .into(),
-        );
-    }
-    if let Some(version) = &shared.version {
-        head.push(
-            el("meta")
-                .attr("name", "weave-version")
-                .attr("content", version.clone())
-                .into(),
-        );
-    }
-    if let Some(meta) = meta {
-        head.extend(meta.head(shared.site.as_ref(), &shared.base_path, path));
-    }
-    head.extend(page);
-    let defaults = shared
-        .web_app
-        .as_ref()
-        .map_or_else(Vec::new, |web_app| web_app.head(&shared.base_path, assets));
-    // A HEAD request never waits for a part.
-    let wait = !shared.streaming && !asked.head;
-    let mut broken = stream::settle(&mut view, wait, deadline, path).await;
-    let bare = shared.security.strict_style_attributes();
-    let mut ids = stream::ids();
-    let streamed =
-        assets.render(|| weave_view::render_streamed(view, head, defaults, bare, &mut ids));
-    stream::report_dropped(streamed.dropped, path);
-    stream::report(&streamed.messages, path);
-    broken.extend(stream::parts_that_failed(streamed.messages));
-    let (mut rendered, shell) = (streamed.rendered, streamed.shell);
-    stream::report_misplaced(shell.misplaced, path);
-    let framed = frame::mark(&mut rendered, &shell, asked.refused, asked.changed, || {
-        let (package, folder) = (shared.package.as_deref(), &shared.package_folder);
-        frame::Server {
-            base_path: &shared.base_path,
-            session: shared
-                .sessions
-                .as_ref()
-                .and_then(|sessions| sessions.frame_value(&request.headers)),
-            script: Some(links::script(shared.enhance_forms)),
-            loader: document::loader(package, folder, &shared.base_path),
-            version: shared.version.as_deref(),
-            dev: shared.dev.as_deref(),
+) -> Result<Page, &'static str> {
+    // One guard wraps layouts, settling and rendering, so any panic becomes
+    // the error page instead of unwinding the request task.
+    AssertUnwindSafe(async move {
+        let (path, assets) = (request.path.as_str(), &request.assets);
+        let page = weave_view::take_head(&mut view);
+        let mut steps = Vec::with_capacity(layouts.len());
+        for layout in layouts.iter().rev() {
+            view = layout.apply(view, request);
+            steps.push(weave_view::take_head(&mut view));
         }
-    });
-    if let Err(reason) = framed {
-        shared.unframed.report(asked.route, &reason);
-    }
-    if meta.is_some() && !rendered.html.contains("</head>") {
-        eprintln!("weave: {path}: the document has no <head>, so the metadata is not written");
-    }
-    let streams = !streamed.waiting.is_empty();
-    let (document, late_loader) = document::page(
-        rendered,
-        shared.package.as_deref(),
-        &shared.package_folder,
-        shared.dev.as_deref(),
-        &shared.base_path,
-        shared.enhance_forms,
-        shared.islands,
-        bare,
-        shell.region.is_some(),
-        document::Boundaries {
-            wrappers: streamed.wrappers > 0,
-            waiting: streams,
-        },
-    );
-    if !streams {
-        return Page {
+        let mut head: Vec<View> = steps.into_iter().rev().flatten().collect();
+        if !shared.base_path.is_empty() {
+            head.push(
+                el("meta")
+                    .attr("name", "weave-base-path")
+                    .attr("content", in_address(&shared.base_path))
+                    .into(),
+            );
+        }
+        if let Some(version) = &shared.version {
+            head.push(
+                el("meta")
+                    .attr("name", "weave-version")
+                    .attr("content", version.clone())
+                    .into(),
+            );
+        }
+        if let Some(meta) = meta {
+            head.extend(meta.head(shared.site.as_ref(), &shared.base_path, path));
+        }
+        head.extend(page);
+        let defaults = shared
+            .web_app
+            .as_ref()
+            .map_or_else(Vec::new, |web_app| web_app.head(&shared.base_path, assets));
+        // A HEAD request never waits for a part.
+        let wait = !shared.streaming && !asked.head;
+        let mut broken = stream::settle(&mut view, wait, deadline, path).await;
+        let bare = shared.security.strict_style_attributes();
+        let mut ids = stream::ids();
+        let streamed =
+            assets.render(|| weave_view::render_streamed(view, head, defaults, bare, &mut ids));
+        stream::report_dropped(streamed.dropped, path);
+        stream::report(&streamed.messages, path);
+        broken.extend(stream::parts_that_failed(streamed.messages));
+        let (mut rendered, shell) = (streamed.rendered, streamed.shell);
+        stream::report_misplaced(shell.misplaced, path);
+        let framed = frame::mark(&mut rendered, &shell, asked.refused, asked.changed, || {
+            let (package, folder) = (shared.package.as_deref(), &shared.package_folder);
+            frame::Server {
+                base_path: &shared.base_path,
+                session: shared
+                    .sessions
+                    .as_ref()
+                    .and_then(|sessions| sessions.frame_value(&request.headers)),
+                script: Some(links::script(shared.enhance_forms)),
+                loader: document::loader(package, folder, &shared.base_path),
+                version: shared.version.as_deref(),
+                dev: shared.dev.as_deref(),
+            }
+        });
+        if let Err(reason) = framed {
+            shared.unframed.report(asked.route, &reason);
+        }
+        if meta.is_some() && !rendered.html.contains("</head>") {
+            eprintln!("weave: {path}: the document has no <head>, so the metadata is not written");
+        }
+        let streams = !streamed.waiting.is_empty();
+        let (document, late_loader) = document::page(
+            rendered,
+            shared.package.as_deref(),
+            &shared.package_folder,
+            shared.dev.as_deref(),
+            &shared.base_path,
+            shared.enhance_forms,
+            shared.islands,
+            bare,
+            shell.region.is_some(),
+            document::Boundaries {
+                wrappers: streamed.wrappers > 0,
+                waiting: streams,
+            },
+        );
+        if !streams {
+            return Page {
+                broken,
+                ..document.into()
+            };
+        }
+        let parts = stream::Parts::new(streamed.waiting, ids, &document, late_loader, path).limits(
+            deadline,
+            bare,
+            assets.clone(),
+        );
+        Page {
+            document,
+            parts: Some(parts),
             broken,
-            ..document.into()
-        };
-    }
-    let parts = stream::Parts::new(streamed.waiting, ids, &document, late_loader, path).limits(
-        deadline,
-        bare,
-        assets.clone(),
-    );
-    Page {
-        document,
-        parts: Some(parts),
-        broken,
-    }
+        }
+    })
+    .catch_unwind()
+    .await
+    .map_err(|_| RENDER_PANIC)
 }
 
 /// The response for a document: its content security policy, then the headers
@@ -317,8 +325,11 @@ pub(super) async fn respond(
     match outcome {
         Outcome::View(view, status) => {
             let meta = meta.as_deref();
-            let asked = asked.with_headers(&headers, &again.headers, shared);
-            let page = html(view, layouts, meta, &again, shared, deadline, asked).await;
+            let page_asked = asked.with_headers(&headers, &again.headers, shared);
+            let page = match html(view, layouts, meta, &again, shared, deadline, page_asked).await {
+                Ok(page) => page,
+                Err(error) => return failed(again, error, shared, deadline, asked).await,
+            };
             let status = status.unwrap_or(StatusCode::OK);
             let mut response = answer(status, page, &headers, &again.headers, shared);
             if action {
@@ -426,7 +437,13 @@ pub(super) async fn special(
     let layouts: Vec<Layout> = shared.layout.iter().cloned().collect();
     let meta = meta.as_deref();
     let asked = asked.with_headers(&headers, &again.headers, shared);
-    let page = html(view, &layouts, meta, &again, shared, deadline, asked).await;
+    let page = match html(view, &layouts, meta, &again, shared, deadline, asked).await {
+        Ok(page) => page,
+        Err(error) => {
+            eprintln!("weave: {}: {error}", again.path);
+            return None;
+        }
+    };
     Some(answer(status, page, &headers, &again.headers, shared))
 }
 

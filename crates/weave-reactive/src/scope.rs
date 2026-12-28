@@ -48,6 +48,17 @@ impl Scope {
     /// readable and writable in them, and the effects of other scopes still
     /// react. See [`crate::on_cleanup`].
     pub fn dispose(self) {
+        #[cfg(not(target_arch = "wasm32"))]
+        struct Remove(Id);
+        #[cfg(not(target_arch = "wasm32"))]
+        impl Drop for Remove {
+            fn drop(&mut self) {
+                let mut garbage = Garbage::default();
+                runtime::with(|runtime| runtime.remove_scope(self.0, &mut garbage));
+            }
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        let _remove = Remove(self.id);
         let cleanups = runtime::with(|runtime| runtime.take_cleanups(Owner::Scope(self.id)));
         // A cleanup is user code: it runs outside the runtime borrow, and it
         // does not subscribe the effect that may be running.
@@ -56,8 +67,11 @@ impl Scope {
                 cleanup();
             }
         });
-        let mut garbage = Garbage::default();
-        runtime::with(|runtime| runtime.remove_scope(self.id, &mut garbage));
+        #[cfg(target_arch = "wasm32")]
+        {
+            let mut garbage = Garbage::default();
+            runtime::with(|runtime| runtime.remove_scope(self.id, &mut garbage));
+        }
     }
 
     /// Runs `f` with this scope as the current owner and no active observer.

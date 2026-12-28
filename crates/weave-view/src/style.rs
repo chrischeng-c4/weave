@@ -209,6 +209,12 @@ pub(crate) fn take_used(into: &mut Vec<&'static StyleSheet>) {
     USED.with(|used| into.append(&mut used.borrow_mut()));
 }
 
+/// Clears any recorded files without allocating.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn clear_used() {
+    USED.with(|used| used.borrow_mut().clear());
+}
+
 /// Adds the file to the page, when it does not have it. `window.__weaveCss`
 /// holds the ids, as for the scripts of weave.
 #[cfg(target_arch = "wasm32")]
