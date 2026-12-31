@@ -642,3 +642,55 @@ fn a_server_writes_each_problem_once_at_the_start() {
         assert_eq!(errors.matches(said).count(), 1, "{said}: {errors}");
     }
 }
+
+#[tokio::test]
+async fn probe_percent() {
+    let temp = Temp::new("probe-pct");
+    write(&temp, "public/a b.png", &png(192, 192));
+    write(&temp, "public/d/x.png", &png(512, 512));
+    let w = WebApp::new("X").icon("/a%20b.png").icon("/d%2Fx.png");
+    let a = send(app(&temp, w), "/manifest.webmanifest", &[]).await;
+    println!("PCT {}", a.body);
+    let src = a.json()["icons"][0]["src"].as_str().unwrap_or("").to_owned();
+    let s = send(app(&temp, WebApp::new("X").icon("/a%20b.png")), &src, &[]).await;
+    println!("PCT fetch {} {:?}", s.status, src);
+}
+
+#[tokio::test]
+async fn probe_404_and_nested_head() {
+    let temp = icons("probe-404");
+    let a = app(&temp, web_app()).not_found(|_| async { view! { <h1>"gone"</h1> } });
+    let s = send(a, "/nope", &[]).await;
+    println!("404 {} {}", s.status, s.body);
+    let a = app(&temp, web_app()).base_path_nested("/app").not_found(|_| async { view! { <h1>"gone"</h1> } });
+    let s = send(a, "/app/nope", &[("accept-encoding", "gzip")]).await;
+    println!("404n {} {}", s.status, s.body.len());
+    let a = app(&temp, web_app()).base_path_nested("/app");
+    let s = send(a, "/app/manifest.webmanifest", &[("accept-encoding", "gzip")]).await;
+    println!("gz {:?}", s.headers);
+}
+
+#[tokio::test]
+async fn probe_export_nested() {
+    let temp = icons("probe-exp");
+    let out = temp.join("out");
+    let r = app(&temp, web_app()).base_path_nested("/a/b").export(&out).await;
+    println!("EXP {:?}", r.is_ok());
+    println!("{:?}", names(&out));
+    println!("{}", temp.read("out/manifest.webmanifest"));
+    println!("{}", temp.read("out/index.html"));
+}
+
+#[tokio::test]
+async fn probe_special() {
+    let temp = icons("probe-sp");
+    write(&temp, "public/.h.png", &png(192, 192));
+    std::os::unix::fs::symlink("/etc/hosts", temp.join("public/l.png")).unwrap();
+    let w = WebApp::new("X").icon("/.h.png").icon("/l.png").icon("/a192.png").icon("/a512.png")
+      .icon("/a192.png#x").icon("/%2e%2e/x.png").icon("/A192.PNG").icon("//a192.png");
+    let t = temp.join("x");
+    let _ = t;
+    let out = temp.join("out");
+    let e = app(&temp, w).export(&out).await.expect_err("e");
+    println!("SP {:#?}", e.problems());
+}
