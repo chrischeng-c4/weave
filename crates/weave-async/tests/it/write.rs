@@ -367,7 +367,7 @@ fn on_done_can_close_its_own_slot_and_reload_a_list() {
         next(&api).answer(Ok(1));
         clock.run_due();
         let dialog = scope_slot();
-        let close = dialog.clone();
+        let close = dialog;
         let save = dialog
             .enter(|| {
                 write(api.function()).on_done(move |_, result| {
@@ -385,7 +385,9 @@ fn on_done_can_close_its_own_slot_and_reload_a_list() {
         assert_eq!(list.value().get(), Some(2));
         assert_eq!(next(&api).input, "list", "the reload runs");
         assert!(!save.run("again"), "the dialog is gone");
-        assert_eq!(kept(), 1, "the list only");
+        // The write is over and has no handle: what is left is the list, with
+        // its handle, its running request and the limit timer of that.
+        assert_eq!(kept(), 3);
     });
     owner.dispose();
 }
@@ -482,7 +484,8 @@ fn a_write_goes_on_after_its_scope_to_its_answer_and_frees_everything() {
     let call = next(&api);
     dialog.clear();
     assert!(!call.cancel.is_cancelled());
-    assert_eq!(kept(), 1, "the future is still there");
+    // No handle: the dialog is gone. The future and its limit timer stay.
+    assert_eq!(kept(), 2);
     call.answer(Ok(1));
     clock.run_due();
     assert_eq!(kept(), 0);
@@ -550,7 +553,7 @@ fn an_on_cancel_function_can_end_the_scope_or_call_run() {
     let nested = Rc::new(Cell::new(None));
     save.run("one");
     let call = next(&api);
-    let (close, found) = (dialog.clone(), Rc::clone(&nested));
+    let (close, found) = (dialog, Rc::clone(&nested));
     call.cancel.on_cancel(move || {
         found.set(Some(save.run("inside")));
         close.clear();

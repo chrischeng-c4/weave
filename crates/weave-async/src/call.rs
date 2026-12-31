@@ -51,6 +51,38 @@ impl Call {
         }
     }
 
+    /// Like [`Call::start`], but calls `function` now, as a callback: with this
+    /// driver, in a batch, outside any scope and with no reader. Only its
+    /// future is polled at the next step. A panic of `function` leaves nothing
+    /// behind: no timer and no future. `function` is not kept, so it needs no
+    /// `'static`.
+    pub(crate) fn start_now<R: 'static>(
+        driver: &Driver,
+        limit: Duration,
+        function: impl FnOnce(Cancel) -> Answer<R>,
+        done: impl Fn(&Driver, Option<R>) + Clone + 'static,
+    ) -> Self {
+        let cancel = Cancel::default();
+        let deadline = (limit != Duration::MAX).then(|| driver.now().saturating_add(limit));
+        let future = driver.call(|| function(cancel.clone()));
+        let limit = deadline.map(|due| {
+            let (done, host) = (done.clone(), driver.clone());
+            driver.at(due, move || done(&host, None))
+        });
+        let (signal, host) = (cancel.clone(), driver.clone());
+        let task = driver.spawn(async move {
+            let answer = within(future, deadline, &host).await;
+            if !signal.is_cancelled() {
+                done(&host, answer);
+            }
+        });
+        Self {
+            task,
+            limit,
+            cancel,
+        }
+    }
+
     /// The call is over: with an answer, or because nobody waits for it. Code
     /// of the app can run here.
     pub(crate) fn end(self, driver: &Driver, answered: bool) {

@@ -459,7 +459,7 @@ fn an_on_cancel_function_can_end_the_scope_or_cancel_again() {
     decide.run(("t1", "approve"));
     let nested = Rc::new(Cell::new(None));
     let call = next(&api);
-    let (close, found) = (dialog.clone(), Rc::clone(&nested));
+    let (close, found) = (dialog, Rc::clone(&nested));
     call.cancel.on_cancel(move || {
         decide.cancel(&"t1");
         found.set(Some(decide.run(("t1", "inside"))));

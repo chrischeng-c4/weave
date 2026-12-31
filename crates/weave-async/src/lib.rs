@@ -16,6 +16,7 @@ mod debounce;
 mod driver;
 mod handle;
 mod load;
+mod state;
 mod timer;
 mod write;
 
