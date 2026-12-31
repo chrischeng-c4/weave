@@ -200,3 +200,26 @@ async fn a_static_export_stops_for_a_version_that_is_not_safe() {
         "{error}"
     );
 }
+
+#[tokio::test]
+async fn review_public_file_conflict() {
+    let temp = Temp::new("version-conflict");
+    temp.write("public/_weave/version.txt", "mine");
+    let result = app()
+        .public_dir(temp.join("public"))
+        .version(Version::new("1"))
+        .export(temp.join("out"))
+        .await;
+    eprintln!("CONFLICT: {:?}", result.as_ref().map_err(|e| e.to_string()));
+    eprintln!("FILE: {}", temp.read("out/_weave/version.txt"));
+}
+
+#[tokio::test]
+async fn review_head_and_nohead() {
+    let request = Request::head("/_weave/version.txt").body(Body::empty()).expect("r");
+    let r = app().version(Version::new("1")).into_router().oneshot(request).await.expect("a");
+    eprintln!("HEAD: {} {:?}", r.status(), r.headers());
+    async fn p() -> View { view! { <h1>"x"</h1> } }
+    let a = App::new().route("/", |_| p()).version(Version::new("1"));
+    eprintln!("NOHEAD: {}", get(a, "/").await.body);
+}
