@@ -207,6 +207,41 @@ A layout can now take `&PageRequest` as a second argument: `pub fn layout(page: 
 - **Move shared shells into `_layout.rs`.** A layout that takes `&PageRequest` can call `request.href(...)`, write `aria-current="page"`, and read `request.session()`. The layout receives the same `request.path()` as the page (without the base path).
 - **A layout or an island that panics now gives the error page ([#273](https://github.com/chrischeng-c4/weave/issues/273)).** Before, the request task unwound and the browser got no answer. Now one guard covers the layouts and the render step. For a page, an action or a streamed page before its first byte, a panic logs one line with the path. The server drops the headers and cookies of the page and returns the error page with the status 500. When the error page or the 404 page itself panics in this way, the browser gets the built-in page with the same status, with no second try. A static export reports the page with the reason `a layout or an island panicked`.
 
+Install the `weave` command of v0.28.0:
+
+```sh
+cargo install --git https://github.com/chrischeng-c4/weave --tag v0.28.0 weave-cli --locked
+```
+
+The scripts for forms and links did not change since v0.27.0 (nor since v0.26.0). Their hashes stay the same as in [the v0.26.0 table](#two-apps-on-one-origin).
+
+### Surface v0.28.0
+
+No code of an app changes because of Surface v0.28.0. Its public Rust API, its HTML components and `wasm-bindgen` (`=0.2.130`) do not change. If you serve your own copies of the Surface stylesheet, take the style sheet and the script from the same tag (v0.28.0). Only the first line of the two style sheets changed, naming the new version, so the hash in the address of the style sheet changes. See [Upgrading to v0.28.0](https://github.com/chrischeng-c4/surface/blob/v0.28.0/docs/consuming.md#upgrading-to-v0280) in Surface for the full details.
+
+What is faster in desktop (canvas) text:
+
+- **Text shaped once across widths and alignments** (surface issue 685): `TextSystem` in `surface-wgpu` keeps measured sizes, shaped lines and laid-out buffers in separate caches. It shapes plain text and styled spans once per `(text, style)` and reuses them across widths, alignments and painting. Adding a font clears all text caches.
+- **Each text measured at most once per width in one layout** (surface issue 683): `LayoutEngine::compute` memoizes plain text, wrapped text and inline span measurements per `(node, width)` inside a single layout.
+- **Faster CJK fallback next to symbol or emoji faces** (surface issue 678): fallback faces whose character map lacks the missing CJK characters are skipped without shaping them.
+
+Limits of the text cache (surface issue 685):
+
+- The caches share a budget of about 107 MiB of heap bytes. Actual memory for long wrapped text can go past 107 MiB for two reasons. First, each cache's large pool may keep one over-budget entry while it is used (dropped after 4,096 idle lookups). Second, the wrapped painted lines cache counts only 256 KiB of text bytes while keeping at least two entries, not the heap bytes of its buffers.
+- Very large working sets can shape text again. Surface measured 25 texts of 20,000 characters: 15 of 25 were shaped again on the first repaint, and 1 of 25 per frame after that.
+
+An app that names Surface crates in its `Cargo.toml` must give each of them the same revision as Weave (`e9139236bfa041bc5edb01d70c724d0b7f8596ed`): `surface`, `surface-app`, `surface-material`, `surface-material-html`, `surface-material-tokens` and `surface-platform`. Copy the revision from the root `Cargo.toml` of Weave v0.28.0. An app that names no Surface crate has no revision to change.
+
+### Known limits
+
+The limits listed in [Upgrading to v0.27.0](#upgrading-to-v0270) remain: this release does not change them.
+
+New in this release:
+
+- **A real window of a desktop app was not checked** with Surface v0.28.0 in Weave. The benchmark for [issue 275](https://github.com/chrischeng-c4/weave/issues/275) uses a fixed cell and does not shape real text or run `surface-wgpu` ([desktop cost](desktop-cost.md#surface-v0280-candidate-2026-12-31)).
+- **The CJK fallback shortcut** (surface issue 678) runs the full fallback path if any character in the missing clusters is outside the safe CJK set or if there are more than 32 distinct missing characters. Without the six added faces, Surface measured the 200 Chinese characters taking about 5% longer.
+- **The text cache limits** listed above under [Surface v0.28.0](#surface-v0280).
+
 ## Upgrading to v0.27.0
 
 `weave build --release` now writes `<file>.br` with Brotli level 11 (window 22) beside each file of the browser package that becomes smaller, and the server reads and verifies those files instead of compressing them ([ADR 0039](../adr/0039-brotli-files-at-build.md)).

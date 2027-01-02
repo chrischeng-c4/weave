@@ -295,7 +295,7 @@ conclusions still hold in the Surface v0.28.0 candidate comparison below.
 
 ## Surface v0.28.0 candidate (2026-12-31)
 
-Comparison for [issue 275](https://github.com/chrischeng-c4/weave/issues/275). `main` still uses Surface v0.27.0 (`3b271a62`). The trial commit only changed `Cargo.toml` and `Cargo.lock` to point at the v0.28.0 candidate.
+Comparison for [issue 275](https://github.com/chrischeng-c4/weave/issues/275), measured while `main` used Surface v0.27.0 (`3b271a62`). The trial commit only changed `Cargo.toml` and `Cargo.lock` to point at the v0.28.0 candidate.
 
 This benchmark gives each letter a fixed 8 by 16 cell and does not shape real text. So it cannot show what the three text-layout changes in Surface v0.28.0 gain. It only checks that the rest did not become slower or allocate more.
 
