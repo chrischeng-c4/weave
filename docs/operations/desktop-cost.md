@@ -290,4 +290,168 @@ same. An app that is woken much more often for nothing would change this.
 
 **So nothing in `weave-desktop` or `weave-reactive` is worth a change for time.**
 Their own part of a wake and a build is about 1 µs of 200. What is large is the
-work of Surface for each element and the view function of the app.
+work of Surface for each element and the view function of the app. These
+conclusions still hold in the Surface v0.28.0 candidate comparison below.
+
+## Surface v0.28.0 candidate (2026-12-31)
+
+Comparison for [issue 275](https://github.com/chrischeng-c4/weave/issues/275). `main` still uses Surface v0.27.0 (`3b271a62`). The trial commit only changed `Cargo.toml` and `Cargo.lock` to point at the v0.28.0 candidate.
+
+This benchmark gives each letter a fixed 8 by 16 cell and does not shape real text. So it cannot show what the three text-layout changes in Surface v0.28.0 gain. It only checks that the rest did not become slower or allocate more.
+
+- **Old Surface (v0.27.0):** `3b271a6250fc1c252cc6c4fa6819a23b3a518538` (Weave `306327c8`)
+- **New Surface (v0.28.0 candidate):** `9152cd0078f22f2ce794d2af1cf9e0b98472170b` (Weave `306327c8` plus the trial `Cargo.toml` and `Cargo.lock` change)
+- **Machine:** Apple M1 Max (10 cores, 64 GB), Rust 1.99.1 (`58cf8f9c3 2026-10-13`)
+- **Window and grid:** 1440 by 900, 150 by 46 (release build, no window)
+- **Runs:** 1 warm up per revision (not counted), then 5 alternating pairs (`old/new`, `new/old`, `old/new`, `new/old`, `old/new`). The two clock reads cost 0 ns in every run.
+- **Load before each run:** 1-minute load was 6.52 to 14.47 across all 12 runs (6.59 to 14.47 across the 5 counted pairs), always under 20, so no run waited.
+
+### Load during the runs
+
+| Run | Revision | UTC time | Load average (1 / 5 / 15 min) |
+|---|---|---|---|
+| warmup-3b271a62 | `3b271a62` | 2026-12-31T02:53:19Z | 6.52 16.89 19.36 |
+| warmup-9152cd00 | `9152cd00` | 2026-12-31T02:53:39Z | 8.01 16.60 19.20 |
+| pair1-3b271a62 | `3b271a62` | 2026-12-31T02:53:59Z | 7.18 15.85 18.87 |
+| pair1-9152cd00 | `9152cd00` | 2026-12-31T02:54:18Z | 7.81 15.58 18.72 |
+| pair2-9152cd00 | `9152cd00` | 2026-12-31T02:54:42Z | 14.47 16.55 18.98 |
+| pair2-3b271a62 | `3b271a62` | 2026-12-31T02:55:02Z | 11.65 15.77 18.65 |
+| pair3-3b271a62 | `3b271a62` | 2026-12-31T02:55:22Z | 11.85 15.53 18.49 |
+| pair3-9152cd00 | `9152cd00` | 2026-12-31T02:55:42Z | 9.98 14.88 18.19 |
+| pair4-9152cd00 | `9152cd00` | 2026-12-31T02:56:03Z | 8.64 14.25 17.89 |
+| pair4-3b271a62 | `3b271a62` | 2026-12-31T02:56:23Z | 7.98 13.75 17.62 |
+| pair5-3b271a62 | `3b271a62` | 2026-12-31T02:56:46Z | 6.59 12.95 17.22 |
+| pair5-9152cd00 | `9152cd00` | 2026-12-31T02:57:12Z | 11.43 13.49 17.28 |
+
+### Time comparison
+
+Each cell shows the median of the 5 run medians in microseconds: `old → new (diff%)`. A difference counts as real only when it is larger than the spread between the runs of one revision (for example, when the min–max ranges do not overlap). In all 16 cases and all 6 parts (96 entries), the ranges overlap and no difference exceeds the larger spread of one revision. By that rule, the result is **no difference seen** for every entry.
+
+| Tabs | Change | wake | view function | weave-desktop | elements | `Runtime::wake` | layout |
+|---|---|---|---|---|---|---|---|
+| spread 27 | nothing | 0.3 → 0.3 (+0.0%) | 48.1 → 49.2 (+2.3%) | 0.5 → 0.5 (+0.0%) | 101.8 → 102.5 (+0.7%) | 148.8 → 150.7 (+1.3%) | 80.7 → 85.4 (+5.8%) |
+| spread 27 | hidden title | 0.4 → 0.5 (+25.0%) | 47.8 → 49.2 (+2.9%) | 0.5 → 0.5 (+0.0%) | 101.6 → 104.4 (+2.8%) | 148.6 → 152.1 (+2.4%) | 80.6 → 86.7 (+7.6%) |
+| spread 27 | shown title | 0.5 → 0.5 (+0.0%) | 48.1 → 50.5 (+5.0%) | 0.5 → 0.5 (+0.0%) | 100.7 → 106.3 (+5.6%) | 147.3 → 154.5 (+4.9%) | 249.3 → 260.3 (+4.4%) |
+| spread 27 | grid | 13.0 → 13.3 (+2.3%) | 48.2 → 48.7 (+1.0%) | 0.5 → 0.5 (+0.0%) | 102.1 → 103.2 (+1.1%) | 162.0 → 164.0 (+1.2%) | 80.9 → 85.2 (+5.3%) |
+| one 27 | nothing | 0.4 → 0.5 (+25.0%) | 70.3 → 72.4 (+3.0%) | 0.5 → 0.5 (+0.0%) | 176.3 → 181.7 (+3.1%) | 242.1 → 251.2 (+3.8%) | 130.1 → 139.1 (+6.9%) |
+| one 27 | hidden title | 0.6 → 0.7 (+16.7%) | 72.2 → 73.0 (+1.1%) | 0.5 → 0.5 (+0.0%) | 181.8 → 189.3 (+4.1%) | 248.5 → 257.7 (+3.7%) | 295.8 → 305.3 (+3.2%) |
+| one 27 | shown title | 0.6 → 0.7 (+16.7%) | 72.2 → 73.0 (+1.1%) | 0.6 → 0.5 (-16.7%) | 180.7 → 186.2 (+3.0%) | 246.5 → 256.2 (+3.9%) | 293.5 → 303.8 (+3.5%) |
+| one 27 | grid | 13.2 → 14.1 (+6.8%) | 70.6 → 72.8 (+3.1%) | 0.5 → 0.6 (+20.0%) | 175.5 → 188.1 (+7.2%) | 256.6 → 271.9 (+6.0%) | 131.0 → 142.7 (+8.9%) |
+| spread 100 | nothing | 0.3 → 0.4 (+33.3%) | 57.8 → 60.0 (+3.8%) | 0.5 → 0.5 (+0.0%) | 131.6 → 137.2 (+4.3%) | 188.5 → 195.5 (+3.7%) | 102.9 → 110.4 (+7.3%) |
+| spread 100 | hidden title | 0.5 → 0.5 (+0.0%) | 57.8 → 59.2 (+2.4%) | 0.5 → 0.5 (+0.0%) | 131.6 → 135.2 (+2.7%) | 188.8 → 193.5 (+2.5%) | 103.5 → 109.9 (+6.2%) |
+| spread 100 | shown title | 0.5 → 0.5 (+0.0%) | 59.7 → 60.2 (+0.8%) | 0.5 → 0.5 (+0.0%) | 136.0 → 139.1 (+2.3%) | 191.7 → 196.5 (+2.5%) | 279.3 → 285.5 (+2.2%) |
+| spread 100 | grid | 13.7 → 13.6 (-0.7%) | 60.5 → 59.9 (-1.0%) | 0.5 → 0.5 (+0.0%) | 135.5 → 138.0 (+1.8%) | 207.2 → 210.6 (+1.6%) | 105.9 → 110.9 (+4.7%) |
+| one 100 | nothing | 0.9 → 1.1 (+22.2%) | 153.6 → 157.6 (+2.6%) | 0.7 → 0.9 (+28.6%) | 463.9 → 490.6 (+5.8%) | 602.1 → 634.1 (+5.3%) | 318.0 → 346.4 (+8.9%) |
+| one 100 | hidden title | 1.5 → 1.5 (+0.0%) | 160.1 → 162.3 (+1.4%) | 0.8 → 0.9 (+12.5%) | 485.4 → 502.9 (+3.6%) | 622.4 → 641.9 (+3.1%) | 526.6 → 552.2 (+4.9%) |
+| one 100 | shown title | 1.0 → 1.4 (+40.0%) | 154.4 → 160.8 (+4.1%) | 0.7 → 0.9 (+28.6%) | 464.7 → 489.3 (+5.3%) | 603.2 → 629.2 (+4.3%) | 508.4 → 537.0 (+5.6%) |
+| one 100 | grid | 14.8 → 15.3 (+3.4%) | 154.1 → 157.9 (+2.5%) | 0.7 → 0.8 (+14.3%) | 457.5 → 479.8 (+4.9%) | 610.5 → 638.3 (+4.6%) | 315.6 → 338.2 (+7.2%) |
+
+**Drift note.** Both revisions drifted upward from pair 1 to pair 5 (for example, the sum of the 16 `Runtime::wake` medians on `3b271a62` rose from 4,628.7 to 5,115.6 µs). Across the 80 pair-cases (`16 × 5`), `9152cd00` was higher than `3b271a62` in 50/80 for `view function` (+2.3% median paired diff), 60/80 for `elements` (+2.7%), 61/80 for `Runtime::wake` (+2.7%), and 74/80 for `layout` (+4.7%). Even `view function`, which does not run Surface layout, showed a small shift. A quieter run would be needed to separate any small layout cost from machine drift.
+
+<details>
+<summary>Full min–max ranges for all 16 cases and 6 parts</summary>
+
+| Tabs | Change | Part | Old `3b271a62` (µs) | New `9152cd00` (µs) | Diff | Overlap |
+|---|---|---|---|---|---|---|
+| spread 27 | nothing | wake | 0.3 (0.3–0.3) | 0.3 (0.3–0.5) | +0.0 (+0.0%) | yes |
+| spread 27 | nothing | view function | 48.1 (47.8–50.2) | 49.2 (47.1–53.0) | +1.1 (+2.3%) | yes |
+| spread 27 | nothing | weave-desktop | 0.5 (0.5–0.5) | 0.5 (0.5–0.6) | +0.0 (+0.0%) | yes |
+| spread 27 | nothing | elements | 101.8 (99.7–106.5) | 102.5 (100.4–113.1) | +0.7 (+0.7%) | yes |
+| spread 27 | nothing | Runtime::wake | 148.8 (146.8–155.1) | 150.7 (147.0–162.5) | +1.9 (+1.3%) | yes |
+| spread 27 | nothing | layout | 80.7 (80.4–83.8) | 85.4 (83.4–90.0) | +4.7 (+5.8%) | yes |
+| spread 27 | hidden title | wake | 0.4 (0.4–0.5) | 0.5 (0.4–0.8) | +0.1 (+25.0%) | yes |
+| spread 27 | hidden title | view function | 47.8 (47.5–49.8) | 49.2 (46.4–53.2) | +1.4 (+2.9%) | yes |
+| spread 27 | hidden title | weave-desktop | 0.5 (0.5–0.5) | 0.5 (0.5–0.6) | +0.0 (+0.0%) | yes |
+| spread 27 | hidden title | elements | 101.6 (99.3–105.9) | 104.4 (99.9–113.4) | +2.8 (+2.8%) | yes |
+| spread 27 | hidden title | Runtime::wake | 148.6 (145.9–154.6) | 152.1 (146.2–163.6) | +3.5 (+2.4%) | yes |
+| spread 27 | hidden title | layout | 80.6 (79.8–83.8) | 86.7 (82.8–90.9) | +6.1 (+7.6%) | yes |
+| spread 27 | shown title | wake | 0.5 (0.4–0.5) | 0.5 (0.4–0.8) | +0.0 (+0.0%) | yes |
+| spread 27 | shown title | view function | 48.1 (47.0–51.4) | 50.5 (47.0–53.4) | +2.4 (+5.0%) | yes |
+| spread 27 | shown title | weave-desktop | 0.5 (0.5–0.6) | 0.5 (0.5–0.6) | +0.0 (+0.0%) | yes |
+| spread 27 | shown title | elements | 100.7 (100.3–109.2) | 106.3 (101.2–115.1) | +5.6 (+5.6%) | yes |
+| spread 27 | shown title | Runtime::wake | 147.3 (146.8–156.9) | 154.5 (147.2–163.0) | +7.2 (+4.9%) | yes |
+| spread 27 | shown title | layout | 249.3 (248.5–260.1) | 260.3 (248.4–267.7) | +11.0 (+4.4%) | yes |
+| spread 27 | grid | wake | 13.0 (12.8–13.6) | 13.3 (12.8–15.4) | +0.3 (+2.3%) | yes |
+| spread 27 | grid | view function | 48.2 (47.1–50.3) | 48.7 (47.0–53.1) | +0.5 (+1.0%) | yes |
+| spread 27 | grid | weave-desktop | 0.5 (0.5–0.6) | 0.5 (0.5–0.6) | +0.0 (+0.0%) | yes |
+| spread 27 | grid | elements | 102.1 (99.8–107.7) | 103.2 (101.0–114.1) | +1.1 (+1.1%) | yes |
+| spread 27 | grid | Runtime::wake | 162.0 (160.0–170.9) | 164.0 (161.4–179.7) | +2.0 (+1.2%) | yes |
+| spread 27 | grid | layout | 80.9 (80.0–84.5) | 85.2 (83.1–91.0) | +4.3 (+5.3%) | yes |
+| one 27 | nothing | wake | 0.4 (0.3–0.5) | 0.5 (0.4–0.8) | +0.1 (+25.0%) | yes |
+| one 27 | nothing | view function | 70.3 (68.2–74.6) | 72.4 (68.9–78.5) | +2.1 (+3.0%) | yes |
+| one 27 | nothing | weave-desktop | 0.5 (0.5–0.6) | 0.5 (0.5–0.7) | +0.0 (+0.0%) | yes |
+| one 27 | nothing | elements | 176.3 (170.8–186.2) | 181.7 (175.6–197.2) | +5.4 (+3.1%) | yes |
+| one 27 | nothing | Runtime::wake | 242.1 (237.2–257.0) | 251.2 (243.4–269.9) | +9.1 (+3.8%) | yes |
+| one 27 | nothing | layout | 130.1 (128.5–136.9) | 139.1 (134.5–147.9) | +9.0 (+6.9%) | yes |
+| one 27 | hidden title | wake | 0.6 (0.5–0.8) | 0.7 (0.5–1.1) | +0.1 (+16.7%) | yes |
+| one 27 | hidden title | view function | 72.2 (68.0–76.2) | 73.0 (69.8–80.4) | +0.8 (+1.1%) | yes |
+| one 27 | hidden title | weave-desktop | 0.5 (0.5–0.6) | 0.5 (0.5–0.7) | +0.0 (+0.0%) | yes |
+| one 27 | hidden title | elements | 181.8 (174.4–195.1) | 189.3 (178.5–203.8) | +7.5 (+4.1%) | yes |
+| one 27 | hidden title | Runtime::wake | 248.5 (238.5–263.5) | 257.7 (244.9–274.2) | +9.2 (+3.7%) | yes |
+| one 27 | hidden title | layout | 295.8 (288.4–309.5) | 305.3 (290.8–321.4) | +9.5 (+3.2%) | yes |
+| one 27 | shown title | wake | 0.6 (0.5–0.8) | 0.7 (0.6–1.0) | +0.1 (+16.7%) | yes |
+| one 27 | shown title | view function | 72.2 (67.2–75.8) | 73.0 (71.1–79.9) | +0.8 (+1.1%) | yes |
+| one 27 | shown title | weave-desktop | 0.6 (0.5–0.7) | 0.5 (0.5–0.7) | -0.1 (-16.7%) | yes |
+| one 27 | shown title | elements | 180.7 (171.7–193.2) | 186.2 (181.5–202.4) | +5.5 (+3.0%) | yes |
+| one 27 | shown title | Runtime::wake | 246.5 (238.0–260.8) | 256.2 (248.2–272.7) | +9.7 (+3.9%) | yes |
+| one 27 | shown title | layout | 293.5 (286.5–307.0) | 303.8 (294.9–318.9) | +10.3 (+3.5%) | yes |
+| one 27 | grid | wake | 13.2 (12.8–14.8) | 14.1 (13.5–16.0) | +0.9 (+6.8%) | yes |
+| one 27 | grid | view function | 70.6 (66.8–76.2) | 72.8 (70.5–80.3) | +2.2 (+3.1%) | yes |
+| one 27 | grid | weave-desktop | 0.5 (0.5–0.6) | 0.6 (0.5–0.8) | +0.1 (+20.0%) | yes |
+| one 27 | grid | elements | 175.5 (169.5–191.3) | 188.1 (179.5–199.7) | +12.6 (+7.2%) | yes |
+| one 27 | grid | Runtime::wake | 256.6 (249.1–277.1) | 271.9 (260.9–287.5) | +15.3 (+6.0%) | yes |
+| one 27 | grid | layout | 131.0 (128.5–140.0) | 142.7 (137.0–151.0) | +11.7 (+8.9%) | yes |
+| spread 100 | nothing | wake | 0.3 (0.3–0.5) | 0.4 (0.4–0.7) | +0.1 (+33.3%) | yes |
+| spread 100 | nothing | view function | 57.8 (56.9–61.3) | 60.0 (57.1–64.5) | +2.2 (+3.8%) | yes |
+| spread 100 | nothing | weave-desktop | 0.5 (0.5–0.6) | 0.5 (0.5–0.6) | +0.0 (+0.0%) | yes |
+| spread 100 | nothing | elements | 131.6 (129.9–139.6) | 137.2 (132.4–145.8) | +5.6 (+4.3%) | yes |
+| spread 100 | nothing | Runtime::wake | 188.5 (186.2–197.6) | 195.5 (189.0–207.9) | +7.0 (+3.7%) | yes |
+| spread 100 | nothing | layout | 102.9 (101.3–107.5) | 110.4 (106.7–115.6) | +7.5 (+7.3%) | yes |
+| spread 100 | hidden title | wake | 0.5 (0.4–0.6) | 0.5 (0.5–0.8) | +0.0 (+0.0%) | yes |
+| spread 100 | hidden title | view function | 57.8 (56.1–61.5) | 59.2 (57.6–64.2) | +1.4 (+2.4%) | yes |
+| spread 100 | hidden title | weave-desktop | 0.5 (0.5–0.6) | 0.5 (0.5–0.6) | +0.0 (+0.0%) | yes |
+| spread 100 | hidden title | elements | 131.6 (128.4–139.1) | 135.2 (133.3–145.2) | +3.6 (+2.7%) | yes |
+| spread 100 | hidden title | Runtime::wake | 188.8 (183.8–197.5) | 193.5 (190.5–207.2) | +4.7 (+2.5%) | yes |
+| spread 100 | hidden title | layout | 103.5 (101.2–107.8) | 109.9 (106.9–114.6) | +6.4 (+6.2%) | yes |
+| spread 100 | shown title | wake | 0.5 (0.5–0.7) | 0.5 (0.5–0.9) | +0.0 (+0.0%) | yes |
+| spread 100 | shown title | view function | 59.7 (56.3–63.1) | 60.2 (59.1–65.4) | +0.5 (+0.8%) | yes |
+| spread 100 | shown title | weave-desktop | 0.5 (0.5–0.6) | 0.5 (0.5–0.6) | +0.0 (+0.0%) | yes |
+| spread 100 | shown title | elements | 136.0 (131.6–143.3) | 139.1 (134.1–149.0) | +3.1 (+2.3%) | yes |
+| spread 100 | shown title | Runtime::wake | 191.7 (185.5–200.2) | 196.5 (190.4–207.8) | +4.8 (+2.5%) | yes |
+| spread 100 | shown title | layout | 279.3 (273.6–291.6) | 285.5 (277.5–297.5) | +6.2 (+2.2%) | yes |
+| spread 100 | grid | wake | 13.7 (13.0–14.1) | 13.6 (13.2–15.5) | -0.1 (-0.7%) | yes |
+| spread 100 | grid | view function | 60.5 (56.2–61.7) | 59.9 (58.8–64.5) | -0.6 (-1.0%) | yes |
+| spread 100 | grid | weave-desktop | 0.5 (0.5–0.6) | 0.5 (0.5–0.6) | +0.0 (+0.0%) | yes |
+| spread 100 | grid | elements | 135.5 (127.2–140.4) | 138.0 (132.8–146.3) | +2.5 (+1.8%) | yes |
+| spread 100 | grid | Runtime::wake | 207.2 (196.5–213.9) | 210.6 (204.7–224.4) | +3.4 (+1.6%) | yes |
+| spread 100 | grid | layout | 105.9 (101.5–108.5) | 110.9 (107.1–116.0) | +5.0 (+4.7%) | yes |
+| one 100 | nothing | wake | 0.9 (0.6–1.3) | 1.1 (0.9–1.5) | +0.2 (+22.2%) | yes |
+| one 100 | nothing | view function | 153.6 (147.4–164.5) | 157.6 (156.5–173.8) | +4.0 (+2.6%) | yes |
+| one 100 | nothing | weave-desktop | 0.7 (0.6–1.0) | 0.9 (0.7–1.4) | +0.2 (+28.6%) | yes |
+| one 100 | nothing | elements | 463.9 (443.0–498.9) | 490.6 (467.8–526.9) | +26.7 (+5.8%) | yes |
+| one 100 | nothing | Runtime::wake | 602.1 (581.1–644.5) | 634.1 (614.9–682.3) | +32.0 (+5.3%) | yes |
+| one 100 | nothing | layout | 318.0 (307.4–342.9) | 346.4 (333.5–370.5) | +28.4 (+8.9%) | yes |
+| one 100 | hidden title | wake | 1.5 (0.7–1.6) | 1.5 (1.2–2.4) | +0.0 (+0.0%) | yes |
+| one 100 | hidden title | view function | 160.1 (143.2–166.3) | 162.3 (158.9–177.1) | +2.2 (+1.4%) | yes |
+| one 100 | hidden title | weave-desktop | 0.8 (0.5–1.0) | 0.9 (0.8–1.4) | +0.1 (+12.5%) | yes |
+| one 100 | hidden title | elements | 485.4 (444.6–506.1) | 502.9 (482.9–541.6) | +17.5 (+3.6%) | yes |
+| one 100 | hidden title | Runtime::wake | 622.4 (576.4–650.2) | 641.9 (621.0–687.3) | +19.5 (+3.1%) | yes |
+| one 100 | hidden title | layout | 526.6 (484.8–552.7) | 552.2 (530.2–590.5) | +25.6 (+4.9%) | yes |
+| one 100 | shown title | wake | 1.0 (0.6–1.6) | 1.4 (1.2–2.3) | +0.4 (+40.0%) | yes |
+| one 100 | shown title | view function | 154.4 (143.6–167.2) | 160.8 (157.7–177.7) | +6.4 (+4.1%) | yes |
+| one 100 | shown title | weave-desktop | 0.7 (0.5–1.0) | 0.9 (0.8–1.5) | +0.2 (+28.6%) | yes |
+| one 100 | shown title | elements | 464.7 (441.4–509.4) | 489.3 (480.9–540.1) | +24.6 (+5.3%) | yes |
+| one 100 | shown title | Runtime::wake | 603.2 (576.7–655.7) | 629.2 (618.2–689.2) | +26.0 (+4.3%) | yes |
+| one 100 | shown title | layout | 508.4 (485.5–559.2) | 537.0 (528.0–592.6) | +28.6 (+5.6%) | yes |
+| one 100 | grid | wake | 14.8 (13.2–16.5) | 15.3 (13.8–18.0) | +0.5 (+3.4%) | yes |
+| one 100 | grid | view function | 154.1 (142.1–165.8) | 157.9 (151.7–173.5) | +3.8 (+2.5%) | yes |
+| one 100 | grid | weave-desktop | 0.7 (0.5–1.0) | 0.8 (0.6–1.3) | +0.1 (+14.3%) | yes |
+| one 100 | grid | elements | 457.5 (433.9–505.9) | 479.8 (449.9–526.5) | +22.3 (+4.9%) | yes |
+| one 100 | grid | Runtime::wake | 610.5 (578.2–671.4) | 638.3 (606.0–698.3) | +27.8 (+4.6%) | yes |
+| one 100 | grid | layout | 315.6 (302.0–347.2) | 338.2 (320.1–369.2) | +22.6 (+7.2%) | yes |
+
+</details>
+
+### Allocations and element counts
+
+Allocations, requested bytes, element counts, string counts and the row-of-tabs counts were identical across all 12 runs (both warm ups and all 5 pairs of both revisions). They also match the 2026-12-27 tables above. The struct sizes are unchanged: `View<Action>` is 1,520 bytes, `surface::Node` is 1,024, and a cell of the grid is 32.
